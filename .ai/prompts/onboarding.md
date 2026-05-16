@@ -7,5 +7,5 @@ Read README.md, AGENTS.md, CLAUDE.md, docs/PROJECT-GUIDE.md, the relevant design
 
 Summarize the AegisSync architecture, runtime topology, safety invariants, current progress, and the likely build/test commands.
 
-Do not edit files yet. First report any missing or inconsistent documentation you find.
+Do not edit files yet, but report any missing or inconsistent documentation you find.
 ```

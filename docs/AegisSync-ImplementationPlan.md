@@ -2,403 +2,446 @@
 
 ## 1. Guiding strategy
 
-Build AegisSync in stages, with each stage producing a useful and testable result.
-
-Start with the core engine, durable job model, and service-based execution path before investing heavily in GUI polish.
+Build AegisSync in small, testable slices. Each step is buildable and verified before the next starts. Engine correctness comes first; service hosting and WPF arrive only after the engine works end-to-end locally and in-process.
 
 Strategy:
 
-1. Build the data model and manifest tooling.
-2. Build comparison and plan generation.
-3. Build durable job state.
-4. Build FIREBIRD master service execution.
-5. Build AEGIS endpoint service verification/finalization.
-6. Build safe staged transfer with source hash during transfer.
-7. Add job-level resumability.
-8. Add GUI workflows around proven services.
-9. Add advanced safety features.
-10. Add two-way synchronization only after baseline state exists.
+1. Stand up the solution layout and test infrastructure.
+2. Build the domain primitives.
+3. Build Application abstractions and Infrastructure implementations behind them.
+4. Drive the early engine from both `xUnit` tests and `AegisSync.Cli`.
+5. Reach a local verified one-way sync end-to-end without services or WPF.
+6. Introduce staging, ready markers, and an endpoint service in-process, then split it across a service host.
+7. Add a UI-to-service control channel and the WPF presentation layer on top of a working engine.
+8. Layer in advanced safety features and two-way synchronization last.
 
-The first stable release targets verified one-way synchronization, not full two-way sync.
+The first stable release targets verified one-way synchronization. Two-way synchronization is later and requires stored baseline state.
 
-## 2. Proposed solution structure
+## 2. Plan principles
 
-```text
-AegisSync.Domain
-AegisSync.Application
-AegisSync.Infrastructure
-AegisSync.Service
-AegisSync.Cli
-AegisSync.Presentation
-AegisSync
-AegisSync.Tests
-```
+- One slice at a time, each slice buildable and tested before the next starts.
+- Every Application abstraction has at least one Infrastructure implementation and one in-memory fake used by tests.
+- xUnit tests grow alongside production code from Phase 0; `AegisSync.Cli` grows alongside from Phase 4.
+- Every phase has a single explicit exit gate.
+- Safety invariants from `docs/AegisSync-SafetyRequirements.md` are encoded as tests as soon as the code they protect exists.
+- Service hosting (Windows service, IPC, WPF) only appears after the engine works end-to-end locally.
+- Cross-cutting decisions (MVVM helper, CLI parsing library, control-channel transport) are deferred to the phase that needs them.
 
-Target .NET 10. Use `net10.0` for non-Windows libraries and console projects where possible; use `net10.0-windows` for WPF and Windows-specific projects.
+## 3. Project structure
 
-The service should support installed Windows Service mode and development console mode:
+Physical layout under the repository root:
 
 ```text
-AegisSync.Service.exe --console --role master
-AegisSync.Service.exe --console --role endpoint
+AegisSync/
+  AegisSync.slnx
+  Directory.Build.props
+  README.md
+  AGENTS.md
+  CLAUDE.md
+  docs/
+  .ai/
+
+  src/
+    AegisSync.Domain/                 net10.0
+    AegisSync.Application/            net10.0
+    AegisSync.Infrastructure/         net10.0
+    AegisSync.Cli/                    net10.0       (console executable)
+    AegisSync.Service/                net10.0       (console-runnable Windows service host)
+    AegisSync.Presentation/           net10.0       (ViewModels and presentation state)
+    AegisSync.Presentation.Wpf/       net10.0-windows  (WPF executable and composition root)
+
+  tests/
+    AegisSync.Domain.Tests/           xUnit
+    AegisSync.Application.Tests/      xUnit
+    AegisSync.Infrastructure.Tests/   xUnit
+    AegisSync.Presentation.Tests/     xUnit   (added in Phase 19)
+    AegisSync.Service.Tests/          xUnit   (added when service logic becomes non-trivial)
+    AegisSync.Cli.Tests/              xUnit   (added when CLI parsing or process-level behaviour becomes non-trivial)
 ```
 
-## 3. Phase 0 — Foundation
+Test framework: xUnit. MVVM helper, CLI parser, DI/hosting, and control-channel transport are noted as deferred decisions in section 30.
 
-Objective: establish solution structure, domain model, and test infrastructure.
+## 4. Three large milestones
 
-Deliverables:
+1. **Local verified one-way sync** (Phases 0–12). No services, no WPF, no network. Driven by tests and the CLI.
+2. **Staged transfer with master and endpoint** (Phases 13–17). Runs in-process first; then split across two service-host processes; then resumable.
+3. **UI on top of a working engine** (Phases 18–21). Control channel, ViewModels, WPF executable, end-to-end UI run.
 
-- Visual Studio solution.
-- Core projects.
-- Unit test project.
-- Basic domain types.
-- Basic file/path abstractions.
-- Initial coding conventions.
+Phases 22 onward are advanced features.
 
-Key types:
+## 5. Phase 0 — Repository bootstrap
 
-- `SyncProfile`
-- `FolderPair`
-- `SyncMode`
-- `CompareMode`
-- `VerificationMode`
-- `DeletePolicy`
-- `ConflictPolicy`
-- `EndpointDefinition`
-- `RelativeFilePath`
-- `SyncJob`
-- `SyncAction`
-- `ActionState`
+Objective: replace the placeholder root project with the new src/tests layout and establish the test rhythm.
 
-Exit criteria: the solution builds, tests run, and the core domain model can represent a profile with multiple folder pairs and planned actions.
+Steps:
 
-## 4. Phase 1 — Manifest generation
+- 0.1 Add `Directory.Build.props` with `TargetFramework` defaulting unset (each project sets its own), `Nullable=enable`, `ImplicitUsings=enable`, and `LangVersion=latest`.
+- 0.2 Remove the empty `AegisSync.csproj` at the repository root (no source, no entry point). The WPF executable is rebuilt as `AegisSync.Presentation.Wpf` in Phase 20.
+- 0.3 Create `src/AegisSync.Domain/AegisSync.Domain.csproj` (`net10.0`, class library).
+- 0.4 Create `tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj` (xUnit, `net10.0`) and add one passing trivial test.
+- 0.5 Update `AegisSync.slnx` to reference both new projects.
 
-Objective: scan a folder tree and write a durable manifest.
+Exit: `dotnet build AegisSync.slnx` and `dotnet test AegisSync.slnx` both succeed.
 
-Deliverables:
+## 6. Phase 1 — Domain primitives
 
-- File scanner.
-- Metadata manifest writer.
-- JSON Lines manifest format.
-- CLI command to scan a folder.
+Objective: introduce the value types and enums the rest of the engine will compose against.
 
-Initial manifest records should include header, file, error, and footer records. File records include relative path, size, last modified UTC timestamp, optional checksum, and status.
+Steps:
 
-Exit criteria: AegisSync can scan a folder tree and produce a readable JSONL manifest with metadata records.
+- 1.1 `RelativeFilePath` value object with slash normalization, traversal rejection, and case-insensitive equality semantics suitable for Windows.
+- 1.2 Enums: `SyncMode`, `CompareMode`, `VerificationMode`, `DeletePolicy`, `ConflictPolicy`.
+- 1.3 `FolderPair`, `EndpointDefinition`, `SyncProfile`.
+- 1.4 Manifest record types: `ManifestHeader`, `ManifestFileEntry`, `ManifestErrorEntry`, `ManifestFooter`.
+- 1.5 Unit tests in `AegisSync.Domain.Tests` covering all value-object invariants and equality semantics.
 
-## 5. Phase 2 — Checksum support
+Exit: Domain compiles standalone with zero infrastructure references; invariants covered by tests.
 
-Objective: add content hashing to manifests.
+## 7. Phase 2 — Application abstractions
 
-Deliverables:
+Objective: define the ports the rest of the engine depends on.
 
-- Streaming hash service.
-- SHA-256 support initially.
-- Optional later BLAKE3 support.
-- Changed-during-read detection.
-- CLI support for checksum manifests.
+Steps:
 
-Exit criteria: AegisSync can create checksum manifests without loading entire files into memory.
+- 2.1 Create `src/AegisSync.Application/AegisSync.Application.csproj` (`net10.0`) referencing Domain.
+- 2.2 Create `tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj` (xUnit, `net10.0`).
+- 2.3 Define ports: `IFileSystemReader`, `IHashCalculator`, `IClock`, `IManifestWriter`, `IManifestReader`, plus a small cancellation context helper.
+- 2.4 Add in-memory fakes in `AegisSync.Application.Tests` for each port. If Infrastructure tests later need the same fakes, extract a small `AegisSync.TestSupport` shared project at that point.
 
-## 6. Phase 3 — Manifest comparison
+Exit: Application compiles with zero file-system or JSON dependencies; fakes drive Domain logic through the ports in tests.
 
-Objective: compare two manifests and identify differences.
+## 8. Phase 3 — Infrastructure scaffold and metadata manifest
 
-Compare modes:
+Objective: produce a real JSONL metadata manifest on disk.
 
-- Fast compare: relative path + size + modified timestamp.
-- Checksum compare: relative path + size + checksum.
+Steps:
 
-No filesize-only compare mode should be implemented.
+- 3.1 Create `src/AegisSync.Infrastructure/AegisSync.Infrastructure.csproj` (`net10.0`) referencing Application and Domain.
+- 3.2 Create `tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj` (xUnit, `net10.0`).
+- 3.3 Implement `FileSystemReader` that enumerates a directory and captures relative path, size, and last-modified UTC timestamp. Streaming, cancellable.
+- 3.4 Implement JSONL `ManifestWriter` (progressive flush after each record) and `ManifestReader`.
+- 3.5 Integration tests against temporary directories with a disposable `TempDirectory` fixture.
 
-Exit criteria: AegisSync can compare two manifests and produce a structured difference result.
+Exit: Given a folder, produce a valid JSONL metadata manifest. Round-trip read produces equal records.
 
-## 7. Phase 4 — Sync plan generation
+## 9. Phase 4 — CLI bootstrap and `scan`
 
-Objective: generate a reviewable sync plan from comparison results.
+Objective: stand up `AegisSync.Cli` and expose the first command. No CLI test assembly yet.
 
-Initial supported modes:
+Steps:
 
-- Verify only.
-- One-way left to right.
+- 4.1 Create `src/AegisSync.Cli/AegisSync.Cli.csproj` (`net10.0`, console executable).
+- 4.2 Decision spike: select CLI parsing library (default suggestion: `System.CommandLine`).
+- 4.3 Composition root wires Application and Infrastructure.
+- 4.4 Implement `aegissync scan <folder> --out <file.jsonl>`.
+- 4.5 Cover the underlying scan/write services in `AegisSync.Application.Tests` and `AegisSync.Infrastructure.Tests`; do not introduce `AegisSync.Cli.Tests` yet.
 
-Initial actions:
+Exit: CLI invocation produces the same manifest as the unit-tested writer on a sample tree.
 
-- Copy left to right.
-- Replace right with left.
-- Report right-only file.
-- Skip.
+## 10. Phase 5 — Streaming SHA-256 and changed-during-read detection
 
-Exit criteria: AegisSync can generate a non-destructive reviewable plan for one-way synchronization.
+Objective: add content hashing and trust invalidation.
 
-## 8. Phase 5 — Durable job state
+Steps:
 
-Objective: create a durable job model that survives service restart and machine shutdown.
+- 5.1 `StreamingSha256HashCalculator` using `IncrementalHash`; async; cancellable; large buffers.
+- 5.2 Capture size and modified timestamp before and after read; emit `Unstable` status when they differ.
+- 5.3 Extend manifest record with optional checksum and status enum.
+- 5.4 Extend the `scan` command with `--hash`.
+- 5.5 Tests: deterministic hash for known bytes; change-during-read by mutating a file after the stream is opened (`SR-FILE-003`).
 
-Deliverables:
+Exit: `scan --hash` produces checksum manifests; changed-during-read paths are covered.
 
-- Sync job model.
-- Job state store.
-- Append-only action event log.
-- Current-state reconstruction.
+## 11. Phase 6 — Manifest comparison
 
-Suggested job folder:
+Objective: produce a structured diff from two manifests.
+
+Steps:
+
+- 6.1 Diff result types in Application: `OnlyInLeft`, `OnlyInRight`, `Different`, `Same`, `Unstable`.
+- 6.2 `FastComparer` (relative path + size + modified timestamp). Encode the absence of filesize-only mode as an explicit test (`BR-COMPARE-002`).
+- 6.3 `ChecksumComparer` (relative path + size + checksum).
+- 6.4 CLI `aegissync compare --left a.jsonl --right b.jsonl --mode fast|checksum`.
+
+Exit: Scan two trees, compare, and the resulting diff matches a hand-built expected set on integration fixtures.
+
+## 12. Phase 7 — One-way left-to-right plan generation
+
+Objective: turn a diff into a reviewable plan.
+
+Steps:
+
+- 7.1 Domain types: `SyncAction`, `ActionReason`, `SyncPlan` (immutable).
+- 7.2 `OneWayLeftToRightPlanGenerator` for `VerifyOnly` and `OneWayLeftToRight`.
+- 7.3 JSON plan persistence (versioned schema).
+- 7.4 CLI `aegissync plan --left ... --right ... --mode oneway-lr --out plan.json`.
+- 7.5 Safety tests: deletion actions never appear by default (`BR-DELETE-001`); authoritative side never targeted (`BR-ONEWAY-004`); right-only files become `Report` actions (`BR-ONEWAY-003`).
+
+Exit: Plan generator covered by tests for `BR-PLAN-001..004`, `BR-ONEWAY-001..004`, `BR-DELETE-001`.
+
+## 13. Phase 8 — Profile storage
+
+Objective: save and load sync profiles.
+
+Steps:
+
+- 8.1 Profile JSON format with `schemaVersion`.
+- 8.2 `IProfileRepository` in Application; JSON implementation in Infrastructure.
+- 8.3 CLI `aegissync profile new|show|validate`.
+- 8.4 Validation tests: paths exist, no nested left-inside-right or right-inside-left, no duplicate pair IDs.
+
+Exit: Round-trip save/load; validation tests cover unsafe nesting and duplicate-pair cases.
+
+## 14. Phase 9 — Preflight checks
+
+Objective: stop unsafe or impossible runs before compare.
+
+Steps:
+
+- 9.1 `PreflightService` with severities `Error`, `Warning`, `Info`.
+- 9.2 Checks: path existence and accessibility, nested-path hazards, writable staging/job/report directories, free space estimate where calculable, endpoint availability stubs (real check arrives in Phase 16).
+- 9.3 CLI `aegissync preflight --profile ...`.
+- 9.4 Tests for each failure category.
+
+Exit: Bad profiles produce structured preflight output; only `Error`-free profiles proceed to compare in downstream code paths.
+
+## 15. Phase 10 — Durable job state
+
+Objective: persist enough state to reconstruct a job after restart.
+
+Steps:
+
+- 10.1 Job folder layout under `%ProgramData%\AegisSync\Jobs\<runId>\` (`job.json`, `plan.json`, `action-events.jsonl`, `current-state.json`, `logs/`, `reports/`).
+- 10.2 Append-only `IActionEventLog` writer and reader.
+- 10.3 `IJobStore` for create, load, list.
+- 10.4 Current-state reconstruction by replaying events.
+- 10.5 Crash-resume tests: write partial event logs, reload, assert per-action states.
+
+Exit: A job survives process restart; reconstruction matches expected per-action state on every covered scenario.
+
+## 16. Phase 11 — Local in-process executor
+
+Objective: run an approved plan against two local folders with all safety properties intact.
+
+Steps:
+
+- 11.1 `LocalSyncExecutor` in Application; executes approved actions against two local folders.
+- 11.2 Safe copy strategy: write to per-action staging file, hash while writing, atomic rename to final.
+- 11.3 Pre-action source revalidation (size and mtime); skip and record if changed (`SR-FILE-003`).
+- 11.4 Per-action error capture; the run continues unless structurally blocked (`SR-FILE-005`).
+- 11.5 Post-copy SHA-256 verification of created or modified files (default mode, `SR-VERIFY-002`).
+- 11.6 CLI `aegissync execute --plan plan.json`.
+- 11.7 End-to-end test: scan → compare → plan → execute → verify on temporary directories.
+
+Exit: **First practical milestone.** Local verified one-way sync works fully without UI or service. All SR-FILE and SR-VERIFY rules touched here are covered by tests.
+
+## 17. Phase 12 — Reports v1
+
+Objective: every job leaves a readable record.
+
+Steps:
+
+- 12.1 Application report model with run-level summary and per-action detail.
+- 12.2 Markdown report writer in Infrastructure.
+- 12.3 JSON report writer for machine consumption.
+- 12.4 CLI `aegissync report --job <runId>`.
+
+Exit: Every executed job produces a Markdown report and a JSON report; tests assert counts agree with plan/execution state.
+
+## 18. Phase 13 — Staging and ready marker protocol
+
+Objective: introduce the staging discipline that makes endpoint verification possible. Still in-process; the executor switches paths in Phase 15.
+
+Steps:
+
+- 13.1 Staging root configuration (per-volume; layout `.AegisSyncStaging\{incoming,working,failed,abandoned,logs}`).
+- 13.2 Staged payload name generator (`<runId>.<actionId>.<sanitized>.aegissync-part`) (`SR-STAGE-002`, `SR-STAGE-003`).
+- 13.3 Ready marker schema (run id, action id, operation, paths, hashes, finalization policy).
+- 13.4 Ready marker writer: write `*.tmp`, atomic rename to `*.ready.json` (`SR-STAGE-005`, `SR-STAGE-006`).
+- 13.5 Ready marker reader and validator.
+- 13.6 Tests: partial payload without marker is ignored (`SR-STAGE-004`); atomic publication observed under simulated crash.
+
+Exit: Ready marker protocol works in isolation; staging directory invariants enforced.
+
+## 19. Phase 14 — In-process endpoint service
+
+Objective: implement endpoint-side verification and finalization as a plain object.
+
+Steps:
+
+- 14.1 `IEndpointService` in Application: claim marker, check allowlist, hash locally, finalize, write result.
+- 14.2 In-process job-folder watcher (polling loop is acceptable initially).
+- 14.3 Path allowlist enforcement, rejected before any I/O (`SR-ENDPOINT-002`).
+- 14.4 Failed area writer: `failed/<runId>/<actionId>/{payload.aegissync-failed, failure.json}` (`SR-STAGE-007`).
+- 14.5 Completed result writer.
+- 14.6 Tests covering each safety branch (mismatch, allowlist violation, missing marker, destination precondition change).
+
+Exit: Endpoint runs as a plain class in tests; all `SR-ENDPOINT-001..005` paths covered.
+
+## 20. Phase 15 — Master and endpoint coordination, still in-process
+
+Objective: replace the direct local executor path with the staged transfer path.
+
+Steps:
+
+- 15.1 `StagedTransferExecutor` in Application that writes staged payload + ready marker, then awaits endpoint result.
+- 15.2 Endpoint processes the marker and writes a completed or failed result; master reads it and updates job state.
+- 15.3 End-to-end test exercising the full ready-marker round-trip without a service host.
+
+Exit: A job traverses `Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized` with all transitions in the event log.
+
+## 21. Phase 16 — Service host
+
+Objective: run master and endpoint roles as separate processes.
+
+Steps:
+
+- 16.1 Create `src/AegisSync.Service/AegisSync.Service.csproj` (`net10.0`, console-runnable; `Microsoft.Extensions.Hosting`).
+- 16.2 Role selection: `--role master|endpoint --console`.
+- 16.3 Configuration loading under `%ProgramData%\AegisSync\Config`.
+- 16.4 Manual two-process smoke test on one machine, pointing master and endpoint at the same local folders that simulate SMB shares.
+- 16.5 Defer `AegisSync.Service.Tests` until orchestration, resume, ready markers, or endpoint handling become non-trivial (likely Phase 17).
+
+Exit: The Phase 15 end-to-end test runs across two processes against shared folders.
+
+## 22. Phase 17 — Job-level resume
+
+Objective: survive service or machine interruption.
+
+Steps:
+
+- 17.1 Startup recovery scans non-terminal jobs and rebuilds action state from the event log.
+- 17.2 Reconcile pending endpoint results from `completed/` and `failed/`.
+- 17.3 Retry interrupted transfers from the beginning; abandon stale staged payloads under a conservative policy (`SR-JOB-004`, `SR-STAGE-008`).
+- 17.4 Add `tests/AegisSync.Service.Tests/` at this point and exercise master-service recovery directly.
+- 17.5 Resume tests: kill the in-process master mid-transfer and mid-verify, restart, assert correct outcome.
+
+Exit: **Second practical milestone.** Verified staged transfer with resume works across two processes.
+
+## 23. Phase 18 — UI-to-service control channel
+
+Objective: give the UI a way to control the master service.
+
+Steps:
+
+- 18.1 Decision spike: select transport. Default suggestion is localhost HTTP plus a small JSON contract, since it is easier to debug and test than named pipes.
+- 18.2 Master service exposes: submit plan, start, pause, resume, cancel, retry, list jobs, status, list reports.
+- 18.3 Client SDK in Application (or a small `AegisSync.Client` library if the surface grows).
+- 18.4 Tests drive the channel via a real local-loopback host inside `AegisSync.Service.Tests`.
+
+Exit: Every UI command targets a tested endpoint on the master service.
+
+## 24. Phase 19 — Presentation layer (no WPF yet)
+
+Objective: build the ViewModels in a non-Windows project that can be unit-tested without WPF.
+
+Steps:
+
+- 19.1 Create `src/AegisSync.Presentation/AegisSync.Presentation.csproj` (`net10.0`) referencing Application and the client SDK.
+- 19.2 Create `tests/AegisSync.Presentation.Tests/AegisSync.Presentation.Tests.csproj` (xUnit, `net10.0`).
+- 19.3 Decision spike: select MVVM helper (default suggestion: `CommunityToolkit.Mvvm` for source-generated observable properties and relay commands).
+- 19.4 ViewModels: profile editor, folder pair editor, compare, plan review with filtering, service status, report list.
+- 19.5 ViewModel tests covering state, commands, filtering, and warning visibility (`UI-PLAN-*`, `UI-WARN-*`, `UI-STATUS-*`).
+
+Exit: ViewModels are covered without any WPF dependency.
+
+## 25. Phase 20 — WPF executable
+
+Objective: create the WPF executable and composition root.
+
+Steps:
+
+- 20.1 Create `src/AegisSync.Presentation.Wpf/AegisSync.Presentation.Wpf.csproj` (`net10.0-windows`, `OutputType=WinExe`, `UseWPF=true`).
+- 20.2 Composition root: wire DI container, client SDK, and ViewModels.
+- 20.3 Minimal Views for profile management, compare, and plan review.
+- 20.4 Show master service connection status.
+- 20.5 Manual smoke: load a profile, run compare, see the plan in the UI.
+- 20.6 No `AegisSync.Presentation.Wpf.Tests` — keep most UI logic in `AegisSync.Presentation` and avoid early UI automation.
+
+Exit: WPF skeleton loads a profile, runs compare via the master service, and displays the plan.
+
+## 26. Phase 21 — Execution and monitoring in the UI
+
+Objective: drive a full verified run from WPF.
+
+Steps:
+
+- 21.1 Submit approved plan to master service from the UI (`UI-EXEC-002`).
+- 21.2 Live per-action progress with stage indicators (`UI-STATUS-001..004`).
+- 21.3 Pause, resume, cancel, retry controls wired to the channel (`UI-EXEC-004`).
+- 21.4 Open report command (`UI-REPORT-001`).
+
+Exit: **Third practical milestone.** Full verified one-way run is driven from WPF.
+
+## 27. Phase 22 — Deep verification
+
+Objective: hash all files in enabled folder pairs.
+
+Steps:
+
+- 22.1 Deep-verify-all verification mode in the verification service and CLI.
+- 22.2 Performance posture tests on representative sample data (kept out of the default fast suite per `QR-TEST-004`).
+
+Exit: Users can request a full checksum audit with clear progress and explicit slowness messaging.
+
+## 28. Phase 23 — Quarantine and rename incoming
+
+Objective: provide safer alternatives to deletion and overwrite ambiguity.
+
+Steps:
+
+- 23.1 Quarantine policy and folder structure preserving original path (`BR-QUARANTINE-001`).
+- 23.2 Numbered-duplicate rename strategy (`Report (1).pdf`, etc.) with explicit wording (`BR-RENAME-001`).
+- 23.3 UI controls and report entries for these actions.
+
+Exit: Users can preserve existing files and incoming variants without ambiguous "keep both" wording.
+
+## 29. Further phases
+
+- **Phase 24** — One-way right-to-left: mirror of plan generation (Phase 7), local executor (Phase 11), and staged executor (Phase 15) with direction reversed.
+- **Phase 25** — Baseline state for two-way sync: schema, initialization run, verified-only baseline updates (`BR-TWOWAY-001`, `BR-TWOWAY-004`).
+- **Phase 26** — Two-way plan generation and execution with explicit conflict records (`BR-TWOWAY-002`, `BR-TWOWAY-003`).
+- **Phase 27** — Operational hardening: throttling, low-priority mode, report history, conservative cleanup policy (`QR-OPS-004`, `SR-STAGE-008`), progress UX polish.
+
+## 30. Decisions deferred to the phase that needs them
+
+- **CLI parsing library** (Phase 4) — default suggestion: `System.CommandLine`. Alternative: `Spectre.Console.Cli`.
+- **DI and hosting** (Phase 4 and Phase 16) — default suggestion: `Microsoft.Extensions.Hosting` and `Microsoft.Extensions.DependencyInjection` in both the CLI and the service host.
+- **Logging** (Phase 4 onward) — default suggestion: `Microsoft.Extensions.Logging` with a simple console provider initially.
+- **Control-channel transport** (Phase 18) — default suggestion: localhost HTTP plus a small JSON contract. Alternative: named pipes.
+- **MVVM helper** (Phase 19) — default suggestion: `CommunityToolkit.Mvvm`. Alternative: hand-rolled `INotifyPropertyChanged` + `ICommand`.
+- **Hash algorithm beyond SHA-256** (after Phase 22) — adopt `BLAKE3` only if SHA-256 throughput proves to be a measured bottleneck.
+- **Shared test support** — extract `AegisSync.TestSupport` only when more than one test project needs the same fakes.
+
+None of these change phase shape; each is a small spike inside its phase.
+
+## 31. Recommended milestones
+
+### First practical milestone (Phase 12)
 
 ```text
-%ProgramData%\AegisSync\Jobs\<runId>\
-  job.json
-  plan.json
-  action-events.jsonl
-  current-state.json
-  logs\
-  reports\
+AegisSync can scan two local folders, compare them, generate a one-way left-to-right plan, create a durable job, execute missing/changed file copies through the in-process executor, verify copied files with checksums, and produce Markdown and JSON reports. No WPF, no service host, no network.
 ```
 
-Exit criteria: AegisSync can persist and reconstruct job state independently of the UI.
-
-## 9. Phase 6 — Master service skeleton
-
-Objective: create the FIREBIRD-side master service responsible for job execution.
-
-Deliverables:
-
-- Service host project.
-- Master role.
-- Console mode.
-- Basic job queue.
-- Local control interface placeholder.
-
-Exit criteria: the master service can own and report durable jobs before real transfer execution is implemented.
-
-## 10. Phase 7 — Endpoint service skeleton
-
-Objective: create the endpoint service role for AEGIS.
-
-Deliverables:
-
-- Endpoint role.
-- Job folder watcher or polling loop.
-- Job lifecycle directories.
-- Path allowlist configuration.
-
-Job folder structure:
+### Second practical milestone (Phase 17)
 
 ```text
-AegisSyncJobs\
-  incoming\
-  working\
-  completed\
-  failed\
+AegisSync can perform staged FIREBIRD-to-AEGIS transfer with master and endpoint services running as separate processes. Ready markers, endpoint-local verification, endpoint-side finalization, failed payload handling, and job-level resume all work. No WPF.
 ```
 
-Exit criteria: the endpoint service can process safe job files and enforce path allowlists.
-
-## 11. Phase 8 — Staging path and ready marker protocol
-
-Objective: implement destination-volume staging path generation and ready marker protocol.
-
-Deliverables:
-
-- Staging root configuration.
-- Staged payload naming.
-- Reserved suffix `.aegissync-part`.
-- Ready marker writer/reader.
-- Ready marker validation.
-
-Exit criteria: AegisSync has a safe protocol for declaring staged payloads complete.
-
-## 12. Phase 9 — Streaming transfer with source hash
-
-Objective: implement file transfer through the master service with source hash calculation during streaming.
-
-Deliverables:
-
-- Streaming file copier.
-- Source hash during transfer.
-- Source metadata before/after validation.
-- Transfer action event logging.
-
-Exit criteria: the master service can transfer one file to staging and produce a valid ready marker with expected source hash.
-
-## 13. Phase 10 — Endpoint verification and finalization
-
-Objective: allow the endpoint service to verify staged payloads locally and finalize successful files.
-
-Deliverables:
-
-- Verify staged file operation.
-- Local hash calculation.
-- Finalization operation.
-- Failed file handling.
-- Completed/failed result artifacts.
-
-Exit criteria: the endpoint service can safely verify and finalize staged files.
-
-## 14. Phase 11 — Master/endpoint coordination
-
-Objective: connect master service execution to endpoint service results.
-
-Deliverables:
-
-- Endpoint job/result client.
-- Result polling.
-- Action state update from endpoint result.
-- Error handling.
-
-Exit criteria: a file can move from approved action to copied, endpoint-verified, finalized, and recorded as complete.
-
-## 15. Phase 12 — Job-level resume
-
-Objective: implement resume behavior for interrupted jobs.
-
-Deliverables:
-
-- Startup recovery.
-- Action-state reconciliation.
-- Retry behavior for interrupted transfers.
-- Pending endpoint result reconciliation.
-
-Exit criteria: AegisSync can survive service/machine interruption at job level.
-
-## 16. Phase 13 — Basic report generation
-
-Objective: produce human-readable and machine-readable reports from comparison, execution, endpoint verification, and job state.
-
-Exit criteria: AegisSync can produce readable reports from a completed service-run job.
-
-## 17. Phase 14 — Profile storage
-
-Objective: save and load sync profiles containing multiple folder pairs.
-
-Deliverables:
-
-- JSON profile format.
-- Profile repository.
-- Profile validation.
-- CLI support for profile-based runs.
-
-Exit criteria: AegisSync can run compare/plan workflows from saved profiles.
-
-## 18. Phase 15 — Preflight validation
-
-Objective: add robust validation before compare and sync stages.
-
-Checks include path accessibility, nested path hazards, destination creatability, staging/job/report writability, free space where practical, endpoint availability, and path allowlists.
-
-Exit criteria: AegisSync can warn or stop before unsafe or impossible runs.
-
-## 19. Phase 16 — WPF GUI skeleton
-
-Objective: create the first GUI around profiles, folder pairs, compare, plan review, and master service status.
-
-Initial GUI actions:
-
-- Create/load/save profile.
-- Add/edit/remove/enable/disable folder pair.
-- Run compare.
-- View plan.
-- Filter actions.
-- Mark actions skipped.
-- Display local master service connection/status.
-
-Exit criteria: the GUI can load a profile, run compare, show a reviewable action plan, and detect the master service.
-
-## 20. Phase 17 — GUI job submission and monitoring
-
-Objective: allow the GUI to submit approved plans to the master service and monitor execution.
-
-Deliverables:
-
-- Submit/start controls.
-- Pause/resume/cancel/retry controls.
-- Progress display.
-- Verification display.
-- Open report command.
-
-Exit criteria: the GUI can complete a one-way verified sync run through the master and endpoint services.
-
-## 21. Phase 18 — Deep verify all files
-
-Objective: support full checksum verification of all files in enabled folder pairs.
-
-Exit criteria: AegisSync can perform a full checksum audit of configured folder pairs.
-
-## 22. Phase 19 — Quarantine and rename incoming
-
-Objective: add safer alternatives to deletion and overwrite ambiguity.
-
-Deliverables:
-
-- Quarantine support.
-- Rename incoming as numbered duplicate support.
-- GUI controls and report entries for these actions.
-
-Exit criteria: the user can safely preserve existing files and incoming variants without ambiguous “keep both” behavior.
-
-## 23. Phase 20 — One-way right-to-left
-
-Objective: add verified one-way sync in the reverse direction.
-
-Exit criteria: AegisSync supports verified one-way synchronization in both directions.
-
-## 24. Phase 21 — Baseline state for two-way sync
-
-Objective: create stored baseline state needed for safe two-way synchronization.
-
-Baseline data includes relative path, last known left/right checksum, last successful sync timestamp, and last known size/timestamps.
-
-Exit criteria: AegisSync can reason about two-way changes using previous synchronized state.
-
-## 25. Phase 22 — Two-way sync plan generation
-
-Objective: generate reviewable two-way sync plans using baseline state and explicit conflict records.
-
-Exit criteria: AegisSync can generate two-way plans safely without silently resolving conflicts.
-
-## 26. Phase 23 — Two-way sync execution
-
-Objective: execute approved two-way sync plans and update baseline only after successful verification.
-
-Exit criteria: AegisSync supports safe, baseline-driven two-way synchronization.
-
-## 27. Phase 24 — Hardening and operational polish
-
-Objective: improve reliability, usability, and long-running operation behavior.
-
-Topics include progress reporting, cancellation, retry, report history, cleanup, optional throttling, low-priority mode, and operational messages.
-
-Exit criteria: AegisSync is comfortable and safe for large real-world runs.
-
-## 28. Recommended milestones
-
-### First practical milestone
+### Third practical milestone (Phase 21)
 
 ```text
-AegisSync can scan two local folders, compare them, generate a one-way left-to-right plan, create a durable job, execute missing/changed file copies through the master service, verify copied files with checksums, and produce a report.
+AegisSync can perform the same verified one-way workflow from a saved profile through a WPF GUI driven by the local control channel.
 ```
 
-This does not require WPF polish, remote AEGIS service, two-way sync, quarantine, or deep verify all files.
+## 32. Risk register
 
-### Second practical milestone
-
-```text
-AegisSync can perform FIREBIRD-to-AEGIS staged transfer with the FIREBIRD master service, AEGIS endpoint service, ready markers, endpoint-local verification, endpoint-side finalization, and job-level resume.
-```
-
-### Third practical milestone
-
-```text
-AegisSync can perform the same verified one-way workflow from a saved profile through a WPF GUI.
-```
-
-## 29. Risk register
-
-- **Two-way sync complexity**: delay two-way sync; require baseline state; surface conflicts explicitly.
-- **Accidental deletion**: no deletion by default; prefer report or quarantine; require explicit user action for deletion.
-- **Files changing during sync**: capture metadata before/after reads; revalidate before copy; mark unstable files.
-- **Network verification bottleneck**: use endpoint hashing; transfer manifests and result files instead of destination content.
-- **Overbuilding**: focus first on verified one-way sync.
-- **Partial copy artifacts**: stage payloads; use ready markers; finalize only after checksum verification.
-- **Service coordination complexity**: use simple file-based job folders first; persist per-action state; make every state transition inspectable.
+- **Two-way sync complexity** — delay two-way sync; require baseline state; surface conflicts explicitly.
+- **Accidental deletion** — no deletion by default; prefer report or quarantine; require explicit user action for deletion.
+- **Files changing during sync** — capture metadata before and after reads; revalidate before copy; mark unstable files (`SR-FILE-003`).
+- **Network verification bottleneck** — use endpoint hashing; transfer manifests and result files instead of destination content (`QR-NET-001`).
+- **Overbuilding** — focus first on verified one-way sync; defer service host, control channel, and WPF until the engine works.
+- **Partial copy artifacts** — stage payloads; use ready markers; finalize only after checksum verification.
+- **Service coordination complexity** — use simple file-based job folders first; persist per-action state; make every state transition inspectable.
+- **WPF code-behind growth** — keep all non-view logic in `AegisSync.Presentation`; reserve `AegisSync.Presentation.Wpf` for Views, App startup, and composition.
