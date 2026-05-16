@@ -2,11 +2,13 @@
 
 AegisSync is a Windows-based verified file synchronization system for controlled synchronization between local and networked machines.
 
-Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and verifiable synchronization jobs so that copied files can be trusted after transfer.
+Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and verifiable synchronization jobs
+so copied files can be trusted after transfer.
 
-The initial real-world target is synchronization between **FIREBIRD** and **AEGIS**, especially for large multi-terabyte file sets where ordinary network-based content verification is too slow or unreliable.
+The first real-world target is synchronization between **FIREBIRD** and **AEGIS**, especially for large multi-terabyte file sets where
+ordinary network-based verification is too slow or unreliable.
 
-## Core Idea
+## Core idea
 
 AegisSync uses a staged workflow:
 
@@ -14,15 +16,14 @@ AegisSync uses a staged workflow:
 preflight -> compare -> plan review -> sync execution -> endpoint verification -> report
 ```
 
-The most important design rule is:
+The central safety rule is:
 
-> Copy completion alone is not proof of success. AegisSync verifies copied or modified files with checksums.
+> Copy completion alone is not proof of success.
 
-For networked folder pairs, endpoint services calculate checksums locally where possible so that large destination files do not need to be read back across the network simply for verification.
+By default, AegisSync verifies copied or modified files with checksums. For networked folder pairs, endpoint services calculate
+checksums locally where possible so large destination files do not need to be read back across the network only for verification.
 
-## Runtime Topology
-
-The intended deployment has three main components:
+## Runtime topology
 
 ```text
 FIREBIRD
@@ -33,61 +34,25 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
-### AegisSync UI
+- **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports. It does not perform long-running file transfers.
+- **FIREBIRD master service** owns durable approved jobs, transfer, source-side hash calculation where practical, coordination with endpoint services, job-level resume, logs, and status.
+- **AEGIS endpoint service** owns path allowlist enforcement, local checksum calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
 
-The UI is the control surface. It is responsible for:
-
-- managing profiles and folder pairs
-- starting compare runs
-- reviewing and editing sync plans
-- approving jobs
-- showing status and progress
-- opening reports
-
-The UI does **not** perform long-running file transfers itself.
-
-### FIREBIRD Master Service
-
-The FIREBIRD-side service owns execution:
-
-- durable approved jobs
-- job-level resume
-- file transfer
-- source-side hash calculation during transfer where practical
-- coordination with endpoint services
-- execution logs and status
-
-The master service is the component that performs approved sync jobs.
-
-### AEGIS Endpoint Service
-
-The AEGIS-side service owns endpoint-local work:
-
-- path allowlist enforcement
-- local checksum calculation
-- staged payload verification
-- receiver-side finalization into destination paths
-- failed payload handling
-- result artifact writing
-
-The endpoint service must not execute arbitrary remote commands and must not make independent sync-policy decisions.
-
-## Key Safety Principles
+## Key safety principles
 
 - Sync plans are generated and reviewed before execution.
 - The authoritative side is not modified in one-way sync.
 - Deletion is never default behavior.
-- Fast compare means file size plus modified timestamp.
-- There is no filesize-only compare mode.
+- Fast compare means file size plus modified timestamp; there is no filesize-only compare mode.
 - Default verification is checksum verification of modified and new files.
 - Deep verification can checksum all files when needed.
 - Staged payloads are not trusted until a ready marker exists.
 - Receiver-side finalization requires successful destination-local checksum verification.
-- Jobs are resumable.
+- Jobs are resumable at job level.
 - Interrupted individual file transfers may be redone from the beginning.
 - Two-way sync requires stored baseline state and is not an initial feature.
 
-## Suggested Solution Structure
+## Suggested solution structure
 
 ```text
 AegisSync.slnx
@@ -105,11 +70,17 @@ tests/
   AegisSync.Tests/
 
 docs/
-  PROJECT_GUIDE.md
-  AegisSync_Design.md
-  AegisSync_Requirements.md
-  AegisSync_ImplementationPlan.md
-  AegisSync_SystemArchitecture.md
+  PROJECT-GUIDE.md
+  AegisSync-Design.md
+  AegisSync-Requirements.md
+  AegisSync-ImplementationPlan.md
+  AegisSync-SystemArchitecture.md
+  AegisSync-NumberedRules-Index.md
+  AegisSync-BusinessRules.md
+  AegisSync-SafetyRequirements.md
+  AegisSync-QualityRequirements.md
+  AegisSync-UIBehaviour.md
+  Claude-Code-Operating-Reference.md
 
 .ai/
   context/
@@ -120,90 +91,38 @@ docs/
 
 The exact project layout may evolve, but the dependency direction should remain stable.
 
-## Project Responsibilities
+## Project responsibilities
 
 ### `AegisSync.Domain`
 
-Pure domain model:
-
-- sync profiles
-- folder pairs
-- endpoints
-- manifests
-- sync plans
-- sync actions
-- job/action state
-- enums and value objects
-
+Pure domain model: profiles, folder pairs, endpoints, manifests, sync plans, sync actions, job/action state, enums, and value objects.
 Domain must not depend on WPF, file-system APIs, JSON persistence, Windows services, SMB, or infrastructure details.
 
 ### `AegisSync.Application`
 
-Application workflows and abstractions:
-
-- preflight
-- compare
-- plan generation
-- plan review rules
-- execution coordination
-- verification coordination
-- report model creation
-- service interfaces
-
-Application owns sync-policy decisions.
+Use cases and policy: preflight, compare, plan generation, plan review rules, execution coordination, verification coordination,
+report model creation, and service interfaces. Application owns sync-policy decisions.
 
 ### `AegisSync.Infrastructure`
 
-Concrete implementation details:
-
-- file-system scanning
-- streaming copy
-- hashing
-- JSON and JSON Lines persistence
-- job folders
-- report writing
-- operating-system abstractions
-
-Infrastructure implements Application abstractions. It should not own sync policy.
+Concrete implementation details: file-system scanning, streaming copy, hashing, JSON/JSONL persistence, job folders, report writing,
+operating-system abstractions, and endpoint job stores. Infrastructure implements Application abstractions and must not own sync policy.
 
 ### `AegisSync.Service`
 
-Windows service host for master and endpoint roles.
-
-During development, the service should also be runnable as a console process.
+Windows service host for master and endpoint roles. During development it should also be runnable as a console process.
 
 ### `AegisSync.Cli`
 
 Command-line tool for development, diagnostics, automation, and isolated engine workflows.
 
-Expected eventual commands include:
-
-```powershell
-AegisSync scan-tree
-AegisSync compare
-AegisSync plan
-AegisSync execute-plan
-AegisSync verify
-AegisSync service --role master
-AegisSync service --role endpoint
-```
-
 ### `AegisSync.Presentation`
 
-WPF/MVVM presentation layer:
-
-- view models
-- commands
-- profile editing models
-- folder-pair editing models
-- plan review view models
-- progress/status view models
+WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan review, progress/status, and report-opening state.
 
 ### `AegisSync`
 
-WPF executable and composition root.
-
-It wires dependencies and owns WPF application startup.
+WPF executable and composition root. It wires dependencies and owns WPF application startup.
 
 ## Build
 
@@ -213,7 +132,7 @@ Target framework:
 .NET 10
 ```
 
-Build the full solution:
+Build the solution:
 
 ```powershell
 dotnet build AegisSync.slnx
@@ -225,91 +144,44 @@ Run tests:
 dotnet test AegisSync.slnx
 ```
 
-If an app or service process locks output files during development, stop the process or build to a temporary output directory:
+If an app or service locks output files during development, stop the process or build to a temporary output directory:
 
 ```powershell
 dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
 ```
 
-## Initial Development Milestones
+## Initial milestones
 
-### Milestone 1 — Core Engine
-
-- scan two local folders
-- create manifests
-- compare by file size plus modified timestamp
-- generate a one-way left-to-right plan
-- execute missing/changed file copies safely
-- verify copied files with checksums
-- produce a report
-
-### Milestone 2 — Service-Based Execution
-
-- introduce FIREBIRD master service
-- persist approved jobs
-- support job-level resume
-- execute copies from the service rather than the UI
-
-### Milestone 3 — Endpoint Verification
-
-- introduce AEGIS endpoint service
-- use staged payloads
-- write ready markers after completed transfers
-- hash staged payloads locally on AEGIS
-- finalize verified payloads into destination paths
-- report mismatches and failures
-
-### Milestone 4 — WPF Control Surface
-
-- manage profiles
-- edit folder pairs
-- run compare
-- review plans
-- approve jobs
-- monitor service execution
-- open reports
-
-### Milestone 5 — Deep Verification and Hardening
-
-- deep checksum verification of all files
-- structured failed payload handling
-- conservative cleanup
-- cancellation and pause/resume polish
-- report history
+1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a one-way left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
+2. **Service-based execution**: introduce the FIREBIRD master service, durable approved jobs, job-level resume, and service-owned execution.
+3. **Endpoint verification**: introduce the AEGIS endpoint service, staged payloads, ready markers, local hashing, verified finalization, and failure artifacts.
+4. **WPF control surface**: manage profiles, folder pairs, compare, plan review, job approval, monitoring, and reports.
+5. **Deep verification and hardening**: deep checksums, cleanup policy, cancellation, pause/resume polish, and report history.
 
 Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
 
 ## Documentation
 
-Important documents:
-
-- `docs/PROJECT_GUIDE.md` — human-facing project guide and architecture rules.
-- `docs/AegisSync_Design.md` — design model and workflow.
-- `docs/AegisSync_Requirements.md` — functional and non-functional requirements.
-- `docs/AegisSync_ImplementationPlan.md` — staged implementation plan.
-- `docs/AegisSync_SystemArchitecture.md` — runtime topology, services, transfer lifecycle, and resumability.
 - `AGENTS.md` — required entry point for coding agents.
+- `CLAUDE.md` — Claude Code entry point.
+- `docs/PROJECT-GUIDE.md` — human-facing architecture and workflow guide.
+- `docs/AegisSync-Design.md` — product and design model.
+- `docs/AegisSync-Requirements.md` — functional, safety, GUI, CLI, data, and non-functional requirements.
+- `docs/AegisSync-ImplementationPlan.md` — staged implementation plan.
+- `docs/AegisSync-SystemArchitecture.md` — runtime topology, service roles, transfer lifecycle, and resumability.
+- `docs/AegisSync-NumberedRules-Index.md` — index of numbered rule catalogs.
+- `docs/AegisSync-BusinessRules.md` — stable product and workflow rules.
+- `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.
+- `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability, and operational quality requirements.
+- `docs/AegisSync-UIBehaviour.md` — stable UI behaviour independent of exact screen layout.
+- `docs/Claude-Code-Operating-Reference.md` — extended Claude Code operating guidance.
 
-## Development Philosophy
+## Development philosophy
 
 AegisSync should be calm, explicit, and auditable.
 
-Prefer:
+Prefer small classes with clear responsibilities, streaming file operations, inspectable JSON/JSONL/Markdown/HTML artifacts,
+conservative safety defaults, explicit state transitions, durable logs and reports, and simple service boundaries.
 
-- small classes with clear responsibilities
-- streaming file operations
-- inspectable JSON/JSONL/Markdown/HTML artifacts
-- conservative safety defaults
-- explicit state transitions
-- durable logs and reports
-- simple service boundaries
-
-Avoid:
-
-- hidden sync decisions
-- broad remote execution
-- loading large files into memory
-- UI-owned backend work
-- silent deletion
-- premature two-way sync
-- abstractions that add ceremony without clarifying ownership
+Avoid hidden sync decisions, broad remote execution, loading large files into memory, UI-owned backend work, silent deletion,
+premature two-way sync, and abstractions that add ceremony without clarifying ownership.

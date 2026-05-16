@@ -1,0 +1,188 @@
+# AGENTS.md
+
+Read this file before making changes.
+
+AegisSync uses repository documentation under `docs/` as the baseline source of truth. The `.ai/` directory, when present,
+provides additional context, standards, skills, and handoff material for AI-assisted work.
+
+## Read first
+
+Always read enough context to preserve the project's design principles. Even small code changes must respect Clean/Layered Architecture,
+SOLID design principles, MVVM boundaries, and the AegisSync safety model.
+
+For most code tasks, read:
+
+- `README.md`
+- `AGENTS.md`
+- `docs/PROJECT-GUIDE.md`
+- the directly relevant source and test files
+
+For architecture, workflow, safety, persistence, service, endpoint, UI-boundary, or documentation changes, also read:
+
+- `docs/AegisSync-Design.md`
+- `docs/AegisSync-Requirements.md`
+- `docs/AegisSync-ImplementationPlan.md`
+- `docs/AegisSync-SystemArchitecture.md`
+
+Also consider the numbered rule catalogs:
+
+- `docs/AegisSync-NumberedRules-Index.md`
+- `docs/AegisSync-BusinessRules.md`
+- `docs/AegisSync-SafetyRequirements.md`
+- `docs/AegisSync-QualityRequirements.md`
+- `docs/AegisSync-UIBehaviour.md`
+
+If `.ai/` exists, read the relevant files there too. Especially consider:
+
+- `.ai/context/architecture.md`
+- `.ai/context/decisions.md`
+- `.ai/context/progress.md`
+- `.ai/context/HANDOFF.md`
+- `.ai/standards/architecture-principles.md`
+- `.ai/standards/coding-standards.md`
+- `.ai/skills/*` when the task matches a skill
+
+If referenced `.ai/` files do not exist, do not block. Use the repository docs as the source of truth.
+
+If the task touches WPF profile editing, folder-pair editing, plan-review grids, filtering, action approval/skipping, progress display,
+report viewing, or UI state, also read:
+
+- `.ai/standards/ui-mechanics.md`, if it exists
+- the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`, and `docs/AegisSync-UIBehaviour.md`
+
+If the task touches services, jobs, endpoint communication, staging, ready markers, verification, finalization, failed payloads,
+allowlists, or resumability, also read:
+
+- `.ai/standards/service-and-job-design.md`, if it exists
+- `docs/AegisSync-SystemArchitecture.md`
+- the service/job sections of `docs/AegisSync-Design.md` and `docs/AegisSync-SafetyRequirements.md`
+
+## Skills
+
+Use skill files in `.ai/skills/` when the task matches and the files exist:
+
+- `.ai/skills/documentation-refresh.md` — update docs and context files.
+- `.ai/skills/architecture-review.md` — assess architecture, layering, ownership, topology, or drift.
+- `.ai/skills/code-review.md` — review changed code for bugs, regressions, safety issues, and verification gaps.
+- `.ai/skills/refactor-planning.md` — evaluate and plan a refactor before editing.
+- `.ai/skills/handoff-generation.md` — prepare continuation context for a later session.
+
+If the relevant skill file does not exist, follow the repository docs and the user's request directly.
+
+## Guardrails
+
+- Preserve Clean/Layered Architecture, MVVM for WPF, and SOLID design principles as hard requirements.
+- Preserve the topology: UI control surface, FIREBIRD master service, endpoint service on AEGIS.
+- Preserve existing user-visible behavior unless explicitly asked to change it.
+- Prefer simple, small classes with one clear reason to change.
+- Keep responsibilities explicit; do not let convenience blur layer boundaries.
+- Add abstractions only when they clarify ownership, isolate dependencies, or remove real duplication.
+- Prefer composition over inheritance.
+- Keep comments selective and useful; explain non-obvious intent, framework pitfalls, safety invariants, and boundaries.
+- Prefer inspectable artifacts: JSON, JSON Lines, Markdown, and HTML.
+- Use streaming file operations. Never load large file contents into memory.
+- Use cancellation tokens for long-running scan, hash, copy, verification, finalization, and service operations.
+- If `dotnet build` fails because the .NET 10 SDK is unavailable, report that clearly. Do not retarget or downgrade the project merely to make a local build pass.
+
+## Layer rules
+
+Allowed dependency direction:
+
+```text
+Domain has no inward dependencies.
+Application -> Domain.
+Infrastructure -> Application + Domain.
+Presentation -> Application + Domain.
+Executable hosts compose Application + Infrastructure + Presentation as needed.
+```
+
+- Domain depends on nothing else in the solution.
+- Application depends only on Domain.
+- Infrastructure and Presentation may depend on Application and Domain.
+- Presentation view models should depend on Application services and abstractions, not directly on concrete Infrastructure implementations.
+- CLI, service host, and WPF executable are composition/execution hosts and may reference Application, Infrastructure, and Domain.
+- The WPF executable/composition root may reference Infrastructure to wire dependencies.
+- Do not put file-system, JSON, WPF, Windows-service, SMB, or OS dependencies in Domain.
+- Do not put concrete Infrastructure implementation details in Application.
+- Do not move WPF/UI types into Domain or Application.
+- Do not put sync-policy decisions in Infrastructure.
+- Do not put transfer, hashing, verification, finalization, persistence, or sync-decision logic in `MainWindow.xaml.cs`.
+- Keep WPF code-behind limited to WPF-only view mechanics.
+- Keep endpoint services narrowly scoped. They verify, finalize, enforce allowlists, and write results; they do not decide sync policy independently.
+
+## Critical runtime invariants
+
+- The UI controls and observes jobs; it does not perform long-running transfers.
+- The FIREBIRD master service owns approved job execution and durable job state.
+- The AEGIS endpoint service verifies staged payloads locally and finalizes them into destination paths.
+- Endpoint jobs must be constrained by configured path allowlists.
+- The endpoint service must not support arbitrary remote command execution.
+- Sync plans are first-class artifacts and must be generated/reviewed before execution.
+- Stage order is preflight, compare, plan review, sync execution, endpoint verification, report.
+- Copy completion alone is not proof of success; checksum verification is required for proof.
+- Default verification is checksum verification of modified/new files.
+- Fast compare means file size plus modified timestamp; do not add filesize-only compare.
+- A staged payload without a ready marker is not trusted.
+- A ready marker must not be written until the payload copy is complete and closed.
+- Receiver-side finalization must not occur unless destination-local hash verification succeeds.
+- Staging for large payloads should be on the same volume as the final destination.
+- Do not rely solely on `.part` suffixes because real files may use `.part` extensions.
+- In one-way sync, the authoritative side must not be modified.
+- Deletion is never default behavior.
+- Two-way sync requires stored baseline state.
+- Interrupted jobs may resume; interrupted individual file transfers may be redone from the beginning.
+
+## Workflow
+
+- Inspect current files before editing.
+- Keep changes scoped.
+- Prefer existing patterns over new abstractions.
+- Before adding or moving code, identify which layer owns the responsibility.
+- Before editing service/job logic, identify whether the responsibility belongs to the master service, endpoint service, Application workflow, or Infrastructure implementation.
+- After changing code, check for design drift: dependency direction, class responsibility, MVVM boundaries, service boundaries, and sync-policy ownership.
+- Use `rg` for searching.
+- Do not modify generated build output.
+- Do not change C# source code during documentation-only tasks unless explicitly asked.
+- Run `dotnet build AegisSync.slnx` after meaningful code changes.
+- Run relevant tests after meaningful code changes.
+- Documentation-only changes do not require a build unless source or project files changed.
+- For documentation-only changes, check cross-references, filenames, and terminology for consistency.
+
+If the app or service locks output DLLs, stop the relevant process or build to a temporary output directory:
+
+```powershell
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
+```
+
+## Service and job safety checklist
+
+Before accepting changes that touch transfer, staging, endpoint jobs, verification, finalization, or resume behavior, check:
+
+- Are ready markers written only after payload copy completion?
+- Can the endpoint accidentally process an incomplete payload?
+- Are paths checked against allowlists before local endpoint operations?
+- Is finalization blocked when checksum verification fails?
+- Are failed payloads moved or recorded in a structured failed area?
+- Can a service restart recover current job/action state?
+- Are completed/failed result artifacts durable and inspectable?
+- Is cleanup conservative and reportable?
+- Are cancellation and interruption states explicit?
+- Are per-file errors recorded without unnecessarily aborting the whole job?
+
+## Git and workspace rules
+
+- Check `git status --short` before editing and before summarizing.
+- Treat modified, deleted, or untracked files you did not create as user work.
+- Do not revert user work.
+- Do not run `git reset --hard`, `git checkout --`, `git clean -fdx`, broad `Remove-Item -Recurse`, or similar destructive commands unless explicitly asked.
+- Do not delete `bin/`, `obj/`, generated reports, manifests, job folders, staging folders, failed payload folders, or abandoned payload folders unless explicitly approved.
+- Do not commit unless the user asks.
+
+## Output expectations
+
+When completing work, summarize:
+
+- what changed
+- why it changed
+- verification performed or skipped
+- risks or follow-up work, if any
