@@ -1,12 +1,14 @@
 # AegisSync UI Behaviour Rules
 
-These rules define stable UI behaviour without committing to exact screen layout. They are suitable for WPF ViewModel design and tests even while the visual design is still early.
+These rules define stable UI behaviour without committing to exact screen layout. They are suitable for WPF ViewModel design and tests
+even while the visual design is still early.
 
 ## UI role
 
 ### UI-ROLE-001 — UI is a control surface
 
-The UI controls and observes jobs. It does not perform long-running transfer, hashing, verification, endpoint finalization, durable job execution, or resume logic.
+The UI controls and observes jobs. It does not perform long-running transfer, hashing, verification, endpoint finalization,
+durable job execution, or resume logic.
 
 ### UI-ROLE-002 — Services own execution state
 

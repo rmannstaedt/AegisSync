@@ -30,7 +30,8 @@ Read the relevant subset of:
 
 ## Consistency checks
 
-Search for stale names and old filename conventions. Hyphenated filenames are the current convention; old underscore-based documentation names and unrelated project names should not remain.
+Search for stale names and old filename conventions. Hyphenated filenames are the current convention;
+old underscore-based documentation names and unrelated project names should not remain.
 
 ## Verification
 

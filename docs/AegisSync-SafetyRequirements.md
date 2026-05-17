@@ -154,7 +154,8 @@ Agents and tools must not revert, overwrite, or clean up user changes unless exp
 
 ### SR-OPS-003 — Destructive commands require approval
 
-Do not run destructive git or filesystem commands such as `git reset --hard`, `git clean -fdx`, broad `Remove-Item -Recurse`, or deletion of job/staging/report artifacts without explicit approval.
+Do not run destructive git or filesystem commands such as `git reset --hard`, `git clean -fdx`, broad `Remove-Item -Recurse`,
+or deletion of job/staging/report artifacts without explicit approval.
 
 ### SR-OPS-004 — Generated output is not source
 

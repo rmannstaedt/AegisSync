@@ -35,11 +35,13 @@ The UI controls and observes. The master service executes. The endpoint service 
 
 ## ADR-004 — Service-owned long-running work
 
-Long-running transfer, hashing, verification, finalization, durable execution, and resume logic belong in services and Application workflows, not in WPF code-behind or UI ViewModels.
+Long-running transfer, hashing, verification, finalization, durable execution, and resume logic belong in services and Application workflows,
+not in WPF code-behind or UI ViewModels.
 
 ## ADR-005 — Endpoint-local verification
 
-For networked folder pairs, destination-side verification should be performed locally by the endpoint service to avoid reading multi-terabyte destination contents back over SMB.
+For networked folder pairs, destination-side verification should be performed locally by the endpoint service to avoid reading
+multi-terabyte destination contents back over SMB.
 
 ## ADR-006 — File-based endpoint protocol first
 

@@ -2,15 +2,18 @@
 
 ## Purpose
 
-AegisSync is a Windows-based .NET 10 verified file synchronization system. It uses Clean/Layered Architecture, SOLID design principles, MVVM for WPF, and service-based backend execution.
+AegisSync is a Windows-based .NET 10 verified file synchronization system. It uses Clean/Layered Architecture, SOLID design principles,
+MVVM for WPF, and service-based backend execution.
 
-AegisSync is not merely a file copy utility. It creates visible, reviewable, resumable, and verifiable synchronization jobs. The central workflow is:
+AegisSync is not merely a file copy utility. It creates visible, reviewable, resumable, and verifiable synchronization jobs.
+The central workflow is:
 
 ```text
 preflight -> compare -> plan review -> sync execution -> endpoint verification -> report
 ```
 
-Keep the design simple, explicit, and resistant to drift. Classes should have clear responsibilities, dependencies should point inward, long-running operations should live in services rather than the UI, and file-system mechanics should not become domain logic.
+Keep the design simple, explicit, and resistant to drift. Classes should have clear responsibilities, dependencies should point inward,
+long-running operations should live in services rather than the UI, and file-system mechanics should not become domain logic.
 
 ## Documentation map
 
@@ -74,7 +77,8 @@ Presentation -> Application + Domain.
 Executable hosts compose Application + Infrastructure + Presentation as needed.
 ```
 
-Application defines abstractions. Infrastructure implements them. Composition roots wire concrete implementations. Presentation view models should depend on Application services and abstractions, not directly on concrete Infrastructure implementations.
+Application defines abstractions. Infrastructure implements them. Composition roots wire concrete implementations.
+Presentation view models should depend on Application services and abstractions, not directly on concrete Infrastructure implementations.
 
 ## Core concepts
 
@@ -97,7 +101,8 @@ The model should support:
 - One-way right to left.
 - Two-way.
 
-Initial implementation should focus on verify-only and one-way left-to-right. Two-way sync is a later feature and requires stored baseline state from a previous successful sync or initialization run.
+Initial implementation should focus on verify-only and one-way left-to-right.
+Two-way sync is a later feature and requires stored baseline state from a previous successful sync or initialization run.
 
 ## Compare and verification modes
 
@@ -174,7 +179,6 @@ Before accepting a change, check:
 ```powershell
 dotnet build AegisSync.slnx
 dotnet test AegisSync.slnx
-dotnet build AegisSync.csproj
 ```
 
 If the final project layout differs, adjust commands accordingly.

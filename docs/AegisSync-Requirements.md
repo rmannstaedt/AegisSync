@@ -2,9 +2,11 @@
 
 ## 1. Purpose
 
-AegisSync is a Windows file synchronization and verification system. It allows users to define folder pairs, compare contents, review a proposed synchronization plan, execute approved file operations through backend services, and verify resulting file content using checksums calculated locally on each endpoint where possible.
+AegisSync is a Windows file synchronization and verification system. It allows users to define folder pairs, compare contents,
+review a proposed synchronization plan, execute approved file operations through backend services, and verify resulting file content using checksums calculated locally on each endpoint where possible.
 
-The initial use case is reliable synchronization between FIREBIRD and AEGIS over a local network, especially for large multi-terabyte datasets where normal network-based content verification is too slow or unreliable.
+The initial use case is reliable synchronization between FIREBIRD and AEGIS over a local network, especially for large multi-terabyte
+datasets where normal network-based content verification is too slow or unreliable.
 
 ## 2. Scope
 
@@ -51,15 +53,18 @@ Each folder pair shall be individually enabled or disabled.
 
 ### FR-005 — Folder pair display
 
-The GUI shall list folder pairs in the selected profile and show at minimum enabled state, display name or description, left path, right path, synchronization mode, compare mode, and verification mode.
+The GUI shall list folder pairs in the selected profile and show at minimum enabled state, display name or description, left path, right path,
+synchronization mode, compare mode, and verification mode.
 
 ### FR-006 — Synchronization modes
 
-Each folder pair shall support verify-only, one-way left-to-right, one-way right-to-left, and two-way modes in the data model. Initial execution may support only verify-only and one-way left-to-right.
+Each folder pair shall support verify-only, one-way left-to-right, one-way right-to-left, and two-way modes in the data model.
+Initial execution may support only verify-only and one-way left-to-right.
 
 ### FR-007 — One-way left-to-right behavior
 
-In one-way left-to-right mode, the left side shall be authoritative. AegisSync shall copy files missing on the right, replace right-side files determined to differ, report right-only files, and avoid modifying the left side.
+In one-way left-to-right mode, the left side shall be authoritative. AegisSync shall copy files missing on the right, replace right-side files
+determined to differ, report right-only files, and avoid modifying the left side.
 
 ### FR-008 — One-way right-to-left behavior
 
@@ -67,19 +72,24 @@ In one-way right-to-left mode, the right side shall be authoritative. Behaviour 
 
 ### FR-009 — Two-way baseline requirement
 
-Two-way synchronization shall require stored baseline state from a previous successful synchronization or initialization run. AegisSync shall not perform automatic two-way synchronization from current-state comparison alone.
+Two-way synchronization shall require stored baseline state from a previous successful synchronization or initialization run.
+AegisSync shall not perform automatic two-way synchronization from current-state comparison alone.
 
 ### FR-010 — Compare modes
 
-Each folder pair shall support fast compare using file size plus modified timestamp, and checksum compare using content checksums. AegisSync shall not include a filesize-only compare mode.
+Each folder pair shall support fast compare using file size plus modified timestamp, and checksum compare using content checksums.
+AegisSync shall not include a filesize-only compare mode.
 
 ### FR-011 — Verification modes
 
-Each folder pair or run shall support verify modified/new files only, deep verify all files, and optional no-verification mode. The default shall be verify modified/new files only.
+Each folder pair or run shall support verify modified/new files only, deep verify all files, and optional no-verification mode.
+The default shall be verify modified/new files only.
 
 ### FR-012 — Preflight stage
 
-Before compare or sync, AegisSync shall perform preflight validation including path accessibility, path existence or creatability, unsafe nested source/destination relationships, endpoint service availability, path allowlist compliance, report/staging/job folder writability, and estimated free space where calculable.
+Before compare or sync, AegisSync shall perform preflight validation including path accessibility, path existence or creatability,
+unsafe nested source/destination relationships, endpoint service availability, path allowlist compliance, report/staging/job folder writability,
+and estimated free space where calculable.
 
 ### FR-013 — Compare stage
 
@@ -87,11 +97,13 @@ AegisSync shall compare enabled folder pairs and generate file-state information
 
 ### FR-014 — Sync plan generation
 
-AegisSync shall generate a sync plan containing proposed actions for affected files. Each action shall include folder pair ID, relative path, proposed action, action reason, relevant left/right metadata, and checksum information when available.
+AegisSync shall generate a sync plan containing proposed actions for affected files. Each action shall include folder pair ID, relative path,
+proposed action, action reason, relevant left/right metadata, and checksum information when available.
 
 ### FR-015 — Action reasons
 
-Each generated action shall include a reason, such as missing on right, missing on left, size differs, timestamp differs, checksum differs, exists only on non-authoritative side, conflict, file unreadable, or source changed during scan.
+Each generated action shall include a reason, such as missing on right, missing on left, size differs, timestamp differs, checksum differs,
+exists only on non-authoritative side, conflict, file unreadable, or source changed during scan.
 
 ### FR-016 — Plan review stage
 
@@ -103,35 +115,45 @@ The GUI should allow filtering by folder pair, action type, status, conflict sta
 
 ### FR-018 — Plan editing
 
-The user shall be able to adjust the plan within safe limits, including approve, skip, rename incoming file as numbered duplicate, mark conflict unresolved, and choose quarantine where applicable.
+The user shall be able to adjust the plan within safe limits, including approve, skip, rename incoming file as numbered duplicate,
+mark conflict unresolved, and choose quarantine where applicable.
 
 ### FR-019 — Rename incoming file
 
-When preserving both existing and incoming files, AegisSync shall use explicit rename semantics such as `Report (1).pdf`, incrementing the integer until a free filename is found. The GUI shall not label this merely as “Keep both” without explanation.
+When preserving both existing and incoming files, AegisSync shall use explicit rename semantics such as `Report (1).pdf`,
+incrementing the integer until a free filename is found. The GUI shall not label this merely as “Keep both” without explanation.
 
 ### FR-020 — Sync execution stage
 
-AegisSync shall execute only approved actions from the sync plan. Approved actions shall be executed by the FIREBIRD-side master service, not by the WPF UI process.
+AegisSync shall execute only approved actions from the sync plan. Approved actions shall be executed by the FIREBIRD-side master service,
+not by the WPF UI process.
 
 ### FR-021 — Plan revalidation
 
-Before executing an action, AegisSync shall revalidate relevant preconditions. If the source file changed since planning, the action shall be skipped or marked invalid and reported. Destination preconditions shall also be revalidated before finalization.
+Before executing an action, AegisSync shall revalidate relevant preconditions. If the source file changed since planning,
+the action shall be skipped or marked invalid and reported. Destination preconditions shall also be revalidated before finalization.
 
 ### FR-022 — Safe copy
 
-AegisSync shall copy files using a safe copy procedure that includes destination-volume staging, no direct blind overwrite, source hash during transfer where practical, ready marker after transfer completion, endpoint verification/finalization, timestamp preservation after success, and explicit failure recording.
+AegisSync shall copy files using a safe copy procedure that includes destination-volume staging, no direct blind overwrite,
+source hash during transfer where practical, ready marker after transfer completion, endpoint verification/finalization,
+timestamp preservation after success, and explicit failure recording.
 
 ### FR-023 — Temporary and staged files
 
-Partial or in-progress copy files shall be clearly identifiable as AegisSync staged files. AegisSync shall not leave interrupted partial files with the intended final filename unless unavoidable and reported. It shall use a reserved suffix such as `.aegissync-part` rather than relying on plain `.part` semantics.
+Partial or in-progress copy files shall be clearly identifiable as AegisSync staged files. AegisSync shall not leave interrupted
+partial files with the intended final filename unless unavoidable and reported. It shall use a reserved suffix such as `.aegissync-part`
+rather than relying on plain `.part` semantics.
 
 ### FR-024 — Quarantine
 
-AegisSync shall support moving files to quarantine instead of deleting them. Quarantine shall preserve enough path information to identify the original location.
+AegisSync shall support moving files to quarantine instead of deleting them. Quarantine shall preserve enough path information
+to identify the original location.
 
 ### FR-025 — Delete safety
 
-AegisSync shall not delete files by default. Deletion of files that exist only on the non-authoritative side shall require explicit user configuration or action.
+AegisSync shall not delete files by default. Deletion of files that exist only on the non-authoritative side shall require explicit
+user configuration or action.
 
 ### FR-026 — Verification stage
 
@@ -139,7 +161,8 @@ After sync execution, AegisSync shall calculate and compare checksums according 
 
 ### FR-027 — Local endpoint verification
 
-For networked folder pairs, AegisSync should calculate checksums locally on each endpoint where possible. Only checksum manifests and result artifacts should need to cross the network during verification.
+For networked folder pairs, AegisSync should calculate checksums locally on each endpoint where possible.
+Only checksum manifests and result artifacts should need to cross the network during verification.
 
 ### FR-028 — Modified/new file verification
 
@@ -151,19 +174,24 @@ In deep verification mode, AegisSync shall calculate and compare checksums for a
 
 ### FR-030 — Checksum mismatch reporting
 
-Checksum mismatch records shall include folder pair, relative path, left checksum, right checksum, left size, right size, and action previously performed if any.
+Checksum mismatch records shall include folder pair, relative path, left checksum, right checksum, left size, right size,
+and action previously performed if any.
 
 ### FR-031 — Final report
 
-AegisSync shall produce a final report after each run including run ID, profile name, timestamps, machine names where known, folder pairs, compare/verification modes, scanned counts, planned/approved/executed action counts, copied/replaced/skipped counts, errors, and checksum mismatches.
+AegisSync shall produce a final report after each run including run ID, profile name, timestamps, machine names where known,
+folder pairs, compare/verification modes, scanned counts, planned/approved/executed action counts, copied/replaced/skipped counts,
+errors, and checksum mismatches.
 
 ### FR-032 — Report formats
 
-AegisSync shall save human-readable reports and should save machine-readable report data. Recommended formats are HTML or Markdown for human-readable reports and JSON or JSON Lines for machine-readable data.
+AegisSync shall save human-readable reports and should save machine-readable report data. Recommended formats are HTML or Markdown
+for human-readable reports and JSON or JSON Lines for machine-readable data.
 
 ### FR-033 — Manifest persistence
 
-AegisSync shall persist manifests for scan and verification results. Manifest files should be written progressively so partial results can survive interruptions.
+AegisSync shall persist manifests for scan and verification results. Manifest files should be written progressively
+so partial results can survive interruptions.
 
 ### FR-034 — Job folder endpoint service
 
@@ -171,7 +199,8 @@ AegisSync shall support an endpoint service that processes jobs from a job folde
 
 ### FR-035 — Endpoint operations
 
-Initial endpoint operations should include scan tree, hash tree, hash specified files, verify staged file, finalize verified staged file, and return job status. The endpoint service shall not support arbitrary command execution.
+Initial endpoint operations should include scan tree, hash tree, hash specified files, verify staged file, finalize verified staged file,
+and return job status. The endpoint service shall not support arbitrary command execution.
 
 ### FR-036 — Endpoint path allowlist
 
@@ -179,7 +208,8 @@ Each endpoint service shall enforce an allowlist of permitted local root paths. 
 
 ### FR-037 — Changed-during-read detection
 
-AegisSync shall detect files that change during scanning, hashing, or transfer where possible. Such files shall be marked unstable and shall not be treated as verified.
+AegisSync shall detect files that change during scanning, hashing, or transfer where possible. Such files shall be marked unstable
+and shall not be treated as verified.
 
 ### FR-038 — Error handling
 
@@ -187,15 +217,19 @@ AegisSync shall record errors per file/action where possible rather than abortin
 
 ### FR-039 — Repair plan
 
-AegisSync should be able to generate a follow-up repair plan for failed or mismatched files. This may be implemented after the initial verified sync workflow.
+AegisSync should be able to generate a follow-up repair plan for failed or mismatched files.
+This may be implemented after the initial verified sync workflow.
 
 ### FR-040 — FIREBIRD master service
 
-AegisSync shall include a master service intended to run on FIREBIRD. It shall own durable job execution, execute approved plans, perform file transfers, coordinate with endpoint services, support pause/resume/cancel/retry, and continue or resume independently of the UI process.
+AegisSync shall include a master service intended to run on FIREBIRD. It shall own durable job execution, execute approved plans,
+perform file transfers, coordinate with endpoint services, support pause/resume/cancel/retry,
+and continue or resume independently of the UI process.
 
 ### FR-041 — UI-to-service control
 
-The WPF UI shall control and monitor the FIREBIRD master service through a local control channel. It shall be able to submit approved plans, start jobs, pause/resume/cancel jobs, retry failed actions where supported, and display job status.
+The WPF UI shall control and monitor the FIREBIRD master service through a local control channel. It shall be able to submit approved plans,
+start jobs, pause/resume/cancel jobs, retry failed actions where supported, and display job status.
 
 ### FR-042 — Destination-volume staging
 
@@ -203,15 +237,19 @@ AegisSync shall stage large payload files on the same volume as the final destin
 
 ### FR-043 — Source hash during transfer
 
-When the master service reads a source file for transfer, it shall compute the source hash during the transfer where practical. The system shall still verify the received/staged file by hashing it locally on the destination endpoint before finalization.
+When the master service reads a source file for transfer, it shall compute the source hash during the transfer where practical.
+The system shall still verify the received/staged file by hashing it locally on the destination endpoint before finalization.
 
 ### FR-044 — Ready marker protocol
 
-The master service shall create a ready marker only after a staged payload has been completely written and closed. The endpoint service shall process staged payloads only when a valid ready marker exists.
+The master service shall create a ready marker only after a staged payload has been completely written and closed.
+The endpoint service shall process staged payloads only when a valid ready marker exists.
 
 ### FR-045 — Endpoint verification and finalization
 
-The endpoint service shall verify staged payloads locally and finalize them only after successful checksum comparison. Finalization shall include destination precondition check, optional quarantine of replaced files, same-volume move/rename where possible, timestamp preservation, and completed result artifact writing.
+The endpoint service shall verify staged payloads locally and finalize them only after successful checksum comparison.
+Finalization shall include destination precondition check, optional quarantine of replaced files, same-volume move/rename where possible,
+timestamp preservation, and completed result artifact writing.
 
 ### FR-046 — Failed staged files
 
@@ -219,7 +257,8 @@ If staged payload verification or finalization fails, the endpoint service shall
 
 ### FR-047 — Job-level resume
 
-AegisSync shall support job-level resume. Interrupted individual file transfers may be redone from the beginning. Partial-file resume is not required for initial versions.
+AegisSync shall support job-level resume. Interrupted individual file transfers may be redone from the beginning.
+Partial-file resume is not required for initial versions.
 
 ### FR-048 — Persistent action state
 
@@ -227,7 +266,8 @@ The master service shall persist per-action state transitions so a job can be re
 
 ### FR-049 — Staging-only remote write access
 
-For FIREBIRD-to-AEGIS transfers, AegisSync should support a permission model where FIREBIRD writes only to AEGIS staging and job/result shares, while the AEGIS endpoint service writes final destination files locally.
+For FIREBIRD-to-AEGIS transfers, AegisSync should support a permission model where FIREBIRD writes only to AEGIS staging and job/result shares,
+while the AEGIS endpoint service writes final destination files locally.
 
 ## 5. GUI requirements
 

@@ -126,7 +126,8 @@ Service roles should be runnable in console mode during development and troubles
 
 ### QR-OPS-003 — Runtime deployment does not require SDK
 
-Runtime machines require the appropriate .NET runtime for framework-dependent deployments, or no separate runtime for self-contained deployments. They require the .NET SDK only for build/test/debug workflows.
+Runtime machines require the appropriate .NET runtime for framework-dependent deployments, or no separate runtime for self-contained deployments.
+They require the .NET SDK only for build/test/debug workflows.
 
 ### QR-OPS-004 — Artifact cleanup is conservative
 

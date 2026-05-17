@@ -1,10 +1,12 @@
 # AegisSync UI Mechanics Standards
 
-Use this file for WPF/MVVM changes involving profile editing, folder-pair editing, plan review, filtering, action approval/skipping, progress display, report viewing, or UI state.
+Use this file for WPF/MVVM changes involving profile editing, folder-pair editing, plan review, filtering, action approval/skipping,
+progress display, report viewing, or UI state.
 
 ## UI role
 
-The UI is a control surface. It manages user intent and displays status. It must not perform long-running transfer, hashing, verification, endpoint finalization, durable job execution, or resume logic.
+The UI is a control surface. It manages user intent and displays status. It must not perform long-running transfer, hashing,
+verification, endpoint finalization, durable job execution, or resume logic.
 
 ## MVVM boundaries
 

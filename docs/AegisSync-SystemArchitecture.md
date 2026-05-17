@@ -4,7 +4,8 @@
 
 This document describes how AegisSync runs in practice: runtime topology, service roles, communication paths, transfer lifecycle, and resumability model.
 
-It complements the design and requirements documents. Product meaning belongs in `docs/AegisSync-Design.md`; formal requirements and numbered rules belong in the requirements/rule catalogs.
+It complements the design and requirements documents. Product meaning belongs in `docs/AegisSync-Design.md`; formal requirements and numbered rules
+belong in the requirements/rule catalogs.
 
 ## 2. Primary deployment topology
 
@@ -174,7 +175,8 @@ Safe sequence:
 7. AEGIS endpoint service processes only .ready.json markers.
 ```
 
-The ready marker should include run ID, action ID, operation, relative path, staged payload path, final path, expected size, hash algorithm, expected source hash, finalization mode, and quarantine/replacement policy.
+The ready marker should include run ID, action ID, operation, relative path, staged payload path, final path, expected size, hash algorithm,
+expected source hash, finalization mode, and quarantine/replacement policy.
 
 ## 9. Transfer lifecycle: FIREBIRD to AEGIS
 
@@ -260,7 +262,8 @@ Interrupted individual file transfers are redone from the beginning.
 
 ### FIREBIRD stops mid-file
 
-AEGIS may have an `.aegissync-part` payload but no ready marker. The endpoint ignores it. On resume, the master retries from the beginning. Old partial payloads may be removed or moved to an abandoned area by a conservative cleanup policy.
+AEGIS may have an `.aegissync-part` payload but no ready marker. The endpoint ignores it. On resume, the master retries from the beginning.
+Old partial payloads may be removed or moved to an abandoned area by a conservative cleanup policy.
 
 ### AEGIS stops after ready marker
 
@@ -272,7 +275,8 @@ A completed result exists but the master has not processed it. On resume, FIREBI
 
 ### Checksum mismatch
 
-The endpoint moves the payload to failed storage, writes failure metadata, and the master marks the action failed. A later repair plan may include the action.
+The endpoint moves the payload to failed storage, writes failure metadata, and the master marks the action failed.
+A later repair plan may include the action.
 
 ## 14. Failed payload handling
 
@@ -284,7 +288,8 @@ H:\.AegisSyncStaging\failed\<runId>\<actionId>\
   failure.json
 ```
 
-`failure.json` should include run ID, action ID, relative path, failure stage, expected hash, actual hash if available, expected size, actual size if available, and error message.
+`failure.json` should include run ID, action ID, relative path, failure stage, expected hash, actual hash if available, expected size,
+actual size if available, and error message.
 
 ## 15. Path allowlists
 

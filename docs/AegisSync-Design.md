@@ -4,9 +4,12 @@
 
 AegisSync is a Windows-based verified file synchronization system for controlled folder-pair synchronization across local disks and networked machines.
 
-Its purpose is not merely to copy files, but to make synchronization decisions visible, reviewable, executable, resumable, and verifiable through checksum proof and durable reports.
+Its purpose is not merely to copy files, but to make synchronization decisions visible, reviewable, executable, resumable,
+and verifiable through checksum proof and durable reports.
 
-The first real-world use case is synchronization between FIREBIRD and AEGIS, where large multi-terabyte file sets must be synchronized over the network and verified without reading all destination file contents back over SMB. AegisSync therefore uses destination-volume staging, endpoint-side services, ready markers, and local checksum verification.
+The first real-world use case is synchronization between FIREBIRD and AEGIS, where large multi-terabyte file sets must be synchronized over the
+network and verified without reading all destination file contents back over SMB. AegisSync therefore uses destination-volume staging,
+endpoint-side services, ready markers, and local checksum verification.
 
 Preferred runtime topology:
 
@@ -60,31 +63,40 @@ The following are deliberately out of scope for early versions:
 
 ### 4.1 AegisSync UI
 
-The UI runs on FIREBIRD in the initial topology. It manages profiles, folder pairs, compare/preflight operations, plan review, safe plan editing, job approval/control, status display, and report access.
+The UI runs on FIREBIRD in the initial topology. It manages profiles, folder pairs, compare/preflight operations, plan review, safe plan editing,
+job approval/control, status display, and report access.
 
-The UI should not perform multi-hour transfers, own durable job execution state, perform endpoint finalization, or be required to remain open for jobs to finish.
+The UI should not perform multi-hour transfers, own durable job execution state, perform endpoint finalization, or be required to remain open for
+jobs to finish.
 
 ### 4.2 FIREBIRD master service
 
-The FIREBIRD-side service is the master executor. It persists approved jobs, executes approved plans, copies files to destination staging, computes source hashes while transferring where practical, submits ready markers and endpoint jobs, reads endpoint results, maintains durable per-job/per-action state, resumes after restart, and produces execution data for reports.
+The FIREBIRD-side service is the master executor. It persists approved jobs, executes approved plans, copies files to destination staging,
+computes source hashes while transferring where practical, submits ready markers and endpoint jobs, reads endpoint results, maintains durable
+per-job/per-action state, resumes after restart, and produces execution data for reports.
 
 ### 4.3 AEGIS endpoint service
 
-The endpoint service watches configured job/staging folders, enforces path allowlists, verifies staged payloads, finalizes verified payloads into destination paths, moves failed files into a structured failed area, hashes existing endpoint files when requested, and writes completed/failed result artifacts.
+The endpoint service watches configured job/staging folders, enforces path allowlists, verifies staged payloads, finalizes verified payloads
+into destination paths, moves failed files into a structured failed area, hashes existing endpoint files when requested, and writes
+completed/failed result artifacts.
 
-It must not execute arbitrary commands, access paths outside its allowlist, pull from FIREBIRD in the initial topology, independently decide sync policy, or delete files unless explicitly instructed by an approved safe plan and policy.
+It must not execute arbitrary commands, access paths outside its allowlist, pull from FIREBIRD in the initial topology, independently decide sync policy,
+or delete files unless explicitly instructed by an approved safe plan and policy.
 
 ## 5. Core concepts
 
 ### Endpoint
 
-A machine or local execution context responsible for one side of a folder pair. Where possible, checksums should be calculated on the endpoint that physically owns the files.
+A machine or local execution context responsible for one side of a folder pair. Where possible, checksums should be calculated on the endpoint that
+physically owns the files.
 
 ### Folder pair
 
 A 1-to-1 mapping between left and right roots. Internal models use `Left` and `Right`; UI labels may use source/destination where a direction is explicit.
 
-Each folder pair has synchronization mode, compare mode, verification mode, deletion policy, conflict policy, endpoint configuration, and staging/finalization policy.
+Each folder pair has synchronization mode, compare mode, verification mode, deletion policy, conflict policy, endpoint configuration,
+and staging/finalization policy.
 
 ### Sync profile
 
@@ -92,15 +104,18 @@ A saved configuration containing one or more folder pairs and profile-level sett
 
 ### Manifest
 
-A durable record of scanned file state. It may contain relative path, size, last modified timestamp, checksum when calculated, status, and error information. Manifests should be written progressively, preferably as JSON Lines.
+A durable record of scanned file state. It may contain relative path, size, last modified timestamp, checksum when calculated, status,
+and error information. Manifests should be written progressively, preferably as JSON Lines.
 
 ### Sync plan
 
-The proposed list of actions generated by compare. AegisSync should not compare and immediately copy. It creates a plan, shows it to the user, allows controlled edits, and executes only the approved plan.
+The proposed list of actions generated by compare. AegisSync should not compare and immediately copy. It creates a plan, shows it to the user,
+allows controlled edits, and executes only the approved plan.
 
 ### Job
 
-A durable execution instance created from an approved plan. A job has a run ID, profile reference, approved plan, per-action state, execution log, source hash records, endpoint result records, and final report.
+A durable execution instance created from an approved plan. A job has a run ID, profile reference, approved plan, per-action state, execution log,
+source hash records, endpoint result records, and final report.
 
 ### Report
 
@@ -119,7 +134,8 @@ Two-way synchronization must not be implemented as a naive current-state compari
 
 Fast compare uses relative path, file size, and modified timestamp. AegisSync should not include a filesize-only compare mode.
 
-Checksum compare uses relative path, file size, and content checksum. It is appropriate for deep verification, post-hardware-failure checks, and confidence-building runs.
+Checksum compare uses relative path, file size, and content checksum. It is appropriate for deep verification, post-hardware-failure checks,
+and confidence-building runs.
 
 Verification mode is separate from compare mode:
 
@@ -131,7 +147,8 @@ Verification mode is separate from compare mode:
 
 ### Stage 0 — Preflight
 
-Validate configuration before expensive work: path existence/accessibility, unsafe nesting, endpoint availability, allowlists, writable job/staging/report directories, and estimated free space where calculable.
+Validate configuration before expensive work: path existence/accessibility, unsafe nesting, endpoint availability, allowlists,
+writable job/staging/report directories, and estimated free space where calculable.
 
 ### Stage 1 — Compare
 
@@ -143,15 +160,18 @@ Show actions, summaries, filters, conflicts, errors, total bytes, and safe editi
 
 ### Stage 3 — Sync execution
 
-Execute the approved plan through the FIREBIRD master service. Revalidate preconditions, detect source changes, copy to destination-volume staging, compute source hashes where practical, avoid direct final overwrites, and record per-action state.
+Execute the approved plan through the FIREBIRD master service. Revalidate preconditions, detect source changes, copy to destination-volume staging,
+compute source hashes where practical, avoid direct final overwrites, and record per-action state.
 
 ### Stage 4 — Endpoint verification and finalization
 
-The endpoint service hashes staged payloads locally after ready markers appear. Files are finalized only after checksum verification succeeds. Failed payloads are moved to a structured failed area.
+The endpoint service hashes staged payloads locally after ready markers appear. Files are finalized only after checksum verification succeeds.
+Failed payloads are moved to a structured failed area.
 
 ### Stage 5 — Report
 
-Produce human-readable and machine-readable reports containing run metadata, folder pairs, modes, counts, errors, skips, verification successes, mismatches, and unresolved conflicts.
+Produce human-readable and machine-readable reports containing run metadata, folder pairs, modes, counts, errors, skips, verification successes,
+mismatches, and unresolved conflicts.
 
 ### Stage 6 — Repair plan
 
@@ -168,7 +188,8 @@ Final path:   H:\FireBirdBackup\D\VideoProjects\Film.mov
 Staging path: H:\.AegisSyncStaging\incoming\<runId>.<actionId>.Film.mov.aegissync-part
 ```
 
-The staged filename is for uniqueness and manual inspection only. The authoritative mapping from staged payload to final path is stored in JSON job/action metadata.
+The staged filename is for uniqueness and manual inspection only. The authoritative mapping from staged payload to final path is stored
+in JSON job/action metadata.
 
 Ready marker sequence:
 
@@ -180,13 +201,16 @@ Ready marker sequence:
 5. AEGIS processes only ready marker files.
 ```
 
-The receiving endpoint then claims the marker, validates paths against allowlists, confirms staged payload existence and size, hashes locally, compares hash, writes a result, and finalizes only if verification succeeds.
+The receiving endpoint then claims the marker, validates paths against allowlists, confirms staged payload existence and size, hashes locally,
+compares hash, writes a result, and finalizes only if verification succeeds.
 
-Failed payloads should be moved into a structured failed area with metadata containing action ID, relative path, failure stage, expected/actual hash where available, expected/actual size, and error message.
+Failed payloads should be moved into a structured failed area with metadata containing action ID, relative path, failure stage,
+expected/actual hash where available, expected/actual size, and error message.
 
 ## 10. Source hash during transfer
 
-When the FIREBIRD master service reads a source file for transfer, it should compute the source hash while streaming bytes to staging. This avoids reading the source twice.
+When the FIREBIRD master service reads a source file for transfer, it should compute the source hash while streaming bytes to staging.
+This avoids reading the source twice.
 
 The master service captures source size/timestamp before and after streaming. If those values change, the action must not be treated as verified.
 
@@ -202,7 +226,8 @@ AegisSyncJobs/
   failed/
 ```
 
-The endpoint service supports a small safe operation set: scan tree, hash listed files, hash tree, verify staged file, finalize verified staged file, return job status, and cancel job where possible.
+The endpoint service supports a small safe operation set: scan tree, hash listed files, hash tree, verify staged file, finalize verified staged file,
+return job status, and cancel job where possible.
 
 Endpoint jobs must be constrained by local allowlists.
 
@@ -223,15 +248,18 @@ The master service should store an append-only action event log and may maintain
 
 AegisSync does not delete files by default.
 
-For non-authoritative-side-only files in one-way sync, available policies should include report only, ignore, move to quarantine, and explicit advanced delete.
+For non-authoritative-side-only files in one-way sync, available policies should include report only, ignore, move to quarantine,
+and explicit advanced delete.
 
 The phrase “keep both” is ambiguous. Use explicit wording such as “Rename incoming file” or “Copy incoming as numbered duplicate.”
 
 ## 14. Changed file detection
 
-For scanning, hashing, and transfer, capture size and modified timestamp before and after the read. If values change, mark the file unstable and do not trust the checksum.
+For scanning, hashing, and transfer, capture size and modified timestamp before and after the read. If values change, mark the file unstable
+and do not trust the checksum.
 
-Before executing a copy action, verify that the source still matches the metadata or checksum expected by the plan. If not, skip or invalidate the action and report it.
+Before executing a copy action, verify that the source still matches the metadata or checksum expected by the plan.
+If not, skip or invalidate the action and report it.
 
 ## 15. Data artifacts
 

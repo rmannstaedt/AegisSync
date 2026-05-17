@@ -20,23 +20,28 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 
 ### Domain
 
-Contains core domain concepts and invariants only. Domain must not depend on WPF, file-system APIs, JSON persistence, Windows services, SMB, HTTP, named pipes, or OS details.
+Contains core domain concepts and invariants only. Domain must not depend on WPF, file-system APIs, JSON persistence, Windows services,
+SMB, HTTP, named pipes, or OS details.
 
 ### Application
 
-Owns workflows, validation, plan generation, sync policy, orchestration, verification coordination, report models, and abstractions for external concerns.
+Owns workflows, validation, plan generation, sync policy, orchestration, verification coordination, report models,
+and abstractions for external concerns.
 
 ### Infrastructure
 
-Implements concrete filesystem, hashing, JSON/JSONL persistence, ready marker, endpoint job folder, report, and OS concerns. Infrastructure must not decide sync policy.
+Implements concrete filesystem, hashing, JSON/JSONL persistence, ready marker, endpoint job folder, report, and OS concerns.
+Infrastructure must not decide sync policy.
 
 ### Presentation
 
-Contains WPF ViewModels, commands, UI state, profile/folder-pair editing, plan review, filtering, progress, and reports. Presentation depends on Application abstractions rather than concrete Infrastructure.
+Contains WPF ViewModels, commands, UI state, profile/folder-pair editing, plan review, filtering, progress, and reports.
+Presentation depends on Application abstractions rather than concrete Infrastructure.
 
 ### Executable hosts
 
-CLI, service host, and WPF executable are composition/execution hosts. They may reference Application, Infrastructure, and Domain to wire the application.
+CLI, service host, and WPF executable are composition/execution hosts. They may reference Application, Infrastructure,
+and Domain to wire the application.
 
 ## Runtime topology
 
@@ -49,7 +54,9 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
-The UI controls and observes. The FIREBIRD master service executes approved jobs. The AEGIS endpoint service verifies and finalizes local staged payloads.
+The UI controls and observes.
+The FIREBIRD master service executes approved jobs.
+The AEGIS endpoint service verifies and finalizes local staged payloads.
 
 ## Design drift checks
 

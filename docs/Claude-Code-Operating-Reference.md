@@ -1,10 +1,12 @@
 # Claude Code Operating Reference
 
-`CLAUDE.md` is the short required entry point. This document contains longer operational guidance for Claude Code and other repo-aware agents working in AegisSync.
+`CLAUDE.md` is the short required entry point. This document contains longer operational guidance for Claude Code
+and other repo-aware agents working in AegisSync.
 
 ## 1. Project character
 
-AegisSync handles user files, backup-like workflows, long-running jobs, and trust-sensitive verification. Optimize for correctness, auditability, resumability, and safety over cleverness.
+AegisSync handles user files, backup-like workflows, long-running jobs, and trust-sensitive verification.
+Optimize for correctness, auditability, resumability, and safety over cleverness.
 
 The core workflow is:
 
@@ -46,7 +48,8 @@ For most code tasks, read:
 - `docs/PROJECT-GUIDE.md`
 - directly relevant source and test files
 
-For architecture, workflow, safety, persistence, service, endpoint, UI-boundary, or documentation changes, also read the relevant design, architecture, requirements, implementation-plan, and numbered-rule files.
+For architecture, workflow, safety, persistence, service, endpoint, UI-boundary, or documentation changes, also read the relevant design,
+architecture, requirements, implementation-plan, and numbered-rule files.
 
 If `.ai/` exists, read relevant context, standards, and matching skills. If referenced `.ai/` files do not exist, use repository docs as source of truth.
 
@@ -112,7 +115,8 @@ Layer ownership:
 - Presentation owns WPF ViewModels, commands, UI state, filtering, plan review state, progress display, and report-opening commands.
 - CLI provides diagnostics, automation, and isolated engine workflows using Application and Infrastructure.
 
-Presentation ViewModels should depend on Application services and abstractions, not concrete Infrastructure implementations. The WPF executable/composition root may reference Infrastructure to wire dependencies.
+Presentation ViewModels should depend on Application services and abstractions, not concrete Infrastructure implementations.
+The WPF executable/composition root may reference Infrastructure to wire dependencies.
 
 ## 7. Coding standards
 

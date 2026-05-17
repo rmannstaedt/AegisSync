@@ -6,7 +6,8 @@ Use this file to continue work in a later AI-assisted session. Keep it current w
 
 ## Project summary
 
-AegisSync is a Windows-based verified file synchronization system for controlled synchronization between local and networked machines. Its initial target is FIREBIRD-to-AEGIS synchronization of large multi-terabyte file sets with endpoint-local verification.
+AegisSync is a Windows-based verified file synchronization system for controlled synchronization between local and networked machines.
+Its initial target is FIREBIRD-to-AEGIS synchronization of large multi-terabyte file sets with endpoint-local verification.
 
 Core workflow:
 

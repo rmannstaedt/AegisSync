@@ -34,4 +34,5 @@ The implementation satisfies QR-AUDIT-002 by writing endpoint results as JSON.
 
 ## Source of truth
 
-The rule catalogs summarize and stabilize the intent of the design, requirements, implementation plan, and system architecture documents. If a rule conflicts with a fuller design document, update both in the same documentation pass rather than allowing divergence.
+The rule catalogs summarize and stabilize the intent of the design, requirements, implementation plan, and system architecture documents.
+If a rule conflicts with a fuller design document, update both in the same documentation pass rather than allowing divergence.

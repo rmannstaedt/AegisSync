@@ -1,6 +1,7 @@
 # AegisSync Service and Job Design Standards
 
-Use this file for changes involving services, jobs, endpoint communication, staging, ready markers, verification, finalization, failed payloads, allowlists, or resumability.
+Use this file for changes involving services, jobs, endpoint communication, staging, ready markers, verification, finalization,
+failed payloads, allowlists, or resumability.
 
 ## Service roles
 

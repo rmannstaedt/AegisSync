@@ -1,6 +1,7 @@
 # AegisSync Architecture Context
 
-AegisSync is a Windows-based .NET 10 verified file synchronization system. It uses Clean/Layered Architecture, SOLID design principles, MVVM for WPF, and service-based backend execution.
+AegisSync is a Windows-based .NET 10 verified file synchronization system. It uses Clean/Layered Architecture, SOLID design principles,
+MVVM for WPF, and service-based backend execution.
 
 ## Core workflow
 
