@@ -120,7 +120,8 @@ Steps:
 - 3.2 Create `tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj` (xUnit, `net10.0`).
 - 3.3 Implement `FileSystemReader` that enumerates a directory and captures relative path, size, and last-modified UTC timestamp. Streaming, cancellable.
 - 3.4 Implement JSONL `ManifestWriter` (progressive flush after each record) and `ManifestReader`.
-- 3.5 Integration tests against temporary directories with a disposable `TempDirectory` fixture.
+- 3.5 Manifest comparison detects case-only relative-path collisions and reports them as unsafe.
+- 3.6 Integration tests against temporary directories with a disposable `TempDirectory` fixture.
 
 Exit: Given a folder, produce a valid JSONL metadata manifest. Round-trip read produces equal records.
 
