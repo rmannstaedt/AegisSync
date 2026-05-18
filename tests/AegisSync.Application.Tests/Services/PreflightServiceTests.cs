@@ -1,0 +1,103 @@
+namespace AegisSync.Application.Tests;
+
+public class PreflightServiceTests
+{
+    private static SyncProfile Build(params FolderPair[] pairs) => new()
+    {
+        Id = "p1",
+        Name = "Test",
+        FolderPairs = pairs
+    };
+
+    [Fact]
+    public void Run_LeftMissing_ErrorsForEnabledPair()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Right");
+        var profile = Build(new FolderPair
+        {
+            Id = "p",
+            LeftPath = @"C:\Left",
+            RightPath = @"C:\Right",
+            IsEnabled = true
+        });
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
+        Assert.Contains(results, r => r.Code == "PREFLIGHT_LEFT_MISSING"
+            && r.Severity == PreflightSeverity.Error);
+    }
+
+    [Fact]
+    public void Run_RightMissing_WarnsNotErrors()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        var profile = Build(new FolderPair
+        {
+            Id = "p",
+            LeftPath = @"C:\Left",
+            RightPath = @"C:\Right",
+            IsEnabled = true
+        });
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
+        Assert.Contains(results, r => r.Code == "PREFLIGHT_RIGHT_MISSING"
+            && r.Severity == PreflightSeverity.Warning);
+    }
+
+    [Fact]
+    public void Run_DisabledPair_IsNotChecked()
+    {
+        var fs = new FakeFileSystem();
+        var profile = Build(new FolderPair
+        {
+            Id = "p",
+            LeftPath = @"C:\Left",
+            RightPath = @"C:\Right",
+            IsEnabled = false
+        });
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
+        // No pair-level checks should fire for a disabled pair.
+        Assert.DoesNotContain(results, r =>
+            r.Code is "PREFLIGHT_LEFT_MISSING" or "PREFLIGHT_RIGHT_MISSING" or "PREFLIGHT_LOW_FREE_SPACE");
+    }
+
+    [Fact]
+    public void Run_JobRootMissing_EmitsInfo()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        var profile = Build(new FolderPair
+        {
+            Id = "p",
+            LeftPath = @"C:\Left",
+            RightPath = @"C:\Right",
+            IsEnabled = true
+        });
+
+        var results = new PreflightService(fs).Run(profile, @"C:\NoSuchJobs");
+        Assert.Contains(results, r => r.Code == "PREFLIGHT_JOB_ROOT_WILL_BE_CREATED"
+            && r.Severity == PreflightSeverity.Info);
+    }
+
+    [Fact]
+    public void Run_NoErrorRowsForValidProfile()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        var profile = Build(new FolderPair
+        {
+            Id = "p",
+            LeftPath = @"C:\Left",
+            RightPath = @"C:\Right",
+            IsEnabled = true
+        });
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
+        Assert.DoesNotContain(results, r => r.Severity == PreflightSeverity.Error);
+    }
+}

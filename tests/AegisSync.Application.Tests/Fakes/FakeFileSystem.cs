@@ -1,0 +1,158 @@
+namespace AegisSync.Application.Tests;
+
+// In-memory filesystem fake. All mutations are guarded by a single lock so the staged executor
+// and an endpoint runner can run concurrently against the same fake state.
+public sealed class FakeFileSystem : IFileSystem
+{
+    public sealed class FakeFile
+    {
+        public required byte[] Content { get; set; }
+        public required DateTimeOffset Mtime { get; set; }
+    }
+
+    private readonly object _lock = new();
+    private readonly Dictionary<string, FakeFile> _files = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _directories = new(StringComparer.OrdinalIgnoreCase);
+
+    public Func<string, string, byte[]>? ContentMutatorBeforeCopy { get; set; }
+
+    public void AddFile(string path, byte[] content, DateTimeOffset mtime)
+    {
+        lock (_lock)
+        {
+            _files[path] = new FakeFile { Content = content, Mtime = mtime };
+            var dir = System.IO.Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir)) _directories.Add(dir);
+        }
+    }
+
+    public void AddDirectory(string path)
+    {
+        lock (_lock) _directories.Add(path);
+    }
+
+    public bool FileExists(string absolutePath)
+    {
+        lock (_lock) return _files.ContainsKey(absolutePath);
+    }
+
+    public bool DirectoryExists(string absolutePath)
+    {
+        lock (_lock)
+        {
+            if (_directories.Contains(absolutePath)) return true;
+            var prefix = absolutePath + System.IO.Path.DirectorySeparatorChar;
+            return _files.Keys.Any(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public FileMetadataSnapshot? TryGetMetadata(string absolutePath)
+    {
+        lock (_lock)
+        {
+            return _files.TryGetValue(absolutePath, out var f)
+                ? new FileMetadataSnapshot(f.Content.LongLength, f.Mtime)
+                : null;
+        }
+    }
+
+    public Task<CopyOutcome> CopyWithHashAsync(
+        string sourcePath, string destinationStagingPath, CancellationToken cancellationToken = default)
+    {
+        byte[] bytesToWrite;
+        long beforeSize;
+        DateTimeOffset beforeMtime;
+        lock (_lock)
+        {
+            if (!_files.TryGetValue(sourcePath, out var src))
+                throw new FileNotFoundException(sourcePath);
+            beforeSize = src.Content.LongLength;
+            beforeMtime = src.Mtime;
+            bytesToWrite = ContentMutatorBeforeCopy?.Invoke(sourcePath, destinationStagingPath) ?? src.Content;
+            _files[destinationStagingPath] = new FakeFile
+            {
+                Content = bytesToWrite,
+                Mtime = DateTimeOffset.UtcNow
+            };
+        }
+
+        lock (_lock)
+        {
+            var src = _files[sourcePath];
+            if (src.Content.LongLength != beforeSize || src.Mtime != beforeMtime)
+                return Task.FromResult(new CopyOutcome(bytesToWrite.LongLength, null, "SHA-256", FileStatus.Unstable));
+        }
+
+        var hash = System.Security.Cryptography.SHA256.HashData(bytesToWrite);
+        var hex = Convert.ToHexString(hash).ToLowerInvariant();
+        return Task.FromResult(new CopyOutcome(bytesToWrite.LongLength, hex, "SHA-256", FileStatus.Ok));
+    }
+
+    public void Move(string fromPath, string toPath, bool overwrite)
+    {
+        lock (_lock)
+        {
+            if (!_files.TryGetValue(fromPath, out var f))
+                throw new FileNotFoundException(fromPath);
+            if (_files.ContainsKey(toPath) && !overwrite)
+                throw new IOException($"Destination exists: {toPath}");
+            _files[toPath] = f;
+            _files.Remove(fromPath);
+        }
+    }
+
+    public void Delete(string absolutePath)
+    {
+        lock (_lock) _files.Remove(absolutePath);
+    }
+
+    public void EnsureDirectoryFor(string filePath)
+    {
+        var dir = System.IO.Path.GetDirectoryName(filePath);
+        if (!string.IsNullOrEmpty(dir))
+        {
+            lock (_lock) _directories.Add(dir);
+        }
+    }
+
+    public long? GetAvailableFreeSpace(string anyPathOnVolume) => long.MaxValue;
+
+    public IEnumerable<string> EnumerateFiles(string directory, string searchPattern)
+    {
+        var prefix = directory.TrimEnd(System.IO.Path.DirectorySeparatorChar,
+            System.IO.Path.AltDirectorySeparatorChar) + System.IO.Path.DirectorySeparatorChar;
+        var rx = "^" + System.Text.RegularExpressions.Regex.Escape(searchPattern)
+            .Replace("\\*", ".*").Replace("\\?", ".") + "$";
+        var re = new System.Text.RegularExpressions.Regex(rx,
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        List<string> snapshot;
+        lock (_lock)
+        {
+            snapshot = [.. _files.Keys];
+        }
+        return snapshot
+            .Where(k => k.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            .Where(k =>
+            {
+                var rest = k[prefix.Length..];
+                return !rest.Contains(System.IO.Path.DirectorySeparatorChar)
+                    && !rest.Contains(System.IO.Path.AltDirectorySeparatorChar)
+                    && re.IsMatch(System.IO.Path.GetFileName(k));
+            });
+    }
+
+    // Test helpers
+    public bool HasFile(string path) { lock (_lock) return _files.ContainsKey(path); }
+    public byte[] GetContent(string path) { lock (_lock) return _files[path].Content; }
+    public IReadOnlyList<string> AllPaths { get { lock (_lock) return [.. _files.Keys]; } }
+
+    public void MutateFile(string path, byte[] newContent, DateTimeOffset? newMtime = null)
+    {
+        lock (_lock)
+        {
+            if (!_files.TryGetValue(path, out var f)) throw new FileNotFoundException(path);
+            f.Content = newContent;
+            if (newMtime.HasValue) f.Mtime = newMtime.Value;
+        }
+    }
+}

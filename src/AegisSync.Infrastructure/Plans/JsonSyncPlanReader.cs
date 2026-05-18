@@ -29,6 +29,7 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
         {
             actions.Add(new SyncAction
             {
+                ActionId = actionEl.GetProperty("actionId").GetString()!,
                 RelativePath = RelativeFilePath.Parse(actionEl.GetProperty("relativePath").GetString()!),
                 Type = Enum.Parse<SyncActionType>(actionEl.GetProperty("type").GetString()!),
                 Reason = Enum.Parse<ActionReason>(actionEl.GetProperty("reason").GetString()!),

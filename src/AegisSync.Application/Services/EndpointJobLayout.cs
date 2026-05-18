@@ -1,0 +1,29 @@
+namespace AegisSync.Application;
+
+// Conventions for the endpoint jobs folder protocol. All paths are computed; no I/O.
+public static class EndpointJobLayout
+{
+    public const string IncomingDir = "incoming";
+    public const string WorkingDir = "working";
+    public const string CompletedDir = "completed";
+    public const string FailedDir = "failed";
+
+    public static string Incoming(string jobsRoot) => Path.Combine(jobsRoot, IncomingDir);
+    public static string Working(string jobsRoot) => Path.Combine(jobsRoot, WorkingDir);
+    public static string Completed(string jobsRoot, string runId, string actionId) =>
+        Path.Combine(jobsRoot, CompletedDir, runId, actionId);
+    public static string Failed(string jobsRoot, string runId, string actionId) =>
+        Path.Combine(jobsRoot, FailedDir, runId, actionId);
+
+    public static string MarkerFileName(string runId, string actionId) =>
+        $"{runId}.{actionId}.ready.json";
+
+    public static string CompletedResultPath(string jobsRoot, string runId, string actionId) =>
+        Path.Combine(Completed(jobsRoot, runId, actionId), "result.json");
+
+    public static string FailedFailurePath(string jobsRoot, string runId, string actionId) =>
+        Path.Combine(Failed(jobsRoot, runId, actionId), "failure.json");
+
+    public static string FailedPayloadPath(string jobsRoot, string runId, string actionId) =>
+        Path.Combine(Failed(jobsRoot, runId, actionId), "payload.aegissync-failed");
+}

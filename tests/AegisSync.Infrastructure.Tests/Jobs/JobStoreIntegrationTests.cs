@@ -1,0 +1,101 @@
+namespace AegisSync.Infrastructure.Tests;
+
+public sealed class JobStoreIntegrationTests : IDisposable
+{
+    private readonly TempDirectory _dir = new();
+
+    public void Dispose() => _dir.Dispose();
+
+    private static SyncPlan MakePlan(string runIdCandidate) => new()
+    {
+        RunIdCandidate = runIdCandidate,
+        LeftRoot = @"C:\Left",
+        RightRoot = @"C:\Right",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        GeneratedAt = new DateTimeOffset(2025, 6, 1, 12, 0, 0, TimeSpan.Zero),
+        Actions =
+        [
+            new SyncAction
+            {
+                ActionId = "act-0001",
+                RelativePath = RelativeFilePath.Parse("a.txt"),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft
+            }
+        ]
+    };
+
+    [Fact]
+    public async Task CreateJob_WritesExpectedFolderStructure()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-1"));
+
+        Assert.True(Directory.Exists(job.JobFolder));
+        Assert.True(File.Exists(Path.Combine(job.JobFolder, "job.json")));
+        Assert.True(File.Exists(Path.Combine(job.JobFolder, "plan.json")));
+        Assert.True(File.Exists(Path.Combine(job.JobFolder, "action-events.jsonl")));
+        Assert.True(Directory.Exists(Path.Combine(job.JobFolder, "logs")));
+        Assert.True(Directory.Exists(Path.Combine(job.JobFolder, "reports")));
+    }
+
+    [Fact]
+    public async Task LoadJob_ReadsBackPlanAndMetadata()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("smoke-2"), profileId: "p1");
+
+        var loaded = await store.LoadJobAsync("smoke-2");
+        Assert.Equal("smoke-2", loaded.RunId);
+        Assert.Equal("p1", loaded.Metadata.ProfileId);
+        Assert.Equal(created.Plan.Actions.Count, loaded.Plan.Actions.Count);
+    }
+
+    [Fact]
+    public async Task EventLog_AppendThenReadAll_PreservesOrder()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-3"));
+
+        var t = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001", Timestamp = t,
+            FromState = ActionState.Approved, ToState = ActionState.CopyingToStaging,
+            Message = "first"
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001", Timestamp = t.AddSeconds(1),
+            FromState = ActionState.CopyingToStaging, ToState = ActionState.Finalized,
+            Message = "second"
+        });
+
+        var events = new List<ActionEvent>();
+        await foreach (var e in job.EventLog.ReadAllAsync()) events.Add(e);
+
+        Assert.Equal(2, events.Count);
+        Assert.Equal("first", events[0].Message);
+        Assert.Equal("second", events[1].Message);
+        Assert.Equal(ActionState.Finalized, events[1].ToState);
+    }
+
+    [Fact]
+    public async Task WriteCurrentState_WritesValidJson()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-4"));
+
+        await store.WriteCurrentStateAsync(job,
+        [
+            new ActionCurrentState { ActionId = "act-0001", State = ActionState.Finalized }
+        ]);
+
+        var path = Path.Combine(job.JobFolder, "current-state.json");
+        Assert.True(File.Exists(path));
+        var json = await File.ReadAllTextAsync(path);
+        Assert.Contains("\"act-0001\"", json);
+        Assert.Contains("\"Finalized\"", json);
+    }
+}

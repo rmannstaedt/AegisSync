@@ -23,6 +23,7 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
             generatedAt = plan.GeneratedAt,
             actions = plan.Actions.Select(a => new
             {
+                actionId = a.ActionId,
                 relativePath = a.RelativePath.Value,
                 type = a.Type.ToString(),
                 reason = a.Reason.ToString(),

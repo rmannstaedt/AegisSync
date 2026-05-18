@@ -30,6 +30,7 @@ public sealed class OneWayLeftToRightPlanGenerator
         }
 
         var actions = new List<SyncAction>(diff.Entries.Count);
+        var nextId = 1;
 
         foreach (var entry in diff.Entries)
         {
@@ -41,7 +42,10 @@ public sealed class OneWayLeftToRightPlanGenerator
             };
 
             if (action is not null)
-                actions.Add(action);
+            {
+                actions.Add(action with { ActionId = $"act-{nextId:D4}" });
+                nextId++;
+            }
         }
 
         return new SyncPlan
@@ -76,11 +80,15 @@ public sealed class OneWayLeftToRightPlanGenerator
         _ => null
     };
 
+    // Placeholder ActionId — final IDs are assigned during the foreach loop in Generate().
+    private const string PlaceholderId = "";
+
     private static SyncAction CopyFromLeft(DiffEntry entry, SyncActionType type, ActionReason reason)
     {
         var l = entry.Left!;
         return new SyncAction
         {
+            ActionId = PlaceholderId,
             RelativePath = entry.RelativePath,
             Type = type,
             Reason = reason,
@@ -96,6 +104,7 @@ public sealed class OneWayLeftToRightPlanGenerator
         var r = entry.Right!;
         return new SyncAction
         {
+            ActionId = PlaceholderId,
             RelativePath = entry.RelativePath,
             Type = SyncActionType.Report,
             Reason = reason,
@@ -111,6 +120,7 @@ public sealed class OneWayLeftToRightPlanGenerator
         var l = entry.Left!;
         return new SyncAction
         {
+            ActionId = PlaceholderId,
             RelativePath = entry.RelativePath,
             Type = SyncActionType.Report,
             Reason = reason,
@@ -127,6 +137,7 @@ public sealed class OneWayLeftToRightPlanGenerator
         var source = entry.Left ?? entry.Right!;
         return new SyncAction
         {
+            ActionId = PlaceholderId,
             RelativePath = entry.RelativePath,
             Type = SyncActionType.Report,
             Reason = ActionReason.Unstable,

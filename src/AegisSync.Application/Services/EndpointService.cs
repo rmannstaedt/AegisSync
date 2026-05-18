@@ -1,0 +1,236 @@
+namespace AegisSync.Application;
+
+public sealed record ProcessOutcome(
+    EndpointResultStatus Status,
+    string? RunId,
+    string? ActionId,
+    string? Message);
+
+public sealed class EndpointService
+{
+    private readonly IFileSystem _fs;
+    private readonly IHashCalculator _hashCalculator;
+    private readonly IReadyMarkerReader _markerReader;
+    private readonly IEndpointResultWriter _resultWriter;
+    private readonly IClock _clock;
+
+    public EndpointService(
+        IFileSystem fs,
+        IHashCalculator hashCalculator,
+        IReadyMarkerReader markerReader,
+        IEndpointResultWriter resultWriter,
+        IClock clock)
+    {
+        _fs = fs;
+        _hashCalculator = hashCalculator;
+        _markerReader = markerReader;
+        _resultWriter = resultWriter;
+        _clock = clock;
+    }
+
+    // Processes exactly one ready marker. Returns null when there is nothing to process
+    // (SR-STAGE-004: staged payloads without a matching .ready.json are ignored).
+    public async Task<ProcessOutcome?> ProcessOneAsync(
+        string endpointJobsFolder,
+        IPathAllowlist allowlist,
+        CancellationToken cancellationToken = default)
+    {
+        var incoming = EndpointJobLayout.Incoming(endpointJobsFolder);
+        if (!_fs.DirectoryExists(incoming)) return null;
+
+        var markerFile = FindFirstMarker(incoming);
+        if (markerFile is null) return null;
+
+        ReadyMarker marker;
+        try
+        {
+            marker = await _markerReader.ReadAsync(markerFile, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            // Malformed marker — move out of the way and record a failure.
+            return await RecordMalformedAsync(endpointJobsFolder, markerFile, ex, cancellationToken);
+        }
+
+        // Claim by moving to working/.
+        var working = EndpointJobLayout.Working(endpointJobsFolder);
+        _fs.EnsureDirectoryFor(Path.Combine(working, "_"));
+        var claimedPath = Path.Combine(working, Path.GetFileName(markerFile));
+        _fs.Move(markerFile, claimedPath, overwrite: true);
+
+        // SR-ENDPOINT-002: allowlist check happens BEFORE any destination I/O.
+        if (!allowlist.IsAllowed(marker.FinalDestinationPath))
+        {
+            await RecordRejectionAsync(endpointJobsFolder, marker,
+                $"Destination '{marker.FinalDestinationPath}' is outside the allowlist.",
+                cancellationToken);
+            _fs.Delete(claimedPath);
+            return new ProcessOutcome(EndpointResultStatus.Rejected, marker.RunId, marker.ActionId,
+                "Destination outside allowlist.");
+        }
+
+        // Staged payload must exist before we attempt to verify.
+        if (!_fs.FileExists(marker.StagedPayloadPath))
+        {
+            await RecordFailureAsync(endpointJobsFolder, marker, "StagedPayloadMissing",
+                expectedHash: marker.ExpectedChecksum, actualHash: null,
+                actualSize: null, message: "Staged payload referenced by marker was not found.",
+                movePayload: false, cancellationToken);
+            _fs.Delete(claimedPath);
+            return new ProcessOutcome(EndpointResultStatus.Failed, marker.RunId, marker.ActionId,
+                "Staged payload missing.");
+        }
+
+        // SR-ENDPOINT-004: revalidate destination preconditions before finalization.
+        var precondition = CheckDestinationPrecondition(marker);
+        if (precondition is not null)
+        {
+            await RecordFailureAsync(endpointJobsFolder, marker, "DestinationPreconditionFailed",
+                expectedHash: marker.ExpectedChecksum, actualHash: null,
+                actualSize: null, message: precondition,
+                movePayload: false, cancellationToken);
+            _fs.Delete(claimedPath);
+            return new ProcessOutcome(EndpointResultStatus.Failed, marker.RunId, marker.ActionId, precondition);
+        }
+
+        // Hash the staged payload locally (SR-VERIFY-003).
+        var hashOutcome = await _hashCalculator.ComputeAsync(marker.StagedPayloadPath, cancellationToken);
+        var actualSize = _fs.TryGetMetadata(marker.StagedPayloadPath)?.SizeBytes;
+
+        if (hashOutcome.Status != FileStatus.Ok ||
+            !string.Equals(hashOutcome.Hash, marker.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
+        {
+            await RecordFailureAsync(endpointJobsFolder, marker, "EndpointHashMismatch",
+                expectedHash: marker.ExpectedChecksum,
+                actualHash: hashOutcome.Hash,
+                actualSize: actualSize,
+                message: hashOutcome.Status != FileStatus.Ok
+                    ? "Staged payload unstable during hash."
+                    : "Endpoint-local hash did not match expected.",
+                movePayload: true, cancellationToken);
+            _fs.Delete(claimedPath);
+            return new ProcessOutcome(EndpointResultStatus.Failed, marker.RunId, marker.ActionId,
+                "Hash mismatch.");
+        }
+
+        // All checks pass — finalize.
+        _fs.EnsureDirectoryFor(marker.FinalDestinationPath);
+        var overwrite = marker.FinalizationMode == FinalizationMode.Overwrite;
+        _fs.Move(marker.StagedPayloadPath, marker.FinalDestinationPath, overwrite);
+
+        await RecordSuccessAsync(endpointJobsFolder, marker, hashOutcome.Hash, actualSize, cancellationToken);
+        _fs.Delete(claimedPath);
+
+        return new ProcessOutcome(EndpointResultStatus.Succeeded, marker.RunId, marker.ActionId,
+            "Finalized.");
+    }
+
+    private string? CheckDestinationPrecondition(ReadyMarker marker)
+    {
+        var destExists = _fs.FileExists(marker.FinalDestinationPath);
+        if (marker.FinalizationMode == FinalizationMode.CreateNew && destExists)
+            return "Final destination already exists and marker requested CreateNew.";
+        return null;
+    }
+
+    private string? FindFirstMarker(string incomingDir)
+    {
+        // Only *.ready.json — temp files (*.ready.json.tmp) are filtered by the pattern.
+        foreach (var path in _fs.EnumerateFiles(incomingDir, "*.ready.json"))
+        {
+            if (path.EndsWith(".ready.json", StringComparison.Ordinal))
+                return path;
+        }
+        return null;
+    }
+
+    private async Task RecordSuccessAsync(string jobsRoot, ReadyMarker marker, string? actualHash,
+        long? actualSize, CancellationToken ct)
+    {
+        var result = new EndpointResult
+        {
+            RunId = marker.RunId,
+            ActionId = marker.ActionId,
+            Status = EndpointResultStatus.Succeeded,
+            CompletedAt = _clock.UtcNow,
+            ExpectedChecksum = marker.ExpectedChecksum,
+            ActualChecksum = actualHash,
+            FinalSizeBytes = actualSize,
+            Message = "Finalized."
+        };
+        var path = EndpointJobLayout.CompletedResultPath(jobsRoot, marker.RunId, marker.ActionId);
+        _fs.EnsureDirectoryFor(path);
+        await _resultWriter.WriteResultAsync(result, path, ct);
+    }
+
+    private async Task RecordRejectionAsync(string jobsRoot, ReadyMarker marker, string message,
+        CancellationToken ct)
+    {
+        var failure = new EndpointFailure
+        {
+            RunId = marker.RunId,
+            ActionId = marker.ActionId,
+            FailureStage = "AllowlistViolation",
+            RecordedAt = _clock.UtcNow,
+            Message = message,
+            FinalDestinationPath = marker.FinalDestinationPath,
+            ExpectedChecksum = marker.ExpectedChecksum,
+            ExpectedSizeBytes = marker.ExpectedSizeBytes
+        };
+        var path = EndpointJobLayout.FailedFailurePath(jobsRoot, marker.RunId, marker.ActionId);
+        _fs.EnsureDirectoryFor(path);
+        await _resultWriter.WriteFailureAsync(failure, path, ct);
+    }
+
+    private async Task RecordFailureAsync(
+        string jobsRoot, ReadyMarker marker, string stage,
+        string? expectedHash, string? actualHash,
+        long? actualSize, string message, bool movePayload, CancellationToken ct)
+    {
+        var failure = new EndpointFailure
+        {
+            RunId = marker.RunId,
+            ActionId = marker.ActionId,
+            FailureStage = stage,
+            RecordedAt = _clock.UtcNow,
+            ExpectedChecksum = expectedHash,
+            ActualChecksum = actualHash,
+            ExpectedSizeBytes = marker.ExpectedSizeBytes,
+            ActualSizeBytes = actualSize,
+            Message = message,
+            FinalDestinationPath = marker.FinalDestinationPath
+        };
+        var failurePath = EndpointJobLayout.FailedFailurePath(jobsRoot, marker.RunId, marker.ActionId);
+        _fs.EnsureDirectoryFor(failurePath);
+        await _resultWriter.WriteFailureAsync(failure, failurePath, ct);
+
+        if (movePayload && _fs.FileExists(marker.StagedPayloadPath))
+        {
+            var failedPayloadPath = EndpointJobLayout.FailedPayloadPath(jobsRoot, marker.RunId, marker.ActionId);
+            _fs.EnsureDirectoryFor(failedPayloadPath);
+            _fs.Move(marker.StagedPayloadPath, failedPayloadPath, overwrite: true);
+        }
+    }
+
+    private async Task<ProcessOutcome> RecordMalformedAsync(string jobsRoot, string markerPath, Exception ex,
+        CancellationToken ct)
+    {
+        // Best-effort move to /failed/_malformed/<filename>/failure.json so the marker isn't
+        // re-attempted on every run.
+        var workingDir = EndpointJobLayout.Working(jobsRoot);
+        _fs.EnsureDirectoryFor(Path.Combine(workingDir, "_"));
+        var failure = new EndpointFailure
+        {
+            RunId = "_unknown",
+            ActionId = Path.GetFileNameWithoutExtension(markerPath),
+            FailureStage = "MalformedMarker",
+            RecordedAt = _clock.UtcNow,
+            Message = ex.Message
+        };
+        var failurePath = EndpointJobLayout.FailedFailurePath(jobsRoot, "_malformed", failure.ActionId);
+        _fs.EnsureDirectoryFor(failurePath);
+        await _resultWriter.WriteFailureAsync(failure, failurePath, ct);
+        try { _fs.Delete(markerPath); } catch { /* best-effort */ }
+        return new ProcessOutcome(EndpointResultStatus.Failed, null, failure.ActionId, ex.Message);
+    }
+}

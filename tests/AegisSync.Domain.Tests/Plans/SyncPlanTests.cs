@@ -28,14 +28,16 @@ public class SyncPlanTests
     }
 
     [Fact]
-    public void SyncAction_RequiresPathTypeAndReason()
+    public void SyncAction_RequiresIdPathTypeAndReason()
     {
         var action = new SyncAction
         {
+            ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
             Reason = ActionReason.OnlyInLeft
         };
+        Assert.Equal("act-0001", action.ActionId);
         Assert.Equal("a.txt", action.RelativePath.Value);
         Assert.Equal(SyncActionType.CopyNew, action.Type);
         Assert.Equal(ActionReason.OnlyInLeft, action.Reason);
@@ -46,6 +48,7 @@ public class SyncPlanTests
     {
         var action = new SyncAction
         {
+            ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.Report,
             Reason = ActionReason.Same

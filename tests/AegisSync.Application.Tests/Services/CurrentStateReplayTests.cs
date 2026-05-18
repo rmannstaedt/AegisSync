@@ -1,0 +1,62 @@
+namespace AegisSync.Application.Tests;
+
+public class CurrentStateReplayTests
+{
+    private static readonly DateTimeOffset T = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+    private static SyncPlan PlanWith(params string[] actionIds) => new()
+    {
+        Actions = [.. actionIds.Select(id => new SyncAction
+        {
+            ActionId = id,
+            RelativePath = RelativeFilePath.Parse($"{id}.txt"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.OnlyInLeft
+        })]
+    };
+
+    [Fact]
+    public async Task Replay_NoEvents_AllActionsAreApproved()
+    {
+        var plan = PlanWith("a", "b");
+        var log = new FakeActionEventLog();
+        var states = await CurrentStateReplay.ReplayAsync(plan, log);
+
+        Assert.All(states, s => Assert.Equal(ActionState.Approved, s.State));
+    }
+
+    [Fact]
+    public async Task Replay_AppliesFinalState_FromLastEvent()
+    {
+        var plan = PlanWith("a");
+        var log = new FakeActionEventLog();
+        log.Events.AddRange(new[]
+        {
+            new ActionEvent { ActionId = "a", Timestamp = T,
+                FromState = ActionState.Approved, ToState = ActionState.CopyingToStaging },
+            new ActionEvent { ActionId = "a", Timestamp = T.AddSeconds(1),
+                FromState = ActionState.CopyingToStaging, ToState = ActionState.Finalized,
+                Message = "done" }
+        });
+
+        var states = await CurrentStateReplay.ReplayAsync(plan, log);
+        var s = Assert.Single(states);
+        Assert.Equal(ActionState.Finalized, s.State);
+        Assert.Equal("done", s.LastMessage);
+    }
+
+    [Fact]
+    public async Task Replay_EventForUnknownAction_IsIgnored()
+    {
+        var plan = PlanWith("a");
+        var log = new FakeActionEventLog();
+        log.Events.Add(new ActionEvent
+        {
+            ActionId = "unknown", Timestamp = T,
+            FromState = ActionState.Approved, ToState = ActionState.Failed
+        });
+
+        var states = await CurrentStateReplay.ReplayAsync(plan, log);
+        Assert.Equal(ActionState.Approved, Assert.Single(states).State);
+    }
+}

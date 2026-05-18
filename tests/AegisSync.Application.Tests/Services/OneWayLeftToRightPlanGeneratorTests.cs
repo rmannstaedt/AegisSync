@@ -193,6 +193,27 @@ public class OneWayLeftToRightPlanGeneratorTests
     }
 
     [Fact]
+    public void Generate_AssignsSequentialActionIds()
+    {
+        var diff = BuildDiff(CompareMode.Fast,
+            new DiffEntry(RelativeFilePath.Parse("a.txt"), DiffKind.OnlyInLeft,
+                Entry("a.txt", 1, T1), null),
+            new DiffEntry(RelativeFilePath.Parse("b.txt"), DiffKind.Different,
+                Entry("b.txt", 1, T2), Entry("b.txt", 1, T1)),
+            new DiffEntry(RelativeFilePath.Parse("equal.txt"), DiffKind.Same,
+                Entry("equal.txt", 1, T1), Entry("equal.txt", 1, T1)),
+            new DiffEntry(RelativeFilePath.Parse("c.txt"), DiffKind.OnlyInRight,
+                null, Entry("c.txt", 1, T1)));
+
+        var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
+
+        // IDs are sequential over emitted actions (Same is omitted, so 3 IDs).
+        Assert.Equal("act-0001", plan.Actions[0].ActionId);
+        Assert.Equal("act-0002", plan.Actions[1].ActionId);
+        Assert.Equal("act-0003", plan.Actions[2].ActionId);
+    }
+
+    [Fact]
     public void Generate_PopulatesPlanMetadata()
     {
         var diff = BuildDiff(CompareMode.Checksum);

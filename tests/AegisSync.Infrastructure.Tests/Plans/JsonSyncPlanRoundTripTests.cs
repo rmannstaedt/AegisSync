@@ -53,6 +53,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
             [
                 new SyncAction
                 {
+                    ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.txt"),
                     Type = SyncActionType.CopyOverwrite,
                     Reason = ActionReason.Different,
@@ -63,6 +64,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
                 },
                 new SyncAction
                 {
+                    ActionId = "act-0002",
                     RelativePath = RelativeFilePath.Parse("sub/c.txt"),
                     Type = SyncActionType.Report,
                     Reason = ActionReason.OnlyInRight
@@ -77,6 +79,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Equal(2, read.Actions.Count);
 
         var a = read.Actions.Single(x => x.RelativePath.Value == "a.txt");
+        Assert.Equal("act-0001", a.ActionId);
         Assert.Equal(SyncActionType.CopyOverwrite, a.Type);
         Assert.Equal(ActionReason.Different, a.Reason);
         Assert.Equal(1024, a.ExpectedSizeBytes);
