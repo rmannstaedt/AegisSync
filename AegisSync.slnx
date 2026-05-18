@@ -8,6 +8,7 @@
 
   <Folder Name="/docs/">
     <File Path="docs/PROJECT-GUIDE.md" />
+    <File Path="docs/AegisSync-CliReference.md" />
     <File Path="docs/AegisSync-Design.md" />
     <File Path="docs/AegisSync-Requirements.md" />
     <File Path="docs/AegisSync-SystemArchitecture.md" />
@@ -47,12 +48,11 @@
     <File Path=".ai/standards/service-and-job-design.md" />
     <File Path=".ai/standards/ui-mechanics.md" />
   </Folder>
-
-  <Project Path="src/AegisSync.Domain/AegisSync.Domain.csproj" />
   <Project Path="src/AegisSync.Application/AegisSync.Application.csproj" />
-  <Project Path="src/AegisSync.Infrastructure/AegisSync.Infrastructure.csproj" />
   <Project Path="src/AegisSync.Cli/AegisSync.Cli.csproj" />
-  <Project Path="tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj" />
+  <Project Path="src/AegisSync.Domain/AegisSync.Domain.csproj" />
+  <Project Path="src/AegisSync.Infrastructure/AegisSync.Infrastructure.csproj" />
   <Project Path="tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj" />
+  <Project Path="tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj" />
   <Project Path="tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj" />
 </Solution>
