@@ -20,13 +20,14 @@ public sealed class FileSystemReaderTests : IDisposable
     public async Task EnumerateAsync_SingleFile_ReturnsThatFile()
     {
         var bytes = Encoding.UTF8.GetBytes("hello");
-        _dir.CreateFile("readme.txt", bytes);
+        var expectedAbsolute = _dir.CreateFile("readme.txt", bytes);
 
         var reader = new FileSystemReader();
         var results = await CollectAsync(reader.EnumerateAsync(_dir.Root));
 
         var entry = Assert.Single(results);
         Assert.Equal("readme.txt", entry.RelativePath.Value);
+        Assert.Equal(expectedAbsolute, entry.AbsolutePath);
         Assert.Equal(bytes.Length, entry.SizeBytes);
         Assert.True(entry.LastModifiedUtc > DateTimeOffset.UtcNow.AddMinutes(-5));
     }

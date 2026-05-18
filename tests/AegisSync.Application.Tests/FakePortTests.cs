@@ -6,7 +6,11 @@ public class FakePortTests
     public async Task FakeFileSystemReader_ReturnsConfiguredEntries()
     {
         var ts = new DateTimeOffset(2025, 6, 1, 12, 0, 0, TimeSpan.Zero);
-        var expected = new FileSystemEntry(RelativeFilePath.Parse("a/b.txt"), 1024, ts);
+        var expected = new FileSystemEntry(
+            RelativeFilePath.Parse("a/b.txt"),
+            @"C:\root\a\b.txt",
+            1024,
+            ts);
         var reader = new FakeFileSystemReader([expected]);
 
         var results = new List<FileSystemEntry>();
@@ -31,8 +35,9 @@ public class FakePortTests
     public async Task FakeHashCalculator_ReturnsConfiguredHash()
     {
         var calc = new FakeHashCalculator("deadbeef");
-        var hash = await calc.ComputeAsync(Stream.Null);
-        Assert.Equal("deadbeef", hash);
+        var outcome = await calc.ComputeAsync(@"C:\file.txt");
+        Assert.Equal("deadbeef", outcome.Hash);
+        Assert.Equal(FileStatus.Ok, outcome.Status);
     }
 
     [Fact]
@@ -40,6 +45,15 @@ public class FakePortTests
     {
         var calc = new FakeHashCalculator();
         Assert.NotEmpty(calc.AlgorithmName);
+    }
+
+    [Fact]
+    public async Task FakeHashCalculator_FactoryReceivesPath()
+    {
+        var calc = new FakeHashCalculator(path => new HashOutcome("FAKE", path, FileStatus.Ok));
+        var outcome = await calc.ComputeAsync(@"C:\target.bin");
+        Assert.Equal(@"C:\target.bin", outcome.Hash);
+        Assert.Equal(@"C:\target.bin", Assert.Single(calc.RequestedPaths));
     }
 
     [Fact]

@@ -4,4 +4,5 @@ public sealed record ScanRequest(
     string RootPath,
     string OutputPath,
     string FolderPairId = "",
-    string RunId = "");
+    string RunId = "",
+    bool ComputeHash = false);

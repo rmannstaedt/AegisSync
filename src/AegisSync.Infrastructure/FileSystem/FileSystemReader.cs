@@ -24,6 +24,7 @@ public sealed class FileSystemReader : IFileSystemReader
 
             yield return new FileSystemEntry(
                 relativePath,
+                fullPath,
                 info.Length,
                 new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
 

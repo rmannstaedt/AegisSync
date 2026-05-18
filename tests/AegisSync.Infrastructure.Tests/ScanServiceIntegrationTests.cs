@@ -6,8 +6,11 @@ public sealed class ScanServiceIntegrationTests : IDisposable
 
     public void Dispose() => _dir.Dispose();
 
-    private ScanService BuildService() =>
-        new(new FileSystemReader(), new JsonlManifestWriter(), new SystemClock());
+    private static ScanService BuildService() =>
+        new(new FileSystemReader(),
+            new StreamingSha256HashCalculator(),
+            new JsonlManifestWriter(),
+            new SystemClock());
 
     // Files go in Root\files\ — the manifest is written to Root\manifest.jsonl so
     // the scanner never picks up its own output file.
@@ -46,6 +49,8 @@ public sealed class ScanServiceIntegrationTests : IDisposable
         Assert.Equal("file.txt", entry.RelativePath.Value);
         Assert.Equal(content.Length, entry.SizeBytes);
         Assert.Equal(FileStatus.Ok, entry.Status);
+        Assert.Null(entry.Checksum);
+        Assert.Null(entry.ChecksumAlgorithm);
     }
 
     [Fact]
@@ -74,5 +79,44 @@ public sealed class ScanServiceIntegrationTests : IDisposable
 
         var doc = await new JsonlManifestReader().ReadAsync(outPath);
         Assert.Equal("fixed-run-id", doc.Header.RunId);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WithComputeHash_PopulatesSha256()
+    {
+        _dir.CreateFile(@"files\hello.txt", "hello");
+        var outPath = _dir.ManifestPath();
+
+        await BuildService().ScanAsync(new ScanRequest(
+            RootPath: FilesRoot,
+            OutputPath: outPath,
+            ComputeHash: true));
+
+        var doc = await new JsonlManifestReader().ReadAsync(outPath);
+        var entry = Assert.Single(doc.Entries);
+        // SHA-256 of "hello"
+        Assert.Equal(
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+            entry.Checksum);
+        Assert.Equal("SHA-256", entry.ChecksumAlgorithm);
+        Assert.Equal(FileStatus.Ok, entry.Status);
+    }
+
+    [Fact]
+    public async Task ScanAsync_RerunsProduceSameFileEntries_ModuloHeaderTimestamp()
+    {
+        _dir.CreateFile(@"files\one.txt", "one");
+        _dir.CreateFile(@"files\two.txt", "two");
+
+        var firstPath = _dir.ManifestPath("first.jsonl");
+        var secondPath = _dir.ManifestPath("second.jsonl");
+        await BuildService().ScanAsync(new ScanRequest(FilesRoot, firstPath, RunId: "r"));
+        await BuildService().ScanAsync(new ScanRequest(FilesRoot, secondPath, RunId: "r"));
+
+        var a = await new JsonlManifestReader().ReadAsync(firstPath);
+        var b = await new JsonlManifestReader().ReadAsync(secondPath);
+        Assert.Equal(
+            a.Entries.Select(e => (e.RelativePath.Value, e.SizeBytes, e.LastModifiedUtc)).ToHashSet(),
+            b.Entries.Select(e => (e.RelativePath.Value, e.SizeBytes, e.LastModifiedUtc)).ToHashSet());
     }
 }

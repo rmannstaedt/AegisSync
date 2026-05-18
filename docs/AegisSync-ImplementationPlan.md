@@ -120,37 +120,43 @@ AegisSync/
 
 ## 8. Deliverable roadmap at a glance
 
-| Phase | Milestone label                  | What the user can do                                                       | Executable / role                                  | Real, simulated, or absent                       |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  0    | Project skeleton                 | Build the solution and run the test suite                                  | none                                               | No AegisSync feature yet                         |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  1    | File inspection & manifest       | Inspect a single file; scan a folder; produce a JSONL metadata             | CLI                                                | Local only                                       |
-|       |                                  |   + hash manifest                                                          |                                                    |                                                  |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  2    | Compare & plan                   | Diff two manifests; produce a reviewable one-way left-to-right JSON plan   | CLI                                                | No file copy yet                                 |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  3    | Local verified copy              | Execute an approved plan; copy + verify by checksum;                       | CLI (in-process executor)                          | No staging, no endpoint, no service host, no WPF |
-|       |                                  |   produce Markdown + JSON reports                                          |                                                    |                                                  |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  4    | Single-file staged endpoint      | Master-CLI copies one file into staging and writes a ready marker;         | CLI (master-role and endpoint-role                 | One physical machine simulating FIREBIRD/AEGIS   |
-|       |   verification                   |   endpoint-CLI verifies and finalizes (or fails) and writes a result file; |    subcommands, in-process)                        |    via separate folders; one file per invocation |
-|       |                                  |   master reads the result                                                  |                                                    |                                                  |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  5    | Multi-file staged transfer       | Same staged workflow for a whole plan; per-action event log;               | CLI (in-process)                                   | Still one physical machine;                      |
-|       |                                  |   report shows successes, failures, verification results                   |                                                    |   still no service-host process                  |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  6    | Service-host master and endpoint | Run master and endpoint as separate console-runnable service-host          | `AegisSync.Service --role master/--role endpoint`  | Still no WPF; usually one machine for smoke;     |
-|       |                                  |   processes pointing at shared folders                                     |                                                    |   resume not yet wired                           |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  7    | Job-level resume                 | Kill a service mid-job; restart; the job resumes, completed actions are    | `AegisSync.Service` (master + endpoint)            | Still no WPF                                     |
-|       |                                  |  not repeated, interrupted transfers redo from the beginning               |                                                    |                                                  |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  8    | WPF control surface              | Load/create profiles, run compare, review the plan, submit for execution,  | `AegisSync.Presentation.Wpf` + `AegisSync.Service` | Production hardening still ongoing               |
-|       |                                  |   monitor progress, open reports — all from a WPF window                   |                                                    |                                                  |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
-|  9+   | Hardening                        | Deep verify all files, quarantine policy, right-to-left,                   | various                                            | Each phase explicitly scoped                     |
-|       |                                  |   baseline-state two-way sync, operational hardening                       |                                                    |                                                  |
-|-------|----------------------------------|----------------------------------------------------------------------------|----------------------------------------------------|--------------------------------------------------|
+| Phase | Milestone label             | What the user can do                                 | Executable / role                                  | Real, simulated, or absent        |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  0    | Project skeleton            | Build the solution and run the test suite            | none                                               | No AegisSync feature yet          |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  1    | File inspection & manifest  | Inspect a single file; scan a folder; produce a      | CLI                                                | Local only                        |
+|       |                             | JSONL metadata + hash manifest                       |                                                    |                                   |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  2    | Compare & plan              | Diff two manifests; produce a reviewable one-way     | CLI                                                | No file copy yet                  |
+|       |                             | left-to-right JSON plan                              |                                                    |                                   |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  3    | Local verified copy         | Execute an approved plan; copy + verify by checksum; | CLI (in-process executor)                          | No staging, no endpoint, no       |
+|       |                             | produce Markdown + JSON reports                      |                                                    | service host, no WPF              |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  4    | Single-file staged endpoint | Master-CLI copies one file into staging and writes a | CLI (master-role and endpoint-role                 | One physical machine simulating   |
+|       | verification                | ready marker; endpoint-CLI verifies and finalizes    |    subcommands, in-process)                        | FIREBIRD/AEGIS via separate       |
+|       |                             | (or fails) and writes a result file; master reads    |                                                    | folders; one file per invocation  |
+|       |                             | the result                                           |                                                    |                                   |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  5    | Multi-file staged transfer  | Same staged workflow for a whole plan; per-action    | CLI (in-process)                                   | Still one physical machine;       |
+|       |                             | event log; report shows successes, failures,         |                                                    | still no service-host process     |
+|       |                             | verification results                                 |                                                    | still no service-host process     |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  6    | Service-host master and     | Run master and endpoint as separate console-runnable | `AegisSync.Service --role master/--role endpoint`  | Still no WPF; usually one machine |
+|       | endpoint                    | service-host processes pointing at shared folders    |                                                    | for smoke; resume not yet wired   |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  7    | Job-level resume            | Kill a service mid-job; restart; the job resumes,    | `AegisSync.Service` (master + endpoint)            | Still no WPF                      |
+|       |                             | completed actions are not repeated, interrupted      |                                                    |                                   |
+|       |                             | transfers redo from the beginning                    |                                                    |                                   |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  8    | WPF control surface         | Load/create profiles, run compare, review the plan,  | `AegisSync.Presentation.Wpf` + `AegisSync.Service` | Production hardening still        |
+|       |                             | submit for execution, monitor progress, open reports |                                                    | ongoing                           |
+|       |                             | — all from a WPF window                              |                                                    |                                   |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+|  9+   | Hardening                   | Deep verify all files, quarantine policy,            | various                                            | Each phase explicitly scoped      |
+|       |                             | right-to-left, baseline-state two-way sync,          |                                                    |                                   |
+|       |                             | operational hardening                                |                                                    |                                   |
+|-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
 
 ## 9. Three large milestones (mapped to phases)
 
