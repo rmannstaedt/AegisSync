@@ -11,13 +11,20 @@ public sealed class ReportBuilder
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         var stateByActionId = states.ToDictionary(s => s.ActionId);
 
-        // Collect the latest non-empty detail per action — preserves info from earlier transitions
-        // (e.g., staging hash recorded at CopiedToStaging) when the final event has no detail.
-        var detailByActionId = new Dictionary<string, string?>();
+        // Merge every event's Details into a per-action accumulator so a value recorded earlier
+        // (e.g., stagingHash on CopiedToStaging) is preserved even when a later event in the
+        // same action carries no details.
+        var detailsByActionId = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
         await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
         {
-            if (!string.IsNullOrEmpty(ev.Detail))
-                detailByActionId[ev.ActionId] = ev.Detail;
+            if (ev.Details is null) continue;
+            if (!detailsByActionId.TryGetValue(ev.ActionId, out var acc))
+            {
+                acc = new Dictionary<string, string>(StringComparer.Ordinal);
+                detailsByActionId[ev.ActionId] = acc;
+            }
+            foreach (var kv in ev.Details)
+                acc[kv.Key] = kv.Value;
         }
 
         var entries = new List<ActionReportEntry>();
@@ -27,9 +34,11 @@ public sealed class ReportBuilder
                 ? s
                 : new ActionCurrentState { ActionId = action.ActionId, State = ActionState.Approved };
 
-            var detail = detailByActionId.GetValueOrDefault(action.ActionId);
-            var actualHash = ExtractField(detail, "actualHash");
-            var failedPayloadPath = ExtractField(detail, "failedPayloadPath");
+            detailsByActionId.TryGetValue(action.ActionId, out var details);
+            string? actualHash = details?.GetValueOrDefault("actualHash");
+            string? failedPayloadPath = details?.GetValueOrDefault("failedPayloadPath");
+            if (string.IsNullOrEmpty(actualHash)) actualHash = null;
+            if (string.IsNullOrEmpty(failedPayloadPath)) failedPayloadPath = null;
 
             entries.Add(new ActionReportEntry
             {
@@ -67,18 +76,5 @@ public sealed class ReportBuilder
             Summary = summary,
             Actions = entries
         };
-    }
-
-    private static string? ExtractField(string? detail, string fieldName)
-    {
-        if (string.IsNullOrEmpty(detail)) return null;
-        var key = fieldName + "=";
-        var i = detail.IndexOf(key, StringComparison.Ordinal);
-        if (i < 0) return null;
-        var start = i + key.Length;
-        var end = detail.IndexOf(';', start);
-        var raw = end < 0 ? detail[start..] : detail[start..end];
-        var trimmed = raw.Trim();
-        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 }

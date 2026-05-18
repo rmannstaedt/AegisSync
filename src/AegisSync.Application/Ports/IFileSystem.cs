@@ -15,6 +15,7 @@ public interface IFileSystem
     void Move(string fromPath, string toPath, bool overwrite);
     void Delete(string absolutePath);
     void EnsureDirectoryFor(string filePath);
+    void EnsureDirectory(string directoryPath);
     long? GetAvailableFreeSpace(string anyPathOnVolume);
     IEnumerable<string> EnumerateFiles(string directory, string searchPattern);
 }

@@ -79,6 +79,12 @@ public sealed class SystemFileSystem : IFileSystem
             Directory.CreateDirectory(dir);
     }
 
+    public void EnsureDirectory(string directoryPath)
+    {
+        if (!string.IsNullOrEmpty(directoryPath))
+            Directory.CreateDirectory(directoryPath);
+    }
+
     public IEnumerable<string> EnumerateFiles(string directory, string searchPattern)
     {
         if (!Directory.Exists(directory)) return [];

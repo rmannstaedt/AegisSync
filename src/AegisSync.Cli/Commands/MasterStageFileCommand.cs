@@ -19,6 +19,11 @@ public static class MasterStageFileCommand
             Description = "Path to the endpoint AegisSyncJobs folder.",
             Required = true
         };
+        var sourceRootOption = new Option<string?>("--source-root", [])
+        {
+            Description = "Optional source-root path. When given, the marker's relativePath is " +
+                          "derived as <source> relative to <source-root> (preserves subdirectory structure)."
+        };
         var overwriteOption = new Option<bool>("--overwrite", [])
         {
             Description = "Allow finalization to overwrite an existing destination."
@@ -37,6 +42,7 @@ public static class MasterStageFileCommand
         cmd.Add(sourceOption);
         cmd.Add(destOption);
         cmd.Add(jobsOption);
+        cmd.Add(sourceRootOption);
         cmd.Add(overwriteOption);
         cmd.Add(runIdOption);
         cmd.Add(actionIdOption);
@@ -46,6 +52,7 @@ public static class MasterStageFileCommand
             var source = pr.GetRequiredValue(sourceOption);
             var dest = pr.GetRequiredValue(destOption);
             var jobs = pr.GetRequiredValue(jobsOption);
+            var sourceRoot = pr.GetValue(sourceRootOption);
             var overwrite = pr.GetValue(overwriteOption);
             var runId = pr.GetValue(runIdOption);
             var actionId = pr.GetValue(actionIdOption);
@@ -56,10 +63,26 @@ public static class MasterStageFileCommand
                 return 1;
             }
 
+            RelativeFilePath? relative = null;
+            if (!string.IsNullOrWhiteSpace(sourceRoot))
+            {
+                try
+                {
+                    var rel = System.IO.Path.GetRelativePath(sourceRoot, source.FullName);
+                    relative = RelativeFilePath.Parse(rel);
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"Cannot derive relative path from --source-root: {ex.Message}");
+                    return 1;
+                }
+            }
+
             var outcome = await staging.StageFileAsync(
                 source.FullName,
                 dest,
                 jobs,
+                relativePath: relative,
                 runId: runId,
                 actionId: actionId,
                 finalizationMode: overwrite ? FinalizationMode.Overwrite : FinalizationMode.CreateNew,
@@ -67,6 +90,7 @@ public static class MasterStageFileCommand
 
             Console.WriteLine($"Run id:      {outcome.Marker.RunId}");
             Console.WriteLine($"Action id:   {outcome.Marker.ActionId}");
+            Console.WriteLine($"Relative:    {outcome.Marker.RelativePath.Value}");
             Console.WriteLine($"Staged at:   {outcome.StagedPayloadPath}");
             Console.WriteLine($"Marker:      {outcome.MarkerPath}");
             Console.WriteLine($"Bytes:       {outcome.Marker.ExpectedSizeBytes}");

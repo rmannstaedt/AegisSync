@@ -19,6 +19,7 @@ public sealed class MasterStagingService
         string sourcePath,
         string finalDestinationPath,
         string endpointJobsFolder,
+        RelativeFilePath? relativePath = null,
         string? runId = null,
         string? actionId = null,
         FinalizationMode finalizationMode = FinalizationMode.CreateNew,
@@ -27,17 +28,25 @@ public sealed class MasterStagingService
         var resolvedRunId = string.IsNullOrWhiteSpace(runId) ? Guid.NewGuid().ToString("N") : runId;
         var resolvedActionId = string.IsNullOrWhiteSpace(actionId) ? "act-0001" : actionId;
 
-        // Derive relative path = filename of the final destination, treated as a single segment.
-        // For Phase 4 we stage one file at a time; relative-path discipline is enforced by callers.
-        var relativeName = Path.GetFileName(finalDestinationPath);
-        if (string.IsNullOrWhiteSpace(relativeName))
-            throw new ArgumentException("finalDestinationPath must include a filename.", nameof(finalDestinationPath));
-        var relative = RelativeFilePath.Parse(relativeName);
+        // Use the caller-supplied relative path when given (preserves subpath like sub/file.bin).
+        // Otherwise fall back to deriving from the destination filename — single-file stage paths.
+        RelativeFilePath relative;
+        if (relativePath is not null)
+        {
+            relative = relativePath;
+        }
+        else
+        {
+            var relativeName = Path.GetFileName(finalDestinationPath);
+            if (string.IsNullOrWhiteSpace(relativeName))
+                throw new ArgumentException("finalDestinationPath must include a filename.", nameof(finalDestinationPath));
+            relative = RelativeFilePath.Parse(relativeName);
+        }
 
         // Staging root = destination-volume\.AegisSyncStaging\incoming\
         var stagingRoot = ResolveStagingRoot(finalDestinationPath);
         var incomingDir = Path.Combine(stagingRoot, "incoming");
-        _fs.EnsureDirectoryFor(Path.Combine(incomingDir, "_"));
+        _fs.EnsureDirectory(incomingDir);
 
         var stagedName = StagedPayloadName.Generate(resolvedRunId, resolvedActionId, relative);
         var stagedPath = Path.Combine(incomingDir, stagedName);
@@ -70,7 +79,7 @@ public sealed class MasterStagingService
         };
 
         var markerDir = EndpointJobLayout.Incoming(endpointJobsFolder);
-        _fs.EnsureDirectoryFor(Path.Combine(markerDir, "_"));
+        _fs.EnsureDirectory(markerDir);
         var markerPath = await _markerWriter.WriteAsync(marker, markerDir, cancellationToken);
 
         return new StageOutcome(marker, stagedPath, markerPath);

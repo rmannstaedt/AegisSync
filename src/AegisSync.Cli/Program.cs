@@ -36,7 +36,7 @@ rootCommand.Add(InspectFileCommand.Build(hashCalculator));
 rootCommand.Add(CompareCommand.Build(manifestReader));
 rootCommand.Add(PlanCommand.Build(manifestReader, planWriter, clock));
 rootCommand.Add(ProfileCommand.Build(profileRepo));
-rootCommand.Add(PreflightCommand.Build(profileRepo, preflightService, jobRoot));
+rootCommand.Add(PreflightCommand.Build(profileRepo, planReader, preflightService, jobRoot));
 rootCommand.Add(ExecuteCommand.Build(planReader, jobStore, localExecutor, stagedExecutor, reportBuilder, mdReportWriter, jsonReportWriter));
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter));
 rootCommand.Add(MasterCommand.Build(masterStaging));

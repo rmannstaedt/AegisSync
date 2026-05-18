@@ -7,10 +7,6 @@ namespace AegisSync.Application;
 //                                                                         → DestinationVerificationFailed
 //                                                                         → Failed
 // Source drift or missing source short-circuits to Skipped.
-//
-// Master and endpoint share the endpoint-jobs folder. The executor polls the FS for
-// completed/result.json or failed/failure.json; the endpoint runs in another process
-// (or thread, for tests) and writes those artifacts.
 public sealed class StagedTransferExecutor
 {
     private readonly IFileSystem _fs;
@@ -41,9 +37,14 @@ public sealed class StagedTransferExecutor
         foreach (var action in job.Plan.Actions)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            // Track the last state emitted so an outer-catch failure event records
+            // an accurate FromState (L1).
+            var last = ActionState.Approved;
+
             try
             {
-                await ExecuteSingleAsync(job, action, endpointJobsFolder, cancellationToken);
+                await ExecuteSingleAsync(job, action, endpointJobsFolder, s => last = s, cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -51,59 +52,63 @@ public sealed class StagedTransferExecutor
             }
             catch (Exception ex)
             {
-                // SR-FILE-005: contained per-action error; the run continues.
-                await EmitAsync(job, action, ActionState.Approved, ActionState.Failed,
-                    "Unhandled error", ex.Message, cancellationToken);
+                // SR-FILE-005: contained per-action error.
+                await EmitAsync(job, action, last, ActionState.Failed,
+                    "Unhandled error",
+                    new Dictionary<string, string> { ["error"] = ex.Message },
+                    cancellationToken);
             }
         }
     }
 
     private async Task ExecuteSingleAsync(
-        JobHandle job, SyncAction action, string endpointJobs, CancellationToken ct)
+        JobHandle job, SyncAction action, string endpointJobs,
+        Action<ActionState> recordState, CancellationToken ct)
     {
         switch (action.Type)
         {
             case SyncActionType.CopyNew:
             case SyncActionType.CopyOverwrite:
-                await ExecuteCopyAsync(job, action, endpointJobs, ct);
+                await ExecuteCopyAsync(job, action, endpointJobs, recordState, ct);
                 break;
 
             case SyncActionType.Verify:
-                // Staged-path verify-only is out of scope for Phase 5; emit informational Finalized.
-                await EmitAsync(job, action, ActionState.Approved, ActionState.Finalized,
-                    "Verify in staged mode: assumed verified.", null, ct);
+                await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Finalized,
+                    "Verify in staged mode: assumed verified.", null, recordState, ct);
                 break;
 
             case SyncActionType.Report:
-                await EmitAsync(job, action, ActionState.Approved, ActionState.Finalized,
-                    "Reported; no action taken.", null, ct);
+                await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Finalized,
+                    "Reported; no action taken.", null, recordState, ct);
                 break;
         }
     }
 
     private async Task ExecuteCopyAsync(
-        JobHandle job, SyncAction action, string endpointJobs, CancellationToken ct)
+        JobHandle job, SyncAction action, string endpointJobs,
+        Action<ActionState> recordState, CancellationToken ct)
     {
         var sourcePath = CombineUnderRoot(job.Plan.LeftRoot, action.RelativePath);
         var finalDestPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);
 
-        // SR-FILE-003: pre-action source revalidation.
         var meta = _fs.TryGetMetadata(sourcePath);
         if (meta is null)
         {
-            await EmitAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                "Source missing at execution time.", sourcePath, ct);
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                "Source missing at execution time.",
+                new() { ["sourcePath"] = sourcePath }, recordState, ct);
             return;
         }
         if (HasDrifted(action, meta))
         {
-            await EmitAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                "Source drifted from plan (size or mtime changed).", sourcePath, ct);
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                "Source drifted from plan (size or mtime changed).",
+                new() { ["sourcePath"] = sourcePath }, recordState, ct);
             return;
         }
 
-        await EmitAsync(job, action, ActionState.Approved, ActionState.CopyingToStaging,
-            "Streaming source to destination-volume staging.", null, ct);
+        await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.CopyingToStaging,
+            "Streaming source to destination-volume staging.", null, recordState, ct);
 
         StageOutcome stage;
         try
@@ -112,6 +117,7 @@ public sealed class StagedTransferExecutor
                 sourcePath: sourcePath,
                 finalDestinationPath: finalDestPath,
                 endpointJobsFolder: endpointJobs,
+                relativePath: action.RelativePath,            // M2: preserve subpath
                 runId: job.RunId,
                 actionId: action.ActionId,
                 finalizationMode: action.Type == SyncActionType.CopyOverwrite
@@ -119,63 +125,87 @@ public sealed class StagedTransferExecutor
                     : FinalizationMode.CreateNew,
                 cancellationToken: ct);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
-            await EmitAsync(job, action, ActionState.CopyingToStaging, ActionState.Failed,
-                $"Staging failed: {ex.Message}", null, ct);
+            await EmitAndTrackAsync(job, action, ActionState.CopyingToStaging, ActionState.Failed,
+                $"Staging failed: {ex.Message}",
+                new() { ["error"] = ex.Message }, recordState, ct);
             return;
         }
 
-        await EmitAsync(job, action, ActionState.CopyingToStaging, ActionState.CopiedToStaging,
+        await EmitAndTrackAsync(job, action, ActionState.CopyingToStaging, ActionState.CopiedToStaging,
             $"Staged {stage.Marker.ExpectedSizeBytes} bytes; hash={stage.Marker.ExpectedChecksum}.",
-            stage.StagedPayloadPath, ct);
+            new()
+            {
+                ["stagingPath"] = stage.StagedPayloadPath,
+                ["stagingHash"] = stage.Marker.ExpectedChecksum,
+                ["bytes"] = stage.Marker.ExpectedSizeBytes.ToString()
+            },
+            recordState, ct);
 
-        // Test hook: lets tests simulate corruption or synchronously pump the endpoint.
         if (_options.AfterStageAsync is not null)
             await _options.AfterStageAsync(stage, ct);
 
-        await EmitAsync(job, action, ActionState.CopiedToStaging, ActionState.DestinationVerifying,
-            "Awaiting endpoint result.", stage.MarkerPath, ct);
+        await EmitAndTrackAsync(job, action, ActionState.CopiedToStaging, ActionState.DestinationVerifying,
+            "Awaiting endpoint result.",
+            new() { ["markerPath"] = stage.MarkerPath }, recordState, ct);
 
         var pollOutcome = await PollForResultAsync(endpointJobs, job.RunId, action.ActionId, ct);
 
         switch (pollOutcome.Kind)
         {
             case PollResultKind.Succeeded:
-                await EmitAsync(job, action, ActionState.DestinationVerifying, ActionState.Finalized,
+                await EmitAndTrackAsync(job, action,
+                    ActionState.DestinationVerifying, ActionState.Finalized,
                     "Endpoint finalized.",
-                    $"actualHash={pollOutcome.Result?.ActualChecksum}; expectedHash={pollOutcome.Result?.ExpectedChecksum}",
-                    ct);
+                    new()
+                    {
+                        ["actualHash"] = pollOutcome.Result?.ActualChecksum ?? "",
+                        ["expectedHash"] = pollOutcome.Result?.ExpectedChecksum ?? ""
+                    }, recordState, ct);
                 break;
 
             case PollResultKind.HashMismatch:
                 {
                     var fp = EndpointJobLayout.FailedPayloadPath(endpointJobs, job.RunId, action.ActionId);
-                    await EmitAsync(job, action,
+                    await EmitAndTrackAsync(job, action,
                         ActionState.DestinationVerifying, ActionState.DestinationVerificationFailed,
                         $"Endpoint hash mismatch: expected {pollOutcome.Failure?.ExpectedChecksum}, got {pollOutcome.Failure?.ActualChecksum}.",
-                        $"failedPayloadPath={fp}; actualHash={pollOutcome.Failure?.ActualChecksum}",
-                        ct);
+                        new()
+                        {
+                            ["failedPayloadPath"] = fp,
+                            ["actualHash"] = pollOutcome.Failure?.ActualChecksum ?? "",
+                            ["expectedHash"] = pollOutcome.Failure?.ExpectedChecksum ?? ""
+                        }, recordState, ct);
                     break;
                 }
 
             case PollResultKind.Rejected:
-                await EmitAsync(job, action,
+                await EmitAndTrackAsync(job, action,
                     ActionState.DestinationVerifying, ActionState.Failed,
-                    "Endpoint rejected (allowlist).", pollOutcome.Failure?.Message, ct);
+                    "Endpoint rejected (allowlist).",
+                    new() { ["message"] = pollOutcome.Failure?.Message ?? "" }, recordState, ct);
                 break;
 
             case PollResultKind.OtherFailure:
-                await EmitAsync(job, action,
+                await EmitAndTrackAsync(job, action,
                     ActionState.DestinationVerifying, ActionState.Failed,
                     $"Endpoint failure: {pollOutcome.Failure?.FailureStage}.",
-                    pollOutcome.Failure?.Message, ct);
+                    new()
+                    {
+                        ["failureStage"] = pollOutcome.Failure?.FailureStage ?? "",
+                        ["message"] = pollOutcome.Failure?.Message ?? ""
+                    }, recordState, ct);
                 break;
 
             case PollResultKind.Timeout:
-                await EmitAsync(job, action,
+                await EmitAndTrackAsync(job, action,
                     ActionState.DestinationVerifying, ActionState.Failed,
-                    "Timed out waiting for endpoint result.", null, ct);
+                    "Timed out waiting for endpoint result.", null, recordState, ct);
                 break;
         }
     }
@@ -219,8 +249,7 @@ public sealed class StagedTransferExecutor
                 }
             }
 
-            try { await Task.Delay(_options.PollInterval, ct); }
-            catch (OperationCanceledException) { throw; }
+            await Task.Delay(_options.PollInterval, ct);
         }
 
         return new PollResult(PollResultKind.Timeout, null, null);
@@ -239,10 +268,20 @@ public sealed class StagedTransferExecutor
         return Path.Combine(root, native);
     }
 
+    private async Task EmitAndTrackAsync(
+        JobHandle job, SyncAction action,
+        ActionState from, ActionState to,
+        string? message, Dictionary<string, string>? details,
+        Action<ActionState> recordState, CancellationToken ct)
+    {
+        recordState(to);
+        await EmitAsync(job, action, from, to, message, details, ct);
+    }
+
     private async Task EmitAsync(
         JobHandle job, SyncAction action,
         ActionState from, ActionState to,
-        string? message, string? detail,
+        string? message, IReadOnlyDictionary<string, string>? details,
         CancellationToken ct)
     {
         await job.EventLog.AppendAsync(new ActionEvent
@@ -252,7 +291,7 @@ public sealed class StagedTransferExecutor
             FromState = from,
             ToState = to,
             Message = message,
-            Detail = detail
+            Details = details
         }, ct);
     }
 }

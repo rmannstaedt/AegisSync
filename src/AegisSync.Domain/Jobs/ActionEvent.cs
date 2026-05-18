@@ -8,6 +8,11 @@ public sealed record ActionEvent
     public required DateTimeOffset Timestamp { get; init; }
     public required ActionState FromState { get; init; }
     public required ActionState ToState { get; init; }
+
+    // Human-readable summary of the transition. Shown in reports.
     public string? Message { get; init; }
-    public string? Detail { get; init; }
+
+    // Structured key/value fields for tooling. Replaces an earlier free-form "Detail" string
+    // so that hashes, paths, and the like don't have to be parsed out of a delimited blob.
+    public IReadOnlyDictionary<string, string>? Details { get; init; }
 }

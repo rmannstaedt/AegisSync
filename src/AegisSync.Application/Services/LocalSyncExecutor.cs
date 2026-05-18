@@ -30,9 +30,13 @@ public sealed class LocalSyncExecutor
         {
             cancellationToken.ThrowIfCancellationRequested();
 
+            // Track the last state emitted for this action so an outer-catch failure event
+            // records an accurate FromState (L1).
+            var last = ActionState.Approved;
+
             try
             {
-                await ExecuteSingleAsync(job, action, cancellationToken);
+                await ExecuteSingleAsync(job, action, s => last = s, cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -41,13 +45,16 @@ public sealed class LocalSyncExecutor
             catch (Exception ex)
             {
                 // SR-FILE-005: per-action error capture.
-                await EmitAsync(job, action, ActionState.Approved, ActionState.Failed,
-                    "Unhandled error", ex.Message, cancellationToken);
+                await EmitAsync(job, action, last, ActionState.Failed,
+                    "Unhandled error",
+                    new Dictionary<string, string> { ["error"] = ex.Message },
+                    cancellationToken);
             }
         }
     }
 
-    private async Task ExecuteSingleAsync(JobHandle job, SyncAction action, CancellationToken ct)
+    private async Task ExecuteSingleAsync(
+        JobHandle job, SyncAction action, Action<ActionState> recordState, CancellationToken ct)
     {
         var leftRoot = job.Plan.LeftRoot;
         var rightRoot = job.Plan.RightRoot;
@@ -58,47 +65,48 @@ public sealed class LocalSyncExecutor
         {
             case SyncActionType.CopyNew:
             case SyncActionType.CopyOverwrite:
-                await ExecuteCopyAsync(job, action, leftPath, rightPath, ct);
+                await ExecuteCopyAsync(job, action, leftPath, rightPath, recordState, ct);
                 break;
 
             case SyncActionType.Verify:
-                await ExecuteVerifyAsync(job, action, rightPath, ct);
+                await ExecuteVerifyAsync(job, action, rightPath, recordState, ct);
                 break;
 
             case SyncActionType.Report:
-                // Informational only. Transition straight to Finalized so the snapshot
-                // shows the action was considered. No I/O performed.
-                await EmitAsync(job, action, ActionState.Approved, ActionState.Finalized,
-                    "Reported; no action taken.", null, ct);
+                await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Finalized,
+                    "Reported; no action taken.", null, recordState, ct);
                 break;
         }
     }
 
     private async Task ExecuteCopyAsync(
-        JobHandle job, SyncAction action, string sourcePath, string destinationPath, CancellationToken ct)
+        JobHandle job, SyncAction action, string sourcePath, string destinationPath,
+        Action<ActionState> recordState, CancellationToken ct)
     {
         // Pre-action source revalidation (SR-FILE-003).
         var sourceMeta = _fs.TryGetMetadata(sourcePath);
         if (sourceMeta is null)
         {
-            await EmitAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                "Source file missing at execution time.", sourcePath, ct);
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                "Source file missing at execution time.",
+                new() { ["sourcePath"] = sourcePath }, recordState, ct);
             return;
         }
         if (HasDrifted(action, sourceMeta))
         {
-            await EmitAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                "Source file drifted from plan (size or mtime changed).", sourcePath, ct);
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                "Source file drifted from plan (size or mtime changed).",
+                new() { ["sourcePath"] = sourcePath }, recordState, ct);
             return;
         }
 
-        // Ensure destination directory exists before staging.
         _fs.EnsureDirectoryFor(destinationPath);
 
         var stagingPath = destinationPath + StagingSuffix;
 
-        await EmitAsync(job, action, ActionState.Approved, ActionState.CopyingToStaging,
-            "Copying to staging.", stagingPath, ct);
+        await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.CopyingToStaging,
+            "Copying to staging.",
+            new() { ["stagingPath"] = stagingPath }, recordState, ct);
 
         CopyOutcome outcome;
         try
@@ -114,82 +122,87 @@ public sealed class LocalSyncExecutor
         if (outcome.Status != FileStatus.Ok)
         {
             TryDelete(stagingPath);
-            await EmitAsync(job, action, ActionState.CopyingToStaging, ActionState.Skipped,
-                "Source changed during copy (unstable).", stagingPath, ct);
+            await EmitAndTrackAsync(job, action, ActionState.CopyingToStaging, ActionState.Skipped,
+                "Source changed during copy (unstable).",
+                new() { ["stagingPath"] = stagingPath }, recordState, ct);
             return;
         }
 
-        await EmitAsync(job, action, ActionState.CopyingToStaging, ActionState.CopiedToStaging,
-            $"Copied {outcome.SizeBytes} bytes.", null, ct);
+        await EmitAndTrackAsync(job, action, ActionState.CopyingToStaging, ActionState.CopiedToStaging,
+            $"Copied {outcome.SizeBytes} bytes.",
+            new() { ["bytes"] = outcome.SizeBytes.ToString() }, recordState, ct);
 
-        await EmitAsync(job, action, ActionState.CopiedToStaging, ActionState.DestinationVerifying,
-            "Verifying destination hash.", null, ct);
+        await EmitAndTrackAsync(job, action, ActionState.CopiedToStaging, ActionState.DestinationVerifying,
+            "Verifying destination hash.", null, recordState, ct);
 
-        // SR-VERIFY-002: verify created/modified files by default. The hash from CopyWithHash
-        // is the destination hash because we hashed bytes as we wrote them.
+        // SR-VERIFY-002.
         if (!string.IsNullOrEmpty(action.ExpectedChecksum) &&
             !string.Equals(action.ExpectedChecksum, outcome.Hash, StringComparison.OrdinalIgnoreCase))
         {
             TryDelete(stagingPath);
-            await EmitAsync(job, action, ActionState.DestinationVerifying,
+            await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying,
                 ActionState.DestinationVerificationFailed,
                 $"Hash mismatch: expected {action.ExpectedChecksum}, got {outcome.Hash}.",
-                Detail(action, outcome), ct);
+                HashDetails(action, outcome), recordState, ct);
             return;
         }
 
-        await EmitAsync(job, action, ActionState.DestinationVerifying, ActionState.Finalizing,
-            "Finalizing (atomic move).", null, ct);
+        await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying, ActionState.Finalizing,
+            "Finalizing (atomic move).", null, recordState, ct);
 
         var overwrite = action.Type == SyncActionType.CopyOverwrite;
         _fs.Move(stagingPath, destinationPath, overwrite);
 
-        await EmitAsync(job, action, ActionState.Finalizing, ActionState.Finalized,
-            $"Finalized; hash={outcome.Hash}.", Detail(action, outcome), ct);
+        await EmitAndTrackAsync(job, action, ActionState.Finalizing, ActionState.Finalized,
+            $"Finalized; hash={outcome.Hash}.",
+            HashDetails(action, outcome), recordState, ct);
     }
 
     private async Task ExecuteVerifyAsync(
-        JobHandle job, SyncAction action, string destinationPath, CancellationToken ct)
+        JobHandle job, SyncAction action, string destinationPath,
+        Action<ActionState> recordState, CancellationToken ct)
     {
         if (!_fs.FileExists(destinationPath))
         {
-            await EmitAsync(job, action, ActionState.Approved, ActionState.Failed,
-                "Verify target missing.", destinationPath, ct);
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Failed,
+                "Verify target missing.",
+                new() { ["destinationPath"] = destinationPath }, recordState, ct);
             return;
         }
 
-        await EmitAsync(job, action, ActionState.Approved, ActionState.DestinationVerifying,
-            "Hashing destination.", destinationPath, ct);
+        await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.DestinationVerifying,
+            "Hashing destination.",
+            new() { ["destinationPath"] = destinationPath }, recordState, ct);
 
         var outcome = await _hashCalculator.ComputeAsync(destinationPath, ct);
 
         if (outcome.Status != FileStatus.Ok)
         {
-            await EmitAsync(job, action, ActionState.DestinationVerifying, ActionState.Skipped,
-                "Destination changed during verify (unstable).", destinationPath, ct);
+            await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying, ActionState.Skipped,
+                "Destination changed during verify (unstable).",
+                new() { ["destinationPath"] = destinationPath }, recordState, ct);
             return;
         }
 
         if (!string.IsNullOrEmpty(action.ExpectedChecksum) &&
             !string.Equals(action.ExpectedChecksum, outcome.Hash, StringComparison.OrdinalIgnoreCase))
         {
-            await EmitAsync(job, action, ActionState.DestinationVerifying,
+            await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying,
                 ActionState.DestinationVerificationFailed,
                 $"Hash mismatch: expected {action.ExpectedChecksum}, got {outcome.Hash}.",
-                $"actualHash={outcome.Hash}", ct);
+                new() { ["actualHash"] = outcome.Hash ?? "" }, recordState, ct);
             return;
         }
 
-        await EmitAsync(job, action, ActionState.DestinationVerifying, ActionState.Finalized,
-            $"Verified; hash={outcome.Hash}.", $"actualHash={outcome.Hash}", ct);
+        await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying, ActionState.Finalized,
+            $"Verified; hash={outcome.Hash}.",
+            new() { ["actualHash"] = outcome.Hash ?? "" }, recordState, ct);
     }
 
     private static bool HasDrifted(SyncAction action, FileMetadataSnapshot meta)
     {
-        if (action.ExpectedSizeBytes is { } expectedSize && expectedSize != meta.SizeBytes)
-            return true;
-        if (action.ExpectedLastModifiedUtc is { } expectedMtime && expectedMtime != meta.LastModifiedUtc)
-            return true;
+        if (action.ExpectedSizeBytes is { } expectedSize && expectedSize != meta.SizeBytes) return true;
+        if (action.ExpectedLastModifiedUtc is { } expectedMtime && expectedMtime != meta.LastModifiedUtc) return true;
         return false;
     }
 
@@ -199,10 +212,20 @@ public sealed class LocalSyncExecutor
         return Path.Combine(root, native);
     }
 
+    private async Task EmitAndTrackAsync(
+        JobHandle job, SyncAction action,
+        ActionState from, ActionState to,
+        string? message, Dictionary<string, string>? details,
+        Action<ActionState> recordState, CancellationToken ct)
+    {
+        recordState(to);
+        await EmitAsync(job, action, from, to, message, details, ct);
+    }
+
     private async Task EmitAsync(
         JobHandle job, SyncAction action,
         ActionState from, ActionState to,
-        string? message, string? detail,
+        string? message, IReadOnlyDictionary<string, string>? details,
         CancellationToken ct)
     {
         await job.EventLog.AppendAsync(new ActionEvent
@@ -212,7 +235,7 @@ public sealed class LocalSyncExecutor
             FromState = from,
             ToState = to,
             Message = message,
-            Detail = detail
+            Details = details
         }, ct);
     }
 
@@ -221,10 +244,10 @@ public sealed class LocalSyncExecutor
         try { _fs.Delete(path); } catch { /* best-effort cleanup */ }
     }
 
-    private static string? Detail(SyncAction action, CopyOutcome outcome)
-    {
-        var actual = outcome.Hash ?? "";
-        var expected = action.ExpectedChecksum ?? "";
-        return $"actualHash={actual}; expectedHash={expected}";
-    }
+    private static Dictionary<string, string> HashDetails(SyncAction action, CopyOutcome outcome) =>
+        new()
+        {
+            ["actualHash"] = outcome.Hash ?? "",
+            ["expectedHash"] = action.ExpectedChecksum ?? ""
+        };
 }

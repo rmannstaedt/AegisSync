@@ -1,0 +1,162 @@
+namespace AegisSync.Application.Tests;
+
+public class PreflightFreeSpaceTests
+{
+    private static SyncProfile ProfileWithPair(string left, string right, string id = "p") =>
+        new()
+        {
+            Id = "p1",
+            Name = "Test",
+            FolderPairs =
+            [
+                new FolderPair { Id = id, LeftPath = left, RightPath = right, IsEnabled = true }
+            ]
+        };
+
+    private static SyncPlan PlanWith(string leftRoot, string rightRoot, params (string Rel, long Bytes)[] copies)
+    {
+        var actions = new List<SyncAction>();
+        var nextId = 1;
+        foreach (var (rel, bytes) in copies)
+        {
+            actions.Add(new SyncAction
+            {
+                ActionId = $"act-{nextId++:D4}",
+                RelativePath = RelativeFilePath.Parse(rel),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft,
+                ExpectedSizeBytes = bytes
+            });
+        }
+        return new SyncPlan
+        {
+            RunIdCandidate = "test",
+            LeftRoot = leftRoot,
+            RightRoot = rightRoot,
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = actions
+        };
+    }
+
+    [Fact]
+    public void Run_NoPlan_RaisesError_WhenBelowOneGiB()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 512L * 1024 * 1024; // 512 MiB
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
+
+        Assert.Contains(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE"
+            && r.Severity == PreflightSeverity.Error);
+    }
+
+    [Fact]
+    public void Run_NoPlan_RaisesWarning_WhenBetweenOneAndTwoGiB()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 1536L * 1024 * 1024; // 1.5 GiB
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
+
+        Assert.Contains(results, r => r.Code == "PREFLIGHT_LOW_FREE_SPACE"
+            && r.Severity == PreflightSeverity.Warning);
+        Assert.DoesNotContain(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
+    }
+
+    [Fact]
+    public void Run_NoPlan_AmpleFreeSpace_NoFreeSpaceWarnings()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 10L * 1024 * 1024 * 1024; // 10 GiB
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
+
+        Assert.DoesNotContain(results, r =>
+            r.Code is "PREFLIGHT_INSUFFICIENT_FREE_SPACE" or "PREFLIGHT_LOW_FREE_SPACE");
+    }
+
+    [Fact]
+    public void Run_WithPlan_RaisesError_WhenPlanExceedsAvailableSpace()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 10L * 1024 * 1024 * 1024; // 10 GiB
+
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+        var plan = PlanWith(@"C:\Left", @"C:\Right",
+            ("a.bin", 8L * 1024 * 1024 * 1024),
+            ("b.bin", 5L * 1024 * 1024 * 1024));
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs", plan);
+
+        var err = Assert.Single(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
+        Assert.Equal(PreflightSeverity.Error, err.Severity);
+        Assert.Contains("plan needs", err.Message);
+    }
+
+    [Fact]
+    public void Run_WithPlan_AmpleSpace_NoFreeSpaceFindings()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 10L * 1024 * 1024 * 1024; // 10 GiB
+
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+        var plan = PlanWith(@"C:\Left", @"C:\Right", ("a.bin", 1024L * 1024)); // 1 MiB
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs", plan);
+
+        Assert.DoesNotContain(results, r =>
+            r.Code is "PREFLIGHT_INSUFFICIENT_FREE_SPACE" or "PREFLIGHT_LOW_FREE_SPACE");
+    }
+
+    [Fact]
+    public void Run_WithPlan_FreeSpaceMessageUsesPlanSizingPhrase()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 100L * 1024 * 1024; // 100 MiB
+
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+        var plan = PlanWith(@"C:\Left", @"C:\Right", ("big.bin", 200L * 1024 * 1024)); // 200 MiB
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs", plan);
+
+        var err = Assert.Single(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
+        Assert.Contains("plan needs", err.Message);
+        Assert.Contains("MiB", err.Message);
+    }
+
+    [Theory]
+    [InlineData(0L, "0 B")]
+    [InlineData(1023L, "1023 B")]
+    [InlineData(1024L, "1 KiB")]
+    [InlineData(1536L, "1.5 KiB")]
+    [InlineData(1024L * 1024, "1 MiB")]
+    [InlineData(1024L * 1024 * 1024, "1 GiB")]
+    [InlineData(2560L * 1024 * 1024, "2.5 GiB")]
+    public void FormatBytes_UsesBinaryPrefixes(long bytes, string expected)
+    {
+        Assert.Equal(expected, PreflightService.FormatBytes(bytes));
+    }
+}

@@ -32,6 +32,6 @@ public class ActionStateTests
         Assert.Equal("act-0001", ev.ActionId);
         Assert.Equal(ActionState.CopyingToStaging, ev.ToState);
         Assert.Null(ev.Message);
-        Assert.Null(ev.Detail);
+        Assert.Null(ev.Details);
     }
 }

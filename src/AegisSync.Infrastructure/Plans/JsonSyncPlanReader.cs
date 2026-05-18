@@ -31,8 +31,8 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             {
                 ActionId = actionEl.GetProperty("actionId").GetString()!,
                 RelativePath = RelativeFilePath.Parse(actionEl.GetProperty("relativePath").GetString()!),
-                Type = Enum.Parse<SyncActionType>(actionEl.GetProperty("type").GetString()!),
-                Reason = Enum.Parse<ActionReason>(actionEl.GetProperty("reason").GetString()!),
+                Type = Enum.Parse<SyncActionType>(actionEl.GetProperty("type").GetString()!, ignoreCase: true),
+                Reason = Enum.Parse<ActionReason>(actionEl.GetProperty("reason").GetString()!, ignoreCase: true),
                 ExpectedSizeBytes = ReadNullableLong(actionEl, "expectedSizeBytes"),
                 ExpectedLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedLastModifiedUtc"),
                 ExpectedChecksum = ReadNullableString(actionEl, "expectedChecksum"),
@@ -46,8 +46,8 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             RunIdCandidate = root.GetProperty("runIdCandidate").GetString()!,
             LeftRoot = root.GetProperty("leftRoot").GetString()!,
             RightRoot = root.GetProperty("rightRoot").GetString()!,
-            SyncMode = Enum.Parse<SyncMode>(root.GetProperty("syncMode").GetString()!),
-            CompareMode = Enum.Parse<CompareMode>(root.GetProperty("compareMode").GetString()!),
+            SyncMode = Enum.Parse<SyncMode>(root.GetProperty("syncMode").GetString()!, ignoreCase: true),
+            CompareMode = Enum.Parse<CompareMode>(root.GetProperty("compareMode").GetString()!, ignoreCase: true),
             GeneratedAt = root.GetProperty("generatedAt").GetDateTimeOffset(),
             Actions = actions
         };

@@ -17,7 +17,7 @@ public sealed class JsonReadyMarkerReader : IReadyMarkerReader
             SchemaVersion = schemaVersion,
             RunId = root.GetProperty("runId").GetString()!,
             ActionId = root.GetProperty("actionId").GetString()!,
-            Operation = Enum.Parse<ReadyMarkerOperation>(root.GetProperty("operation").GetString()!),
+            Operation = Enum.Parse<ReadyMarkerOperation>(root.GetProperty("operation").GetString()!, ignoreCase: true),
             RelativePath = RelativeFilePath.Parse(root.GetProperty("relativePath").GetString()!),
             StagedPayloadPath = root.GetProperty("stagedPayloadPath").GetString()!,
             FinalDestinationPath = root.GetProperty("finalDestinationPath").GetString()!,
@@ -25,7 +25,7 @@ public sealed class JsonReadyMarkerReader : IReadyMarkerReader
             ExpectedChecksum = root.GetProperty("expectedChecksum").GetString()!,
             ExpectedChecksumAlgorithm = root.TryGetProperty("expectedChecksumAlgorithm", out var ec)
                 ? ec.GetString() ?? "SHA-256" : "SHA-256",
-            FinalizationMode = Enum.Parse<FinalizationMode>(root.GetProperty("finalizationMode").GetString()!),
+            FinalizationMode = Enum.Parse<FinalizationMode>(root.GetProperty("finalizationMode").GetString()!, ignoreCase: true),
             WrittenAt = root.TryGetProperty("writtenAt", out var wa)
                 ? wa.GetDateTimeOffset() : default
         };

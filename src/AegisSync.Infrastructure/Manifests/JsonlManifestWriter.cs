@@ -12,7 +12,7 @@ public sealed class JsonlManifestWriter : IManifestWriter
             bufferSize: 4096,
             useAsync: true);
 
-        return new JsonlWriteSession(new StreamWriter(stream, Encoding.UTF8, leaveOpen: false));
+        return new JsonlWriteSession(new StreamWriter(stream, Encodings.Utf8NoBom, leaveOpen: false));
     }
 }
 

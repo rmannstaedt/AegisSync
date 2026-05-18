@@ -43,6 +43,51 @@ public class RelativeFilePathTests
     }
 
     [Theory]
+    [InlineData(@"C:\file.txt")]
+    [InlineData(@"c:\file.txt")]
+    [InlineData("D:/file.txt")]
+    [InlineData("C:")]
+    [InlineData(@"Z:\sub\file.txt")]
+    public void Parse_DriveLetter_Throws(string path)
+    {
+        // Drive letters are an absolute root and must not appear in a relative path.
+        var ex = Assert.Throws<ArgumentException>(() => RelativeFilePath.Parse(path));
+        Assert.Contains("':'", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("C:file.txt")]
+    [InlineData("c:relative.bin")]
+    public void Parse_DriveRelativePath_Throws(string path)
+    {
+        // "C:file.txt" is a Windows drive-relative path (resolves against the current
+        // directory of drive C). It carries an implicit root and must be rejected.
+        Assert.Throws<ArgumentException>(() => RelativeFilePath.Parse(path));
+    }
+
+    [Theory]
+    [InlineData("file.txt:stream")]
+    [InlineData("sub/file.txt:hidden")]
+    public void Parse_AlternateDataStream_Throws(string path)
+    {
+        // NTFS alternate data streams use "name:streamname". Any colon outside a drive letter
+        // is also invalid as a filename character on Windows, so we reject it.
+        Assert.Throws<ArgumentException>(() => RelativeFilePath.Parse(path));
+    }
+
+    [Theory]
+    [InlineData(@"\\server\share\file.txt")]
+    [InlineData(@"\\?\C:\file.txt")]
+    public void Parse_UncShapedString_RejectedAsRelativePath(string path)
+    {
+        // UNC paths are absolute, not relative — they identify a server root.
+        // RelativeFilePath stores the part *after* a sync root, so a UNC-shaped value
+        // here would be malformed input. UNC paths remain fully supported as sync ROOTS
+        // (FolderPair.LeftPath / RightPath); only the relative-segment slot rejects them.
+        Assert.Throws<ArgumentException>(() => RelativeFilePath.Parse(path));
+    }
+
+    [Theory]
     [InlineData("../escape.txt")]
     [InlineData("folder/../file.txt")]
     [InlineData("..")]

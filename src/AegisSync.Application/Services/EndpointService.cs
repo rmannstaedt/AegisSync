@@ -46,6 +46,11 @@ public sealed class EndpointService
         {
             marker = await _markerReader.ReadAsync(markerFile, cancellationToken);
         }
+        catch (OperationCanceledException)
+        {
+            // M1: cancellation must propagate, not be misrecorded as a malformed marker.
+            throw;
+        }
         catch (Exception ex)
         {
             // Malformed marker — move out of the way and record a failure.
@@ -54,7 +59,7 @@ public sealed class EndpointService
 
         // Claim by moving to working/.
         var working = EndpointJobLayout.Working(endpointJobsFolder);
-        _fs.EnsureDirectoryFor(Path.Combine(working, "_"));
+        _fs.EnsureDirectory(working);
         var claimedPath = Path.Combine(working, Path.GetFileName(markerFile));
         _fs.Move(markerFile, claimedPath, overwrite: true);
 
@@ -215,22 +220,53 @@ public sealed class EndpointService
     private async Task<ProcessOutcome> RecordMalformedAsync(string jobsRoot, string markerPath, Exception ex,
         CancellationToken ct)
     {
-        // Best-effort move to /failed/_malformed/<filename>/failure.json so the marker isn't
-        // re-attempted on every run.
-        var workingDir = EndpointJobLayout.Working(jobsRoot);
-        _fs.EnsureDirectoryFor(Path.Combine(workingDir, "_"));
+        // M3+L7: preserve the original marker so an operator can inspect what was malformed,
+        // and derive run/action ids from the canonical filename instead of stripping just .json.
+        var fileName = Path.GetFileName(markerPath);
+        var (runId, actionId) = ParseRunAndActionId(fileName);
+
         var failure = new EndpointFailure
         {
-            RunId = "_unknown",
-            ActionId = Path.GetFileNameWithoutExtension(markerPath),
+            RunId = runId,
+            ActionId = actionId,
             FailureStage = "MalformedMarker",
             RecordedAt = _clock.UtcNow,
             Message = ex.Message
         };
-        var failurePath = EndpointJobLayout.FailedFailurePath(jobsRoot, "_malformed", failure.ActionId);
-        _fs.EnsureDirectoryFor(failurePath);
-        await _resultWriter.WriteFailureAsync(failure, failurePath, ct);
-        try { _fs.Delete(markerPath); } catch { /* best-effort */ }
-        return new ProcessOutcome(EndpointResultStatus.Failed, null, failure.ActionId, ex.Message);
+
+        // Land both the failure record AND the original marker bytes under
+        // <endpoint-jobs>/failed/_malformed/<derived-id>/.
+        var failureDir = EndpointJobLayout.Failed(jobsRoot, "_malformed", actionId);
+        _fs.EnsureDirectory(failureDir);
+        await _resultWriter.WriteFailureAsync(failure, Path.Combine(failureDir, "failure.json"), ct);
+
+        var preservedMarker = Path.Combine(failureDir, "marker.malformed.json");
+        try { _fs.Move(markerPath, preservedMarker, overwrite: true); }
+        catch
+        {
+            // If the move fails (e.g. permissions), fall back to deletion so the bad marker
+            // is not re-attempted on every run. Failure metadata remains.
+            try { _fs.Delete(markerPath); } catch { /* best-effort */ }
+        }
+
+        return new ProcessOutcome(EndpointResultStatus.Failed, null, actionId, ex.Message);
+    }
+
+    // Parses runId and actionId out of a canonical marker filename like
+    // "<runId>.<actionId>.ready.json". Falls back to ("_unknown", filename-stem) on mismatch.
+    public static (string RunId, string ActionId) ParseRunAndActionId(string markerFileName)
+    {
+        const string suffix = ".ready.json";
+        if (markerFileName.EndsWith(suffix, StringComparison.Ordinal))
+        {
+            var stem = markerFileName[..^suffix.Length];
+            var lastDot = stem.LastIndexOf('.');
+            if (lastDot > 0 && lastDot < stem.Length - 1)
+            {
+                return (stem[..lastDot], stem[(lastDot + 1)..]);
+            }
+            return ("_unknown", stem);
+        }
+        return ("_unknown", Path.GetFileNameWithoutExtension(markerFileName));
     }
 }

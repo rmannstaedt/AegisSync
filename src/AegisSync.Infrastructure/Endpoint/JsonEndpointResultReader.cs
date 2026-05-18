@@ -13,7 +13,7 @@ public sealed class JsonEndpointResultReader : IEndpointResultReader
             SchemaVersion = root.TryGetProperty("schemaVersion", out var sv) ? sv.GetString() ?? "1" : "1",
             RunId = root.GetProperty("runId").GetString()!,
             ActionId = root.GetProperty("actionId").GetString()!,
-            Status = Enum.Parse<EndpointResultStatus>(root.GetProperty("status").GetString()!),
+            Status = Enum.Parse<EndpointResultStatus>(root.GetProperty("status").GetString()!, ignoreCase: true),
             CompletedAt = root.GetProperty("completedAt").GetDateTimeOffset(),
             ExpectedChecksum = ReadNullableString(root, "expectedChecksum"),
             ActualChecksum = ReadNullableString(root, "actualChecksum"),

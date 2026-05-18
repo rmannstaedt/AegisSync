@@ -115,7 +115,27 @@ public sealed class FakeFileSystem : IFileSystem
         }
     }
 
-    public long? GetAvailableFreeSpace(string anyPathOnVolume) => long.MaxValue;
+    public void EnsureDirectory(string directoryPath)
+    {
+        if (!string.IsNullOrEmpty(directoryPath))
+        {
+            lock (_lock) _directories.Add(directoryPath);
+        }
+    }
+
+    // Per-volume free-space override for preflight tests. The "volume" here is the path root
+    // (e.g., "C:\"). Keys are matched by Path.GetPathRoot of the queried path.
+    public Dictionary<string, long?> AvailableFreeSpaceByRoot { get; } =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    public long? GetAvailableFreeSpace(string anyPathOnVolume)
+    {
+        if (AvailableFreeSpaceByRoot.Count == 0) return long.MaxValue;
+        var root = System.IO.Path.GetPathRoot(anyPathOnVolume);
+        if (!string.IsNullOrEmpty(root) && AvailableFreeSpaceByRoot.TryGetValue(root, out var v))
+            return v;
+        return long.MaxValue;
+    }
 
     public IEnumerable<string> EnumerateFiles(string directory, string searchPattern)
     {

@@ -16,7 +16,7 @@ public sealed class JsonlActionEventLog : IActionEventLog
             fromState = ev.FromState.ToString(),
             toState = ev.ToState.ToString(),
             message = ev.Message,
-            detail = ev.Detail
+            details = ev.Details
         });
 
         await _writeLock.WaitAsync(cancellationToken);
@@ -25,7 +25,7 @@ public sealed class JsonlActionEventLog : IActionEventLog
             await using var stream = new FileStream(
                 _path, FileMode.Append, FileAccess.Write, FileShare.Read,
                 bufferSize: 4096, useAsync: true);
-            await using var writer = new StreamWriter(stream, Encoding.UTF8, leaveOpen: false);
+            await using var writer = new StreamWriter(stream, Encodings.Utf8NoBom, leaveOpen: false);
             await writer.WriteLineAsync(json.AsMemory(), cancellationToken);
             await writer.FlushAsync(cancellationToken);
         }
@@ -40,7 +40,7 @@ public sealed class JsonlActionEventLog : IActionEventLog
     {
         if (!File.Exists(_path)) yield break;
 
-        using var reader = new StreamReader(_path, Encoding.UTF8);
+        using var reader = new StreamReader(_path, Encodings.Utf8NoBom);
         string? line;
         while ((line = await reader.ReadLineAsync(cancellationToken)) is not null)
         {
@@ -51,13 +51,26 @@ public sealed class JsonlActionEventLog : IActionEventLog
             {
                 ActionId = root.GetProperty("actionId").GetString()!,
                 Timestamp = root.GetProperty("timestamp").GetDateTimeOffset(),
-                FromState = Enum.Parse<ActionState>(root.GetProperty("fromState").GetString()!),
-                ToState = Enum.Parse<ActionState>(root.GetProperty("toState").GetString()!),
+                FromState = Enum.Parse<ActionState>(root.GetProperty("fromState").GetString()!, ignoreCase: true),
+                ToState = Enum.Parse<ActionState>(root.GetProperty("toState").GetString()!, ignoreCase: true),
                 Message = root.TryGetProperty("message", out var m) && m.ValueKind != JsonValueKind.Null
                     ? m.GetString() : null,
-                Detail = root.TryGetProperty("detail", out var d) && d.ValueKind != JsonValueKind.Null
-                    ? d.GetString() : null
+                Details = root.TryGetProperty("details", out var d) && d.ValueKind == JsonValueKind.Object
+                    ? ReadDetails(d) : null
             };
         }
+    }
+
+    private static IReadOnlyDictionary<string, string> ReadDetails(JsonElement el)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var prop in el.EnumerateObject())
+        {
+            if (prop.Value.ValueKind == JsonValueKind.String)
+                dict[prop.Name] = prop.Value.GetString() ?? "";
+            else if (prop.Value.ValueKind != JsonValueKind.Null)
+                dict[prop.Name] = prop.Value.ToString();
+        }
+        return dict;
     }
 }
