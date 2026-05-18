@@ -26,6 +26,34 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
+## Implementation status
+
+Phases 0–5 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested:
+
+- Solution skeleton; Domain primitives (`RelativeFilePath`, manifest records, plans, actions,
+  jobs, endpoint domain types, reports); manifest scan/hash via `ScanService` and
+  `StreamingSha256HashCalculator`; fast and checksum compare; one-way left-to-right plan
+  generation; profile validation; preflight; durable job state (`FileSystemJobStore` +
+  `JsonlActionEventLog` + `CurrentStateReplay`); local verified copy with Markdown + JSON
+  reports (`LocalSyncExecutor`); single-file staged transfer with `MasterStagingService` +
+  ready markers + `EndpointService` + allowlists + endpoint result artifacts; multi-file
+  staged transfer with `StagedTransferExecutor` driving the full per-action state machine
+  and `EndpointRunner` providing a drain loop.
+- All exercised through `AegisSync.Cli` (`scan`, `inspect-file`, `compare`, `plan`,
+  `profile new|show|validate`, `preflight`, `execute --mode local|staged`, `report`,
+  `master stage-file`, `master read-result`, `endpoint process-once`, `endpoint run`).
+- User-facing CLI documentation: `docs/AegisSync-CliReference.md`.
+
+Not yet implemented:
+
+- **Phase 6** — `AegisSync.Service` console host. Master and endpoint still run as
+  subcommands of `AegisSync.Cli`.
+- **Phase 7** — Job-level resume across master/endpoint host restart.
+- **Phase 8** — `AegisSync.Presentation` ViewModels and `AegisSync.Presentation.Wpf` WPF
+  executable plus the UI↔master control channel.
+- **Hardening phases** — Deep verification, quarantine/rename-incoming, right-to-left,
+  two-way baseline + execution, operational hardening.
+
 ## Must-read files
 
 - `README.md`
@@ -36,6 +64,7 @@ AEGIS
 - `docs/AegisSync-Requirements.md`
 - `docs/AegisSync-ImplementationPlan.md`
 - `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-CliReference.md`
 - numbered rule catalogs under `docs/`
 - `.ai/context/architecture.md`
 - `.ai/context/decisions.md`
@@ -56,13 +85,14 @@ AEGIS
 
 ## Current recommended next step
 
-Begin implementation with a narrow, testable slice:
+Phase 6 — extract the master and endpoint roles from `AegisSync.Cli` subcommands into an
+`AegisSync.Service` console host with role selection (`--role master/--role endpoint`),
+matching the FIREBIRD/AEGIS topology while still running on a single machine for smoke
+testing. The Application services are already host-agnostic, so Phase 6 is primarily a
+composition change plus a small control-handshake decision.
 
-1. Define core domain model.
-2. Implement relative path normalization.
-3. Add initial tests.
-4. Add manifest scan/write for local folders.
-5. Add checksum support after metadata manifest generation works.
+Phase 7 then layers job-level resume across master/endpoint restart on top of the durable
+event log written by Phase 3 / Phase 5.
 
 ## Session completion checklist
 

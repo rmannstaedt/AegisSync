@@ -24,6 +24,10 @@ For architecture, workflow, safety, persistence, service, endpoint, UI-boundary,
 - `docs/AegisSync-ImplementationPlan.md`
 - `docs/AegisSync-SystemArchitecture.md`
 
+For CLI-affecting changes (new commands, options, exit codes, artifact formats, or behaviour visible from `aegissync`), also read and keep in sync:
+
+- `docs/AegisSync-CliReference.md`
+
 Also consider the numbered rule catalogs:
 
 - `docs/AegisSync-NumberedRules-Index.md`

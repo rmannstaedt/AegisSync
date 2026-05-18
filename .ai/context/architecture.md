@@ -45,9 +45,9 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - `AegisSync.Infrastructure`: filesystem scanning/copying, hashing, JSON/JSONL persistence, ready markers, endpoint job folders, report writing, OS abstractions.
 - `AegisSync.Service`: master and endpoint service host, preferably also runnable as a console process.
 - `AegisSync.Cli`: diagnostics, automation, isolated engine workflows.
-- `AegisSync.Presentation`: WPF ViewModels, commands, profile/folder-pair editing state, plan review, filtering, progress, reports.
-- `AegisSync`: WPF executable and composition root.
-- `AegisSync.Tests`: automated tests, mainly non-UI logic first.
+- `AegisSync.Presentation`: WPF ViewModels, commands, profile/folder-pair editing state, plan review, filtering, progress, reports. Targets `net10.0` with no WPF dependency.
+- `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.
+- `AegisSync.Domain.Tests`, `AegisSync.Application.Tests`, `AegisSync.Infrastructure.Tests`: xUnit test projects, one per implemented production layer. Service- and presentation-layer test projects are added when those layers exist (Phases 7 and 8).
 
 ## Safety invariants
 
@@ -73,4 +73,5 @@ Use repository docs as the baseline source of truth:
 - `docs/AegisSync-Requirements.md`
 - `docs/AegisSync-ImplementationPlan.md`
 - `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-CliReference.md`
 - numbered rule catalogs under `docs/AegisSync-*Rules*.md`, `docs/AegisSync-SafetyRequirements.md`, `docs/AegisSync-QualityRequirements.md`, and `docs/AegisSync-UIBehaviour.md`

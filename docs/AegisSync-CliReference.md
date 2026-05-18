@@ -49,10 +49,11 @@ All commands follow the same convention:
 
 | Code | Meaning                                                                      |
 |------|------------------------------------------------------------------------------|
-|   0  | Success. Whatever the command intended to do, it did.                        |
-|   1  | Usage error (bad arguments, missing required option, unrecognised mode).     |
-|   2  | Action ran but produced failures / verification mismatches / actions failed. |
-|   3  | Allowlist rejection (endpoint-side command).                                 |
+| 0    | Success. Whatever the command intended to do, it did.                        |
+| 1    | Usage error (bad arguments, missing required option, unrecognised mode).     |
+| 2    | Action ran but produced failures / verification mismatches / actions failed. |
+| 3    | Allowlist rejection (endpoint-side command).                                 |
+|------|------------------------------------------------------------------------------|
 
 PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
 
@@ -137,9 +138,10 @@ aegissync scan <folder> --out <manifest.jsonl> [--hash]
 
 | Option     | Required | Type      | Description                                                                          |
 |------------|----------|-----------|--------------------------------------------------------------------------------------|
-| `<folder>` |   yes    | directory | Positional. Root folder to scan recursively.                                         |
-| `--out`    |   yes    | file path | Output manifest file (`.jsonl`). Overwritten if it exists.                           |
-| `--hash`   |   no     | flag      | Compute SHA-256 for each file. Without this flag, only path/size/mtime are recorded. |
+| `<folder>` | yes      | directory | Positional. Root folder to scan recursively.                                         |
+| `--out`    | yes      | file path | Output manifest file (`.jsonl`). Overwritten if it exists.                           |
+| `--hash`   | no       | flag      | Compute SHA-256 for each file. Without this flag, only path/size/mtime are recorded. |
+|------------|----------|-----------|--------------------------------------------------------------------------------------|
 
 #### Behaviour
 
@@ -154,8 +156,9 @@ aegissync scan <folder> --out <manifest.jsonl> [--hash]
 
 | Code | Meaning           |
 |------|-------------------|
-|  0   | Manifest written. |
-|  1   | Usage error.      |
+| 0    | Manifest written. |
+| 1    | Usage error.      |
+|------|-------------------|
 
 #### Examples
 
@@ -193,7 +196,8 @@ aegissync inspect-file <path>
 
 | Option   | Required | Type | Description                      |
 |----------|----------|------|----------------------------------|
-| `<path>` |   yes    | file | Positional. The file to inspect. |
+| `<path>` | yes      | file | Positional. The file to inspect. |
+|----------|----------|------|----------------------------------|
 
 #### Behaviour
 
@@ -205,8 +209,9 @@ aegissync inspect-file <path>
 
 | Code | Meaning                                |
 |------|----------------------------------------|
-|   0  | Inspection completed (OK or Unstable). |
-|   1  | File not found.                        |
+| 0    | Inspection completed (OK or Unstable). |
+| 1    | File not found.                        |
+|------|----------------------------------------|
 
 #### Examples
 
@@ -242,10 +247,11 @@ aegissync compare --left <a.jsonl> --right <b.jsonl> --mode <fast|checksum> [--o
 
 | Option    | Required | Type | Description                                                              |
 |-----------|----------|------|--------------------------------------------------------------------------|
-| `--left`  |   yes    | file | Left-side manifest.                                                      |
-| `--right` |   yes    | file | Right-side manifest.                                                     |
-| `--mode`  |   yes    | enum | `fast` (path + size + mtime) or `checksum` (path + size + content hash). |
-| `--out`   |   no     | file | If supplied, write a structured diff JSON to this path.                  |
+| `--left`  | yes      | file | Left-side manifest.                                                      |
+| `--right` | yes      | file | Right-side manifest.                                                     |
+| `--mode`  | yes      | enum | `fast` (path + size + mtime) or `checksum` (path + size + content hash). |
+| `--out`   | no       | file | If supplied, write a structured diff JSON to this path.                  |
+|-----------|----------|------|--------------------------------------------------------------------------|
 
 `fast` and `checksum` are the only modes. There is no filesize-only mode (BR-COMPARE-002).
 
@@ -265,11 +271,12 @@ aegissync compare --left <a.jsonl> --right <b.jsonl> --mode <fast|checksum> [--o
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Diff completed. |
-| 1 | Usage error. |
-| 2 | Compare failed (missing checksum, safety error). |
+| Code | Meaning                                          |
+|------|--------------------------------------------------|
+| 0    | Diff completed.                                  |
+| 1    | Usage error.                                     |
+| 2    | Compare failed (missing checksum, safety error). |
+|------|--------------------------------------------------|
 
 #### Examples
 
@@ -320,26 +327,28 @@ aegissync plan --left <a.jsonl> --right <b.jsonl> --mode <oneway-lr|verify-only>
 
 #### Options
 
-| Option | Required | Type | Description |
-|---|---|---|---|
-| `--left` | yes | file | Left-side manifest. |
-| `--right` | yes | file | Right-side manifest. |
-| `--mode` | yes | enum | `oneway-lr` (left is authoritative) or `verify-only` (no copies; surface differences). |
-| `--compare` | no | enum | `fast` (default) or `checksum`. |
-| `--out` | yes | file | Plan output path (`.json`). |
+| Option      | Required | Type | Description                                                                            |
+|-------------|----------|------|----------------------------------------------------------------------------------------|
+| `--left`    | yes      | file | Left-side manifest.                                                                    |
+| `--right`   | yes      | file | Right-side manifest.                                                                   |
+| `--mode`    | yes      | enum | `oneway-lr` (left is authoritative) or `verify-only` (no copies; surface differences). |
+| `--compare` | no       | enum | `fast` (default) or `checksum`.                                                        |
+| `--out`     | yes      | file | Plan output path (`.json`).                                                            |
+|-------------|----------|------|----------------------------------------------------------------------------------------|
 
 #### Behaviour
 
 1. Run the chosen comparer over both manifests (see [`compare`](#33-compare) for semantics).
 2. Map each diff entry to a `SyncAction`:
 
-   | Diff kind | Mode `oneway-lr` | Mode `verify-only` |
-   |---|---|---|
-   | `Same` | omit | omit |
-   | `OnlyInLeft` | `CopyNew` | `Report` |
-   | `OnlyInRight` | `Report` | `Report` |
-   | `Different` | `CopyOverwrite` | `Report` |
-   | `Unstable` | `Report` | `Report` |
+| Diff kind     | Mode `oneway-lr` | Mode `verify-only` |
+|---------------|------------------|--------------------|
+| `Same`        | omit             | omit               |
+| `OnlyInLeft`  | `CopyNew`        | `Report`           |
+| `OnlyInRight` | `Report`         | `Report`           |
+| `Different`   | `CopyOverwrite`  | `Report`           |
+| `Unstable`    | `Report`         | `Report`           |
+|---------------|------------------|--------------------|
 
 3. Assign sequential action IDs (`act-0001`, `act-0002`, …).
 4. Copy actions carry source-side expected metadata (size, mtime, checksum, algorithm). `Report` actions for right-only files carry right-side metadata.
@@ -349,11 +358,12 @@ The plan is **immutable**. It is never auto-modified between generation and exec
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Plan written. |
-| 1 | Usage error. |
-| 2 | Compare failed during plan generation. |
+| Code | Meaning                                |
+|------|----------------------------------------|
+| 0    | Plan written.                          |
+| 1    | Usage error.                           |
+| 2    | Compare failed during plan generation. |
+|------|----------------------------------------|
 
 #### Examples
 
@@ -406,17 +416,18 @@ Create a new profile JSON.
 aegissync profile new --out <p.json> [--id <id>] [--name <name>] [--left <path>] [--right <path>]
 ```
 
-| Option | Required | Type | Default | Description |
-|---|---|---|---|---|
-| `--out` | yes | file | — | Where to write the profile. |
-| `--id` | no | string | `default` | Profile id. |
-| `--name` | no | string | `Default profile` | Display name. |
-| `--left` | no | path | — | Left path of the seeded folder pair `pair-1`. |
-| `--right` | no | path | — | Right path of the seeded folder pair `pair-1`. |
+| Option    | Required | Type   | Default           | Description                                    |
+|-----------|----------|--------|-------------------|------------------------------------------------|
+| `--out`   | yes      | file   | —                 | Where to write the profile.                    |
+| `--id`    | no       | string | `default`         | Profile id.                                    |
+| `--name`  | no       | string | `Default profile` | Display name.                                  |
+| `--left`  | no       | path   | —                 | Left path of the seeded folder pair `pair-1`.  |
+| `--right` | no       | path   | —                 | Right path of the seeded folder pair `pair-1`. |
+|-----------|----------|--------|-------------------|------------------------------------------------|
 
-If both `--left` and `--right` are given, the profile starts with one `FolderPair` (`pair-1`,
-`SyncMode: OneWayLeftToRight`, `CompareMode: Checksum`, default policies). Otherwise the profile
-has zero pairs and you edit the JSON by hand.
+If both `--left` and `--right` are given, the profile starts with one `FolderPair`
+(`pair-1`, `SyncMode: OneWayLeftToRight`, `CompareMode: Checksum`, default policies).
+Otherwise the profile has zero pairs and you edit the JSON by hand.
 
 ```powershell
 aegissync profile new --out .\demo.profile.json --id demo --name "Demo" `
@@ -441,23 +452,25 @@ aegissync profile validate --profile <p.json>
 
 Checks:
 
-| Code | Severity | Cause |
-|---|---|---|
-| `PROFILE_NO_ID` | Error | Missing profile `id`. |
-| `PROFILE_NO_PAIRS` | Warning | Profile has no folder pairs. |
-| `PROFILE_DUPLICATE_PAIR_ID` | Error | Two pairs share an id. |
-| `PROFILE_PAIR_NO_ID` | Error | A pair has no id. |
-| `PROFILE_PAIR_EMPTY_PATH` | Error | Left or right path is empty. |
-| `PROFILE_PAIR_SAME_PATHS` | Error | Left and right paths are equal. |
-| `PROFILE_PAIR_LEFT_INSIDE_RIGHT` | Error | Left path is nested inside right. |
-| `PROFILE_PAIR_RIGHT_INSIDE_LEFT` | Error | Right path is nested inside left. |
+| Code                             | Severity | Cause                             |
+|----------------------------------|----------|-----------------------------------|
+| `PROFILE_NO_ID`                  | Error    | Missing profile `id`.             |
+| `PROFILE_NO_PAIRS`               | Warning  | Profile has no folder pairs.      |
+| `PROFILE_DUPLICATE_PAIR_ID`      | Error    | Two pairs share an id.            |
+| `PROFILE_PAIR_NO_ID`             | Error    | A pair has no id.                 |
+| `PROFILE_PAIR_EMPTY_PATH`        | Error    | Left or right path is empty.      |
+| `PROFILE_PAIR_SAME_PATHS`        | Error    | Left and right paths are equal.   |
+| `PROFILE_PAIR_LEFT_INSIDE_RIGHT` | Error    | Left path is nested inside right. |
+| `PROFILE_PAIR_RIGHT_INSIDE_LEFT` | Error    | Right path is nested inside left. |
+|----------------------------------|----------|-----------------------------------|
 
 #### Exit codes (all `profile` subcommands)
 
-| Code | Meaning |
-|---|---|
-| 0 | No errors. |
-| 1 | One or more `Error` findings. |
+| Code | Meaning                       |
+|------|-------------------------------|
+| 0    | No errors.                    |
+| 1    | One or more `Error` findings. |
+|------|-------------------------------|
 
 ---
 
@@ -473,10 +486,11 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
 
 #### Options
 
-| Option | Required | Type | Description |
-|---|---|---|---|
-| `--profile` | yes | file | Profile JSON. |
-| `--plan` | no | file | If supplied, free-space checks compare available space against the plan's expected payload per pair. |
+| Option      | Required | Type | Description                                                                                          |
+|-------------|----------|------|------------------------------------------------------------------------------------------------------|
+| `--profile` | yes      | file | Profile JSON.                                                                                        |
+| `--plan`    | no       | file | If supplied, free-space checks compare available space against the plan's expected payload per pair. |
+|-------------|----------|------|------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
 
@@ -494,10 +508,11 @@ Free-space numbers are reported with binary prefixes: GiB / MiB / KiB / B.
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | No Error findings. |
-| 1 | At least one Error finding. |
+| Code | Meaning                     |
+|------|-----------------------------|
+| 0    | No Error findings.          |
+| 1    | At least one Error finding. |
+|------|-----------------------------|
 
 #### Examples
 
@@ -527,11 +542,12 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 
 #### Options
 
-| Option | Required | Type | Default | Description |
-|---|---|---|---|---|
-| `--plan` | yes | file | — | Plan JSON to execute. |
-| `--mode` | no | enum | `local` | `local` = in-process executor; `staged` = master/endpoint protocol. |
-| `--endpoint-jobs` | conditional | folder | — | Required when `--mode staged`. Path to the endpoint AegisSyncJobs folder (typically on AEGIS, accessed via SMB). |
+| Option            | Required    | Type   | Default | Description                                                                                                      |
+|-------------------|-------------|--------|---------|------------------------------------------------------------------------------------------------------------------|
+| `--plan`          | yes         | file   | —       | Plan JSON to execute.                                                                                            |
+| `--mode`          | no          | enum   | `local` | `local` = in-process executor; `staged` = master/endpoint protocol.                                              |
+| `--endpoint-jobs` | conditional | folder | —       | Required when `--mode staged`. Path to the endpoint AegisSyncJobs folder (typically on AEGIS, accessed via SMB). |
+|-------------------|-------------|--------|---------|------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
 
@@ -543,9 +559,9 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 4. Emit per-action events to `action-events.jsonl`. The state machine for each copy is:
    ```
    Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized
-                                                                       → DestinationVerificationFailed
-                                                                       → Failed
-                                                                       → Skipped
+                                                                        → DestinationVerificationFailed
+                                                                        → Failed
+                                                                        → Skipped
    ```
 5. Write `current-state.json` and both `reports/report.md` and `reports/report.json`.
 
@@ -553,11 +569,12 @@ The left (source) side is never written to. There is no delete action.
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | All actions ended in `Finalized`, `Reported`, or `Skipped`. |
-| 1 | Usage error. |
-| 2 | At least one action ended in `Failed` or `DestinationVerificationFailed`. |
+| Code | Meaning                                                                   |
+|------|---------------------------------------------------------------------------|
+| 0    | All actions ended in `Finalized`, `Reported`, or `Skipped`.               |
+| 1    | Usage error.                                                              |
+| 2    | At least one action ended in `Failed` or `DestinationVerificationFailed`. |
+|------|---------------------------------------------------------------------------|
 
 #### Examples
 
@@ -599,10 +616,11 @@ aegissync report --job <runId> [--format <md|json>]
 
 #### Options
 
-| Option | Required | Type | Default | Description |
-|---|---|---|---|---|
-| `--job` | yes | string | — | Run id. The job folder must exist under `%ProgramData%\AegisSync\Jobs\<runId>\`. |
-| `--format` | no | enum | `md` | `md` = Markdown; `json` = structured. |
+| Option     | Required | Type   | Default | Description                                                                      |
+|------------|----------|--------|---------|----------------------------------------------------------------------------------|
+| `--job`    | yes      | string | —       | Run id. The job folder must exist under `%ProgramData%\AegisSync\Jobs\<runId>\`. |
+| `--format` | no       | enum   | `md`    | `md` = Markdown; `json` = structured.                                            |
+|------------|----------|--------|---------|----------------------------------------------------------------------------------|
 
 #### Behaviour
 
@@ -620,10 +638,11 @@ Reports are also written to the job folder under `reports\report.md` and `report
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Report printed. |
-| 1 | Job not found or unreadable. |
+| Code | Meaning                      |
+|------|------------------------------|
+| 0    | Report printed.              |
+| 1    | Job not found or unreadable. |
+|------|------------------------------|
 
 #### Examples
 
@@ -649,15 +668,16 @@ aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folde
 
 #### Options
 
-| Option | Required | Type | Default | Description |
-|---|---|---|---|---|
-| `--source` | yes | file | — | The file to stage. |
-| `--dest` | yes | path | — | Final destination path on the endpoint volume. Must be a full file path, not a directory. |
-| `--endpoint-jobs` | yes | folder | — | Endpoint's AegisSyncJobs folder. |
-| `--source-root` | no | path | — | If supplied, the marker's `relativePath` is derived as `<source>` relative to `<source-root>`. Preserves subdirectory structure (e.g. `sub/file.bin`). |
-| `--overwrite` | no | flag | false | Allow finalization to replace an existing destination. |
-| `--run-id` | no | string | new GUID | Stable run id for this stage operation. |
-| `--action-id` | no | string | `act-0001` | Stable action id. |
+| Option            | Required | Type   | Default    | Description                                                                                                                                            |
+|-------------------|----------|--------|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--source`        | yes      | file   | —          | The file to stage.                                                                                                                                     |
+| `--dest`          | yes      | path   | —          | Final destination path on the endpoint volume. Must be a full file path, not a directory.                                                              |
+| `--endpoint-jobs` | yes      | folder | —          | Endpoint's AegisSyncJobs folder.                                                                                                                       |
+| `--source-root`   | no       | path   | —          | If supplied, the marker's `relativePath` is derived as `<source>` relative to `<source-root>`. Preserves subdirectory structure (e.g. `sub/file.bin`). |
+| `--overwrite`     | no       | flag   | false      | Allow finalization to replace an existing destination.                                                                                                 |
+| `--run-id`        | no       | string | new GUID   | Stable run id for this stage operation.                                                                                                                |
+| `--action-id`     | no       | string | `act-0001` | Stable action id.                                                                                                                                      |
+|-------------------|----------|--------|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
 
@@ -670,10 +690,11 @@ The endpoint will not see the marker until the rename completes (SR-STAGE-006).
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Payload + marker written. |
-| 1 | Usage error or source file missing. |
+| Code | Meaning                             |
+|------|-------------------------------------|
+| 0    | Payload + marker written.           |
+| 1    | Usage error or source file missing. |
+|------|-------------------------------------|
 
 #### Examples
 
@@ -720,11 +741,12 @@ aegissync master read-result --jobs <folder> --run-id <id> --action <id>
 
 #### Options
 
-| Option | Required | Type | Description |
-|---|---|---|---|
-| `--jobs` | yes | folder | Endpoint's AegisSyncJobs folder. |
-| `--run-id` | yes | string | Run id. |
-| `--action` | yes | string | Action id. |
+| Option     | Required | Type   | Description                      |
+|------------|----------|--------|----------------------------------|
+| `--jobs`   | yes      | folder | Endpoint's AegisSyncJobs folder. |
+| `--run-id` | yes      | string | Run id.                          |
+| `--action` | yes      | string | Action id.                       |
+|------------|----------|--------|----------------------------------|
 
 #### Behaviour
 
@@ -734,11 +756,12 @@ aegissync master read-result --jobs <folder> --run-id <id> --action <id>
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Succeeded (result.json found). |
-| 1 | Pending (neither result.json nor failure.json found). |
-| 2 | Failed (failure.json found). |
+| Code | Meaning                                               |
+|------|-------------------------------------------------------|
+| 0    | Succeeded (result.json found).                        |
+| 1    | Pending (neither result.json nor failure.json found). |
+| 2    | Failed (failure.json found).                          |
+|------|-------------------------------------------------------|
 
 #### Examples
 
@@ -779,10 +802,11 @@ aegissync endpoint process-once --jobs <folder> --allowlist <root> [<root> ...]
 
 #### Options
 
-| Option | Required | Type | Description |
-|---|---|---|---|
-| `--jobs` | yes | folder | The endpoint AegisSyncJobs folder to drain from. |
-| `--allowlist` | yes | one or more paths | Allowed destination roots. A marker's `finalDestinationPath` must lie under one of these roots; otherwise the action is rejected before any destination I/O. |
+| Option        | Required | Type              | Description                                                                                                                                                  |
+|---------------|----------|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `--jobs`      | yes      | folder            | The endpoint AegisSyncJobs folder to drain from.                                                                                                             |
+| `--allowlist` | yes      | one or more paths | Allowed destination roots. A marker's `finalDestinationPath` must lie under one of these roots; otherwise the action is rejected before any destination I/O. |
+|---------------|----------|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
 
@@ -792,17 +816,19 @@ aegissync endpoint process-once --jobs <folder> --allowlist <root> [<root> ...]
 4. Confirm the staged payload exists on disk.
 5. Re-check destination precondition (e.g. `CreateNew` and destination already exists → fail).
 6. Hash the staged payload locally with SHA-256.
-7. Compare against the marker's `expectedChecksum`. On match: atomic-move to the final destination, write `completed/<runId>/<actionId>/result.json`. On mismatch: move the staged payload to `failed/<runId>/<actionId>/payload.aegissync-failed`, write `failure.json` with `failureStage: "EndpointHashMismatch"`.
+7. Compare against the marker's `expectedChecksum`. On match: atomic-move to the final destination, write `completed/<runId>/<actionId>/result.json`.
+   On mismatch: move the staged payload to `failed/<runId>/<actionId>/payload.aegissync-failed`, write `failure.json` with `failureStage: "EndpointHashMismatch"`.
 8. Delete the marker from `<jobs>\working\`.
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Action succeeded (or there was nothing to do). |
-| 1 | Usage error. |
-| 2 | Action failed (hash mismatch, staged payload missing, precondition failed). |
-| 3 | Action rejected (allowlist violation). |
+| Code | Meaning                                                                     |
+|------|-----------------------------------------------------------------------------|
+| 0    | Action succeeded (or there was nothing to do).                              |
+| 1    | Usage error.                                                                |
+| 2    | Action failed (hash mismatch, staged payload missing, precondition failed). |
+| 3    | Action rejected (allowlist violation).                                      |
+|------|-----------------------------------------------------------------------------|
 
 #### Examples
 
@@ -851,10 +877,11 @@ Same as [`endpoint process-once`](#311-endpoint-process-once).
 
 #### Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Clean shutdown. |
-| 1 | Usage error. |
+| Code | Meaning         |
+|------|-----------------|
+| 0    | Clean shutdown. |
+| 1    | Usage error.    |
+|------|-----------------|
 
 #### Examples
 

@@ -51,6 +51,8 @@ For most code tasks, read:
 For architecture, workflow, safety, persistence, service, endpoint, UI-boundary, or documentation changes, also read the relevant design,
 architecture, requirements, implementation-plan, and numbered-rule files.
 
+For CLI-affecting changes, also read and keep in sync `docs/AegisSync-CliReference.md`.
+
 If `.ai/` exists, read relevant context, standards, and matching skills. If referenced `.ai/` files do not exist, use repository docs as source of truth.
 
 ## 4. Runtime topology reminder
@@ -194,8 +196,10 @@ Implementation priorities:
 
 ```powershell
 dotnet build AegisSync.slnx
-dotnet test AegisSync.slnx
-dotnet build AegisSync.csproj
+dotnet test  AegisSync.slnx
+
+# Build a single project, e.g. just the CLI:
+dotnet build src\AegisSync.Cli\AegisSync.Cli.csproj
 ```
 
 If the app/service locks output DLLs:

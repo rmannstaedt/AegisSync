@@ -36,21 +36,30 @@ Do not:
 
 ## Repository shape
 
-The repository is early-stage. The proposed future solution layout is larger than the current repo. Do not assume all projects already exist.
+The repository is partway through the staged implementation plan. Phases 0–5 are implemented;
+later phases introduce additional projects. Do not assume all planned projects already exist —
+check before referencing one.
 
-Expected eventual projects:
+Currently present:
 
-- `AegisSync.Domain`
-- `AegisSync.Application`
-- `AegisSync.Infrastructure`
-- `AegisSync.Service`
-- `AegisSync.Cli`
-- `AegisSync.Presentation`
-- `AegisSync`
-- `AegisSync.Tests`
+- `src/AegisSync.Domain/`
+- `src/AegisSync.Application/`
+- `src/AegisSync.Infrastructure/`
+- `src/AegisSync.Cli/`
+- `tests/AegisSync.Domain.Tests/`
+- `tests/AegisSync.Application.Tests/`
+- `tests/AegisSync.Infrastructure.Tests/`
 
-If a requested change requires introducing this structure, do it incrementally and keep the first implementation small, buildable,
-and aligned with the documented architecture.
+Not yet created (introduced in later phases of `docs/AegisSync-ImplementationPlan.md`):
+
+- `src/AegisSync.Service/` — master/endpoint service host (Phase 6)
+- `src/AegisSync.Presentation/` — WPF-free ViewModels (Phase 8)
+- `src/AegisSync.Presentation.Wpf/` — WPF executable and composition root (Phase 8)
+- `tests/AegisSync.Service.Tests/` — added in Phase 7
+- `tests/AegisSync.Presentation.Tests/` — added in Phase 8
+
+If a requested change requires introducing additional structure, do it incrementally and keep
+the first implementation small, buildable, and aligned with the documented architecture.
 
 Ignore `.claude/worktrees/` unless the user explicitly asks you to inspect or operate on Claude Code worktrees.
 
@@ -78,6 +87,10 @@ For architecture, workflow, safety, persistence, service, endpoint, UI-boundary,
 - `docs/AegisSync-SafetyRequirements.md`
 - `docs/AegisSync-QualityRequirements.md`
 - `docs/AegisSync-UIBehaviour.md`
+
+For CLI-affecting changes (new commands, options, exit codes, artifact formats, or behaviour visible from `aegissync`), also read and keep in sync:
+
+- `docs/AegisSync-CliReference.md`
 
 If `.ai/` exists, read relevant files there too, especially context, standards, and matching skills.
 If referenced `.ai/` files do not exist, do not block; use repository docs as the source of truth.
@@ -163,8 +176,10 @@ Use PowerShell on Windows.
 
 ```powershell
 dotnet build AegisSync.slnx
-dotnet test AegisSync.slnx
-dotnet build AegisSync.csproj
+dotnet test  AegisSync.slnx
+
+# Build a single project, e.g. just the CLI:
+dotnet build src\AegisSync.Cli\AegisSync.Cli.csproj
 ```
 
 If an app or service process locks output files, stop the process or build to a temporary output directory:

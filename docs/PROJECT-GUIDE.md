@@ -26,6 +26,7 @@ long-running operations should live in services rather than the UI, and file-sys
 - `docs/AegisSync-Requirements.md`: functional, GUI, CLI, service, data, safety, and non-functional requirements.
 - `docs/AegisSync-ImplementationPlan.md`: staged implementation plan.
 - `docs/AegisSync-SystemArchitecture.md`: runtime topology, services, communication paths, transfer lifecycle, and resumability.
+- `docs/AegisSync-CliReference.md`: user-facing reference for the current `aegissync` CLI commands, artifacts, and file formats.
 - `docs/AegisSync-NumberedRules-Index.md`: index of numbered rule catalogs.
 - `docs/AegisSync-BusinessRules.md`: stable product and workflow rules.
 - `docs/AegisSync-SafetyRequirements.md`: safety requirements.
@@ -61,9 +62,9 @@ Suggested projects:
 - `AegisSync.Infrastructure`: file-system scanning/copying, hashing, JSON/JSONL persistence, report writing, service/job-folder implementations, OS abstractions, and external implementation details.
 - `AegisSync.Service`: Windows service host for master and endpoint roles; also runnable as a console host during development.
 - `AegisSync.Cli`: command-line access for development, diagnostics, automation, and isolated engine workflows.
-- `AegisSync.Presentation`: WPF view models, commands, UI state, profile editing, plan review, progress display, and UI abstractions.
-- `AegisSync`: WPF executable and composition root.
-- `AegisSync.Tests`: automated tests, primarily around non-UI logic.
+- `AegisSync.Presentation`: WPF view models, commands, UI state, profile editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency.
+- `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.
+- `AegisSync.Domain.Tests`, `AegisSync.Application.Tests`, `AegisSync.Infrastructure.Tests`: xUnit test projects, one per implemented production layer. Additional service- and presentation-layer test projects are added as those layers come online.
 
 The exact project names may change, but the layer boundaries and ownership rules should remain stable.
 

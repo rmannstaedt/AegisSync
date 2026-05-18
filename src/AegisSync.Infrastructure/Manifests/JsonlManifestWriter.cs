@@ -4,6 +4,10 @@ public sealed class JsonlManifestWriter : IManifestWriter
 {
     public IManifestWriteSession Open(string outputPath)
     {
+        var directory = Path.GetDirectoryName(outputPath);
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
         var stream = new FileStream(
             outputPath,
             FileMode.Create,

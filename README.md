@@ -61,13 +61,15 @@ src/
   AegisSync.Domain/
   AegisSync.Application/
   AegisSync.Infrastructure/
-  AegisSync.Service/
   AegisSync.Cli/
-  AegisSync.Presentation/
-  AegisSync/
+  AegisSync.Service/             (Phase 6; not yet created)
+  AegisSync.Presentation/        (Phase 8; not yet created)
+  AegisSync.Presentation.Wpf/    (Phase 8; WPF executable; not yet created)
 
 tests/
-  AegisSync.Tests/
+  AegisSync.Domain.Tests/
+  AegisSync.Application.Tests/
+  AegisSync.Infrastructure.Tests/
 
 docs/
   PROJECT-GUIDE.md
@@ -75,6 +77,7 @@ docs/
   AegisSync-Requirements.md
   AegisSync-ImplementationPlan.md
   AegisSync-SystemArchitecture.md
+  AegisSync-CliReference.md
   AegisSync-NumberedRules-Index.md
   AegisSync-BusinessRules.md
   AegisSync-SafetyRequirements.md
@@ -118,11 +121,11 @@ Command-line tool for development, diagnostics, automation, and isolated engine 
 
 ### `AegisSync.Presentation`
 
-WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan review, progress/status, and report-opening state.
+WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan review, progress/status, and report-opening state. Targets `net10.0`; contains no WPF dependencies.
 
-### `AegisSync`
+### `AegisSync.Presentation.Wpf`
 
-WPF executable and composition root. It wires dependencies and owns WPF application startup.
+WPF executable and composition root. It wires dependencies and owns WPF application startup. Targets `net10.0-windows`.
 
 ## Build
 
@@ -160,6 +163,11 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
 
 Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
 
+Current status as of the latest commit: the core engine, single- and multi-file staged transfer
+protocol, and endpoint verification (Phases 0–5 of `docs/AegisSync-ImplementationPlan.md`) are
+implemented inside `AegisSync.Cli`. The dedicated `AegisSync.Service` host and the WPF control
+surface are not yet built. See `.ai/context/progress.md` for the up-to-date breakdown.
+
 ## Documentation
 
 - `AGENTS.md` — required entry point for coding agents.
@@ -169,6 +177,7 @@ Two-way synchronization should come later, after baseline state and conflict han
 - `docs/AegisSync-Requirements.md` — functional, safety, GUI, CLI, data, and non-functional requirements.
 - `docs/AegisSync-ImplementationPlan.md` — staged implementation plan.
 - `docs/AegisSync-SystemArchitecture.md` — runtime topology, service roles, transfer lifecycle, and resumability.
+- `docs/AegisSync-CliReference.md` — user-facing reference for the current `aegissync` CLI commands.
 - `docs/AegisSync-NumberedRules-Index.md` — index of numbered rule catalogs.
 - `docs/AegisSync-BusinessRules.md` — stable product and workflow rules.
 - `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.

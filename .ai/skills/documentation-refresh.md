@@ -14,6 +14,7 @@ Read the relevant subset of:
 - `docs/AegisSync-Requirements.md`
 - `docs/AegisSync-ImplementationPlan.md`
 - `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-CliReference.md` (when CLI surface, artifacts, or file formats change)
 - numbered rule catalogs under `docs/`
 - `.ai/context/*`
 - `.ai/standards/*`

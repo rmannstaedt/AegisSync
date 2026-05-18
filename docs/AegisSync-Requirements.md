@@ -324,6 +324,9 @@ The GUI shall display FIREBIRD master service status and relevant endpoint servi
 - **CLI-005** — Verify modified files or all files.
 - **CLI-006** — Run service roles in console mode for debugging.
 
+The user-facing reference for the implemented CLI surface (commands, options, exit codes,
+artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
+
 ## 7. Non-functional requirements
 
 - **NFR-001 Reliability**: prefer explicit failure reporting over silent success.
