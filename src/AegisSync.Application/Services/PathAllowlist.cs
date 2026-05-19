@@ -45,7 +45,7 @@ public sealed class PathAllowlist : IPathAllowlist
 
     private static string Normalize(string path)
     {
-        var full = Path.IsPathRooted(path) ? path : Path.GetFullPath(path);
+        var full = Path.GetFullPath(path);
         return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
     }
 }

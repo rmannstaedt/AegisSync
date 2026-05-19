@@ -60,7 +60,9 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
                     ExpectedSizeBytes = 1024,
                     ExpectedLastModifiedUtc = new DateTimeOffset(2025, 1, 15, 0, 0, 0, TimeSpan.Zero),
                     ExpectedChecksum = "abc123",
-                    ExpectedChecksumAlgorithm = "SHA-256"
+                    ExpectedChecksumAlgorithm = "SHA-256",
+                    ExpectedDestinationSizeBytes = 2048,
+                    ExpectedDestinationLastModifiedUtc = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero)
                 },
                 new SyncAction
                 {
@@ -86,6 +88,8 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Equal(new DateTimeOffset(2025, 1, 15, 0, 0, 0, TimeSpan.Zero), a.ExpectedLastModifiedUtc);
         Assert.Equal("abc123", a.ExpectedChecksum);
         Assert.Equal("SHA-256", a.ExpectedChecksumAlgorithm);
+        Assert.Equal(2048, a.ExpectedDestinationSizeBytes);
+        Assert.Equal(new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero), a.ExpectedDestinationLastModifiedUtc);
 
         var c = read.Actions.Single(x => x.RelativePath.Value == "sub/c.txt");
         Assert.Equal(SyncActionType.Report, c.Type);

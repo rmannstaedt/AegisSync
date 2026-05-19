@@ -100,6 +100,15 @@ public sealed class LocalSyncExecutor
             return;
         }
 
+        var destinationPrecondition = CheckDestinationPrecondition(action, destinationPath);
+        if (destinationPrecondition is not null)
+        {
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Failed,
+                destinationPrecondition,
+                new() { ["destinationPath"] = destinationPath }, recordState, ct);
+            return;
+        }
+
         _fs.EnsureDirectoryFor(destinationPath);
 
         var stagingPath = destinationPath + StagingSuffix;
@@ -204,6 +213,24 @@ public sealed class LocalSyncExecutor
         if (action.ExpectedSizeBytes is { } expectedSize && expectedSize != meta.SizeBytes) return true;
         if (action.ExpectedLastModifiedUtc is { } expectedMtime && expectedMtime != meta.LastModifiedUtc) return true;
         return false;
+    }
+
+    private string? CheckDestinationPrecondition(SyncAction action, string destinationPath)
+    {
+        var meta = _fs.TryGetMetadata(destinationPath);
+        if (action.Type == SyncActionType.CopyNew && meta is not null)
+            return "Destination already exists and action requested CopyNew.";
+
+        if (action.Type != SyncActionType.CopyOverwrite)
+            return null;
+
+        if (meta is null)
+            return "Destination missing and action requested CopyOverwrite.";
+        if (action.ExpectedDestinationSizeBytes is { } expectedSize && expectedSize != meta.SizeBytes)
+            return "Destination changed from plan (size differs).";
+        if (action.ExpectedDestinationLastModifiedUtc is { } expectedMtime && expectedMtime != meta.LastModifiedUtc)
+            return "Destination changed from plan (mtime differs).";
+        return null;
     }
 
     private static string CombineUnderRoot(string root, RelativeFilePath relative)

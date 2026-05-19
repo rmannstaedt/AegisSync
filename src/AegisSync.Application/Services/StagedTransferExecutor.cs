@@ -73,8 +73,8 @@ public sealed class StagedTransferExecutor
                 break;
 
             case SyncActionType.Verify:
-                await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Finalized,
-                    "Verify in staged mode: assumed verified.", null, recordState, ct);
+                await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Failed,
+                    "Verify actions are not supported in staged mode yet.", null, recordState, ct);
                 break;
 
             case SyncActionType.Report:
@@ -123,6 +123,8 @@ public sealed class StagedTransferExecutor
                 finalizationMode: action.Type == SyncActionType.CopyOverwrite
                     ? FinalizationMode.Overwrite
                     : FinalizationMode.CreateNew,
+                expectedDestinationSizeBytes: action.ExpectedDestinationSizeBytes,
+                expectedDestinationLastModifiedUtc: action.ExpectedDestinationLastModifiedUtc,
                 cancellationToken: ct);
         }
         catch (OperationCanceledException)

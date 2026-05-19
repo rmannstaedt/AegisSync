@@ -27,23 +27,30 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
         var actions = new List<SyncAction>();
         foreach (var actionEl in root.GetProperty("actions").EnumerateArray())
         {
+            var actionId = actionEl.GetProperty("actionId").GetString()!;
+            EndpointJobLayout.EnsureSafeSegment(actionId);
             actions.Add(new SyncAction
             {
-                ActionId = actionEl.GetProperty("actionId").GetString()!,
+                ActionId = actionId,
                 RelativePath = RelativeFilePath.Parse(actionEl.GetProperty("relativePath").GetString()!),
                 Type = Enum.Parse<SyncActionType>(actionEl.GetProperty("type").GetString()!, ignoreCase: true),
                 Reason = Enum.Parse<ActionReason>(actionEl.GetProperty("reason").GetString()!, ignoreCase: true),
                 ExpectedSizeBytes = ReadNullableLong(actionEl, "expectedSizeBytes"),
                 ExpectedLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedLastModifiedUtc"),
                 ExpectedChecksum = ReadNullableString(actionEl, "expectedChecksum"),
-                ExpectedChecksumAlgorithm = ReadNullableString(actionEl, "expectedChecksumAlgorithm")
+                ExpectedChecksumAlgorithm = ReadNullableString(actionEl, "expectedChecksumAlgorithm"),
+                ExpectedDestinationSizeBytes = ReadNullableLong(actionEl, "expectedDestinationSizeBytes"),
+                ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedDestinationLastModifiedUtc")
             });
         }
+
+        var runIdCandidate = root.GetProperty("runIdCandidate").GetString()!;
+        EndpointJobLayout.EnsureSafeSegment(runIdCandidate);
 
         return new SyncPlan
         {
             SchemaVersion = schemaVersion,
-            RunIdCandidate = root.GetProperty("runIdCandidate").GetString()!,
+            RunIdCandidate = runIdCandidate,
             LeftRoot = root.GetProperty("leftRoot").GetString()!,
             RightRoot = root.GetProperty("rightRoot").GetString()!,
             SyncMode = Enum.Parse<SyncMode>(root.GetProperty("syncMode").GetString()!, ignoreCase: true),

@@ -172,6 +172,26 @@ public class EndpointServiceTests
     }
 
     [Fact]
+    public async Task ProcessOne_StagedPathOutsideExpectedStagingRoot_RejectedBeforeHash()
+    {
+        var (endpoint, fs, reader, writer, hasher) = Build();
+        var stagedPath = @"C:\Other\payload.aegissync-part";
+        var finalDest = Path.Combine(DestRoot, "payload");
+        fs.AddFile(stagedPath, "payload"u8.ToArray(), Now);
+        var marker = MarkerFor("act-0001", stagedPath, finalDest, "irrelevant", expectedSize: 7);
+        PlaceMarker(fs, reader, marker);
+
+        var outcome = await endpoint.ProcessOneAsync(JobsRoot, new PathAllowlist([DestRoot]));
+
+        Assert.Equal(EndpointResultStatus.Rejected, outcome!.Status);
+        Assert.Empty(hasher.RequestedPaths);
+        Assert.True(fs.HasFile(stagedPath));
+        var (failure, _) = Assert.Single(writer.Failures);
+        Assert.Equal("AllowlistViolation", failure.FailureStage);
+        Assert.Contains("Staged payload", failure.Message);
+    }
+
+    [Fact]
     public async Task ProcessOne_DestinationExistsAndCreateNew_FailsWithPrecondition()
     {
         // SR-ENDPOINT-004.
@@ -217,6 +237,50 @@ public class EndpointServiceTests
 
         Assert.Equal(EndpointResultStatus.Succeeded, outcome!.Status);
         Assert.Equal(bytes, fs.GetContent(finalDest));
+    }
+
+    [Fact]
+    public async Task ProcessOne_OverwriteMode_DestinationChangedFromPlan_FailsBeforeHash()
+    {
+        var (endpoint, fs, reader, writer, hasher) = Build();
+        var bytes = new byte[] { 9, 9, 9 };
+        var stagedPath = Path.Combine(StagingRoot, "run-1.act-0001.payload.aegissync-part");
+        var finalDest = Path.Combine(DestRoot, "payload");
+        fs.AddFile(stagedPath, bytes, Now);
+        fs.AddFile(finalDest, "changed"u8.ToArray(), Now);
+
+        var marker = MarkerFor("act-0001", stagedPath, finalDest, "irrelevant",
+            expectedSize: bytes.Length, mode: FinalizationMode.Overwrite) with
+        {
+            ExpectedDestinationSizeBytes = "old"u8.ToArray().Length,
+            ExpectedDestinationLastModifiedUtc = Now
+        };
+        PlaceMarker(fs, reader, marker);
+
+        var outcome = await endpoint.ProcessOneAsync(JobsRoot, new PathAllowlist([DestRoot]));
+
+        Assert.Equal(EndpointResultStatus.Failed, outcome!.Status);
+        Assert.Empty(hasher.RequestedPaths);
+        Assert.Equal("changed"u8.ToArray(), fs.GetContent(finalDest));
+        var (failure, _) = Assert.Single(writer.Failures);
+        Assert.Equal("DestinationPreconditionFailed", failure.FailureStage);
+    }
+
+    [Fact]
+    public async Task ProcessOne_UnsafeMarkerIds_PreservedAsMalformed()
+    {
+        var (endpoint, fs, reader, writer, _) = Build();
+        var markerPath = Path.Combine(EndpointJobLayout.Incoming(JobsRoot), "run-1.act-0001.ready.json");
+        fs.AddFile(markerPath, ""u8.ToArray(), Now);
+        reader.Configure(markerPath, MarkerFor(@"..\evil", Path.Combine(StagingRoot, "payload.aegissync-part"),
+            Path.Combine(DestRoot, "payload"), "abc"));
+
+        var outcome = await endpoint.ProcessOneAsync(JobsRoot, new PathAllowlist([DestRoot]));
+
+        Assert.Equal(EndpointResultStatus.Failed, outcome!.Status);
+        var (failure, path) = Assert.Single(writer.Failures);
+        Assert.Equal("MalformedMarker", failure.FailureStage);
+        Assert.Contains(Path.Combine(JobsRoot, "failed", "_malformed"), path);
     }
 
     [Fact]

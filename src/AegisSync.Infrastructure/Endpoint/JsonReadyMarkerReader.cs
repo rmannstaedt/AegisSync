@@ -25,9 +25,21 @@ public sealed class JsonReadyMarkerReader : IReadyMarkerReader
             ExpectedChecksum = root.GetProperty("expectedChecksum").GetString()!,
             ExpectedChecksumAlgorithm = root.TryGetProperty("expectedChecksumAlgorithm", out var ec)
                 ? ec.GetString() ?? "SHA-256" : "SHA-256",
+            ExpectedDestinationSizeBytes = ReadNullableLong(root, "expectedDestinationSizeBytes"),
+            ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(root, "expectedDestinationLastModifiedUtc"),
             FinalizationMode = Enum.Parse<FinalizationMode>(root.GetProperty("finalizationMode").GetString()!, ignoreCase: true),
             WrittenAt = root.TryGetProperty("writtenAt", out var wa)
                 ? wa.GetDateTimeOffset() : default
         };
     }
+
+    private static long? ReadNullableLong(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? el.GetInt64()
+            : null;
+
+    private static DateTimeOffset? ReadNullableDateTimeOffset(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? el.GetDateTimeOffset()
+            : null;
 }

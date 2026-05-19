@@ -23,6 +23,8 @@ public sealed class MasterStagingService
         string? runId = null,
         string? actionId = null,
         FinalizationMode finalizationMode = FinalizationMode.CreateNew,
+        long? expectedDestinationSizeBytes = null,
+        DateTimeOffset? expectedDestinationLastModifiedUtc = null,
         CancellationToken cancellationToken = default)
     {
         var resolvedRunId = string.IsNullOrWhiteSpace(runId) ? Guid.NewGuid().ToString("N") : runId;
@@ -74,6 +76,8 @@ public sealed class MasterStagingService
             ExpectedSizeBytes = copyOutcome.SizeBytes,
             ExpectedChecksum = copyOutcome.Hash,
             ExpectedChecksumAlgorithm = copyOutcome.AlgorithmName,
+            ExpectedDestinationSizeBytes = expectedDestinationSizeBytes,
+            ExpectedDestinationLastModifiedUtc = expectedDestinationLastModifiedUtc,
             FinalizationMode = finalizationMode,
             WrittenAt = _clock.UtcNow
         };

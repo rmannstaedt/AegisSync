@@ -57,6 +57,14 @@ public sealed class EndpointService
             return await RecordMalformedAsync(endpointJobsFolder, markerFile, ex, cancellationToken);
         }
 
+        if (!EndpointJobLayout.IsSafeSegment(marker.RunId) ||
+            !EndpointJobLayout.IsSafeSegment(marker.ActionId))
+        {
+            return await RecordMalformedAsync(endpointJobsFolder, markerFile,
+                new InvalidDataException("Ready marker contains unsafe runId or actionId."),
+                cancellationToken);
+        }
+
         // Claim by moving to working/.
         var working = EndpointJobLayout.Working(endpointJobsFolder);
         _fs.EnsureDirectory(working);
@@ -72,6 +80,18 @@ public sealed class EndpointService
             _fs.Delete(claimedPath);
             return new ProcessOutcome(EndpointResultStatus.Rejected, marker.RunId, marker.ActionId,
                 "Destination outside allowlist.");
+        }
+
+        var stagingRoot = MasterStagingService.ResolveStagingRoot(marker.FinalDestinationPath);
+        var stagingAllowlist = new PathAllowlist([stagingRoot]);
+        if (!stagingAllowlist.IsAllowed(marker.StagedPayloadPath))
+        {
+            await RecordRejectionAsync(endpointJobsFolder, marker,
+                $"Staged payload '{marker.StagedPayloadPath}' is outside expected staging root '{stagingRoot}'.",
+                cancellationToken);
+            _fs.Delete(claimedPath);
+            return new ProcessOutcome(EndpointResultStatus.Rejected, marker.RunId, marker.ActionId,
+                "Staged payload outside expected staging root.");
         }
 
         // Staged payload must exist before we attempt to verify.
@@ -99,8 +119,21 @@ public sealed class EndpointService
         }
 
         // Hash the staged payload locally (SR-VERIFY-003).
-        var hashOutcome = await _hashCalculator.ComputeAsync(marker.StagedPayloadPath, cancellationToken);
         var actualSize = _fs.TryGetMetadata(marker.StagedPayloadPath)?.SizeBytes;
+        if (actualSize != marker.ExpectedSizeBytes)
+        {
+            await RecordFailureAsync(endpointJobsFolder, marker, "EndpointSizeMismatch",
+                expectedHash: marker.ExpectedChecksum,
+                actualHash: null,
+                actualSize: actualSize,
+                message: $"Staged payload size did not match expected size {marker.ExpectedSizeBytes}.",
+                movePayload: true, cancellationToken);
+            _fs.Delete(claimedPath);
+            return new ProcessOutcome(EndpointResultStatus.Failed, marker.RunId, marker.ActionId,
+                "Size mismatch.");
+        }
+
+        var hashOutcome = await _hashCalculator.ComputeAsync(marker.StagedPayloadPath, cancellationToken);
 
         if (hashOutcome.Status != FileStatus.Ok ||
             !string.Equals(hashOutcome.Hash, marker.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
@@ -135,6 +168,17 @@ public sealed class EndpointService
         var destExists = _fs.FileExists(marker.FinalDestinationPath);
         if (marker.FinalizationMode == FinalizationMode.CreateNew && destExists)
             return "Final destination already exists and marker requested CreateNew.";
+        if (marker.FinalizationMode == FinalizationMode.Overwrite)
+        {
+            var meta = _fs.TryGetMetadata(marker.FinalDestinationPath);
+            if (meta is null)
+                return "Final destination is missing and marker requested Overwrite.";
+            if (marker.ExpectedDestinationSizeBytes is { } expectedSize && expectedSize != meta.SizeBytes)
+                return "Final destination changed since planning (size differs).";
+            if (marker.ExpectedDestinationLastModifiedUtc is { } expectedMtime &&
+                expectedMtime != meta.LastModifiedUtc)
+                return "Final destination changed since planning (mtime differs).";
+        }
         return null;
     }
 
@@ -236,7 +280,8 @@ public sealed class EndpointService
 
         // Land both the failure record AND the original marker bytes under
         // <endpoint-jobs>/failed/_malformed/<derived-id>/.
-        var failureDir = EndpointJobLayout.Failed(jobsRoot, "_malformed", actionId);
+        var safeActionId = EndpointJobLayout.IsSafeSegment(actionId) ? actionId : "_unknown";
+        var failureDir = EndpointJobLayout.Failed(jobsRoot, "_malformed", safeActionId);
         _fs.EnsureDirectory(failureDir);
         await _resultWriter.WriteFailureAsync(failure, Path.Combine(failureDir, "failure.json"), ct);
 

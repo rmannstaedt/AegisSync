@@ -107,6 +107,38 @@ public class LocalSyncExecutorTests
     }
 
     [Fact]
+    public async Task Execute_CopyOverwrite_DestinationChangedFromPlan_FailsWithoutOverwrite()
+    {
+        var newBytes = "new-content"u8.ToArray();
+        var changedBytes = "changed-target"u8.ToArray();
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.CopyOverwrite,
+            Reason = ActionReason.Different,
+            ExpectedSizeBytes = newBytes.Length,
+            ExpectedLastModifiedUtc = T1,
+            ExpectedChecksum = ExpectedSha(newBytes),
+            ExpectedDestinationSizeBytes = "old-content"u8.ToArray().Length,
+            ExpectedDestinationLastModifiedUtc = T1
+        };
+
+        var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
+        {
+            seed.AddFile(@"C:\Left\a.txt", newBytes, T1);
+            seed.AddFile(@"C:\Right\a.txt", changedBytes, T1);
+        });
+
+        await executor.ExecuteAsync(job);
+
+        Assert.Equal(changedBytes, fs.GetContent(@"C:\Right\a.txt"));
+        var last = log.Events[^1];
+        Assert.Equal(ActionState.Failed, last.ToState);
+        Assert.Contains("Destination changed", last.Message);
+    }
+
+    [Fact]
     public async Task Execute_SourceDrift_SkipsAndEmitsSkippedEvent()
     {
         // SR-FILE-003: source-drift skips the action.

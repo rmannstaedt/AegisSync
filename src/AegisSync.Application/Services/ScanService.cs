@@ -41,6 +41,17 @@ public sealed class ScanService
 
         await foreach (var entry in _reader.EnumerateAsync(request.RootPath, cancellationToken))
         {
+            if (entry.IsError)
+            {
+                await session.WriteErrorEntryAsync(new ManifestErrorEntry
+                {
+                    RelativePath = entry.RelativePath,
+                    Error = entry.Error!
+                }, cancellationToken);
+                errorCount++;
+                continue;
+            }
+
             string? hash = null;
             string? algorithm = null;
             var status = FileStatus.Ok;

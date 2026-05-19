@@ -18,6 +18,7 @@
     <File Path="docs/AegisSync-SafetyRequirements.md" />
     <File Path="docs/AegisSync-QualityRequirements.md" />
     <File Path="docs/AegisSync-UIBehaviour.md" />
+    <File Path="docs/AegisSync-UIConcept.md" />
     <File Path="docs/Claude-Code-Operating-Reference.md" />
   </Folder>
   <Folder Name="/.ai/" />

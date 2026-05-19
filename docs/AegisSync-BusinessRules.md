@@ -1,6 +1,7 @@
 # AegisSync Business Rules
 
-Business rules describe what AegisSync means as a product and workflow. They are not implementation details, although implementation and tests should preserve them.
+Business rules describe what AegisSync means as a product and workflow. They are not implementation details,
+although implementation and tests should preserve them.
 
 ## Workflow rules
 
@@ -32,11 +33,13 @@ Each folder pair maps one left-side root to one right-side root.
 
 ### BR-FOLDERPAIR-002 — Folder pairs can be enabled or disabled
 
-A disabled folder pair is ignored by compare, plan, execution, and report stages unless explicitly included by a diagnostic command.
+A disabled folder pair is ignored by compare, plan, execution, and report stages unless explicitly
+included by a diagnostic command.
 
 ### BR-FOLDERPAIR-003 — Internal model uses left/right terminology
 
-The internal model uses `Left` and `Right`. UI labels may use source/destination where a one-way direction is explicit.
+The internal model uses `Left` and `Right`. UI labels may use source/destination where a one-way
+direction is explicit.
 
 ## Compare and verification rules
 
@@ -54,7 +57,8 @@ Checksum compare uses relative path, file size, and content checksum.
 
 ### BR-VERIFY-001 — Verification is separate from compare
 
-Compare mode determines how differences are found. Verification mode determines how synchronized results are proven.
+Compare mode determines how differences are found. Verification mode determines how synchronized results
+are proven.
 
 ### BR-VERIFY-002 — Default verification scope
 
@@ -80,7 +84,8 @@ Execution uses the approved plan. It must not silently invent a different plan d
 
 ### BR-PLAN-004 — Safe plan editing
 
-The user may edit a plan only within safe limits such as approve, skip, quarantine, rename incoming, or leave conflict unresolved.
+The user may edit a plan only within safe limits such as approve, skip, quarantine, rename incoming,
+or leave conflict unresolved.
 
 ## One-way sync rules
 
@@ -104,7 +109,8 @@ One-way sync must not modify the authoritative side.
 
 ### BR-TWOWAY-001 — Two-way requires baseline state
 
-Two-way synchronization requires stored baseline state from a previous successful synchronization or initialization run.
+Two-way synchronization requires stored baseline state from a previous successful synchronization
+or initialization run.
 
 ### BR-TWOWAY-002 — No naive two-way sync
 
@@ -130,7 +136,8 @@ Jobs may run for hours or days and must not depend on the UI remaining open.
 
 ### BR-JOB-003 — Job-level resume
 
-AegisSync supports job-level resume. Interrupted individual file transfers may be redone from the beginning.
+AegisSync supports job-level resume. Interrupted individual file transfers may be redone from
+the beginning.
 
 ### BR-SERVICE-001 — UI controls, services execute
 
@@ -138,15 +145,18 @@ The UI controls and observes jobs. Services execute long-running work.
 
 ### BR-SERVICE-002 — Master service owns execution
 
-The FIREBIRD master service owns approved job execution, transfer, job state, resume, coordination, and execution logs.
+The FIREBIRD master service owns approved job execution, transfer, job state, resume, coordination,
+and execution logs.
 
 ### BR-SERVICE-003 — Endpoint service owns local endpoint work
 
-The endpoint service owns local hashing, allowlist enforcement, staged payload verification, finalization, failed payload handling, and result writing.
+The endpoint service owns local hashing, allowlist enforcement, staged payload verification,
+finalization, failed payload handling, and result writing.
 
 ### BR-SERVICE-004 — Endpoint service does not decide sync policy
 
-Endpoint services perform requested safe operations within policy. They do not independently choose synchronization actions.
+Endpoint services perform requested safe operations within policy.
+They do not independently choose synchronization actions.
 
 ## Staging and finalization rules
 
@@ -186,13 +196,15 @@ Quarantine should preserve enough path and run information to identify the origi
 
 ### BR-RENAME-001 — Keep-both semantics must be explicit
 
-The UI should not rely on an ambiguous “keep both” label. Use explicit wording such as “rename incoming file” or “copy incoming as numbered duplicate.”
+The UI should not rely on an ambiguous “keep both” label.
+Use explicit wording such as “rename incoming file” or “copy incoming as numbered duplicate.”
 
 ## Artifact rules
 
 ### BR-ARTIFACT-001 — Artifacts are inspectable
 
-Profiles, manifests, plans, job state, endpoint results, and reports should use inspectable formats such as JSON, JSON Lines, Markdown, or HTML.
+Profiles, manifests, plans, job state, endpoint results, and reports should use inspectable formats such as JSON,
+JSON Lines, Markdown, or HTML.
 
 ### BR-ARTIFACT-002 — Artifact formats need care
 
@@ -200,4 +212,5 @@ Once real jobs exist, artifact format changes should consider versioning and mig
 
 ### BR-ARTIFACT-003 — Reports include both summary and detail
 
-Reports should include run-level summary data and enough detail to understand failures, skips, mismatches, and actions.
+Reports should include run-level summary data and enough detail to understand failures, skips,
+mismatches, and actions.

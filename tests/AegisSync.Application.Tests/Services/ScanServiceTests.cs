@@ -206,6 +206,26 @@ public class ScanServiceTests
     }
 
     [Fact]
+    public async Task ScanAsync_ReaderError_WritesErrorEntryAndContinues()
+    {
+        var entries = new[]
+        {
+            MakeEntry("good.txt", 1, FixedTime),
+            new FileSystemEntry(RelativeFilePath.Parse("blocked"), "", 0, default, "access denied")
+        };
+        var (service, writer, _) = Build(entries);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl"));
+
+        Assert.Single(writer.WrittenEntries);
+        var error = Assert.Single(writer.WrittenErrors);
+        Assert.Equal("blocked", error.RelativePath.Value);
+        Assert.Equal("access denied", error.Error);
+        Assert.Equal(1, writer.WrittenFooter!.TotalFiles);
+        Assert.Equal(1, writer.WrittenFooter.TotalErrors);
+    }
+
+    [Fact]
     public async Task ScanAsync_CancellationRequested_Stops()
     {
         var entries = new[]

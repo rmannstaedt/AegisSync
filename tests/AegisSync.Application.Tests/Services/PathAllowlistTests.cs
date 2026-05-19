@@ -61,4 +61,11 @@ public class PathAllowlistTests
         var allow = new PathAllowlist([@"C:\Dest\"]);
         Assert.True(allow.IsAllowed(@"C:\Dest\file.bin"));
     }
+
+    [Fact]
+    public void IsAllowed_PathThatEscapesWithParentSegment_False()
+    {
+        var allow = new PathAllowlist([@"C:\Dest"]);
+        Assert.False(allow.IsAllowed(@"C:\Dest\..\Outside\file.bin"));
+    }
 }

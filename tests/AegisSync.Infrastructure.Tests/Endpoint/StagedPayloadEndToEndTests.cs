@@ -72,7 +72,7 @@ public sealed class StagedPayloadEndToEndTests : IDisposable
 
         // Corrupt the staged payload between master and endpoint.
         await File.WriteAllBytesAsync(stage.StagedPayloadPath,
-            Encoding.UTF8.GetBytes("corrupted content"));
+            Encoding.UTF8.GetBytes(new string('z', bytes.Length)));
 
         var outcome = await endpoint.ProcessOneAsync(EndpointJobs, new PathAllowlist([DestRoot]));
         Assert.Equal(EndpointResultStatus.Failed, outcome!.Status);

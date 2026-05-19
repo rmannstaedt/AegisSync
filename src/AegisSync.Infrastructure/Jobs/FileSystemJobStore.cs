@@ -32,6 +32,7 @@ public sealed class FileSystemJobStore : IJobStore
         var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
             ? Guid.NewGuid().ToString("N")
             : plan.RunIdCandidate;
+        EndpointJobLayout.EnsureSafeSegment(runId);
 
         var jobFolder = Path.Combine(_root, runId);
         Directory.CreateDirectory(jobFolder);
@@ -64,6 +65,7 @@ public sealed class FileSystemJobStore : IJobStore
 
     public async Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default)
     {
+        EndpointJobLayout.EnsureSafeSegment(runId);
         var jobFolder = Path.Combine(_root, runId);
         if (!Directory.Exists(jobFolder))
             throw new DirectoryNotFoundException($"Job folder not found: {jobFolder}");

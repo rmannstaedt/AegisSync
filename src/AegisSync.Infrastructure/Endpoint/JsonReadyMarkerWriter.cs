@@ -45,6 +45,8 @@ public sealed class JsonReadyMarkerWriter : IReadyMarkerWriter
         expectedSizeBytes = m.ExpectedSizeBytes,
         expectedChecksum = m.ExpectedChecksum,
         expectedChecksumAlgorithm = m.ExpectedChecksumAlgorithm,
+        expectedDestinationSizeBytes = m.ExpectedDestinationSizeBytes,
+        expectedDestinationLastModifiedUtc = m.ExpectedDestinationLastModifiedUtc,
         finalizationMode = m.FinalizationMode.ToString(),
         writtenAt = m.WrittenAt
     };

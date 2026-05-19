@@ -17,6 +17,8 @@ public sealed record ReadyMarker
     public required long ExpectedSizeBytes { get; init; }
     public required string ExpectedChecksum { get; init; }
     public string ExpectedChecksumAlgorithm { get; init; } = "SHA-256";
+    public long? ExpectedDestinationSizeBytes { get; init; }
+    public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
     public FinalizationMode FinalizationMode { get; init; } = FinalizationMode.CreateNew;
     public DateTimeOffset WrittenAt { get; init; }
 }

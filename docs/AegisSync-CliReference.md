@@ -120,7 +120,8 @@ jobs folder and the destination-volume staging area; the endpoint reads from tho
 
 ## 3. Command reference
 
-Each subsection follows the same layout: **synopsis**, **options**, **behaviour**, **exit codes**, **examples**, **output**.
+Each subsection follows the same layout:
+**synopsis**, **options**, **behaviour**, **exit codes**, **examples**, **output**.
 
 ---
 
@@ -351,7 +352,8 @@ aegissync plan --left <a.jsonl> --right <b.jsonl> --mode <oneway-lr|verify-only>
 |---------------|------------------|--------------------|
 
 3. Assign sequential action IDs (`act-0001`, `act-0002`, …).
-4. Copy actions carry source-side expected metadata (size, mtime, checksum, algorithm). `Report` actions for right-only files carry right-side metadata.
+4. Copy actions carry source-side expected metadata (size, mtime, checksum, algorithm).
+   `Report` actions for right-only files carry right-side metadata.
 5. Write the plan as indented JSON with `schemaVersion: "1"`.
 
 The plan is **immutable**. It is never auto-modified between generation and execution.
@@ -552,10 +554,16 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 #### Behaviour
 
 1. Read the plan.
-2. Create a durable job folder at `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`, an empty `action-events.jsonl`, and `logs/`/`reports/` subfolders.
+
+2. Create a durable job folder at `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`,
+   an empty `action-events.jsonl`, and `logs/`/`reports/` subfolders.
+
 3. For each action:
-   - **`local` mode**: pre-validate source (skip on drift), stream-copy to `<dest>.aegissync-part` while hashing, compare against `expectedChecksum`, atomic-move on match, delete staging on mismatch.
-   - **`staged` mode**: stream-copy to `<destination-volume>\.AegisSyncStaging\incoming\` while hashing, write a ready marker, then poll the endpoint jobs folder for `completed/<runId>/<actionId>/result.json` or `failed/<runId>/<actionId>/failure.json`.
+   - **`local` mode**: pre-validate source (skip on drift), stream-copy to `<dest>.aegissync-part` while hashing,
+     compare against `expectedChecksum`, atomic-move on match, delete staging on mismatch.
+   - **`staged` mode**: stream-copy to `<destination-volume>\.AegisSyncStaging\incoming\` while hashing,
+     write a ready marker, then poll the endpoint jobs folder for `completed/<runId>/<actionId>/result.json` or `failed/<runId>/<actionId>/failure.json`.
+
 4. Emit per-action events to `action-events.jsonl`. The state machine for each copy is:
    ```
    Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized
@@ -634,7 +642,8 @@ Reports include:
 - Per-action table: id, path, type, reason, final state, expected hash, actual hash, message.
 - A "Failed payloads" section listing the on-disk locations of any failed staged payloads.
 
-Reports are also written to the job folder under `reports\report.md` and `reports\report.json` during `execute`; this command lets you regenerate or re-view them.
+Reports are also written to the job folder under `reports\report.md` and `reports\report.json` during `execute`;
+this command lets you regenerate or re-view them.
 
 #### Exit codes
 

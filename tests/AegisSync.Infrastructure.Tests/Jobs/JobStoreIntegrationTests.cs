@@ -98,4 +98,13 @@ public sealed class JobStoreIntegrationTests : IDisposable
         Assert.Contains("\"act-0001\"", json);
         Assert.Contains("\"Finalized\"", json);
     }
+
+    [Fact]
+    public async Task CreateJob_UnsafeRunIdCandidate_Throws()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            store.CreateJobAsync(MakePlan(@"..\escape")));
+    }
 }

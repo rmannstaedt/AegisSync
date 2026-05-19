@@ -304,4 +304,23 @@ public class StagedTransferExecutorTests
         Assert.Equal(ActionState.Finalized, last.ToState);
         Assert.False(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "only-right.bin")));
     }
+
+    [Fact]
+    public async Task ExecuteAsync_VerifyAction_FailsExplicitly()
+    {
+        var plan = PlanWith(new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("same.bin"),
+            Type = SyncActionType.Verify,
+            Reason = ActionReason.Same
+        });
+        var harness = Build(plan, new PathAllowlist([RightRoot]));
+
+        await harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+
+        var last = harness.EventLog.Events[^1];
+        Assert.Equal(ActionState.Failed, last.ToState);
+        Assert.Contains("not supported", last.Message);
+    }
 }

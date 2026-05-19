@@ -17,4 +17,8 @@ public sealed record SyncAction
     public DateTimeOffset? ExpectedLastModifiedUtc { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string? ExpectedChecksumAlgorithm { get; init; }
+
+    // Destination snapshot captured at plan time for overwrite precondition checks.
+    public long? ExpectedDestinationSizeBytes { get; init; }
+    public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
 }
