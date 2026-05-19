@@ -72,6 +72,14 @@ PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
 - Inside artifacts (manifests, plans, markers, reports), file paths within a sync root are stored
   with forward slashes (e.g. `sub/file.txt`) for portability. External file arguments use native
   Windows syntax.
+- **Bare drive letters** like `D:` resolve to the drive root (`D:\`). The Windows convention
+  where `D:` means "the current directory on drive D:" is rejected as ambiguous.
+- **Drive-relative paths** like `D:foo` (a drive letter followed by content with no separator)
+  are rejected with an error. Use the rooted form `D:\foo` instead.
+- This normalisation applies to every directory argument: `scan <folder>`,
+  `profile new --left/--right`, `execute --endpoint-jobs`, `master stage-file --endpoint-jobs`
+  / `--source-root`, `master read-result --jobs`, `endpoint process-once|run --jobs`,
+  and every entry in `--allowlist`.
 
 ---
 

@@ -9,6 +9,29 @@ public sealed class JsonlManifestRoundTripTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
+    public async Task Writer_HeaderIsVisibleBeforeSessionDisposes()
+    {
+        var outPath = _dir.ManifestPath();
+        var header = new ManifestHeader { RunId = "r", FolderPairId = "p", RootPath = @"C:\x" };
+
+        await using var session = _writer.Open(outPath);
+
+        await session.WriteHeaderAsync(header);
+
+        Assert.True(new FileInfo(outPath).Length > 0);
+
+        await using var stream = new FileStream(
+            outPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite);
+        using var reader = new StreamReader(stream);
+
+        var line = await reader.ReadLineAsync();
+        Assert.Contains("\"type\":\"header\"", line);
+    }
+
+    [Fact]
     public async Task RoundTrip_Header_PreservesAllFields()
     {
         var outPath = _dir.ManifestPath();

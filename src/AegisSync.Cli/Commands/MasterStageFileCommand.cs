@@ -63,11 +63,19 @@ public static class MasterStageFileCommand
                 return 1;
             }
 
+            try { jobs = DirectoryPathInput.Normalize(jobs); }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+
             RelativeFilePath? relative = null;
             if (!string.IsNullOrWhiteSpace(sourceRoot))
             {
                 try
                 {
+                    sourceRoot = DirectoryPathInput.Normalize(sourceRoot);
                     var rel = System.IO.Path.GetRelativePath(sourceRoot, source.FullName);
                     relative = RelativeFilePath.Parse(rel);
                 }

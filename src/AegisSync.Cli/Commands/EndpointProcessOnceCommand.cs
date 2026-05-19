@@ -27,7 +27,19 @@ public static class EndpointProcessOnceCommand
             var jobs = pr.GetRequiredValue(jobsOption);
             var allowedRoots = pr.GetRequiredValue(allowlistOption);
 
-            var allowlist = new PathAllowlist(allowedRoots);
+            string[] normalisedAllowlist;
+            try
+            {
+                jobs = DirectoryPathInput.Normalize(jobs);
+                normalisedAllowlist = allowedRoots.Select(DirectoryPathInput.Normalize).ToArray();
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+
+            var allowlist = new PathAllowlist(normalisedAllowlist);
             var outcome = await endpoint.ProcessOneAsync(jobs, allowlist, ct);
 
             if (outcome is null)

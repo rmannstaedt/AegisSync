@@ -34,7 +34,20 @@ public static class EndpointRunCommand
         {
             var jobs = pr.GetRequiredValue(jobsOption);
             var allowedRoots = pr.GetRequiredValue(allowlistOption);
-            var allowlist = new PathAllowlist(allowedRoots);
+
+            string[] normalisedAllowlist;
+            try
+            {
+                jobs = DirectoryPathInput.Normalize(jobs);
+                normalisedAllowlist = allowedRoots.Select(DirectoryPathInput.Normalize).ToArray();
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+
+            var allowlist = new PathAllowlist(normalisedAllowlist);
 
             Console.WriteLine($"Endpoint running. Jobs: {jobs}");
             Console.WriteLine($"Allowlist: {string.Join(" | ", allowlist.AllowedRoots)}");

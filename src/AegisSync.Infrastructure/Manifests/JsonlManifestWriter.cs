@@ -12,19 +12,24 @@ public sealed class JsonlManifestWriter : IManifestWriter
             outputPath,
             FileMode.Create,
             FileAccess.Write,
-            FileShare.None,
+            FileShare.Read,
             bufferSize: 4096,
             useAsync: true);
 
-        return new JsonlWriteSession(new StreamWriter(stream, Encodings.Utf8NoBom, leaveOpen: false));
+        return new JsonlWriteSession(stream, new StreamWriter(stream, Encodings.Utf8NoBom, leaveOpen: false));
     }
 }
 
 internal sealed class JsonlWriteSession : IManifestWriteSession
 {
+    private readonly FileStream _stream;
     private readonly StreamWriter _writer;
 
-    internal JsonlWriteSession(StreamWriter writer) => _writer = writer;
+    internal JsonlWriteSession(FileStream stream, StreamWriter writer)
+    {
+        _stream = stream;
+        _writer = writer;
+    }
 
     public async Task WriteHeaderAsync(ManifestHeader header, CancellationToken cancellationToken = default)
     {
@@ -38,7 +43,7 @@ internal sealed class JsonlWriteSession : IManifestWriteSession
             scannedAt = header.ScannedAt
         });
         await _writer.WriteLineAsync(json.AsMemory(), cancellationToken);
-        await _writer.FlushAsync(cancellationToken);
+        await FlushAsync(cancellationToken);
     }
 
     public async Task WriteFileEntryAsync(ManifestFileEntry entry, CancellationToken cancellationToken = default)
@@ -54,7 +59,7 @@ internal sealed class JsonlWriteSession : IManifestWriteSession
             status = entry.Status.ToString()
         });
         await _writer.WriteLineAsync(json.AsMemory(), cancellationToken);
-        await _writer.FlushAsync(cancellationToken);
+        await FlushAsync(cancellationToken);
     }
 
     public async Task WriteErrorEntryAsync(ManifestErrorEntry entry, CancellationToken cancellationToken = default)
@@ -66,7 +71,7 @@ internal sealed class JsonlWriteSession : IManifestWriteSession
             error = entry.Error
         });
         await _writer.WriteLineAsync(json.AsMemory(), cancellationToken);
-        await _writer.FlushAsync(cancellationToken);
+        await FlushAsync(cancellationToken);
     }
 
     public async Task WriteFooterAsync(ManifestFooter footer, CancellationToken cancellationToken = default)
@@ -79,12 +84,19 @@ internal sealed class JsonlWriteSession : IManifestWriteSession
             completedAt = footer.CompletedAt
         });
         await _writer.WriteLineAsync(json.AsMemory(), cancellationToken);
-        await _writer.FlushAsync(cancellationToken);
+        await FlushAsync(cancellationToken);
     }
 
     public async ValueTask DisposeAsync()
     {
         await _writer.FlushAsync();
+        await _stream.FlushAsync();
         await _writer.DisposeAsync();
+    }
+
+    private async Task FlushAsync(CancellationToken cancellationToken)
+    {
+        await _writer.FlushAsync(cancellationToken);
+        await _stream.FlushAsync(cancellationToken);
     }
 }

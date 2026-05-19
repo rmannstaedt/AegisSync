@@ -6,7 +6,9 @@ public static class ScanCommand
 {
     public static Command Build(ScanService scanService)
     {
-        var folderArg = new Argument<DirectoryInfo>("folder")
+        // Folder is taken as a string (not DirectoryInfo) so we can normalise drive-letter
+        // inputs BEFORE DirectoryInfo resolves them against the per-drive current directory.
+        var folderArg = new Argument<string>("folder")
         {
             Description = "Directory to scan."
         };
@@ -29,10 +31,22 @@ public static class ScanCommand
 
         command.SetAction(async (ParseResult parseResult, CancellationToken ct) =>
         {
-            var folder = parseResult.GetValue(folderArg)!;
+            var folderInput = parseResult.GetRequiredValue(folderArg);
+            string folderPath;
+            try
+            {
+                folderPath = DirectoryPathInput.Normalize(folderInput);
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+
             var outFile = parseResult.GetRequiredValue(outOption);
             var computeHash = parseResult.GetValue(hashOption);
 
+            var folder = new DirectoryInfo(folderPath);
             Console.WriteLine(computeHash
                 ? $"Scanning {folder.FullName} (with SHA-256) ..."
                 : $"Scanning {folder.FullName} ...");
@@ -47,6 +61,7 @@ public static class ScanCommand
 
             sw.Stop();
             Console.WriteLine($"Done. Manifest written to: {outFile.FullName} ({sw.ElapsedMilliseconds} ms)");
+            return 0;
         });
 
         return command;

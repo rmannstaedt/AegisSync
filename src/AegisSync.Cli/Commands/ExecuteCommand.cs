@@ -48,6 +48,15 @@ public static class ExecuteCommand
                 Console.Error.WriteLine("--mode staged requires --endpoint-jobs <folder>.");
                 return 1;
             }
+            if (staged)
+            {
+                try { endpointJobs = DirectoryPathInput.Normalize(endpointJobs!); }
+                catch (ArgumentException ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    return 1;
+                }
+            }
 
             var plan = await planReader.ReadAsync(planFile.FullName, ct);
             var job = await jobStore.CreateJobAsync(plan, profileId: null, ct);

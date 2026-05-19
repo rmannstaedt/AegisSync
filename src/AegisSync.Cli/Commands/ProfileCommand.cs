@@ -55,12 +55,23 @@ public static class ProfileCommand
             var pairs = new List<FolderPair>();
             if (!string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right))
             {
+                string leftPath, rightPath;
+                try
+                {
+                    leftPath = DirectoryPathInput.Normalize(left!);
+                    rightPath = DirectoryPathInput.Normalize(right!);
+                }
+                catch (ArgumentException ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    return 1;
+                }
                 pairs.Add(new FolderPair
                 {
                     Id = "pair-1",
                     DisplayName = "Pair 1",
-                    LeftPath = left!,
-                    RightPath = right!,
+                    LeftPath = leftPath,
+                    RightPath = rightPath,
                     SyncMode = SyncMode.OneWayLeftToRight,
                     CompareMode = CompareMode.Checksum,
                     VerificationMode = VerificationMode.ModifiedAndNewFilesOnly

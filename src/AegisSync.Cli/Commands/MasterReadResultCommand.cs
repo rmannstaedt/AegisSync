@@ -32,6 +32,13 @@ public static class MasterReadResultCommand
             var runId = pr.GetRequiredValue(runIdOption);
             var actionId = pr.GetRequiredValue(actionOption);
 
+            try { jobs = DirectoryPathInput.Normalize(jobs); }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+
             var completed = EndpointJobLayout.CompletedResultPath(jobs, runId, actionId);
             var failure = EndpointJobLayout.FailedFailurePath(jobs, runId, actionId);
 
