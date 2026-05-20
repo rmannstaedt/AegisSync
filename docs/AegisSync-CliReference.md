@@ -28,6 +28,7 @@ Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identicall
    - 3.12 [`endpoint run`](#312-endpoint-run)
    - 3.13 [`submit`](#313-submit)
    - 3.14 [`status`](#314-status)
+   - 3.15 [`abandoned list` / `abandoned show`](#315-abandoned)
 4. [Service host](#4-service-host)
 5. [Artifact locations](#5-artifact-locations)
 6. [File formats](#6-file-formats)
@@ -1011,6 +1012,42 @@ of querying the master process; a richer control channel is deferred to the WPF/
 
 ---
 
+### 3.15 `abandoned`
+
+Inspect the endpoint's `abandoned/` folder produced by Phase 7 startup recovery. The endpoint moves
+unsafe restart residue (claimed-but-orphaned markers, orphan payloads, malformed markers) into
+`<endpoint-jobs>/abandoned/<runId>/<actionId>/` and writes an `abandoned.json` record describing
+the reason. These records are not deleted; an operator inspects them and decides next steps.
+
+#### Subcommands
+
+##### `abandoned list`
+
+```
+aegissync abandoned list --jobs <endpoint-jobs-folder>
+```
+
+Lists every `abandoned.json` in the folder, sorted by `observedAt`, with run id, action id, and reason.
+
+##### `abandoned show`
+
+```
+aegissync abandoned show --jobs <endpoint-jobs-folder> --run-id <runId> --action <actionId>
+```
+
+Prints the raw `abandoned.json` content for one record.
+
+#### Exit codes
+
+| Code | Meaning                                |
+|------|----------------------------------------|
+| 0    | Listing printed (or no records found). |
+| 1    | Usage error.                            |
+| 2    | Requested record missing/unreadable.    |
+|------|----------------------------------------|
+
+---
+
 ## 4. Service host
 
 `AegisSync.Service` is a console-runnable host for the Phase 6 master and endpoint roles. It is
@@ -1023,13 +1060,35 @@ the CLI.
 AegisSync.Service --role master --console `
                   [--submit-folder <folder>] `
                   [--endpoint-jobs <folder>] `
-                  [--jobs-root <folder>]
+                  [--jobs-root <folder>] `
+                  [--http-port <port>]
 ```
 
 The master watches the submit folder for `*.submit.json`, claims each request by renaming it to
 `*.processing.json`, executes the submitted plan over the staged path, writes the standard job folder
-and reports, and deletes the processing file only after successful completion. Failed or cancelled
-processing files are left for inspection.
+and reports, and deletes the processing file only after successful completion. Failed processing
+files are left for inspection. Jobs cancelled via the HTTP control channel are marked `Cancelled` in
+their `job.json` and their submit file is deleted.
+
+#### Phase 8 HTTP control channel (`--http-port`)
+
+When `--http-port <port>` is provided, the master also binds a loopback HTTP server on
+`http://127.0.0.1:<port>` exposing a JSON control surface used by the WPF UI
+(`AegisSync.Presentation.Wpf`). The HTTP server is loopback-only; it is not accessible from the network.
+
+| Method | Path                          | Purpose                                                       |
+|--------|-------------------------------|---------------------------------------------------------------|
+| GET    | `/healthz`                    | Master alive + version.                                       |
+| GET    | `/jobs`                       | All jobs newest-first.                                        |
+| GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
+| GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |
+| GET    | `/jobs/{runId}/report`        | Returns Reports v3 JSON when written, else 404.               |
+| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → writes a `*.submit.json` file the master watcher then claims. |
+| POST   | `/jobs/{runId}/cancel`        | Marks the job `Cancelled` and sets the in-process cancel flag. |
+| POST   | `/jobs/{runId}/pause`         | Soft pause (executor stops between actions).                  |
+| POST   | `/jobs/{runId}/resume`        | Release the pause gate.                                       |
+
+If `--http-port` is omitted, the master runs as before (file-based submit only, no HTTP).
 
 ### Endpoint role
 

@@ -24,9 +24,11 @@ public sealed class StagedPayloadEndToEndTests : IDisposable
         var markerWriter = new JsonReadyMarkerWriter();
         var markerReader = new JsonReadyMarkerReader();
         var resultWriter = new JsonEndpointResultWriter();
+        var claimLog = new JsonlEndpointClaimEventLog();
+        var registry = new InMemoryEndpointOperationRegistry();
         return (
             new MasterStagingService(fs, markerWriter, clock),
-            new EndpointService(fs, hash, markerReader, resultWriter, clock));
+            new EndpointService(fs, hash, markerReader, resultWriter, claimLog, registry, clock));
     }
 
     [Fact]

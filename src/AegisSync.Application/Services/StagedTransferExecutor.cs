@@ -14,19 +14,22 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
     private readonly IEndpointResultReader _resultReader;
     private readonly IClock _clock;
     private readonly StagedTransferExecutorOptions _options;
+    private readonly IJobPauseController? _pauseController;
 
     public StagedTransferExecutor(
         IFileSystem fs,
         MasterStagingService stagingService,
         IEndpointResultReader resultReader,
         IClock clock,
-        StagedTransferExecutorOptions? options = null)
+        StagedTransferExecutorOptions? options = null,
+        IJobPauseController? pauseController = null)
     {
         _fs = fs;
         _stagingService = stagingService;
         _resultReader = resultReader;
         _clock = clock;
         _options = options ?? new StagedTransferExecutorOptions();
+        _pauseController = pauseController;
     }
 
     public async Task ExecuteAsync(
@@ -37,6 +40,16 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         foreach (var action in job.Plan.Actions)
         {
             cancellationToken.ThrowIfCancellationRequested();
+
+            // Phase 8 (ADR-016): honor soft pause/cancel between actions.
+            if (_pauseController is not null)
+            {
+                if (_pauseController.IsCancelRequested(job.RunId))
+                    throw new OperationCanceledException("Cancelled via control channel.");
+                await _pauseController.WaitWhilePausedAsync(job.RunId, cancellationToken);
+                if (_pauseController.IsCancelRequested(job.RunId))
+                    throw new OperationCanceledException("Cancelled via control channel.");
+            }
 
             // Track the last state emitted so an outer-catch failure event records
             // an accurate FromState (L1).

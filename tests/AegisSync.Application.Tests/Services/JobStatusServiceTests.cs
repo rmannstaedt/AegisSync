@@ -69,7 +69,17 @@ public sealed class JobStatusServiceTests
             Task.FromResult(job);
 
         public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<JobSummary>>([new JobSummary(job.RunId, job.Metadata.CreatedAt, job.JobFolder)]);
+            Task.FromResult<IReadOnlyList<JobSummary>>(
+                [new JobSummary(job.RunId, job.Metadata.CreatedAt, job.JobFolder, job.Metadata.Status)]);
+
+        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JobSummary>>(
+                job.Metadata.Status == JobStatus.Completed
+                    ? []
+                    : [new JobSummary(job.RunId, job.Metadata.CreatedAt, job.JobFolder, job.Metadata.Status)]);
+
+        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
 
         public Task WriteCurrentStateAsync(
             JobHandle job,

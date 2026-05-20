@@ -40,6 +40,18 @@ public sealed class ReportBuilder
             if (string.IsNullOrEmpty(actualHash)) actualHash = null;
             if (string.IsNullOrEmpty(failedPayloadPath)) failedPayloadPath = null;
 
+            // Phase 7: an action reconciled from an endpoint-abandoned record carries
+            // Details["source"] = "endpoint-abandoned" and Details["abandonReason"] = "<enum>".
+            AbandonReason? abandonReason = null;
+            if (details is not null &&
+                details.TryGetValue("source", out var source) &&
+                string.Equals(source, "endpoint-abandoned", StringComparison.Ordinal) &&
+                details.TryGetValue("abandonReason", out var reasonName) &&
+                Enum.TryParse<AbandonReason>(reasonName, ignoreCase: true, out var parsed))
+            {
+                abandonReason = parsed;
+            }
+
             entries.Add(new ActionReportEntry
             {
                 ActionId = action.ActionId,
@@ -50,7 +62,8 @@ public sealed class ReportBuilder
                 Message = current.LastMessage,
                 ExpectedChecksum = action.ExpectedChecksum,
                 ActualChecksum = actualHash,
-                FailedPayloadPath = failedPayloadPath
+                FailedPayloadPath = failedPayloadPath,
+                AbandonReason = abandonReason
             });
         }
 
@@ -62,7 +75,8 @@ public sealed class ReportBuilder
             Failed = entries.Count(e => e.FinalState == ActionState.Failed),
             VerificationFailed = entries.Count(e => e.FinalState == ActionState.DestinationVerificationFailed),
             Reported = entries.Count(e => e.Type == SyncActionType.Report
-                                          && e.FinalState == ActionState.Finalized)
+                                          && e.FinalState == ActionState.Finalized),
+            Abandoned = entries.Count(e => e.AbandonReason is not null)
         };
 
         return new RunReport

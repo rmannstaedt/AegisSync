@@ -13,24 +13,28 @@ public sealed class MasterServiceOptions
 }
 
 /// <summary>
-/// Master-role hosted service.  Watches the submit folder for *.submit.json files,
-/// loads each plan, executes it via <see cref="StagedTransferExecutor"/>, writes
-/// reports, and removes the processed submit file.
+/// Master-role hosted service.  On startup runs Phase 7 job-level recovery, then watches
+/// the submit folder for *.submit.json files, loads each plan, executes it via
+/// <see cref="StagedTransferExecutor"/>, writes reports, and removes the processed
+/// submit file.
 /// </summary>
 public sealed class MasterHostedService : BackgroundService
 {
     private readonly MasterServiceOptions _options;
     private readonly FileSubmitQueue _submitQueue;
     private readonly MasterPlanSubmissionService _submissionService;
+    private readonly MasterJobRecoveryService _recoveryService;
 
     public MasterHostedService(
         MasterServiceOptions options,
         FileSubmitQueue submitQueue,
-        MasterPlanSubmissionService submissionService)
+        MasterPlanSubmissionService submissionService,
+        MasterJobRecoveryService recoveryService)
     {
         _options = options;
         _submitQueue = submitQueue;
         _submissionService = submissionService;
+        _recoveryService = recoveryService;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -40,6 +44,9 @@ public sealed class MasterHostedService : BackgroundService
         Console.WriteLine($"Jobs root:     {_options.JobsRoot}");
         if (!string.IsNullOrWhiteSpace(_options.EndpointJobsFolder))
             Console.WriteLine($"Endpoint jobs: {_options.EndpointJobsFolder}");
+
+        await RunStartupRecoveryAsync(stoppingToken);
+
         Console.WriteLine("Waiting for submit requests ... (Ctrl+C to stop)");
 
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
@@ -60,6 +67,56 @@ public sealed class MasterHostedService : BackgroundService
         }
 
         Console.WriteLine("Master service stopped.");
+    }
+
+    private async Task RunStartupRecoveryAsync(CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(_options.EndpointJobsFolder))
+        {
+            Console.WriteLine("[master] Recovery skipped: no endpoint-jobs folder configured.");
+        }
+        else
+        {
+            Console.WriteLine("[master] Running job-level recovery ...");
+            MasterRecoveryReport report;
+            try
+            {
+                report = await _recoveryService.RecoverAsync(_options.EndpointJobsFolder, ct);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[master] Recovery failed: {ex.Message}");
+                return;
+            }
+
+            if (report.Jobs.Count == 0)
+            {
+                Console.WriteLine("[master] Recovery: no non-terminal jobs.");
+            }
+            else
+            {
+                foreach (var job in report.Jobs)
+                {
+                    Console.WriteLine(
+                        $"[master] Recovered runId={job.RunId} outcome={job.Outcome}" +
+                        $"{(string.IsNullOrEmpty(job.Message) ? "" : $" — {job.Message}")}");
+                }
+            }
+        }
+
+        foreach (var orphan in _submitQueue.ListOrphanedProcessingFiles())
+        {
+            try
+            {
+                File.Delete(orphan);
+                Console.WriteLine($"[master] Removed orphan submit claim: {Path.GetFileName(orphan)}");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"[master] Could not remove orphan {orphan}: {ex.Message}");
+            }
+        }
     }
 
     private async Task ProcessSubmitFileAsync(string submitFilePath, CancellationToken ct)
@@ -99,9 +156,16 @@ public sealed class MasterHostedService : BackgroundService
 
             _submitQueue.Complete(claim);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            // Phase 8: user cancelled THIS job via the control channel. Complete the submit
+            // file (the job's Cancelled status was set by the HTTP endpoint) and keep serving.
+            Console.WriteLine($"[master] Job cancelled by user: runId={request.RunId}");
+            _submitQueue.Complete(claim);
+        }
         catch (OperationCanceledException)
         {
-            // Rethrow so the outer loop exits cleanly; leave the .processing file for inspection.
+            // Host shutdown — leave the .processing file for inspection.
             throw;
         }
         catch (Exception ex)

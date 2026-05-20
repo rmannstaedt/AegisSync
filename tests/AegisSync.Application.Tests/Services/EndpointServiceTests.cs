@@ -18,7 +18,9 @@ public class EndpointServiceTests
         var hasher = hashFactory is null
             ? new FakeHashCalculator()
             : new FakeHashCalculator(hashFactory);
-        var endpoint = new EndpointService(fs, hasher, reader, writer, new FakeClock(Now));
+        var claimLog = new FakeEndpointClaimEventLog(fs);
+        var registry = new InMemoryEndpointOperationRegistry();
+        var endpoint = new EndpointService(fs, hasher, reader, writer, claimLog, registry, new FakeClock(Now));
         return (endpoint, fs, reader, writer, hasher);
     }
 
@@ -66,7 +68,9 @@ public class EndpointServiceTests
     {
         var fs = new FakeFileSystem();
         var endpoint = new EndpointService(fs, new FakeHashCalculator(),
-            new FakeReadyMarkerReader(), new FakeEndpointResultWriter(), new FakeClock(Now));
+            new FakeReadyMarkerReader(), new FakeEndpointResultWriter(),
+            new FakeEndpointClaimEventLog(fs), new InMemoryEndpointOperationRegistry(),
+            new FakeClock(Now));
 
         var outcome = await endpoint.ProcessOneAsync(JobsRoot, new PathAllowlist([DestRoot]));
         Assert.Null(outcome);

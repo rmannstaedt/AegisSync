@@ -112,6 +112,20 @@ public sealed class FileSubmitQueue
             .ToArray();
     }
 
+    // Phase 7: *.processing.json files left in the submit folder by a crashed master.
+    // The corresponding job is already recorded in the JobStore (the master claims and
+    // creates the job before doing real work), so recovery uses the JobStore as the source
+    // of truth. These files are reported here purely so the master host can delete them
+    // after recovery succeeds.
+    public IReadOnlyList<string> ListOrphanedProcessingFiles()
+    {
+        if (!Directory.Exists(_submitFolder)) return [];
+        return Directory
+            .EnumerateFiles(_submitFolder, "*.processing.json")
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
     public async Task<ClaimedSubmitRequest?> TryClaimAsync(
         string submitFilePath,
         CancellationToken cancellationToken = default)

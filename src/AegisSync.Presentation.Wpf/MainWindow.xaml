@@ -1,0 +1,68 @@
+<Window x:Class="AegisSync.Presentation.Wpf.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:p="clr-namespace:AegisSync.Presentation;assembly=AegisSync.Presentation"
+        Title="AegisSync"
+        Height="700" Width="1100"
+        MinHeight="500" MinWidth="800">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Service status banner -->
+        <Border Grid.Row="0" Background="#202830" Padding="12,8">
+            <StackPanel Orientation="Horizontal" DataContext="{Binding ServiceStatus}">
+                <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
+                <TextBlock Foreground="White" Text="{Binding MasterState}" Margin="0,0,12,0" />
+                <TextBlock Foreground="LightGray" Text="{Binding MasterMessage}" />
+                <Button Margin="20,0,0,0" Content="Refresh" Command="{Binding RefreshCommand}" />
+            </StackPanel>
+        </Border>
+
+        <!-- Nav rail + content -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="160" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <StackPanel Grid.Column="0" Background="#2A323C" Margin="0">
+                <Button Content="Jobs" Margin="8" Padding="8,6"
+                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Jobs}" />
+                <Button Content="New job" Margin="8" Padding="8,6"
+                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.NewJob}" />
+                <Button Content="Profiles" Margin="8" Padding="8,6"
+                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Profiles}" />
+                <Button Content="Reports" Margin="8" Padding="8,6"
+                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Reports}" />
+                <TextBlock Margin="8,40,8,0" FontSize="11" Foreground="LightGray"
+                           TextWrapping="Wrap"
+                           Text="Phase 8 control surface. Closing this window does not stop in-flight jobs." />
+            </StackPanel>
+
+            <ContentControl Grid.Column="1" Margin="12">
+                <ContentControl.Style>
+                    <Style TargetType="ContentControl">
+                        <Setter Property="Content" Value="{Binding JobsList}" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Jobs}">
+                                <Setter Property="Content" Value="{Binding JobsList}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.NewJob}">
+                                <Setter Property="Content" Value="{Binding NewJob}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Profiles}">
+                                <Setter Property="Content" Value="{Binding Profiles}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Reports}">
+                                <Setter Property="Content" Value="{Binding Reports}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ContentControl.Style>
+            </ContentControl>
+        </Grid>
+    </Grid>
+</Window>

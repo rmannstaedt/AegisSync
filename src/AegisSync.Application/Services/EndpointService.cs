@@ -12,6 +12,8 @@ public sealed class EndpointService
     private readonly IHashCalculator _hashCalculator;
     private readonly IReadyMarkerReader _markerReader;
     private readonly IEndpointResultWriter _resultWriter;
+    private readonly IEndpointClaimEventLog _claimLog;
+    private readonly IEndpointOperationRegistry _registry;
     private readonly IClock _clock;
 
     public EndpointService(
@@ -19,12 +21,16 @@ public sealed class EndpointService
         IHashCalculator hashCalculator,
         IReadyMarkerReader markerReader,
         IEndpointResultWriter resultWriter,
+        IEndpointClaimEventLog claimLog,
+        IEndpointOperationRegistry registry,
         IClock clock)
     {
         _fs = fs;
         _hashCalculator = hashCalculator;
         _markerReader = markerReader;
         _resultWriter = resultWriter;
+        _claimLog = claimLog;
+        _registry = registry;
         _clock = clock;
     }
 
@@ -65,16 +71,31 @@ public sealed class EndpointService
                 cancellationToken);
         }
 
-        // Claim by moving to working/.
+        // Claim by moving marker + per-claim log (if any) to working/.
         var working = EndpointJobLayout.Working(endpointJobsFolder);
         _fs.EnsureDirectory(working);
         var claimedPath = Path.Combine(working, Path.GetFileName(markerFile));
         _fs.Move(markerFile, claimedPath, overwrite: true);
 
+        var incomingLogPath = Path.Combine(incoming,
+            EndpointJobLayout.ClaimEventLogFileName(marker.RunId, marker.ActionId));
+        var workingLogPath = Path.Combine(working,
+            EndpointJobLayout.ClaimEventLogFileName(marker.RunId, marker.ActionId));
+        if (_claimLog.Exists(incomingLogPath) && !_fs.FileExists(workingLogPath))
+            _fs.Move(incomingLogPath, workingLogPath, overwrite: true);
+
+        await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.Claimed,
+            "Marker claimed; moved to working/."), cancellationToken);
+
+        using var _ = _registry.Register(new EndpointOperationInfo(
+            marker.RunId, marker.ActionId, claimedPath, _clock.UtcNow));
+
         // SR-ENDPOINT-002: allowlist check happens BEFORE any destination I/O.
         if (!allowlist.IsAllowed(marker.FinalDestinationPath))
         {
-            await RecordRejectionAsync(endpointJobsFolder, marker,
+            await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.Failed,
+                $"Destination '{marker.FinalDestinationPath}' is outside the allowlist."), cancellationToken);
+            await RecordRejectionAsync(endpointJobsFolder, marker, workingLogPath,
                 $"Destination '{marker.FinalDestinationPath}' is outside the allowlist.",
                 cancellationToken);
             _fs.Delete(claimedPath);
@@ -86,7 +107,9 @@ public sealed class EndpointService
         var stagingAllowlist = new PathAllowlist([stagingRoot]);
         if (!stagingAllowlist.IsAllowed(marker.StagedPayloadPath))
         {
-            await RecordRejectionAsync(endpointJobsFolder, marker,
+            await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.Failed,
+                $"Staged payload outside expected staging root '{stagingRoot}'."), cancellationToken);
+            await RecordRejectionAsync(endpointJobsFolder, marker, workingLogPath,
                 $"Staged payload '{marker.StagedPayloadPath}' is outside expected staging root '{stagingRoot}'.",
                 cancellationToken);
             _fs.Delete(claimedPath);
@@ -97,9 +120,12 @@ public sealed class EndpointService
         // Staged payload must exist before we attempt to verify.
         if (!_fs.FileExists(marker.StagedPayloadPath))
         {
+            await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.Failed,
+                "Staged payload referenced by marker was not found."), cancellationToken);
             await RecordFailureAsync(endpointJobsFolder, marker, "StagedPayloadMissing",
                 expectedHash: marker.ExpectedChecksum, actualHash: null,
                 actualSize: null, message: "Staged payload referenced by marker was not found.",
+                workingLogPath: workingLogPath,
                 movePayload: false, cancellationToken);
             _fs.Delete(claimedPath);
             return new ProcessOutcome(EndpointResultStatus.Failed, marker.RunId, marker.ActionId,
@@ -110,9 +136,12 @@ public sealed class EndpointService
         var precondition = CheckDestinationPrecondition(marker);
         if (precondition is not null)
         {
+            await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.Failed,
+                precondition), cancellationToken);
             await RecordFailureAsync(endpointJobsFolder, marker, "DestinationPreconditionFailed",
                 expectedHash: marker.ExpectedChecksum, actualHash: null,
                 actualSize: null, message: precondition,
+                workingLogPath: workingLogPath,
                 movePayload: false, cancellationToken);
             _fs.Delete(claimedPath);
             return new ProcessOutcome(EndpointResultStatus.Failed, marker.RunId, marker.ActionId, precondition);
@@ -122,22 +151,34 @@ public sealed class EndpointService
         var actualSize = _fs.TryGetMetadata(marker.StagedPayloadPath)?.SizeBytes;
         if (actualSize != marker.ExpectedSizeBytes)
         {
+            await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.VerifyFailed,
+                $"Staged payload size {actualSize} did not match expected {marker.ExpectedSizeBytes}."),
+                cancellationToken);
             await RecordFailureAsync(endpointJobsFolder, marker, "EndpointSizeMismatch",
                 expectedHash: marker.ExpectedChecksum,
                 actualHash: null,
                 actualSize: actualSize,
                 message: $"Staged payload size did not match expected size {marker.ExpectedSizeBytes}.",
+                workingLogPath: workingLogPath,
                 movePayload: true, cancellationToken);
             _fs.Delete(claimedPath);
             return new ProcessOutcome(EndpointResultStatus.Failed, marker.RunId, marker.ActionId,
                 "Size mismatch.");
         }
 
+        await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.HashingStarted,
+            "Hashing staged payload."), cancellationToken);
         var hashOutcome = await _hashCalculator.ComputeAsync(marker.StagedPayloadPath, cancellationToken);
+        await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.HashingCompleted,
+            $"hash={hashOutcome.Hash}, status={hashOutcome.Status}"), cancellationToken);
 
         if (hashOutcome.Status != FileStatus.Ok ||
             !string.Equals(hashOutcome.Hash, marker.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
         {
+            await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.VerifyFailed,
+                hashOutcome.Status != FileStatus.Ok
+                    ? "Staged payload unstable during hash."
+                    : "Endpoint-local hash did not match expected."), cancellationToken);
             await RecordFailureAsync(endpointJobsFolder, marker, "EndpointHashMismatch",
                 expectedHash: marker.ExpectedChecksum,
                 actualHash: hashOutcome.Hash,
@@ -145,23 +186,41 @@ public sealed class EndpointService
                 message: hashOutcome.Status != FileStatus.Ok
                     ? "Staged payload unstable during hash."
                     : "Endpoint-local hash did not match expected.",
+                workingLogPath: workingLogPath,
                 movePayload: true, cancellationToken);
             _fs.Delete(claimedPath);
             return new ProcessOutcome(EndpointResultStatus.Failed, marker.RunId, marker.ActionId,
                 "Hash mismatch.");
         }
 
+        await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.VerifySucceeded,
+            "Endpoint-local hash matches expected."), cancellationToken);
+
         // All checks pass — finalize.
+        await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.FinalizationStarted,
+            $"Finalizing to {marker.FinalDestinationPath}."), cancellationToken);
         _fs.EnsureDirectoryFor(marker.FinalDestinationPath);
         var overwrite = marker.FinalizationMode == FinalizationMode.Overwrite;
         _fs.Move(marker.StagedPayloadPath, marker.FinalDestinationPath, overwrite);
+        await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.Finalized,
+            "Finalized."), cancellationToken);
 
-        await RecordSuccessAsync(endpointJobsFolder, marker, hashOutcome.Hash, actualSize, cancellationToken);
+        await RecordSuccessAsync(endpointJobsFolder, marker, workingLogPath, hashOutcome.Hash, actualSize, cancellationToken);
         _fs.Delete(claimedPath);
 
         return new ProcessOutcome(EndpointResultStatus.Succeeded, marker.RunId, marker.ActionId,
             "Finalized.");
     }
+
+    private EndpointClaimEvent Event(ReadyMarker marker, EndpointEventKind kind, string message) =>
+        new()
+        {
+            RunId = marker.RunId,
+            ActionId = marker.ActionId,
+            Timestamp = _clock.UtcNow,
+            Kind = kind,
+            Message = message
+        };
 
     private string? CheckDestinationPrecondition(ReadyMarker marker)
     {
@@ -193,8 +252,8 @@ public sealed class EndpointService
         return null;
     }
 
-    private async Task RecordSuccessAsync(string jobsRoot, ReadyMarker marker, string? actualHash,
-        long? actualSize, CancellationToken ct)
+    private async Task RecordSuccessAsync(string jobsRoot, ReadyMarker marker,
+        string workingLogPath, string? actualHash, long? actualSize, CancellationToken ct)
     {
         var result = new EndpointResult
         {
@@ -210,10 +269,14 @@ public sealed class EndpointService
         var path = EndpointJobLayout.CompletedResultPath(jobsRoot, marker.RunId, marker.ActionId);
         _fs.EnsureDirectoryFor(path);
         await _resultWriter.WriteResultAsync(result, path, ct);
+
+        MoveClaimLogIfPresent(workingLogPath,
+            EndpointJobLayout.Completed(jobsRoot, marker.RunId, marker.ActionId),
+            marker.RunId, marker.ActionId);
     }
 
-    private async Task RecordRejectionAsync(string jobsRoot, ReadyMarker marker, string message,
-        CancellationToken ct)
+    private async Task RecordRejectionAsync(string jobsRoot, ReadyMarker marker,
+        string workingLogPath, string message, CancellationToken ct)
     {
         var failure = new EndpointFailure
         {
@@ -229,12 +292,18 @@ public sealed class EndpointService
         var path = EndpointJobLayout.FailedFailurePath(jobsRoot, marker.RunId, marker.ActionId);
         _fs.EnsureDirectoryFor(path);
         await _resultWriter.WriteFailureAsync(failure, path, ct);
+
+        MoveClaimLogIfPresent(workingLogPath,
+            EndpointJobLayout.Failed(jobsRoot, marker.RunId, marker.ActionId),
+            marker.RunId, marker.ActionId);
     }
 
     private async Task RecordFailureAsync(
         string jobsRoot, ReadyMarker marker, string stage,
         string? expectedHash, string? actualHash,
-        long? actualSize, string message, bool movePayload, CancellationToken ct)
+        long? actualSize, string message,
+        string workingLogPath,
+        bool movePayload, CancellationToken ct)
     {
         var failure = new EndpointFailure
         {
@@ -259,6 +328,19 @@ public sealed class EndpointService
             _fs.EnsureDirectoryFor(failedPayloadPath);
             _fs.Move(marker.StagedPayloadPath, failedPayloadPath, overwrite: true);
         }
+
+        MoveClaimLogIfPresent(workingLogPath,
+            EndpointJobLayout.Failed(jobsRoot, marker.RunId, marker.ActionId),
+            marker.RunId, marker.ActionId);
+    }
+
+    private void MoveClaimLogIfPresent(string workingLogPath, string targetDir, string runId, string actionId)
+    {
+        if (!_claimLog.Exists(workingLogPath)) return;
+        _fs.EnsureDirectory(targetDir);
+        var targetPath = Path.Combine(targetDir, EndpointJobLayout.ClaimEventLogFileName(runId, actionId));
+        try { _fs.Move(workingLogPath, targetPath, overwrite: true); }
+        catch { /* best-effort: the failure/abandoned record is the durable forensic source */ }
     }
 
     private async Task<ProcessOutcome> RecordMalformedAsync(string jobsRoot, string markerPath, Exception ex,

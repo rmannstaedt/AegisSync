@@ -27,6 +27,8 @@
     <File Path=".ai/context/architecture.md" />
     <File Path=".ai/context/decisions.md" />
     <File Path=".ai/context/HANDOFF.md" />
+    <File Path=".ai/context/phase7-resume-design.md" />
+    <File Path=".ai/context/phase8-ui-control-channel-design.md" />
     <File Path=".ai/context/progress.md" />
   </Folder>
 
@@ -53,8 +55,12 @@
   <Project Path="src/AegisSync.Cli/AegisSync.Cli.csproj" />
   <Project Path="src/AegisSync.Domain/AegisSync.Domain.csproj" />
   <Project Path="src/AegisSync.Infrastructure/AegisSync.Infrastructure.csproj" />
+  <Project Path="src/AegisSync.Presentation/AegisSync.Presentation.csproj" />
+  <Project Path="src/AegisSync.Presentation.Wpf/AegisSync.Presentation.Wpf.csproj" />
   <Project Path="src/AegisSync.Service/AegisSync.Service.csproj" />
   <Project Path="tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj" />
   <Project Path="tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj" />
   <Project Path="tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj" />
+  <Project Path="tests/AegisSync.Presentation.Tests/AegisSync.Presentation.Tests.csproj" />
+  <Project Path="tests/AegisSync.Service.Tests/AegisSync.Service.Tests.csproj" />
 </Solution>

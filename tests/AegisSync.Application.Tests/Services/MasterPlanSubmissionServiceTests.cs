@@ -123,6 +123,7 @@ public sealed class MasterPlanSubmissionServiceTests
         public JobHandle? CreatedJob { get; private set; }
         public List<ActionCurrentState> WrittenStates { get; } = [];
         public Dictionary<string, string> Reports { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public List<JobStatus> StatusTransitions { get; } = [];
 
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
@@ -148,7 +149,21 @@ public sealed class MasterPlanSubmissionServiceTests
             Task.FromResult<IReadOnlyList<JobSummary>>(
                 CreatedJob is null
                     ? []
-                    : [new JobSummary(CreatedJob.RunId, CreatedJob.Metadata.CreatedAt, CreatedJob.JobFolder)]);
+                    : [new JobSummary(CreatedJob.RunId, CreatedJob.Metadata.CreatedAt, CreatedJob.JobFolder,
+                        CreatedJob.Metadata.Status)]);
+
+        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JobSummary>>(
+                CreatedJob is null || CreatedJob.Metadata.Status == JobStatus.Completed
+                    ? []
+                    : [new JobSummary(CreatedJob.RunId, CreatedJob.Metadata.CreatedAt, CreatedJob.JobFolder,
+                        CreatedJob.Metadata.Status)]);
+
+        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default)
+        {
+            StatusTransitions.Add(status);
+            return Task.CompletedTask;
+        }
 
         public Task WriteCurrentStateAsync(
             JobHandle job,

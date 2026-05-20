@@ -57,16 +57,16 @@ AEGIS
 
 ### UI to FIREBIRD master service
 
-The UI should communicate with the local master service through a local control channel.
+The UI communicates with the local master service through a **loopback HTTP + JSON control channel**
+(Phase 8, ADR-014). When the master is started with `--http-port <port>`, it binds Kestrel on
+`http://127.0.0.1:<port>` and exposes:
 
-Candidate mechanisms:
+- `GET /healthz`, `GET /jobs`, `GET /jobs/{runId}`, `GET /jobs/{runId}/events`, `GET /jobs/{runId}/report`.
+- `POST /jobs/submit`, `POST /jobs/{runId}/cancel`, `POST /jobs/{runId}/pause`, `POST /jobs/{runId}/resume`.
 
-- Named pipes.
-- Localhost HTTP.
-- gRPC over named pipes or localhost.
-- File-based control folders for early prototypes.
-
-Recommended early approach: named pipe or localhost HTTP. This provides responsive local control without introducing remote network API complexity.
+The Phase 6 file-based submit protocol is preserved: `POST /jobs/submit` writes the same
+`*.submit.json` artifact the master watcher already claims. HTTP is added on top for interactive
+status, cancel, pause, and resume.
 
 ### FIREBIRD master service to AEGIS endpoint service
 
@@ -246,17 +246,27 @@ State transitions should be persisted as append-only events.
 
 AegisSync supports job-level resume, not initial partial-file resume.
 
-On restart, the FIREBIRD master service should:
+Master-host startup recovery (Phase 7):
 
-1. Load non-terminal jobs.
-2. Rebuild current action states from durable event logs.
-3. Check endpoint completed/failed folders for unresolved remote results.
-4. Mark finalized actions complete.
-5. Mark interrupted transfer actions for retry.
-6. Leave failed actions failed unless retry policy says otherwise.
-7. Resume automatically or wait for the user depending on job policy.
+1. Load non-terminal jobs (`JobStatus != Completed`).
+2. Rebuild current action states from `action-events.jsonl`.
+3. Reconcile against the endpoint's `completed/`, `failed/`, and `abandoned/` folders.
+   For each action whose master-side state is non-terminal but whose endpoint state is terminal,
+   synthesize an event into the master event log so the master converges to the endpoint's view.
+4. Run the resumable executor: terminal actions are skipped; mid-flight actions get a "Resumed"
+   event and restart from the beginning.
+5. Write `current-state.json` and reports; mark the job `Completed`.
 
-Interrupted individual file transfers are redone from the beginning.
+Endpoint-host startup recovery (Phase 7):
+
+1. Walk `incoming/` and `working/` artifacts.
+2. Classify each against the endpoint's durable state (operation registry + per-claim event log).
+3. Transition anything that does not match a freshly resumed in-process operation to
+   `abandoned/<runId>/<actionId>/` with a structured `AbandonReason`. Never delete.
+
+Interrupted individual file transfers are redone from the beginning. There is no time-based
+"stale" classification — every recovery decision is driven by explicit durable state
+(see ADR-013 and `.ai/context/phase7-resume-design.md`).
 
 ## 13. Failure scenarios
 

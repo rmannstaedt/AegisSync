@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>AegisSync.Presentation.Wpf</AssemblyName>
+    <RootNamespace>AegisSync.Presentation.Wpf</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\AegisSync.Application\AegisSync.Application.csproj" />
+    <ProjectReference Include="..\AegisSync.Domain\AegisSync.Domain.csproj" />
+    <ProjectReference Include="..\AegisSync.Infrastructure\AegisSync.Infrastructure.csproj" />
+    <ProjectReference Include="..\AegisSync.Presentation\AegisSync.Presentation.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0-preview.4.26230.115" />
+  </ItemGroup>
+</Project>

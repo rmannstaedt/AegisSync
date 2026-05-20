@@ -37,7 +37,9 @@ public sealed class StagedTransferEndToEndTests : IDisposable
 
         var store = new FileSystemJobStore(JobRoot, clock);
         var stagingService = new MasterStagingService(fs, markerWriter, clock);
-        var endpoint = new EndpointService(fs, hash, markerReader, resultWriter, clock);
+        var claimLog = new JsonlEndpointClaimEventLog();
+        var registry = new InMemoryEndpointOperationRegistry();
+        var endpoint = new EndpointService(fs, hash, markerReader, resultWriter, claimLog, registry, clock);
         var runner = new EndpointRunner(endpoint, idlePollInterval: TimeSpan.FromMilliseconds(50));
 
         var executor = new StagedTransferExecutor(fs, stagingService, resultReader, clock,
@@ -164,7 +166,9 @@ public sealed class StagedTransferEndToEndTests : IDisposable
         var resultWriter = new JsonEndpointResultWriter();
         var resultReader = new JsonEndpointResultReader();
         var stagingService = new MasterStagingService(fs, markerWriter, clock);
-        var endpoint = new EndpointService(fs, hash, markerReader, resultWriter, clock);
+        var claimLog = new JsonlEndpointClaimEventLog();
+        var registry = new InMemoryEndpointOperationRegistry();
+        var endpoint = new EndpointService(fs, hash, markerReader, resultWriter, claimLog, registry, clock);
 
         var executor = new StagedTransferExecutor(fs, stagingService, resultReader, clock,
             new StagedTransferExecutorOptions

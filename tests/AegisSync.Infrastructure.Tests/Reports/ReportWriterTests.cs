@@ -46,9 +46,10 @@ public class ReportWriterTests
     public void Json_IncludesSchemaVersionAndSummary()
     {
         var json = new JsonReportWriter().Render(SampleReport());
-        Assert.Contains("\"schemaVersion\": \"1\"", json);
+        Assert.Contains("\"schemaVersion\": \"3\"", json);
         Assert.Contains("\"planned\": 3", json);
         Assert.Contains("\"finalized\": 2", json);
+        Assert.Contains("\"abandoned\": 0", json);
         Assert.Contains("\"act-0001\"", json);
         Assert.Contains("\"OneWayLeftToRight\"", json);
     }
@@ -59,5 +60,44 @@ public class ReportWriterTests
         var json = new JsonReportWriter().Render(SampleReport());
         // Throws on invalid JSON.
         using var _ = System.Text.Json.JsonDocument.Parse(json);
+    }
+
+    [Fact]
+    public void Markdown_AbandonedSection_GroupsByReason()
+    {
+        var report = SampleReport() with
+        {
+            Summary = new RunReportSummary
+            {
+                Planned = 2, Finalized = 0, Reported = 0, Skipped = 0,
+                Failed = 2, VerificationFailed = 0, Abandoned = 2
+            },
+            Actions =
+            [
+                new ActionReportEntry
+                {
+                    ActionId = "act-0001",
+                    RelativePath = "a.txt",
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    FinalState = ActionState.Failed,
+                    AbandonReason = AegisSync.Domain.AbandonReason.EndpointRestartedWithClaimedMarker
+                },
+                new ActionReportEntry
+                {
+                    ActionId = "act-0002",
+                    RelativePath = "b.txt",
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    FinalState = ActionState.Failed,
+                    AbandonReason = AegisSync.Domain.AbandonReason.MarkerReferencesMissingPayload
+                }
+            ]
+        };
+        var md = new MarkdownReportWriter().Render(report);
+        Assert.Contains("## Abandoned", md);
+        Assert.Contains("EndpointRestartedWithClaimedMarker", md);
+        Assert.Contains("MarkerReferencesMissingPayload", md);
+        Assert.Contains("| Abandoned | 2 |", md);
     }
 }

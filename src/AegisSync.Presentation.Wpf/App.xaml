@@ -1,0 +1,22 @@
+<Application x:Class="AegisSync.Presentation.Wpf.App"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="clr-namespace:AegisSync.Presentation;assembly=AegisSync.Presentation"
+             xmlns:views="clr-namespace:AegisSync.Presentation.Wpf.Views">
+    <Application.Resources>
+        <ResourceDictionary>
+            <DataTemplate DataType="{x:Type p:JobsListViewModel}">
+                <views:JobsView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type p:NewJobWizardViewModel}">
+                <views:NewJobView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type p:ProfilesViewModel}">
+                <views:ProfilesView />
+            </DataTemplate>
+            <DataTemplate DataType="{x:Type p:ReportsListViewModel}">
+                <views:ReportsView />
+            </DataTemplate>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

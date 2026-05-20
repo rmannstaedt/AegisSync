@@ -1,8 +1,13 @@
 global using AegisSync.Application;
 global using AegisSync.Domain;
 global using AegisSync.Infrastructure;
+global using AegisSync.Service.Http;
 global using AegisSync.Service.Roles;
+global using Microsoft.AspNetCore.Builder;
+global using Microsoft.AspNetCore.Hosting;
+global using Microsoft.AspNetCore.Http;
 global using Microsoft.Extensions.DependencyInjection;
 global using Microsoft.Extensions.Hosting;
 global using System.CommandLine;
 global using System.CommandLine.Parsing;
+global using System.Text.Json;

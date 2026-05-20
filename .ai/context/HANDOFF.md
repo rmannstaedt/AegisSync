@@ -28,7 +28,7 @@ AEGIS
 
 ## Implementation status
 
-Phases 0–6 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested:
+Phases 0–8 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested:
 
 - Solution skeleton; Domain primitives (`RelativeFilePath`, manifest records, plans, actions,
   jobs, endpoint domain types, reports); manifest scan/hash via `ScanService` and
@@ -47,15 +47,33 @@ Phases 0–6 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-
   `--role endpoint --console`. The Phase 6 control handshake is file-based: `aegissync submit`
   writes `*.submit.json`, the master claims `*.processing.json`, executes the staged plan, and
   writes the same durable job/report artifacts as Phase 5.
-- User-facing CLI documentation: `docs/AegisSync-CliReference.md`.
+- Phase 7 wires job-level resume: `JobMetadata` carries `JobStatus`; `ResumableStagedExecutor`
+  wraps `StagedTransferExecutor` and replays the event log to skip terminal actions;
+  `MasterJobRecoveryService` reconciles against endpoint `completed/`, `failed/`, and
+  `abandoned/` artifacts on master-host startup. The endpoint writes a per-claim
+  `<runId>.<actionId>.endpoint-events.jsonl` log next to its marker; `EndpointRecoveryService`
+  classifies anything in `incoming/`+`working/` that does not match a freshly resumed in-process
+  operation as `abandoned/<runId>/<actionId>/` with a structured `AbandonReason` — never deletes,
+  never uses time-based heuristics. Reports v3 add an Abandoned section.
+- Phase 8 wires the WPF control surface: master service binds an optional loopback HTTP control
+  channel (`--http-port`) with `GET /healthz|/jobs|/jobs/{id}|/jobs/{id}/events|/jobs/{id}/report`
+  and `POST /jobs/submit|/jobs/{id}/cancel|pause|resume`. `IJobPauseController` provides
+  in-process pause/cancel state honored by the executor between actions (soft pause; ADR-016).
+  `JobStatus.Cancelled` is a new terminal status — recovery skips cancelled jobs. New
+  `AegisSync.Presentation` (net10.0, CommunityToolkit.Mvvm) holds the ViewModels;
+  `AegisSync.Presentation.Wpf` (net10.0-windows) is the WinExe client with nav rail, status
+  banner, and Jobs / New job / Profiles / Reports pages. `AegisSync.Service.Tests` adds HTTP
+  contract tests; new `tests/AegisSync.Presentation.Tests` covers ViewModel state and commands.
+- User-facing CLI documentation: `docs/AegisSync-CliReference.md`. New: `abandoned list`,
+  `abandoned show`, and the `--http-port` flag on the master service host.
 
 Not yet implemented:
 
-- **Phase 7** — Job-level resume across master/endpoint host restart.
-- **Phase 8** — `AegisSync.Presentation` ViewModels and `AegisSync.Presentation.Wpf` WPF
-  executable plus the UI↔master control channel.
 - **Hardening phases** — Deep verification, quarantine/rename-incoming, right-to-left,
   two-way baseline + execution, operational hardening.
+- **Master-side stale-payload reaper** — deferred to Phase 11 (AEGIS→FIREBIRD direction).
+  In the current FIREBIRD→AEGIS direction the endpoint owns every staging volume and reaps
+  all stale-payload cases.
 
 ## Must-read files
 
@@ -88,8 +106,8 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Phase 7 — layer job-level resume across master/endpoint restart on top of the durable
-event log written by Phase 3 / Phase 5.
+Phase 9 — deep verification (destination-side checksum verification of all files, not just
+modified + new), reflected in plan, executor, and report.
 
 ## Session completion checklist
 

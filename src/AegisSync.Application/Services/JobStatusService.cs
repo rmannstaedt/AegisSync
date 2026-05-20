@@ -56,9 +56,5 @@ public sealed class JobStatusService
     private static int Count(IEnumerable<ActionCurrentState> states, ActionState state) =>
         states.Count(s => s.State == state);
 
-    private static bool IsTerminal(ActionState state) =>
-        state is ActionState.Finalized
-            or ActionState.Skipped
-            or ActionState.Failed
-            or ActionState.DestinationVerificationFailed;
+    private static bool IsTerminal(ActionState state) => ActionStates.IsTerminal(state);
 }

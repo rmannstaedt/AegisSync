@@ -26,7 +26,8 @@ public sealed class JsonReportWriter : IJsonReportWriter
                 reported = report.Summary.Reported,
                 skipped = report.Summary.Skipped,
                 failed = report.Summary.Failed,
-                verificationFailed = report.Summary.VerificationFailed
+                verificationFailed = report.Summary.VerificationFailed,
+                abandoned = report.Summary.Abandoned
             },
             actions = report.Actions.Select(a => new
             {
@@ -38,7 +39,8 @@ public sealed class JsonReportWriter : IJsonReportWriter
                 message = a.Message,
                 expectedChecksum = a.ExpectedChecksum,
                 actualChecksum = a.ActualChecksum,
-                failedPayloadPath = a.FailedPayloadPath
+                failedPayloadPath = a.FailedPayloadPath,
+                abandonReason = a.AbandonReason?.ToString()
             }).ToArray()
         };
         return JsonSerializer.Serialize(dto, Options);

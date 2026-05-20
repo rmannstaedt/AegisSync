@@ -2,13 +2,12 @@
 
 ## Current state
 
-AegisSync is post-Phase 6 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
-The local verified one-way sync engine and the file-based staged transfer protocol (master role +
-endpoint role) are implemented end-to-end, with both the earlier CLI control surface and a
-console-runnable `AegisSync.Service` host for master/endpoint roles. xUnit test coverage spans
-Domain, Application, and Infrastructure.
-
-The WPF UI does not yet exist. Job-level resume is not yet wired.
+AegisSync is post-Phase 8 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
+The local verified one-way sync engine, the file-based staged transfer protocol, job-level resume,
+the HTTP control channel, the `AegisSync.Presentation` ViewModel layer, and the
+`AegisSync.Presentation.Wpf` desktop client are all implemented end-to-end. The CLI control
+surface and the console-runnable `AegisSync.Service` host both remain available. xUnit test
+coverage spans Domain, Application, Infrastructure, Presentation, and Service.
 
 ## Implementation status
 
@@ -35,34 +34,62 @@ Done (in `master`):
 - **Phase 6** — `AegisSync.Service` as a console-runnable host with role selection
   (`--role master/--role endpoint`), file-based submit queue, CLI `submit`, and CLI `status`.
   The service host is composition-only around Application workflows and Infrastructure adapters.
+- **Phase 8** — WPF control surface. Master service binds an optional loopback HTTP control
+  channel (`Microsoft.NET.Sdk.Web` + Kestrel + minimal API) via `--http-port`. New endpoints:
+  `/healthz`, `/jobs`, `/jobs/{runId}`, `/jobs/{runId}/events`, `/jobs/{runId}/report`,
+  `/jobs/submit`, `/jobs/{runId}/cancel|pause|resume`. `JobStatus.Cancelled` added (terminal);
+  `IJobPauseController` provides in-process pause/cancel state consulted by the executor between
+  actions (ADR-016, soft pause). `AegisSync.Presentation` (net10.0, no WPF) holds the
+  ViewModels (CommunityToolkit.Mvvm); `AegisSync.Presentation.Wpf` (net10.0-windows) is the
+  WinExe with nav rail, service status banner, Jobs / New job / Profiles / Reports pages.
+  `tests/AegisSync.Presentation.Tests` covers VM state and command outcomes;
+  `AegisSync.Service.Tests` adds HTTP contract tests. Design notes:
+  `.ai/context/phase8-ui-control-channel-design.md`, ADR-014, ADR-015, ADR-016.
+
+- **Phase 7** — Job-level resume. `JobMetadata` carries an explicit `JobStatus`
+  (Created/Running/Completed/Cancelled); `ResumableStagedExecutor` wraps `StagedTransferExecutor` and
+  skips terminal actions / emits a "Resumed" event for mid-flight ones. `MasterJobReconciliationService`
+  synthesizes events from endpoint `completed/`, `failed/`, and `abandoned/` artifacts;
+  `MasterJobRecoveryService` drives recovery on master-host startup. On the endpoint side,
+  `EndpointService` writes a per-claim `<runId>.<actionId>.endpoint-events.jsonl` log that moves
+  with the marker through folders; `IEndpointOperationRegistry` is runtime truth for "this claim
+  is being processed right now"; `EndpointRecoveryService` walks `incoming/`+`working/` on
+  startup and transitions everything not freshly resumed to `abandoned/<runId>/<actionId>/`
+  with a structured `AbandonReason`. Reports v3 add an Abandoned section. CLI gains
+  `abandoned list` and `abandoned show`. Design notes: `.ai/context/phase7-resume-design.md`,
+  ADR-013.
 
 Not yet implemented:
 
-- **Phase 7** — Job-level resume across master/endpoint restart on top of the existing
-  durable event log.
-- **Phase 8** — `AegisSync.Presentation` (ViewModels) and `AegisSync.Presentation.Wpf`
-  (WPF executable and composition root) plus the UI↔master control channel.
 - **Phases 9+** — Deep verification, quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
+
+Deferred from Phase 7:
+
+- Master-side stale staged payload reaper / `IMasterOperationRegistry`. In the FIREBIRD→AEGIS
+  direction there is no FIREBIRD-side staging volume — every staging artifact lives on AEGIS
+  and is reaped by the endpoint's recovery. Master-side reaping will land alongside Phase 11
+  (AEGIS→FIREBIRD direction). The `AbandonReason` enum already carries the master-side codes.
 
 ## Solution layout (actual)
 
 ```text
 src/
-  AegisSync.Domain/            net10.0
-  AegisSync.Application/       net10.0
-  AegisSync.Infrastructure/    net10.0
-  AegisSync.Cli/               net10.0   (control surface and diagnostics for Phases 1–6)
-  AegisSync.Service/           net10.0   (console-runnable Phase 6 service host)
+  AegisSync.Domain/                  net10.0
+  AegisSync.Application/             net10.0
+  AegisSync.Infrastructure/          net10.0
+  AegisSync.Cli/                     net10.0          (CLI control surface)
+  AegisSync.Service/                 net10.0 (Web)    (master + endpoint host)
+  AegisSync.Presentation/            net10.0          (ViewModels, no WPF dep)
+  AegisSync.Presentation.Wpf/        net10.0-windows  (WinExe WPF client)
 
 tests/
-  AegisSync.Domain.Tests/         xUnit
-  AegisSync.Application.Tests/    xUnit
-  AegisSync.Infrastructure.Tests/ xUnit
+  AegisSync.Domain.Tests/             xUnit
+  AegisSync.Application.Tests/        xUnit
+  AegisSync.Infrastructure.Tests/     xUnit
+  AegisSync.Presentation.Tests/       xUnit
+  AegisSync.Service.Tests/            xUnit (incl. HTTP contract)
 ```
-
-`AegisSync.Presentation` and `AegisSync.Presentation.Wpf` are not yet created. They are introduced
-in Phase 8.
 
 ## CLI surface today
 
@@ -75,6 +102,7 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`. Commands as of post
 - `master stage-file`, `master read-result`
 - `endpoint process-once`, `endpoint run`
 - `submit`, `status`
+- `abandoned list`, `abandoned show`
 
 Service host:
 
@@ -107,8 +135,8 @@ AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onb
 
 ## Recommended next focus
 
-Phase 7 — wire job-level resume across master/endpoint restart on top of the durable
-event log written by Phase 3 / Phase 5.
+Phase 9 — deep verification (destination-side checksum verification of all files, not just
+modified + new), with plan/executor/report awareness.
 
 ## Known priority
 

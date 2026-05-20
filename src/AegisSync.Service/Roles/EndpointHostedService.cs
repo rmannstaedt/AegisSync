@@ -14,11 +14,16 @@ public sealed class EndpointHostedService : BackgroundService
 {
     private readonly EndpointServiceOptions _options;
     private readonly EndpointRunner _runner;
+    private readonly EndpointRecoveryService _recoveryService;
 
-    public EndpointHostedService(EndpointServiceOptions options, EndpointRunner runner)
+    public EndpointHostedService(
+        EndpointServiceOptions options,
+        EndpointRunner runner,
+        EndpointRecoveryService recoveryService)
     {
         _options = options;
         _runner = runner;
+        _recoveryService = recoveryService;
 
         _runner.OnProcessed += outcome =>
         {
@@ -38,6 +43,29 @@ public sealed class EndpointHostedService : BackgroundService
         Console.WriteLine("Endpoint service started.");
         Console.WriteLine($"Jobs folder: {_options.JobsFolder}");
         Console.WriteLine($"Allowlist:   {string.Join(" | ", allowlist.AllowedRoots)}");
+
+        // Phase 7: classify any artifacts in incoming/ + working/ left behind by a prior run
+        // before the watcher starts draining new markers.
+        Console.WriteLine("[endpoint] Running startup recovery ...");
+        try
+        {
+            var report = await _recoveryService.RecoverAsync(_options.JobsFolder, stoppingToken);
+            if (report.Items.Count == 0)
+            {
+                Console.WriteLine("[endpoint] Recovery: no abandoned items.");
+            }
+            else
+            {
+                foreach (var item in report.Items)
+                    Console.WriteLine($"[endpoint] Abandoned run={item.RunId} action={item.ActionId} reason={item.Reason}");
+            }
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[endpoint] Recovery failed: {ex.Message}");
+        }
+
         Console.WriteLine("Waiting for markers ... (Ctrl+C to stop)");
 
         try

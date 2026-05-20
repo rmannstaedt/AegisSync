@@ -19,10 +19,15 @@ var markerWriter = new JsonReadyMarkerWriter();
 var markerReader = new JsonReadyMarkerReader();
 var endpointResultWriter = new JsonEndpointResultWriter();
 var endpointResultReader = new JsonEndpointResultReader();
+var abandonedReader = new JsonAbandonedRecordReader();
+var claimEventLog = new JsonlEndpointClaimEventLog();
+var endpointRegistry = new InMemoryEndpointOperationRegistry();
 var masterStaging = new MasterStagingService(fs, markerWriter, clock);
-var endpointService = new EndpointService(fs, hashCalculator, markerReader, endpointResultWriter, clock);
+var endpointService = new EndpointService(
+    fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, endpointRegistry, clock);
 var endpointRunner = new EndpointRunner(endpointService);
-var stagedExecutor = new StagedTransferExecutor(fs, masterStaging, endpointResultReader, clock);
+var innerStagedExecutor = new StagedTransferExecutor(fs, masterStaging, endpointResultReader, clock);
+var stagedExecutor = new ResumableStagedExecutor(innerStagedExecutor, clock);
 
 var scanService = new ScanService(
     new FileSystemReader(),
@@ -43,5 +48,6 @@ rootCommand.Add(MasterCommand.Build(masterStaging));
 rootCommand.Add(EndpointCommand.Build(endpointService, endpointRunner));
 rootCommand.Add(SubmitCommand.Build(planReader));
 rootCommand.Add(StatusCommand.Build(clock));
+rootCommand.Add(AbandonedCommand.Build(abandonedReader));
 
 return await rootCommand.Parse(args).InvokeAsync();

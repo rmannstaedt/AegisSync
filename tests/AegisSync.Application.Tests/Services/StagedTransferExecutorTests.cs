@@ -39,7 +39,9 @@ public class StagedTransferExecutorTests
         var hasher = new FakeHashCalculator(path => HashFromContent(fs, path));
         var clock = new FakeClock(Now);
 
-        var endpoint = new EndpointService(fs, hasher, markerReader, resultWriter, clock);
+        var claimLog = new FakeEndpointClaimEventLog(fs);
+        var registry = new InMemoryEndpointOperationRegistry();
+        var endpoint = new EndpointService(fs, hasher, markerReader, resultWriter, claimLog, registry, clock);
         var stagingService = new MasterStagingService(fs, markerWriter, clock);
 
         var options = new StagedTransferExecutorOptions

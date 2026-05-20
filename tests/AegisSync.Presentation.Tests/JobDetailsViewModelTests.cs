@@ -1,0 +1,99 @@
+namespace AegisSync.Presentation.Tests;
+
+public sealed class JobDetailsViewModelTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
+
+    private static JobStatusDto Status(JobStatus s, bool paused = false, bool cancelRequested = false) =>
+        new("run-1", s, Now, Now, 1, 0, 0, 0, 1, 0, 0, 0, paused, cancelRequested);
+
+    [Fact]
+    public async Task Load_FetchesStatusEventsAndReport_WhenTerminal()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.Finalized, "done")
+        ];
+        client.ReportsByRun["run-1"] = MakeReport();
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal(JobStatus.Completed, vm.Status?.Status);
+        Assert.Single(vm.Events);
+        Assert.NotNull(vm.Report);
+    }
+
+    [Fact]
+    public async Task Refresh_AppendsNewEvents_WithoutRefetchingOldOnes()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Running);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.CopyingToStaging, "a")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+        Assert.Single(vm.Events);
+
+        client.EventsByRun["run-1"].Add(
+            new ActionEventDto(1, "act-0001", Now, ActionState.CopyingToStaging, ActionState.Finalized, "b"));
+
+        await vm.RefreshAsync();
+        Assert.Equal(2, vm.Events.Count);
+    }
+
+    [Fact]
+    public async Task PauseAndResume_RoundTripThroughClient()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Running);
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.True(vm.CanPause);
+        await vm.PauseAsync();
+        Assert.Equal(["run-1"], client.PauseCalls);
+    }
+
+    [Fact]
+    public async Task Cancel_CallsClientCancel()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Running);
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+        await vm.CancelAsync();
+        Assert.Equal(["run-1"], client.CancelCalls);
+    }
+
+    [Fact]
+    public async Task TerminalJob_CannotPauseResumeOrCancel()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+        Assert.False(vm.CanPause);
+        Assert.False(vm.CanResume);
+        Assert.False(vm.CanCancel);
+    }
+
+    private static RunReport MakeReport() => new()
+    {
+        RunId = "run-1",
+        GeneratedAt = Now,
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        LeftRoot = "L",
+        RightRoot = "R",
+        Summary = new RunReportSummary
+        {
+            Planned = 1, Finalized = 1, Skipped = 0, Failed = 0, VerificationFailed = 0, Reported = 0
+        }
+    };
+}

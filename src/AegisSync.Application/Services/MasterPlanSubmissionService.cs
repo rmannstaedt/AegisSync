@@ -58,6 +58,7 @@ public sealed class MasterPlanSubmissionService
         }
 
         var job = await _jobStore.CreateJobAsync(plan, profileId: null, cancellationToken);
+        await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
 
         try
         {
@@ -70,14 +71,18 @@ public sealed class MasterPlanSubmissionService
             await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
             await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
 
+            await _jobStore.UpdateStatusAsync(job, JobStatus.Completed, cancellationToken);
             return MasterPlanSubmissionResult.Success(job, report);
         }
         catch (OperationCanceledException)
         {
+            // Leave status = Running so master-host recovery picks the job up on restart.
             throw;
         }
         catch (Exception ex)
         {
+            // Status stays Running; recovery will re-attempt. If the failure is deterministic,
+            // operator intervention will eventually be required.
             return MasterPlanSubmissionResult.Failure(job.RunId, ex.Message, job.JobFolder);
         }
     }

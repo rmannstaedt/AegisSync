@@ -1,0 +1,95 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using AegisSync.Service.Http;
+using AegisSync.Service.Roles;
+
+namespace AegisSync.Service.Tests;
+
+// Spins up an in-process master HTTP host on a random loopback port. The composition mirrors
+// what Program.cs does for the master role, just bound to ephemeral disk paths and a free port
+// so multiple tests can run in parallel. Disposes everything on Dispose.
+internal sealed class MasterHttpHostFixture : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+    private readonly TempDirectory _tmp;
+
+    public string BaseAddress { get; }
+    public string SubmitFolder { get; }
+    public string JobsRoot { get; }
+    public string EndpointJobsFolder { get; }
+    public InMemoryJobPauseController PauseController { get; }
+    public FileSystemJobStore JobStore { get; }
+
+    private MasterHttpHostFixture(
+        WebApplication app,
+        TempDirectory tmp,
+        string baseAddress,
+        string submitFolder,
+        string jobsRoot,
+        string endpointJobsFolder,
+        InMemoryJobPauseController pauseController,
+        FileSystemJobStore jobStore)
+    {
+        _app = app;
+        _tmp = tmp;
+        BaseAddress = baseAddress;
+        SubmitFolder = submitFolder;
+        JobsRoot = jobsRoot;
+        EndpointJobsFolder = endpointJobsFolder;
+        PauseController = pauseController;
+        JobStore = jobStore;
+    }
+
+    public static async Task<MasterHttpHostFixture> StartAsync()
+    {
+        var tmp = new TempDirectory();
+        var submitFolder = Path.Combine(tmp.Root, "submit");
+        var jobsRoot = Path.Combine(tmp.Root, "jobs");
+        var endpointJobs = Path.Combine(tmp.Root, "endpoint-jobs");
+        Directory.CreateDirectory(submitFolder);
+        Directory.CreateDirectory(jobsRoot);
+        Directory.CreateDirectory(endpointJobs);
+
+        var clock = new SystemClock();
+        var jobStore = new FileSystemJobStore(jobsRoot, clock);
+        var pauseController = new InMemoryJobPauseController();
+        var options = new MasterServiceOptions
+        {
+            SubmitFolder = submitFolder,
+            JobsRoot = jobsRoot,
+            EndpointJobsFolder = endpointJobs
+        };
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.ConfigureKestrel(o =>
+        {
+            // Kestrel disallows ListenLocalhost(0); bind 127.0.0.1:0 explicitly for ephemeral ports.
+            o.Listen(System.Net.IPAddress.Loopback, 0);
+        });
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton<IClock>(clock);
+        builder.Services.AddSingleton<IJobStore>(jobStore);
+        builder.Services.AddSingleton<IJobPauseController>(pauseController);
+        builder.Services.AddSingleton(options);
+
+        var app = builder.Build();
+        MasterHttpEndpoints.MapAll(app);
+        await app.StartAsync();
+
+        // Resolve the bound port.
+        var server = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>();
+        var addressesFeature = server.Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>();
+        var address = addressesFeature!.Addresses.First();
+
+        return new MasterHttpHostFixture(app, tmp, address, submitFolder, jobsRoot, endpointJobs, pauseController, jobStore);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        _tmp.Dispose();
+    }
+}

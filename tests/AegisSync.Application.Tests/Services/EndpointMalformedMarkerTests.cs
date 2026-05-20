@@ -18,6 +18,7 @@ public class EndpointMalformedMarkerTests
         var reader = new FakeReadyMarkerReader { ThrowFactory = _ => new InvalidDataException("bogus") };
         var resultWriter = new FakeEndpointResultWriter(fs);
         var endpoint = new EndpointService(fs, new FakeHashCalculator(), reader, resultWriter,
+            new FakeEndpointClaimEventLog(fs), new InMemoryEndpointOperationRegistry(),
             new FakeClock(Now));
 
         var outcome = await endpoint.ProcessOneAsync(JobsRoot, new PathAllowlist([DestRoot]));
@@ -57,6 +58,7 @@ public class EndpointMalformedMarkerTests
         };
         var resultWriter = new FakeEndpointResultWriter(fs);
         var endpoint = new EndpointService(fs, new FakeHashCalculator(), reader, resultWriter,
+            new FakeEndpointClaimEventLog(fs), new InMemoryEndpointOperationRegistry(),
             new FakeClock(Now));
 
         await Assert.ThrowsAsync<OperationCanceledException>(

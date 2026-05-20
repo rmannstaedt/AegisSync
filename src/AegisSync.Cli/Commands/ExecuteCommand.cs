@@ -6,7 +6,7 @@ public static class ExecuteCommand
         ISyncPlanReader planReader,
         IJobStore jobStore,
         LocalSyncExecutor localExecutor,
-        StagedTransferExecutor stagedExecutor,
+        IStagedPlanExecutor stagedExecutor,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter mdWriter,
         IJsonReportWriter jsonWriter)

@@ -1,0 +1,73 @@
+namespace AegisSync.Infrastructure;
+
+public sealed class JsonlEndpointClaimEventLog : IEndpointClaimEventLog
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+
+    private readonly SemaphoreSlim _writeLock = new(1, 1);
+
+    public async Task AppendAsync(string logFilePath, EndpointClaimEvent ev, CancellationToken cancellationToken = default)
+    {
+        var dir = Path.GetDirectoryName(logFilePath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+
+        var json = JsonSerializer.Serialize(new
+        {
+            runId = ev.RunId,
+            actionId = ev.ActionId,
+            timestamp = ev.Timestamp,
+            kind = ev.Kind.ToString(),
+            message = ev.Message,
+            reason = ev.Reason?.ToString(),
+            details = ev.Details
+        }, Options);
+
+        await _writeLock.WaitAsync(cancellationToken);
+        try
+        {
+            await using var stream = new FileStream(
+                logFilePath, FileMode.Append, FileAccess.Write, FileShare.Read,
+                bufferSize: 4096, useAsync: true);
+            await using var writer = new StreamWriter(stream, Encodings.Utf8NoBom, leaveOpen: false);
+            await writer.WriteLineAsync(json.AsMemory(), cancellationToken);
+            await writer.FlushAsync(cancellationToken);
+        }
+        finally
+        {
+            _writeLock.Release();
+        }
+    }
+
+    public async IAsyncEnumerable<EndpointClaimEvent> ReadAllAsync(
+        string logFilePath,
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(logFilePath)) yield break;
+
+        using var reader = new StreamReader(logFilePath, Encodings.Utf8NoBom);
+        string? line;
+        while ((line = await reader.ReadLineAsync(cancellationToken)) is not null)
+        {
+            if (string.IsNullOrWhiteSpace(line)) continue;
+            using var doc = JsonDocument.Parse(line);
+            var root = doc.RootElement;
+            yield return new EndpointClaimEvent
+            {
+                RunId = root.GetProperty("runId").GetString()!,
+                ActionId = root.GetProperty("actionId").GetString()!,
+                Timestamp = root.GetProperty("timestamp").GetDateTimeOffset(),
+                Kind = Enum.Parse<EndpointEventKind>(root.GetProperty("kind").GetString()!, ignoreCase: true),
+                Message = root.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String
+                    ? m.GetString() : null,
+                Reason = root.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String
+                    ? Enum.Parse<AbandonReason>(r.GetString()!, ignoreCase: true)
+                    : null
+            };
+        }
+    }
+
+    public bool Exists(string logFilePath) => File.Exists(logFilePath);
+}
