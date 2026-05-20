@@ -53,6 +53,7 @@
   <Project Path="src/AegisSync.Cli/AegisSync.Cli.csproj" />
   <Project Path="src/AegisSync.Domain/AegisSync.Domain.csproj" />
   <Project Path="src/AegisSync.Infrastructure/AegisSync.Infrastructure.csproj" />
+  <Project Path="src/AegisSync.Service/AegisSync.Service.csproj" />
   <Project Path="tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj" />
   <Project Path="tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj" />
   <Project Path="tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj" />

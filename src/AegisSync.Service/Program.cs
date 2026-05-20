@@ -21,6 +21,11 @@ var endpointJobsOption = new Option<string?>("--endpoint-jobs", [])
     Description = "Endpoint AegisSyncJobs folder (master role, used when submit request omits it)."
 };
 
+var jobsRootOption = new Option<string?>("--jobs-root", [])
+{
+    Description = $"Master job root (master role). Defaults to {FileSystemJobStore.DefaultRoot}."
+};
+
 var jobsFolderOption = new Option<string?>("--jobs", [])
 {
     Description = "Endpoint AegisSyncJobs folder to drain (endpoint role)."
@@ -33,12 +38,19 @@ var allowlistOption = new Option<string[]?>("--allowlist", [])
     AllowMultipleArgumentsPerToken = true
 };
 
+var consoleOption = new Option<bool>("--console", [])
+{
+    Description = "Run as a console host. Accepted for Phase 6; this is the default behaviour."
+};
+
 var rootCommand = new RootCommand("AegisSync Service Host");
 rootCommand.Add(roleOption);
 rootCommand.Add(submitFolderOption);
 rootCommand.Add(endpointJobsOption);
+rootCommand.Add(jobsRootOption);
 rootCommand.Add(jobsFolderOption);
 rootCommand.Add(allowlistOption);
+rootCommand.Add(consoleOption);
 
 rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 {
@@ -49,6 +61,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
         "master" => await RunMasterAsync(
             submitFolder: pr.GetValue(submitFolderOption) ?? SubmitProtocol.DefaultSubmitFolder,
             defaultEndpointJobs: pr.GetValue(endpointJobsOption) ?? "",
+            jobsRoot: pr.GetValue(jobsRootOption) ?? FileSystemJobStore.DefaultRoot,
             ct),
 
         "endpoint" => await RunEndpointAsync(
@@ -64,11 +77,28 @@ return await rootCommand.Parse(args).InvokeAsync();
 
 // ── master host ──────────────────────────────────────────────────────────────
 
-static async Task<int> RunMasterAsync(string submitFolder, string defaultEndpointJobs, CancellationToken ct)
+static async Task<int> RunMasterAsync(
+    string submitFolder,
+    string defaultEndpointJobs,
+    string jobsRoot,
+    CancellationToken ct)
 {
+    try
+    {
+        submitFolder = DirectoryPathInput.Normalize(submitFolder);
+        jobsRoot = DirectoryPathInput.Normalize(jobsRoot);
+        if (!string.IsNullOrWhiteSpace(defaultEndpointJobs))
+            defaultEndpointJobs = DirectoryPathInput.Normalize(defaultEndpointJobs);
+    }
+    catch (ArgumentException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
+        return 1;
+    }
+
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
-    var jobStore = new FileSystemJobStore(FileSystemJobStore.DefaultRoot, clock);
+    var jobStore = new FileSystemJobStore(jobsRoot, clock);
     var planReader = new JsonSyncPlanReader();
     var markerWriter = new JsonReadyMarkerWriter();
     var endpointResultReader = new JsonEndpointResultReader();
@@ -79,21 +109,26 @@ static async Task<int> RunMasterAsync(string submitFolder, string defaultEndpoin
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();
     var jsonWriter = new JsonReportWriter();
+    var processor = new MasterPlanSubmissionService(
+        jobStore,
+        planReader,
+        executor,
+        reportBuilder,
+        mdWriter,
+        jsonWriter);
 
     var options = new MasterServiceOptions
     {
         SubmitFolder = submitFolder,
-        EndpointJobsFolder = defaultEndpointJobs
+        EndpointJobsFolder = defaultEndpointJobs,
+        JobsRoot = jobsRoot
     };
+    var submitQueue = new FileSubmitQueue(submitFolder);
 
     var builder = new HostApplicationBuilder();
     builder.Services.AddSingleton(options);
-    builder.Services.AddSingleton<IJobStore>(jobStore);
-    builder.Services.AddSingleton<ISyncPlanReader>(planReader);
-    builder.Services.AddSingleton(executor);
-    builder.Services.AddSingleton(reportBuilder);
-    builder.Services.AddSingleton<IMarkdownReportWriter>(mdWriter);
-    builder.Services.AddSingleton<IJsonReportWriter>(jsonWriter);
+    builder.Services.AddSingleton(submitQueue);
+    builder.Services.AddSingleton(processor);
     builder.Services.AddHostedService<MasterHostedService>();
 
     using var host = builder.Build();
@@ -115,6 +150,18 @@ static async Task<int> RunEndpointAsync(string? jobsFolder, string[]? allowlistR
     if (roots.Length == 0)
     {
         Console.Error.WriteLine("--allowlist requires at least one root for the endpoint role.");
+        return 1;
+    }
+
+    try
+    {
+        jobsFolder = DirectoryPathInput.Normalize(jobsFolder);
+        for (var i = 0; i < roots.Length; i++)
+            roots[i] = DirectoryPathInput.Normalize(roots[i]);
+    }
+    catch (ArgumentException ex)
+    {
+        Console.Error.WriteLine(ex.Message);
         return 1;
     }
 

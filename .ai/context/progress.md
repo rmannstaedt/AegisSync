@@ -2,13 +2,13 @@
 
 ## Current state
 
-AegisSync is post-Phase 5 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
+AegisSync is post-Phase 6 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
 The local verified one-way sync engine and the file-based staged transfer protocol (master role +
-endpoint role) are implemented end-to-end in-process inside `AegisSync.Cli`, with xUnit test coverage
-across Domain, Application, and Infrastructure.
+endpoint role) are implemented end-to-end, with both the earlier CLI control surface and a
+console-runnable `AegisSync.Service` host for master/endpoint roles. xUnit test coverage spans
+Domain, Application, and Infrastructure.
 
-The WPF UI does not yet exist. The service host (`AegisSync.Service`) does not yet exist as a
-separate project. Job-level resume is not yet wired.
+The WPF UI does not yet exist. Job-level resume is not yet wired.
 
 ## Implementation status
 
@@ -32,12 +32,12 @@ Done (in `master`):
   per-action state machine is persisted to `action-events.jsonl`, `EndpointRunner` provides a
   drain loop, CLI gains `execute --mode staged` and `endpoint run`. Reports v2 include
   verification status and failed-payload locations.
+- **Phase 6** — `AegisSync.Service` as a console-runnable host with role selection
+  (`--role master/--role endpoint`), file-based submit queue, CLI `submit`, and CLI `status`.
+  The service host is composition-only around Application workflows and Infrastructure adapters.
 
 Not yet implemented:
 
-- **Phase 6** — `AegisSync.Service` as a console-runnable host with role selection
-  (`--role master/--role endpoint`). Master and endpoint still run as subcommands of
-  `AegisSync.Cli`.
 - **Phase 7** — Job-level resume across master/endpoint restart on top of the existing
   durable event log.
 - **Phase 8** — `AegisSync.Presentation` (ViewModels) and `AegisSync.Presentation.Wpf`
@@ -52,7 +52,8 @@ src/
   AegisSync.Domain/            net10.0
   AegisSync.Application/       net10.0
   AegisSync.Infrastructure/    net10.0
-  AegisSync.Cli/               net10.0   (control surface for Phases 1–5)
+  AegisSync.Cli/               net10.0   (control surface and diagnostics for Phases 1–6)
+  AegisSync.Service/           net10.0   (console-runnable Phase 6 service host)
 
 tests/
   AegisSync.Domain.Tests/         xUnit
@@ -60,12 +61,12 @@ tests/
   AegisSync.Infrastructure.Tests/ xUnit
 ```
 
-`AegisSync.Service`, `AegisSync.Presentation`, and `AegisSync.Presentation.Wpf` are not yet
-created. They are introduced in Phases 6 and 8 respectively.
+`AegisSync.Presentation` and `AegisSync.Presentation.Wpf` are not yet created. They are introduced
+in Phase 8.
 
 ## CLI surface today
 
-User-facing CLI reference: `docs/AegisSync-CliReference.md`. Commands as of post-Phase 5:
+User-facing CLI reference: `docs/AegisSync-CliReference.md`. Commands as of post-Phase 6:
 
 - `scan`, `inspect-file`
 - `compare`, `plan`
@@ -73,6 +74,12 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`. Commands as of post
 - `execute` (`--mode local` default, `--mode staged` for the staged path), `report`
 - `master stage-file`, `master read-result`
 - `endpoint process-once`, `endpoint run`
+- `submit`, `status`
+
+Service host:
+
+- `AegisSync.Service --role master --console`
+- `AegisSync.Service --role endpoint --console`
 
 ## Documentation structure
 
@@ -85,7 +92,7 @@ Main docs under `docs/`:
 - `AegisSync-Requirements.md`
 - `AegisSync-ImplementationPlan.md`
 - `AegisSync-SystemArchitecture.md`
-- `AegisSync-CliReference.md` (user-facing CLI reference, post-Phase 5)
+- `AegisSync-CliReference.md` (user-facing CLI/service reference, post-Phase 6)
 - `Claude-Code-Operating-Reference.md`
 
 Numbered rule catalogs under `docs/`:
@@ -100,13 +107,7 @@ AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onb
 
 ## Recommended next focus
 
-Phase 6 — extract the master and endpoint roles from `AegisSync.Cli` subcommands into an
-`AegisSync.Service` console-runnable host with role selection, matching the FIREBIRD/AEGIS
-topology while still running on a single machine for smoke testing. The Application services
-are already host-agnostic (the CLI subcommands prove this); Phase 6 is primarily composition
-plus a small control handshake.
-
-Phase 7 then wires job-level resume across master/endpoint restart on top of the durable
+Phase 7 — wire job-level resume across master/endpoint restart on top of the durable
 event log written by Phase 3 / Phase 5.
 
 ## Known priority

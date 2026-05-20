@@ -1,0 +1,84 @@
+namespace AegisSync.Application;
+
+public sealed class MasterPlanSubmissionService
+{
+    private readonly IJobStore _jobStore;
+    private readonly ISyncPlanReader _planReader;
+    private readonly IStagedPlanExecutor _executor;
+    private readonly ReportBuilder _reportBuilder;
+    private readonly IMarkdownReportWriter _markdownReportWriter;
+    private readonly IJsonReportWriter _jsonReportWriter;
+
+    public MasterPlanSubmissionService(
+        IJobStore jobStore,
+        ISyncPlanReader planReader,
+        IStagedPlanExecutor executor,
+        ReportBuilder reportBuilder,
+        IMarkdownReportWriter markdownReportWriter,
+        IJsonReportWriter jsonReportWriter)
+    {
+        _jobStore = jobStore;
+        _planReader = planReader;
+        _executor = executor;
+        _reportBuilder = reportBuilder;
+        _markdownReportWriter = markdownReportWriter;
+        _jsonReportWriter = jsonReportWriter;
+    }
+
+    public async Task<MasterPlanSubmissionResult> ProcessAsync(
+        MasterPlanSubmissionRequest request,
+        string configuredEndpointJobsFolder,
+        CancellationToken cancellationToken = default)
+    {
+        var endpointJobsFolder = !string.IsNullOrWhiteSpace(request.EndpointJobsFolder)
+            ? request.EndpointJobsFolder
+            : configuredEndpointJobsFolder;
+
+        if (string.IsNullOrWhiteSpace(endpointJobsFolder))
+        {
+            return MasterPlanSubmissionResult.Failure(
+                request.RunId,
+                "No endpoint-jobs folder was provided by the submit request or master service configuration.");
+        }
+
+        SyncPlan plan;
+        try
+        {
+            plan = await _planReader.ReadAsync(request.PlanPath, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return MasterPlanSubmissionResult.Failure(
+                request.RunId,
+                $"Could not read submitted plan: {ex.Message}");
+        }
+
+        var job = await _jobStore.CreateJobAsync(plan, profileId: null, cancellationToken);
+
+        try
+        {
+            await _executor.ExecuteAsync(job, endpointJobsFolder, cancellationToken);
+
+            var states = await CurrentStateReplay.ReplayAsync(plan, job.EventLog, cancellationToken);
+            await _jobStore.WriteCurrentStateAsync(job, states, cancellationToken);
+
+            var report = await _reportBuilder.BuildAsync(job, cancellationToken);
+            await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
+            await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
+
+            return MasterPlanSubmissionResult.Success(job, report);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return MasterPlanSubmissionResult.Failure(job.RunId, ex.Message, job.JobFolder);
+        }
+    }
+}

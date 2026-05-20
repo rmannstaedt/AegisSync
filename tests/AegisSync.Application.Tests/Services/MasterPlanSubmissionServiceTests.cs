@@ -1,0 +1,172 @@
+namespace AegisSync.Application.Tests;
+
+public sealed class MasterPlanSubmissionServiceTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 5, 19, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task ProcessAsync_MissingEndpointJobs_FailsBeforeCreatingJob()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(Plan()), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest { RunId = "run-1", PlanPath = "plan.json" },
+            configuredEndpointJobsFolder: "");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("endpoint-jobs", result.Message);
+        Assert.Null(store.CreatedJob);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_ExecutesSubmittedPlan_AndWritesStateAndReports()
+    {
+        var plan = Plan();
+        var store = new FakeJobStore();
+        var executor = new FinalizingExecutor();
+        var service = BuildService(store, new FakePlanReader(plan), executor);
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = plan.RunIdCandidate,
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(plan.RunIdCandidate, result.RunId);
+        Assert.Equal(@"H:\AegisSyncJobs", executor.EndpointJobsFolder);
+        Assert.NotNull(store.CreatedJob);
+        Assert.Single(store.WrittenStates);
+        Assert.Contains("report.md", store.Reports.Keys);
+        Assert.Contains("report.json", store.Reports.Keys);
+        Assert.Equal(1, result.Summary?.Finalized);
+    }
+
+    private static MasterPlanSubmissionService BuildService(
+        FakeJobStore store,
+        ISyncPlanReader planReader,
+        IStagedPlanExecutor executor) =>
+        new(
+            store,
+            planReader,
+            executor,
+            new ReportBuilder(new FakeClock(Now)),
+            new FakeMarkdownReportWriter(),
+            new FakeJsonReportWriter());
+
+    private static SyncPlan Plan() => new()
+    {
+        RunIdCandidate = "run-1",
+        LeftRoot = @"C:\left",
+        RightRoot = @"H:\right",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        Actions =
+        [
+            new SyncAction
+            {
+                ActionId = "act-0001",
+                RelativePath = RelativeFilePath.Parse("file.txt"),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft
+            }
+        ]
+    };
+
+    private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
+    {
+        public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
+            Task.FromResult(plan);
+    }
+
+    private sealed class FinalizingExecutor : IStagedPlanExecutor
+    {
+        public string? EndpointJobsFolder { get; private set; }
+
+        public async Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default)
+        {
+            EndpointJobsFolder = endpointJobsFolder;
+            foreach (var action in job.Plan.Actions)
+            {
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId,
+                    Timestamp = Now,
+                    FromState = ActionState.Approved,
+                    ToState = ActionState.Finalized,
+                    Message = "Done."
+                }, cancellationToken);
+            }
+        }
+    }
+
+    private sealed class FakeMarkdownReportWriter : IMarkdownReportWriter
+    {
+        public string Render(RunReport report) => "markdown";
+    }
+
+    private sealed class FakeJsonReportWriter : IJsonReportWriter
+    {
+        public string Render(RunReport report) => "json";
+    }
+
+    private sealed class FakeJobStore : IJobStore
+    {
+        public JobHandle? CreatedJob { get; private set; }
+        public List<ActionCurrentState> WrittenStates { get; } = [];
+        public Dictionary<string, string> Reports { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+        public Task<JobHandle> CreateJobAsync(
+            SyncPlan plan,
+            string? profileId = null,
+            CancellationToken cancellationToken = default)
+        {
+            var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate) ? "generated" : plan.RunIdCandidate;
+            CreatedJob = new JobHandle
+            {
+                RunId = runId,
+                JobFolder = Path.Combine("jobs", runId),
+                Metadata = new JobMetadata { RunId = runId, CreatedAt = Now, ProfileId = profileId },
+                Plan = plan,
+                EventLog = new FakeActionEventLog()
+            };
+            return Task.FromResult(CreatedJob);
+        }
+
+        public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(CreatedJob ?? throw new DirectoryNotFoundException(runId));
+
+        public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JobSummary>>(
+                CreatedJob is null
+                    ? []
+                    : [new JobSummary(CreatedJob.RunId, CreatedJob.Metadata.CreatedAt, CreatedJob.JobFolder)]);
+
+        public Task WriteCurrentStateAsync(
+            JobHandle job,
+            IReadOnlyList<ActionCurrentState> states,
+            CancellationToken cancellationToken = default)
+        {
+            WrittenStates.AddRange(states);
+            return Task.CompletedTask;
+        }
+
+        public Task WriteReportAsync(
+            JobHandle job,
+            string reportFileName,
+            string content,
+            CancellationToken cancellationToken = default)
+        {
+            Reports[reportFileName] = content;
+            return Task.CompletedTask;
+        }
+    }
+}

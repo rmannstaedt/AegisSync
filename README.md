@@ -62,7 +62,7 @@ src/
   AegisSync.Application/
   AegisSync.Infrastructure/
   AegisSync.Cli/
-  AegisSync.Service/             (Phase 6; not yet created)
+  AegisSync.Service/             (Phase 6; console-runnable master/endpoint host)
   AegisSync.Presentation/        (Phase 8; not yet created)
   AegisSync.Presentation.Wpf/    (Phase 8; WPF executable; not yet created)
 
@@ -153,6 +153,35 @@ If an app or service locks output files during development, stop the process or 
 dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
 ```
 
+## Use the current solution
+
+The current runnable surface is the CLI plus the console-runnable service host. The WPF UI is not built yet.
+
+For a local development run, generate manifests, a plan, execute it, and inspect the report:
+
+```powershell
+aegissync scan "C:\Source" --hash --out "C:\Tmp\left.manifest.jsonl"
+aegissync scan "D:\Dest"   --hash --out "C:\Tmp\right.manifest.jsonl"
+aegissync plan --left "C:\Tmp\left.manifest.jsonl" `
+               --right "C:\Tmp\right.manifest.jsonl" `
+               --mode oneway-lr `
+               --compare checksum `
+               --out "C:\Tmp\plan.json"
+aegissync execute --plan "C:\Tmp\plan.json"
+aegissync report --job <runId>
+```
+
+For the current service-host topology, run endpoint and master hosts in separate consoles, then submit a plan:
+
+```powershell
+AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
+AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
+aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+```
+
+See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-CliReference.md` for the full command reference.
+
 ## Initial milestones
 
 1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a one-way left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
@@ -164,9 +193,10 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
 Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
 
 Current status as of the latest commit: the core engine, single- and multi-file staged transfer
-protocol, and endpoint verification (Phases 0–5 of `docs/AegisSync-ImplementationPlan.md`) are
-implemented inside `AegisSync.Cli`. The dedicated `AegisSync.Service` host and the WPF control
-surface are not yet built. See `.ai/context/progress.md` for the up-to-date breakdown.
+protocol, endpoint verification, and console-runnable master/endpoint service host (Phases 0–6 of
+`docs/AegisSync-ImplementationPlan.md`) are implemented. The WPF control surface is not yet built,
+and job-level resume is the next backend milestone. See `.ai/context/progress.md` for the
+up-to-date breakdown.
 
 ## Documentation
 

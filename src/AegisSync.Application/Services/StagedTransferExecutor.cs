@@ -7,7 +7,7 @@ namespace AegisSync.Application;
 //                                                                         → DestinationVerificationFailed
 //                                                                         → Failed
 // Source drift or missing source short-circuits to Skipped.
-public sealed class StagedTransferExecutor
+public sealed class StagedTransferExecutor : IStagedPlanExecutor
 {
     private readonly IFileSystem _fs;
     private readonly MasterStagingService _stagingService;

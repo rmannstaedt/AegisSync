@@ -28,7 +28,7 @@ AEGIS
 
 ## Implementation status
 
-Phases 0–5 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested:
+Phases 0–6 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested:
 
 - Solution skeleton; Domain primitives (`RelativeFilePath`, manifest records, plans, actions,
   jobs, endpoint domain types, reports); manifest scan/hash via `ScanService` and
@@ -41,13 +41,16 @@ Phases 0–5 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-
   and `EndpointRunner` providing a drain loop.
 - All exercised through `AegisSync.Cli` (`scan`, `inspect-file`, `compare`, `plan`,
   `profile new|show|validate`, `preflight`, `execute --mode local|staged`, `report`,
-  `master stage-file`, `master read-result`, `endpoint process-once`, `endpoint run`).
+  `master stage-file`, `master read-result`, `endpoint process-once`, `endpoint run`,
+  `submit`, `status`).
+- `AegisSync.Service` is a console-runnable host with `--role master --console` and
+  `--role endpoint --console`. The Phase 6 control handshake is file-based: `aegissync submit`
+  writes `*.submit.json`, the master claims `*.processing.json`, executes the staged plan, and
+  writes the same durable job/report artifacts as Phase 5.
 - User-facing CLI documentation: `docs/AegisSync-CliReference.md`.
 
 Not yet implemented:
 
-- **Phase 6** — `AegisSync.Service` console host. Master and endpoint still run as
-  subcommands of `AegisSync.Cli`.
 - **Phase 7** — Job-level resume across master/endpoint host restart.
 - **Phase 8** — `AegisSync.Presentation` ViewModels and `AegisSync.Presentation.Wpf` WPF
   executable plus the UI↔master control channel.
@@ -85,13 +88,7 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Phase 6 — extract the master and endpoint roles from `AegisSync.Cli` subcommands into an
-`AegisSync.Service` console host with role selection (`--role master/--role endpoint`),
-matching the FIREBIRD/AEGIS topology while still running on a single machine for smoke
-testing. The Application services are already host-agnostic, so Phase 6 is primarily a
-composition change plus a small control-handshake decision.
-
-Phase 7 then layers job-level resume across master/endpoint restart on top of the durable
+Phase 7 — layer job-level resume across master/endpoint restart on top of the durable
 event log written by Phase 3 / Phase 5.
 
 ## Session completion checklist

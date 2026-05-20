@@ -15,7 +15,11 @@ public sealed record SubmitRequest
 
 public static class SubmitProtocol
 {
-    private static readonly JsonSerializerOptions WriteOptions = new() { WriteIndented = true };
+    private static readonly JsonSerializerOptions WriteOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
 
     /// <summary>Default submit folder: %ProgramData%\AegisSync\Submit\</summary>
     public static string DefaultSubmitFolder =>
@@ -23,7 +27,11 @@ public static class SubmitProtocol
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "AegisSync", "Submit");
 
-    public static string SubmitFileName(string runId) => $"{runId}.submit.json";
+    public static string SubmitFileName(string runId)
+    {
+        EndpointJobLayout.EnsureSafeSegment(runId);
+        return $"{runId}.submit.json";
+    }
 
     /// <summary>Write a submit request file atomically (temp + rename).</summary>
     public static async Task WriteAsync(
@@ -31,6 +39,7 @@ public static class SubmitProtocol
         string submitFolder,
         CancellationToken cancellationToken = default)
     {
+        EndpointJobLayout.EnsureSafeSegment(request.RunId);
         Directory.CreateDirectory(submitFolder);
         var finalPath = Path.Combine(submitFolder, SubmitFileName(request.RunId));
         var tmpPath = finalPath + ".tmp";
@@ -55,10 +64,24 @@ public static class SubmitProtocol
             await using var stream = File.OpenRead(path);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
             var root = doc.RootElement;
+
+            var schemaVersion = root.TryGetProperty("schemaVersion", out var sv)
+                && sv.ValueKind == JsonValueKind.String
+                ? sv.GetString()
+                : "1";
+            if (schemaVersion != "1")
+                return null;
+
+            var runId = root.GetProperty("runId").GetString();
+            var planPath = root.GetProperty("planPath").GetString();
+            if (string.IsNullOrWhiteSpace(runId) || string.IsNullOrWhiteSpace(planPath))
+                return null;
+            EndpointJobLayout.EnsureSafeSegment(runId);
+
             return new SubmitRequest
             {
-                RunId = root.GetProperty("runId").GetString()!,
-                PlanPath = root.GetProperty("planPath").GetString()!,
+                RunId = runId,
+                PlanPath = planPath,
                 EndpointJobsFolder = root.TryGetProperty("endpointJobsFolder", out var ejf) && ejf.ValueKind == JsonValueKind.String
                     ? ejf.GetString() ?? "" : "",
                 SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
@@ -69,5 +92,57 @@ public static class SubmitProtocol
         {
             return null;
         }
+    }
+}
+
+public sealed record ClaimedSubmitRequest(SubmitRequest Request, string ProcessingPath);
+
+public sealed class FileSubmitQueue
+{
+    private readonly string _submitFolder;
+
+    public FileSubmitQueue(string submitFolder) => _submitFolder = submitFolder;
+
+    public IReadOnlyList<string> ListPendingSubmitFiles()
+    {
+        Directory.CreateDirectory(_submitFolder);
+        return Directory
+            .EnumerateFiles(_submitFolder, "*.submit.json")
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    public async Task<ClaimedSubmitRequest?> TryClaimAsync(
+        string submitFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        var processingPath = ToProcessingPath(submitFilePath);
+
+        try
+        {
+            File.Move(submitFilePath, processingPath, overwrite: false);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+
+        var request = await SubmitProtocol.TryReadAsync(processingPath, cancellationToken);
+        return request is null
+            ? null
+            : new ClaimedSubmitRequest(request, processingPath);
+    }
+
+    public void Complete(ClaimedSubmitRequest claim) => File.Delete(claim.ProcessingPath);
+
+    private static string ToProcessingPath(string submitFilePath)
+    {
+        var fileName = Path.GetFileName(submitFilePath);
+        if (!fileName.EndsWith(".submit.json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Submit file must end with .submit.json: {submitFilePath}", nameof(submitFilePath));
+
+        var directory = Path.GetDirectoryName(submitFilePath) ?? "";
+        var processingFileName = fileName[..^".submit.json".Length] + ".processing.json";
+        return Path.Combine(directory, processingFileName);
     }
 }

@@ -9,7 +9,7 @@ public static class SubmitCommand
             Description = "Plan JSON file to submit to the running master service.",
             Required = true
         };
-        var masterFolderOption = new Option<string?>("--master-folder", [])
+        var masterFolderOption = new Option<string?>("--master-folder", ["--submit-folder"])
         {
             Description = $"Master submit folder. Defaults to {SubmitProtocol.DefaultSubmitFolder}."
         };
@@ -27,8 +27,22 @@ public static class SubmitCommand
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
             var planFile = pr.GetRequiredValue(planOption);
-            var masterFolder = pr.GetValue(masterFolderOption) ?? SubmitProtocol.DefaultSubmitFolder;
-            var endpointJobs = pr.GetValue(endpointJobsOption) ?? "";
+            var masterFolderInput = pr.GetValue(masterFolderOption) ?? SubmitProtocol.DefaultSubmitFolder;
+            var endpointJobsInput = pr.GetValue(endpointJobsOption);
+
+            string masterFolder;
+            string endpointJobs = "";
+            try
+            {
+                masterFolder = DirectoryPathInput.Normalize(masterFolderInput);
+                if (!string.IsNullOrWhiteSpace(endpointJobsInput))
+                    endpointJobs = DirectoryPathInput.Normalize(endpointJobsInput);
+            }
+            catch (ArgumentException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
 
             SyncPlan plan;
             try

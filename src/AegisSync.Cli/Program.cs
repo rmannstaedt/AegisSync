@@ -41,5 +41,7 @@ rootCommand.Add(ExecuteCommand.Build(planReader, jobStore, localExecutor, staged
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter));
 rootCommand.Add(MasterCommand.Build(masterStaging));
 rootCommand.Add(EndpointCommand.Build(endpointService, endpointRunner));
+rootCommand.Add(SubmitCommand.Build(planReader));
+rootCommand.Add(StatusCommand.Build(clock));
 
 return await rootCommand.Parse(args).InvokeAsync();

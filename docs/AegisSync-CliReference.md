@@ -1,6 +1,7 @@
 # AegisSync CLI Reference
 
-This is the user-facing reference for `aegissync` as it exists today (post-Phase 5).
+This is the user-facing reference for `aegissync` and the console-runnable `AegisSync.Service` host
+as they exist today (post-Phase 6).
 Every command, every option, every exit code, every artifact it produces — with examples.
 
 The CLI binary is `aegissync.exe` (Windows apphost) or `aegissync.dll` (run via `dotnet aegissync.dll`).
@@ -25,9 +26,12 @@ Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identicall
    - 3.10 [`master read-result`](#310-master-read-result)
    - 3.11 [`endpoint process-once`](#311-endpoint-process-once)
    - 3.12 [`endpoint run`](#312-endpoint-run)
-4. [Artifact locations](#4-artifact-locations)
-5. [File formats](#5-file-formats)
-6. [Recipes](#6-recipes)
+   - 3.13 [`submit`](#313-submit)
+   - 3.14 [`status`](#314-status)
+4. [Service host](#4-service-host)
+5. [Artifact locations](#5-artifact-locations)
+6. [File formats](#6-file-formats)
+7. [Recipes](#7-recipes)
 
 ---
 
@@ -79,7 +83,9 @@ PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
 - This normalisation applies to every directory argument: `scan <folder>`,
   `profile new --left/--right`, `execute --endpoint-jobs`, `master stage-file --endpoint-jobs`
   / `--source-root`, `master read-result --jobs`, `endpoint process-once|run --jobs`,
-  and every entry in `--allowlist`.
+  `submit --submit-folder/--master-folder`, `submit --endpoint-jobs`, `status --jobs-root`,
+  `AegisSync.Service --submit-folder/--endpoint-jobs/--jobs-root/--jobs`, and every entry in
+  `--allowlist`.
 
 ---
 
@@ -512,7 +518,8 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
      - With `--plan`: Error if `available < sum(ExpectedSizeBytes of CopyNew/CopyOverwrite)`.
      - Without `--plan`: Error if `available < 1 GiB`; Warning if `< 2 GiB`.
 3. `PREFLIGHT_JOB_ROOT_WILL_BE_CREATED` (Info) if the job root doesn't yet exist.
-4. `PREFLIGHT_ENDPOINT_CHECK_STUBBED` (Info) if the profile lists endpoints (real check is Phase 6).
+4. `PREFLIGHT_ENDPOINT_CHECK_STUBBED` (Info) if the profile lists endpoints. The Phase 6 host exists,
+   but profile-driven endpoint availability checks are deferred to the later control-channel work.
 
 Free-space numbers are reported with binary prefixes: GiB / MiB / KiB / B.
 
@@ -920,7 +927,124 @@ Press Ctrl+C to stop.
 
 ---
 
-## 4. Artifact locations
+### 3.13 `submit`
+
+Submit an approved plan to a running Phase 6 master service through the file-based submit folder.
+
+#### Synopsis
+
+```
+aegissync submit --plan <plan.json> [--submit-folder <folder>] [--endpoint-jobs <folder>]
+```
+
+`--master-folder` is accepted as an alias for `--submit-folder`.
+
+#### Options
+
+| Option            | Required | Type   | Description                                                                 |
+|-------------------|----------|--------|-----------------------------------------------------------------------------|
+| `--plan`          | yes      | file   | Approved plan JSON to submit.                                               |
+| `--submit-folder` | no       | folder | Master submit folder. Defaults to `%ProgramData%\AegisSync\Submit`.         |
+| `--endpoint-jobs` | no       | folder | Endpoint jobs folder to include in the submit request.                      |
+|-------------------|----------|--------|-----------------------------------------------------------------------------|
+
+#### Behaviour
+
+1. Read the plan to obtain its run id candidate.
+2. Write `<runId>.submit.json.tmp` in the submit folder.
+3. Atomically rename it to `<runId>.submit.json`.
+4. The master service claims it by renaming it to `<runId>.processing.json`.
+
+#### Exit codes
+
+| Code | Meaning                              |
+|------|--------------------------------------|
+| 0    | Submit request written.              |
+| 1    | Usage error or unreadable plan file. |
+|------|--------------------------------------|
+
+#### Example
+
+```powershell
+aegissync submit --plan "C:\tmp\plan.json" `
+                 --submit-folder "C:\ProgramData\AegisSync\Submit" `
+                 --endpoint-jobs "\\AEGIS\AegisSyncJobs"
+```
+
+---
+
+### 3.14 `status`
+
+Print a structured snapshot of master job folders.
+
+#### Synopsis
+
+```
+aegissync status [--jobs-root <folder>] [--job <runId>] [--format <text|json>]
+```
+
+#### Options
+
+| Option        | Required | Type   | Description                                                        |
+|---------------|----------|--------|--------------------------------------------------------------------|
+| `--jobs-root` | no       | folder | Master job root. Defaults to `%ProgramData%\AegisSync\Jobs`.       |
+| `--job`       | no       | string | Optional run id. Without it, all jobs are listed newest first.     |
+| `--format`    | no       | enum   | `text` (default) or `json`.                                        |
+|---------------|----------|--------|--------------------------------------------------------------------|
+
+#### Behaviour
+
+1. Read job metadata, plan, and `action-events.jsonl`.
+2. Replay the event log into per-action current state.
+3. Print counts for approved, copying, verifying, finalized, skipped, failed, and verification-failed actions.
+
+`status` reads the durable master job folder directly. In Phase 6 this is the file-based equivalent
+of querying the master process; a richer control channel is deferred to the WPF/control-channel phases.
+
+#### Exit codes
+
+| Code | Meaning                                |
+|------|----------------------------------------|
+| 0    | Status printed, or no jobs were found. |
+| 1    | Requested job was unreadable/missing.  |
+|------|----------------------------------------|
+
+---
+
+## 4. Service host
+
+`AegisSync.Service` is a console-runnable host for the Phase 6 master and endpoint roles. It is
+composition-only: the hosted roles reuse the same Application and Infrastructure services exercised by
+the CLI.
+
+### Master role
+
+```
+AegisSync.Service --role master --console `
+                  [--submit-folder <folder>] `
+                  [--endpoint-jobs <folder>] `
+                  [--jobs-root <folder>]
+```
+
+The master watches the submit folder for `*.submit.json`, claims each request by renaming it to
+`*.processing.json`, executes the submitted plan over the staged path, writes the standard job folder
+and reports, and deletes the processing file only after successful completion. Failed or cancelled
+processing files are left for inspection.
+
+### Endpoint role
+
+```
+AegisSync.Service --role endpoint --console `
+                  --jobs <folder> `
+                  --allowlist <root> [<root> ...]
+```
+
+The endpoint drains ready markers from the endpoint jobs folder in the same way as
+`aegissync endpoint run`, enforcing the configured allowlist before destination I/O.
+
+---
+
+## 5. Artifact locations
 
 ### Job folder
 
@@ -969,9 +1093,20 @@ This is required to be on the same volume so the endpoint can finalize via a ren
 
 For real FIREBIRD↔AEGIS use, this is typically a share on AEGIS like `\\AEGIS\AegisSyncJobs`.
 
+### Master submit folder
+
+```
+%ProgramData%\AegisSync\Submit\
+├── <runId>.submit.json       # written atomically by aegissync submit
+└── <runId>.processing.json   # claimed by AegisSync.Service --role master
+```
+
+Successful processing removes the `.processing.json` file. Failed or cancelled processing leaves it
+behind for operator inspection.
+
 ---
 
-## 5. File formats
+## 6. File formats
 
 All artifact formats carry a `schemaVersion` string (currently `"1"`). Readers reject unknown versions.
 
@@ -1045,6 +1180,21 @@ Indented JSON written via temp + atomic rename.
 `failureStage` is one of: `EndpointHashMismatch`, `AllowlistViolation`, `StagedPayloadMissing`,
 `DestinationPreconditionFailed`, `MalformedMarker`.
 
+### Submit request (`<runId>.submit.json`)
+
+Written by `aegissync submit` and claimed by the master service through an atomic rename to
+`<runId>.processing.json`.
+
+```json
+{
+  "schemaVersion": "1",
+  "runId": "run-2026-05-18",
+  "planPath": "C:\\tmp\\plan.json",
+  "endpointJobsFolder": "\\\\AEGIS\\AegisSyncJobs",
+  "submittedAt": "2026-05-18T..."
+}
+```
+
 ### Action event log (`action-events.jsonl`)
 
 Append-only, one JSON object per line:
@@ -1113,9 +1263,9 @@ Compact per-action snapshot replayed from the event log:
 
 ---
 
-## 6. Recipes
+## 7. Recipes
 
-### 6.1 Local one-way sync between two folders on the same machine
+### 7.1 Local one-way sync between two folders on the same machine
 
 ```powershell
 $tmp = "C:\Temp\AegisDemo"
@@ -1133,7 +1283,7 @@ aegissync execute   --plan "$tmp\plan.json"
 # Inspect %ProgramData%\AegisSync\Jobs\<runId>\reports\report.md
 ```
 
-### 6.2 Staged transfer in one machine, two PowerShell windows
+### 7.2 Staged transfer in one machine, two PowerShell windows
 
 Window A (endpoint, simulating AEGIS):
 
@@ -1155,7 +1305,33 @@ aegissync execute --plan "$env:TEMP\plan.json" --mode staged `
 
 Ctrl+C window A when done.
 
-### 6.3 Real FIREBIRD → AEGIS over SMB
+### 7.3 Service-host staged transfer in three PowerShell windows
+
+Window A (endpoint host):
+
+```powershell
+AegisSync.Service --role endpoint --console `
+                  --jobs "D:\AegisDemo\Jobs" `
+                  --allowlist "D:\AegisDemo\Dest"
+```
+
+Window B (master host):
+
+```powershell
+AegisSync.Service --role master --console `
+                  --submit-folder "D:\AegisDemo\Submit" `
+                  --endpoint-jobs "D:\AegisDemo\Jobs"
+```
+
+Window C (submit work and inspect status):
+
+```powershell
+aegissync submit --plan "$env:TEMP\plan.json" `
+                 --submit-folder "D:\AegisDemo\Submit"
+aegissync status
+```
+
+### 7.4 Real FIREBIRD → AEGIS over SMB
 
 Prerequisites: a share `\\AEGIS\AegisSyncJobs` reachable from FIREBIRD; AEGIS has `aegissync.exe`
 installed and the destination folder on a local volume.
@@ -1179,7 +1355,7 @@ aegissync execute --plan "C:\tmp\plan.json" --mode staged `
 
 Local hashing happens on AEGIS, which is the whole point — large destination files never travel back over the wire for verification.
 
-### 6.4 Single-file manual staging (Phase 4 style)
+### 7.5 Single-file manual staging (Phase 4 style)
 
 ```powershell
 # Stage one file.
@@ -1196,14 +1372,14 @@ aegissync master read-result --jobs "H:\AegisSyncJobs" `
                              --run-id <run-id> --action act-0001
 ```
 
-### 6.5 Inspect or re-print a job's report
+### 7.6 Inspect or re-print a job's report
 
 ```powershell
 aegissync report --job <runId>
 aegissync report --job <runId> --format json
 ```
 
-### 6.6 Verify a destination matches the source without copying
+### 7.7 Verify a destination matches the source without copying
 
 ```powershell
 aegissync plan --left .\left.jsonl --right .\right.jsonl `

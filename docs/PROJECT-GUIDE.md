@@ -53,6 +53,33 @@ AEGIS
 
 The UI controls and observes jobs. It must not perform long-running transfer, hashing, verification, endpoint finalization, durable job execution, or resume logic.
 
+## Current user-facing capabilities
+
+The current implemented solution is a post-Phase-6 command-line and console-service system. There is no WPF UI yet, and Phase 7 restart/resume is not wired yet.
+
+You can currently:
+
+- Scan folders into progressive JSON Lines manifests, optionally with SHA-256 hashes.
+- Inspect a single file's metadata and SHA-256 hash.
+- Compare two manifests by fast metadata or checksum.
+- Generate immutable, reviewable sync plans.
+- Create, show, validate, and preflight JSON sync profiles.
+- Execute a plan locally from the CLI.
+- Execute a plan through the staged master/endpoint protocol from the CLI.
+- Run an endpoint marker-drain loop from the CLI.
+- Run separate console service-host processes for the master and endpoint roles.
+- Submit an approved plan to the master host through an inspectable file-based submit folder.
+- Inspect durable job status from the master job folder.
+- Generate and print Markdown/JSON reports.
+
+Still not implemented:
+
+- WPF profile/plan-review/progress UI.
+- Automatic job-level resume across process restart.
+- Pause/resume/cancel/retry control channel.
+- Windows service installation and production ACL/service-account hardening.
+- Two-way sync, right-to-left execution, deep verification orchestration, and quarantine/rename-incoming workflows.
+
 ## Projects
 
 Suggested projects:
@@ -205,6 +232,161 @@ Automated tests should focus first on non-UI logic:
 - Two-way baseline conflict detection when implemented.
 
 Use temporary-directory integration tests for filesystem behavior. Keep large-file tests optional and outside the default fast test suite.
+
+## How to use the solution today
+
+The commands below assume a Debug build and PowerShell. Replace paths with your real source, destination, job, and submit folders.
+
+Build first:
+
+```powershell
+dotnet build AegisSync.slnx
+```
+
+If another AegisSync process has the normal output DLLs locked, build to a temporary output directory:
+
+```powershell
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
+```
+
+Use `aegissync.exe` from `src\AegisSync.Cli\bin\Debug\net10.0\`, or run the DLL:
+
+```powershell
+dotnet .\src\AegisSync.Cli\bin\Debug\net10.0\aegissync.dll --help
+```
+
+Use `AegisSync.Service.exe` from `src\AegisSync.Service\bin\Debug\net10.0\`, or run the DLL:
+
+```powershell
+dotnet .\src\AegisSync.Service\bin\Debug\net10.0\AegisSync.Service.dll --help
+```
+
+### Local CLI workflow
+
+Use this when you want a simple one-machine development run without service hosts.
+
+```powershell
+$root = "C:\Tmp\AegisDemo"
+$left = "$root\Left"
+$right = "$root\Right"
+
+New-Item -ItemType Directory -Path $left, $right -Force | Out-Null
+
+aegissync scan $left  --hash --out "$root\left.manifest.jsonl"
+aegissync scan $right --hash --out "$root\right.manifest.jsonl"
+
+aegissync compare --left "$root\left.manifest.jsonl" `
+                  --right "$root\right.manifest.jsonl" `
+                  --mode checksum `
+                  --out "$root\diff.json"
+
+aegissync plan --left "$root\left.manifest.jsonl" `
+               --right "$root\right.manifest.jsonl" `
+               --mode oneway-lr `
+               --compare checksum `
+               --out "$root\plan.json"
+
+aegissync execute --plan "$root\plan.json"
+aegissync report --job <runId>
+```
+
+This path writes the standard job artifacts under `%ProgramData%\AegisSync\Jobs\<runId>\`.
+
+### Staged CLI workflow
+
+Use this when you want to exercise endpoint-local verification and finalization, but still run everything from CLI commands.
+
+Window A, endpoint loop:
+
+```powershell
+aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
+```
+
+Window B, master-side execution:
+
+```powershell
+aegissync execute --plan "C:\Tmp\AegisDemo\plan.json" `
+                  --mode staged `
+                  --endpoint-jobs "D:\AegisDemo\Jobs"
+```
+
+The master stages payloads on the destination volume, writes ready markers, waits for endpoint result artifacts, updates the job event log, and writes reports.
+
+### Phase 6 service-host workflow
+
+Use this when you want the current target topology: a master host and endpoint host running as separate console processes. For smoke testing, both can run on one machine.
+
+Window A, endpoint service host:
+
+```powershell
+AegisSync.Service --role endpoint --console `
+                  --jobs "D:\AegisDemo\Jobs" `
+                  --allowlist "D:\AegisDemo\Dest"
+```
+
+Window B, master service host:
+
+```powershell
+AegisSync.Service --role master --console `
+                  --submit-folder "C:\Tmp\AegisDemo\Submit" `
+                  --endpoint-jobs "D:\AegisDemo\Jobs" `
+                  --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+```
+
+Window C, create and submit work:
+
+```powershell
+aegissync scan "C:\Tmp\AegisDemo\Left" --hash --out "C:\Tmp\AegisDemo\left.manifest.jsonl"
+aegissync scan "D:\AegisDemo\Dest"     --hash --out "C:\Tmp\AegisDemo\right.manifest.jsonl"
+
+aegissync plan --left "C:\Tmp\AegisDemo\left.manifest.jsonl" `
+               --right "C:\Tmp\AegisDemo\right.manifest.jsonl" `
+               --mode oneway-lr `
+               --compare checksum `
+               --out "C:\Tmp\AegisDemo\plan.json"
+
+aegissync submit --plan "C:\Tmp\AegisDemo\plan.json" `
+                 --submit-folder "C:\Tmp\AegisDemo\Submit"
+
+aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+```
+
+The submit command writes `<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes the processing file only after successful completion. If processing fails or is cancelled, the processing file remains for inspection.
+
+When using a custom `--jobs-root`, inspect the generated report files under that folder directly. The current `aegissync report --job <runId>` command reads the default `%ProgramData%\AegisSync\Jobs` root.
+
+### Artifact map
+
+The main inspectable artifacts are:
+
+```text
+%ProgramData%\AegisSync\Submit\
+  <runId>.submit.json
+  <runId>.processing.json
+
+%ProgramData%\AegisSync\Jobs\<runId>\      # or the master --jobs-root folder
+  job.json
+  plan.json
+  action-events.jsonl
+  current-state.json
+  reports\report.md
+  reports\report.json
+
+<endpoint-jobs>\
+  incoming\*.ready.json
+  working\
+  completed\<runId>\<actionId>\result.json
+  failed\<runId>\<actionId>\failure.json
+  failed\<runId>\<actionId>\payload.aegissync-failed
+
+<destination-volume>\.AegisSyncStaging\
+  incoming\
+  working\
+  failed\
+  abandoned\
+```
+
+For the full command-by-command reference, see `docs/AegisSync-CliReference.md`.
 
 ## Dangerous areas
 
