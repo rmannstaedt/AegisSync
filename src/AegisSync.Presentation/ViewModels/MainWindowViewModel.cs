@@ -27,12 +27,6 @@ public partial class MainWindowViewModel : ObservableObject
         NewJob = newJob;
         Profiles = profiles;
         Reports = reports;
-
-        JobsList.PropertyChanged += async (_, e) =>
-        {
-            if (e.PropertyName == nameof(JobsListViewModel.SelectedJob) && JobsList.SelectedJob is not null)
-                await JobDetails.LoadAsync(JobsList.SelectedJob.RunId);
-        };
     }
 
     [RelayCommand]

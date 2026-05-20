@@ -99,12 +99,37 @@ public static class MasterHttpEndpoints
         });
 
         app.MapPost("/jobs/submit", async (
-            SubmitDto request, MasterServiceOptions options, IClock clock, CancellationToken ct) =>
+            SubmitDto request,
+            MasterServiceOptions options,
+            ISyncPlanReader planReader,
+            IClock clock,
+            CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.PlanPath))
                 return Results.BadRequest(new { error = "plan-path-required" });
 
-            var runId = Guid.NewGuid().ToString("N");
+            SyncPlan plan;
+            try
+            {
+                plan = await planReader.ReadAsync(request.PlanPath, ct);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                return Results.BadRequest(new { error = "plan-read-failed", detail = ex.Message });
+            }
+
+            var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
+                ? Guid.NewGuid().ToString("N")
+                : plan.RunIdCandidate;
+            try
+            {
+                EndpointJobLayout.EnsureSafeSegment(runId);
+            }
+            catch (InvalidDataException ex)
+            {
+                return Results.BadRequest(new { error = "unsafe-run-id", detail = ex.Message });
+            }
             var submitRequest = new SubmitRequest
             {
                 RunId = runId,
@@ -125,19 +150,31 @@ public static class MasterHttpEndpoints
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             pause.RequestCancel(runId);
-            if (!JobStatuses.IsTerminal(job.Metadata.Status))
-                await jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, ct);
-            return Results.Ok(new JobControlResult(runId, "cancelling", pause.IsPaused(runId), pause.IsCancelRequested(runId)));
+            return Results.Ok(new JobControlResult(runId, "cancel-requested", pause.IsPaused(runId), pause.IsCancelRequested(runId)));
         });
 
-        app.MapPost("/jobs/{runId}/pause", (string runId, IJobPauseController pause) =>
+        app.MapPost("/jobs/{runId}/pause", async (
+            string runId, IJobStore jobStore, IJobPauseController pause, CancellationToken ct) =>
         {
+            JobHandle job;
+            try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            if (JobStatuses.IsTerminal(job.Metadata.Status))
+                return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });
+
             pause.Pause(runId);
             return Results.Ok(new JobControlResult(runId, "paused", pause.IsPaused(runId), pause.IsCancelRequested(runId)));
         });
 
-        app.MapPost("/jobs/{runId}/resume", (string runId, IJobPauseController pause) =>
+        app.MapPost("/jobs/{runId}/resume", async (
+            string runId, IJobStore jobStore, IJobPauseController pause, CancellationToken ct) =>
         {
+            JobHandle job;
+            try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            if (JobStatuses.IsTerminal(job.Metadata.Status))
+                return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });
+
             pause.Resume(runId);
             return Results.Ok(new JobControlResult(runId, "resumed", pause.IsPaused(runId), pause.IsCancelRequested(runId)));
         });

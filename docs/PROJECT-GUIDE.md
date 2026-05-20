@@ -55,7 +55,8 @@ The UI controls and observes jobs. It must not perform long-running transfer, ha
 
 ## Current user-facing capabilities
 
-The current implemented solution is a post-Phase-6 command-line and console-service system. There is no WPF UI yet, and Phase 7 restart/resume is not wired yet.
+The current implemented solution is a post-Phase-8 command-line, console-service, and first-cut WPF
+control-surface system. Phase 7 job-level resume is wired for master and endpoint restart recovery.
 
 You can currently:
 
@@ -69,14 +70,15 @@ You can currently:
 - Run an endpoint marker-drain loop from the CLI.
 - Run separate console service-host processes for the master and endpoint roles.
 - Submit an approved plan to the master host through an inspectable file-based submit folder.
+- Submit an existing plan through the WPF control surface when the master HTTP channel is enabled.
+- Observe jobs, per-action events, JSON report summaries, and pause/resume/cancel request state in the WPF Jobs page.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
 
 Still not implemented:
 
-- WPF profile/plan-review/progress UI.
-- Automatic job-level resume across process restart.
-- Pause/resume/cancel/retry control channel.
+- WPF-native scan, compare, full plan review, and rich profile editing. The first-cut UI submits an existing plan artifact.
+- Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
 - Two-way sync, right-to-left execution, deep verification orchestration, and quarantine/rename-incoming workflows.
 
@@ -351,7 +353,7 @@ aegissync submit --plan "C:\Tmp\AegisDemo\plan.json" `
 aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
 ```
 
-The submit command writes `<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes the processing file only after successful completion. If processing fails or is cancelled, the processing file remains for inspection.
+The submit command writes `<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes the processing file after successful completion or after an operator cancel request has stopped the current service run. Other processing failures leave the claim for inspection; a restart requeues claimed submissions that never created a job.
 
 When using a custom `--jobs-root`, inspect the generated report files under that folder directly. The current `aegissync report --job <runId>` command reads the default `%ProgramData%\AegisSync\Jobs` root.
 

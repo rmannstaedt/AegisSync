@@ -57,6 +57,9 @@ public sealed class MasterPlanSubmissionService
                 $"Could not read submitted plan: {ex.Message}");
         }
 
+        EndpointJobLayout.EnsureSafeSegment(request.RunId);
+        plan = plan with { RunIdCandidate = request.RunId };
+
         var job = await _jobStore.CreateJobAsync(plan, profileId: null, cancellationToken);
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
 

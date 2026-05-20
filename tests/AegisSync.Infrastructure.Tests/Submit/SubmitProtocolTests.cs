@@ -57,6 +57,29 @@ public sealed class SubmitProtocolTests : IDisposable
     }
 
     [Fact]
+    public async Task FileSubmitQueue_TryRequeueProcessingFile_RestoresSubmitFile()
+    {
+        var request = new SubmitRequest
+        {
+            RunId = "run-1",
+            PlanPath = @"C:\tmp\plan.json",
+            SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
+        };
+        await SubmitProtocol.WriteAsync(request, _dir.Root);
+
+        var queue = new FileSubmitQueue(_dir.Root);
+        var claim = await queue.TryClaimAsync(Assert.Single(queue.ListPendingSubmitFiles()));
+        Assert.NotNull(claim);
+
+        var requeued = queue.TryRequeueProcessingFile(claim.ProcessingPath, out var submitPath);
+
+        Assert.True(requeued);
+        Assert.True(File.Exists(submitPath));
+        Assert.False(File.Exists(claim.ProcessingPath));
+        Assert.Single(queue.ListPendingSubmitFiles());
+    }
+
+    [Fact]
     public void SubmitFileName_RejectsUnsafeRunId()
     {
         Assert.Throws<InvalidDataException>(() => SubmitProtocol.SubmitFileName(@"..\escape"));

@@ -5,6 +5,7 @@ public partial class JobsListViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
 
+    public JobDetailsViewModel? Details { get; }
     public ObservableCollection<JobRowViewModel> Running { get; } = [];
     public ObservableCollection<JobRowViewModel> Recent { get; } = [];
 
@@ -17,7 +18,11 @@ public partial class JobsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public JobsListViewModel(IMasterControlClient client) => _client = client;
+    public JobsListViewModel(IMasterControlClient client, JobDetailsViewModel? details = null)
+    {
+        _client = client;
+        Details = details;
+    }
 
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
@@ -46,6 +51,25 @@ public partial class JobsListViewModel : ObservableObject
         finally
         {
             IsLoading = false;
+        }
+    }
+
+    partial void OnSelectedJobChanged(JobRowViewModel? value)
+    {
+        if (value is not null && Details is not null)
+            _ = LoadSelectedJobAsync(value.RunId);
+    }
+
+    private async Task LoadSelectedJobAsync(string runId)
+    {
+        try
+        {
+            await Details!.LoadAsync(runId);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
         }
     }
 }

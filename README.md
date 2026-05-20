@@ -63,13 +63,15 @@ src/
   AegisSync.Infrastructure/
   AegisSync.Cli/
   AegisSync.Service/             (Phase 6; console-runnable master/endpoint host)
-  AegisSync.Presentation/        (Phase 8; not yet created)
-  AegisSync.Presentation.Wpf/    (Phase 8; WPF executable; not yet created)
+  AegisSync.Presentation/        (Phase 8; ViewModels, no WPF dependency)
+  AegisSync.Presentation.Wpf/    (Phase 8; WPF executable and composition root)
 
 tests/
   AegisSync.Domain.Tests/
   AegisSync.Application.Tests/
   AegisSync.Infrastructure.Tests/
+  AegisSync.Presentation.Tests/
+  AegisSync.Service.Tests/
 
 docs/
   PROJECT-GUIDE.md
@@ -155,7 +157,10 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
 
 ## Use the current solution
 
-The current runnable surface is the CLI plus the console-runnable service host. The WPF UI is not built yet.
+The current runnable surface is the CLI, the console-runnable service host, and the first-cut WPF
+control surface. The WPF app observes the master service through loopback HTTP, submits an existing
+plan artifact, and shows job status, events, reports, and pause/resume/cancel controls. Scan,
+compare, detailed profile editing, and full plan review still use the CLI in this phase.
 
 For a local development run, generate manifests, a plan, execute it, and inspect the report:
 
@@ -175,9 +180,10 @@ For the current service-host topology, run endpoint and master hosts in separate
 
 ```powershell
 AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
-AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs" --http-port 9444
 aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
 aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+AegisSync.Presentation.Wpf --master-url "http://127.0.0.1:9444"
 ```
 
 See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-CliReference.md` for the full command reference.
@@ -192,11 +198,10 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 
 Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
 
-Current status as of the latest commit: the core engine, single- and multi-file staged transfer
-protocol, endpoint verification, and console-runnable master/endpoint service host (Phases 0–6 of
-`docs/AegisSync-ImplementationPlan.md`) are implemented. The WPF control surface is not yet built,
-and job-level resume is the next backend milestone. See `.ai/context/progress.md` for the
-up-to-date breakdown.
+Current status as of the latest commit: the core engine, staged transfer protocol, endpoint
+verification, console-runnable master/endpoint service host, job-level resume, HTTP control channel,
+and first-cut WPF control surface (Phases 0–8 of `docs/AegisSync-ImplementationPlan.md`) are
+implemented. See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation
 

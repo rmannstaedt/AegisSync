@@ -955,8 +955,9 @@ Repeat the scenario by killing the endpoint mid-verification instead of the mast
 
 ### Purpose
 
-Give the user a graphical control surface for AegisSync. The WPF UI loads/creates profiles, runs compare, shows the plan, submits an approved plan to the master service,
-monitors progress, and opens reports. The UI controls and observes; it does not perform long-running file transfer, hashing, verification, or resume work — that remains in the master service.
+Give the user a graphical control surface for AegisSync. The WPF UI observes the master service,
+submits approved plan artifacts, monitors progress, and opens report data. The UI controls and observes;
+it does not perform long-running file transfer, hashing, verification, or resume work — that remains in the master service.
 This is the **third practical milestone**.
 
 This phase combines: a UI-to-service control channel, the presentation layer (ViewModels with no WPF dependency), and the WPF executable.
@@ -966,21 +967,21 @@ This phase combines: a UI-to-service control channel, the presentation layer (Vi
 Control channel:
 
 - Decision: localhost HTTP plus a small JSON contract (default suggestion); alternative is named pipes. See section 14.
-- Master-service endpoints: submit plan, start, pause, resume, cancel, retry, list jobs, status, list reports, open report.
+- Master-service endpoints: submit plan, pause, resume, cancel request, list jobs, status, events, and reports.
 - Client SDK in Application (or a small `AegisSync.Client` library if the surface grows).
 
 Presentation (`AegisSync.Presentation`):
 
 - New project `src/AegisSync.Presentation/AegisSync.Presentation.csproj` (`net10.0`) referencing Application and the client SDK. No WPF dependencies.
 - MVVM helper decision (default suggestion: `CommunityToolkit.Mvvm`). See section 14.
-- ViewModels: profile editor, folder-pair editor, compare, plan review with filtering, service status, report list.
+- ViewModels: service status, jobs list/details, submit-existing-plan workflow, profile list, and report list.
 - New `tests/AegisSync.Presentation.Tests/AegisSync.Presentation.Tests.csproj` (xUnit, `net10.0`).
 
 WPF executable (`AegisSync.Presentation.Wpf`):
 
 - New project `src/AegisSync.Presentation.Wpf/AegisSync.Presentation.Wpf.csproj` (`net10.0-windows`, `OutputType=WinExe`, `UseWPF=true`).
 - Composition root: wire DI container, client SDK, and ViewModels.
-- Minimal Views for profile management, compare, plan review, execution monitoring, and report opening.
+- Minimal Views for service status, job monitoring/control, submit-existing-plan workflow, profile listing, and report summaries.
 - Show master service connection status.
 - Code-behind reserved for WPF-specific view mechanics only; no sync logic.
 - No `AegisSync.Presentation.Wpf.Tests`: keep most UI logic in `AegisSync.Presentation` and avoid early UI automation.
@@ -995,32 +996,27 @@ Architectural notes:
 
 A WPF window the user can run on FIREBIRD to:
 
-- Open or create a sync profile.
-- Run compare against a configured folder pair.
-- Review the plan (with filtering and per-action detail).
-- Submit the approved plan to the master service.
-- Watch live per-action progress with stage indicators.
-- Pause/resume/cancel/retry from UI controls.
-- Open the final report.
+- Confirm master service reachability.
+- Submit an existing approved plan artifact to the master service.
+- Watch job status, per-action events, and report summaries.
+- Request pause/resume/cancel from UI controls.
 
 ### Manual test procedure
 
 ```powershell
-# Pre-req: master + endpoint hosts running (Phase 6/7).
+# Pre-req: master + endpoint hosts running (Phase 6/7), with HTTP enabled on the master.
 AegisSync.Service --role endpoint --console ...
-AegisSync.Service --role master   --console ...
+AegisSync.Service --role master   --console ... --http-port 9444
 
 # Launch the WPF app.
-AegisSync.Presentation.Wpf.exe
+AegisSync.Presentation.Wpf.exe --master-url http://127.0.0.1:9444
 ```
 
 Expected:
 
 - The window shows master-service connection status.
-- The user opens `demo.profile.json`, runs compare, and sees the plan with action counts and filtering.
-- "Submit" sends the plan to the master service. The progress view shows each action stepping through `Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized`.
-- Pause/resume/cancel/retry buttons affect the live job.
-- "Open report" opens `report.md` (or shows it inside the window).
+- "Submit" sends an existing plan path to the master service.
+- The Jobs page shows status, action events, pause/resume/cancel request controls, and report summary counts.
 - Closing the WPF window does not stop the running job. Re-opening the window reconnects and shows live status.
 
 ### What this proves
@@ -1032,6 +1028,7 @@ Expected:
 ### What is still simulated / not implemented
 
 - One-way left-to-right only. Right-to-left and two-way are later phases.
+- WPF-native profile editing, scan/compare execution, full plan review, and retry controls are not yet implemented; use the CLI for those workflows.
 - Deep verification, quarantine, and rename-incoming are not yet wired into the UI (later phases).
 - Operational hardening (throttling, low-priority mode, report history, conservative cleanup UX) is deferred.
 - Windows-service installation flow for the master and endpoint hosts is operational hardening; Phase 8 still runs them in `--console` mode for smoke.

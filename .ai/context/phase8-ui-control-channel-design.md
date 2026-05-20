@@ -1,6 +1,6 @@
 # Phase 8 — WPF control surface: design notes
 
-Status: design (pre-implementation).
+Status: implemented first cut.
 Companion ADRs: ADR-014 (HTTP+JSON), ADR-015 (CommunityToolkit.Mvvm), ADR-016 (soft pause).
 
 These notes are the design substrate for Phase 8 of `docs/AegisSync-ImplementationPlan.md` and `docs/AegisSync-UIConcept.md`. They are precise about the control-channel contract, the ViewModel skeleton, and the scope boundaries of "first cut" Phase 8 so the WPF executable can ship a coherent demo without overreaching.
@@ -36,7 +36,7 @@ All endpoints use `application/json` request/response bodies and `System.Text.Js
 | GET    | `/jobs/{runId}/events`       | `?since=<idx>`| `ActionEventDto[]`                | Replays `action-events.jsonl`. `since` is the last event index seen. |
 | GET    | `/jobs/{runId}/report`       | —             | `RunReport` JSON (Reports v3)     | 404 if not yet written. |
 | POST   | `/jobs/submit`               | `SubmitDto`   | `{ "runId": "...", "submitFile": "..." }` | Writes `*.submit.json` to the file-based queue; the master watcher picks it up. |
-| POST   | `/jobs/{runId}/cancel`       | —             | `{ "runId": "...", "outcome": "cancelled-pending" }` | Sets a per-job cancel flag via `IJobPauseController`; the executor honors it between actions. |
+| POST   | `/jobs/{runId}/cancel`       | —             | `{ "runId": "...", "outcome": "cancel-requested" }` | Sets a per-job cancel flag via `IJobPauseController`; the executor honors it between actions. |
 | POST   | `/jobs/{runId}/pause`        | —             | `{ "runId": "...", "paused": true }`  | Soft pause (ADR-016). |
 | POST   | `/jobs/{runId}/resume`       | —             | `{ "runId": "...", "paused": false }` | |
 
@@ -150,9 +150,9 @@ The Wpf executable wires DI: `IMasterControlClient` → `HttpMasterControlClient
 
 ## 8. Open items (resolved during 8a–8c)
 
-- Exact HTTP port default — currently no value chosen; use `--http-port` with no default to force explicit configuration in the first cut (avoids port conflicts on shared hosts).
-- WPF window initial size + minimum size — picked at 8c implementation time.
-- Selection-state behaviour when a job disappears from `/jobs` (e.g. external cleanup) — for first cut, the details panel shows "no job selected" and the row is removed from the list.
+- HTTP port default — the master service still requires explicit `--http-port`; the WPF client defaults to `http://127.0.0.1:9444` and accepts `--master-url`.
+- WPF window initial size + minimum size — implemented in `AegisSync.Presentation.Wpf`.
+- Selection-state behaviour when a job disappears from `/jobs` (e.g. external cleanup) — the details panel shows no current status after refresh.
 
 ## 9. Cross-references
 

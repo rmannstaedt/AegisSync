@@ -47,6 +47,28 @@ public sealed class MasterPlanSubmissionServiceTests
         Assert.Equal(1, result.Summary?.Finalized);
     }
 
+    [Fact]
+    public async Task ProcessAsync_UsesSubmitRequestRunId_AsAuthoritativeJobId()
+    {
+        var plan = Plan() with { RunIdCandidate = "plan-run" };
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(plan), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "submit-run",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("submit-run", result.RunId);
+        Assert.Equal("submit-run", store.CreatedJob?.Plan.RunIdCandidate);
+    }
+
     private static MasterPlanSubmissionService BuildService(
         FakeJobStore store,
         ISyncPlanReader planReader,

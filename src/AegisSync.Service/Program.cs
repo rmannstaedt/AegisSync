@@ -149,6 +149,7 @@ static async Task<int> RunMasterAsync(
 
     builder.Services.AddSingleton<IClock>(clock);
     builder.Services.AddSingleton<IJobStore>(jobStore);
+    builder.Services.AddSingleton<ISyncPlanReader>(planReader);
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(submitQueue);

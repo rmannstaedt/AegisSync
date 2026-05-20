@@ -37,9 +37,6 @@
                         Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Profiles}" />
                 <Button Content="Reports" Margin="8" Padding="8,6"
                         Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Reports}" />
-                <TextBlock Margin="8,40,8,0" FontSize="11" Foreground="LightGray"
-                           TextWrapping="Wrap"
-                           Text="Phase 8 control surface. Closing this window does not stop in-flight jobs." />
             </StackPanel>
 
             <ContentControl Grid.Column="1" Margin="12">

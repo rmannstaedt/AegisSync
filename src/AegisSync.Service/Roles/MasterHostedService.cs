@@ -24,17 +24,20 @@ public sealed class MasterHostedService : BackgroundService
     private readonly FileSubmitQueue _submitQueue;
     private readonly MasterPlanSubmissionService _submissionService;
     private readonly MasterJobRecoveryService _recoveryService;
+    private readonly IJobStore _jobStore;
 
     public MasterHostedService(
         MasterServiceOptions options,
         FileSubmitQueue submitQueue,
         MasterPlanSubmissionService submissionService,
-        MasterJobRecoveryService recoveryService)
+        MasterJobRecoveryService recoveryService,
+        IJobStore jobStore)
     {
         _options = options;
         _submitQueue = submitQueue;
         _submissionService = submissionService;
         _recoveryService = recoveryService;
+        _jobStore = jobStore;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -107,14 +110,41 @@ public sealed class MasterHostedService : BackgroundService
 
         foreach (var orphan in _submitQueue.ListOrphanedProcessingFiles())
         {
+            var request = await SubmitProtocol.TryReadAsync(orphan, ct);
+            if (request is null)
+            {
+                Console.Error.WriteLine($"[master] Left unreadable submit claim for inspection: {orphan}");
+                continue;
+            }
+
             try
             {
-                File.Delete(orphan);
-                Console.WriteLine($"[master] Removed orphan submit claim: {Path.GetFileName(orphan)}");
+                var job = await _jobStore.LoadJobAsync(request.RunId, ct);
+                if (JobStatuses.IsTerminal(job.Metadata.Status))
+                {
+                    File.Delete(orphan);
+                    Console.WriteLine($"[master] Removed completed submit claim: {Path.GetFileName(orphan)}");
+                }
+                else
+                {
+                    Console.Error.WriteLine(
+                        $"[master] Left submit claim for non-terminal job runId={request.RunId}: {orphan}");
+                }
+            }
+            catch (DirectoryNotFoundException)
+            {
+                if (_submitQueue.TryRequeueProcessingFile(orphan, out var requeued))
+                    Console.WriteLine($"[master] Requeued submit claim after crash: {Path.GetFileName(requeued)}");
+                else
+                    Console.Error.WriteLine($"[master] Could not requeue submit claim; left for inspection: {orphan}");
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
-                Console.Error.WriteLine($"[master] Could not remove orphan {orphan}: {ex.Message}");
+                Console.Error.WriteLine($"[master] Could not reconcile submit claim {orphan}: {ex.Message}");
             }
         }
     }

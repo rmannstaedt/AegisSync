@@ -149,6 +149,20 @@ public sealed class FileSubmitQueue
 
     public void Complete(ClaimedSubmitRequest claim) => File.Delete(claim.ProcessingPath);
 
+    public bool TryRequeueProcessingFile(string processingFilePath, out string submitFilePath)
+    {
+        submitFilePath = ToSubmitPath(processingFilePath);
+        try
+        {
+            File.Move(processingFilePath, submitFilePath, overwrite: false);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
     private static string ToProcessingPath(string submitFilePath)
     {
         var fileName = Path.GetFileName(submitFilePath);
@@ -158,5 +172,18 @@ public sealed class FileSubmitQueue
         var directory = Path.GetDirectoryName(submitFilePath) ?? "";
         var processingFileName = fileName[..^".submit.json".Length] + ".processing.json";
         return Path.Combine(directory, processingFileName);
+    }
+
+    private static string ToSubmitPath(string processingFilePath)
+    {
+        var fileName = Path.GetFileName(processingFilePath);
+        if (!fileName.EndsWith(".processing.json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException(
+                $"Processing file must end with .processing.json: {processingFilePath}",
+                nameof(processingFilePath));
+
+        var directory = Path.GetDirectoryName(processingFilePath) ?? "";
+        var submitFileName = fileName[..^".processing.json".Length] + ".submit.json";
+        return Path.Combine(directory, submitFileName);
     }
 }

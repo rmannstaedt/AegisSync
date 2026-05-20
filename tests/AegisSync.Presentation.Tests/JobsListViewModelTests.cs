@@ -32,4 +32,30 @@ public sealed class JobsListViewModelTests
 
         Assert.Equal(["new", "old"], vm.Recent.Select(r => r.RunId).ToArray());
     }
+
+    [Fact]
+    public async Task SelectingJob_LoadsDetailsViewModel()
+    {
+        var client = new FakeMasterControlClient();
+        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1"));
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+        vm.SelectedJob = vm.Running.Single();
+
+        await WaitUntilAsync(() => details.Status is not null);
+        Assert.Equal("run-1", details.RunId);
+        Assert.Equal(JobStatus.Running, details.Status?.Status);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(2);
+        while (!condition() && DateTimeOffset.UtcNow < deadline)
+            await Task.Delay(10);
+        Assert.True(condition());
+    }
 }

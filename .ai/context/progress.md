@@ -37,11 +37,13 @@ Done (in `master`):
 - **Phase 8** — WPF control surface. Master service binds an optional loopback HTTP control
   channel (`Microsoft.NET.Sdk.Web` + Kestrel + minimal API) via `--http-port`. New endpoints:
   `/healthz`, `/jobs`, `/jobs/{runId}`, `/jobs/{runId}/events`, `/jobs/{runId}/report`,
-  `/jobs/submit`, `/jobs/{runId}/cancel|pause|resume`. `JobStatus.Cancelled` added (terminal);
-  `IJobPauseController` provides in-process pause/cancel state consulted by the executor between
-  actions (ADR-016, soft pause). `AegisSync.Presentation` (net10.0, no WPF) holds the
+  `/jobs/submit`, `/jobs/{runId}/cancel|pause|resume`. `IJobPauseController` provides in-process
+  pause/cancel request state consulted by the executor between actions (ADR-016, soft pause);
+  HTTP cancel does not mark the job terminal before execution has quiesced. `AegisSync.Presentation` (net10.0, no WPF) holds the
   ViewModels (CommunityToolkit.Mvvm); `AegisSync.Presentation.Wpf` (net10.0-windows) is the
-  WinExe with nav rail, service status banner, Jobs / New job / Profiles / Reports pages.
+  WinExe with nav rail, service status banner, Jobs / New job / Profiles / Reports pages. The first-cut
+  New job and Profiles pages submit/load existing artifacts; WPF-native scan/compare/full plan review
+  and rich profile editing remain future UI work.
   `tests/AegisSync.Presentation.Tests` covers VM state and command outcomes;
   `AegisSync.Service.Tests` adds HTTP contract tests. Design notes:
   `.ai/context/phase8-ui-control-channel-design.md`, ADR-014, ADR-015, ADR-016.

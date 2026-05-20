@@ -71,6 +71,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IClock>(clock);
         builder.Services.AddSingleton<IJobStore>(jobStore);
+        builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
         builder.Services.AddSingleton(options);
 

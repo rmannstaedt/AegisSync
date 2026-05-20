@@ -1067,8 +1067,10 @@ AegisSync.Service --role master --console `
 The master watches the submit folder for `*.submit.json`, claims each request by renaming it to
 `*.processing.json`, executes the submitted plan over the staged path, writes the standard job folder
 and reports, and deletes the processing file only after successful completion. Failed processing
-files are left for inspection. Jobs cancelled via the HTTP control channel are marked `Cancelled` in
-their `job.json` and their submit file is deleted.
+files are left for inspection. If the master restarts with a claimed `.processing.json` file but no
+corresponding job folder, the claim is requeued as `*.submit.json` instead of being discarded.
+HTTP cancel is a non-terminal request: it sets the in-process cancel flag, the current service run
+stops between actions, and the job remains recoverable from durable job state.
 
 #### Phase 8 HTTP control channel (`--http-port`)
 
@@ -1083,8 +1085,8 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 | GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
 | GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |
 | GET    | `/jobs/{runId}/report`        | Returns Reports v3 JSON when written, else 404.               |
-| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → writes a `*.submit.json` file the master watcher then claims. |
-| POST   | `/jobs/{runId}/cancel`        | Marks the job `Cancelled` and sets the in-process cancel flag. |
+| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → validates the plan, chooses the run id, and writes a `*.submit.json` file the master watcher then claims. |
+| POST   | `/jobs/{runId}/cancel`        | Sets the in-process cancel flag without marking the job terminal. |
 | POST   | `/jobs/{runId}/pause`         | Soft pause (executor stops between actions).                  |
 | POST   | `/jobs/{runId}/resume`        | Release the pause gate.                                       |
 
@@ -1160,8 +1162,9 @@ For real FIREBIRD↔AEGIS use, this is typically a share on AEGIS like `\\AEGIS\
 └── <runId>.processing.json   # claimed by AegisSync.Service --role master
 ```
 
-Successful processing removes the `.processing.json` file. Failed or cancelled processing leaves it
-behind for operator inspection.
+Successful processing removes the `.processing.json` file. Operator-cancelled processing also removes
+the claim after the current service run stops; the durable job remains recoverable. Other processing
+failures leave the claim behind for operator inspection.
 
 ---
 

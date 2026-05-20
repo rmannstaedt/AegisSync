@@ -9,7 +9,7 @@
             <TextBlock Text="{Binding CurrentStep}" Margin="6,0,0,0" />
         </StackPanel>
 
-        <GroupBox Header="Submit (Phase 8 first cut)" Margin="0,0,0,8">
+        <GroupBox Header="Submit plan" Margin="0,0,0,8">
             <StackPanel>
                 <TextBlock Text="Plan path:" Margin="0,4" />
                 <TextBox Text="{Binding PlanPath, UpdateSourceTrigger=PropertyChanged}" />
