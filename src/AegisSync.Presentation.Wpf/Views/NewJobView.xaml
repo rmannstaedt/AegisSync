@@ -12,19 +12,26 @@
         <GroupBox Header="Submit plan" Margin="0,0,0,8">
             <StackPanel>
                 <TextBlock Text="Plan path:" Margin="0,4" />
-                <TextBox Text="{Binding PlanPath, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBox AutomationProperties.AutomationId="NewJob.PlanPath"
+                         Text="{Binding PlanPath, UpdateSourceTrigger=PropertyChanged}" />
                 <TextBlock Text="Endpoint jobs folder:" Margin="0,8,0,4" />
-                <TextBox Text="{Binding EndpointJobsFolder, UpdateSourceTrigger=PropertyChanged}" />
+                <TextBox AutomationProperties.AutomationId="NewJob.EndpointJobsFolder"
+                         Text="{Binding EndpointJobsFolder, UpdateSourceTrigger=PropertyChanged}" />
             </StackPanel>
         </GroupBox>
 
         <StackPanel Orientation="Horizontal" Margin="0,8">
-            <Button Content="Back"   Command="{Binding BackCommand}"   Margin="0,0,8,0" Padding="12,4" />
-            <Button Content="Next"   Command="{Binding NextCommand}"   Margin="0,0,8,0" Padding="12,4" />
-            <Button Content="Submit" Command="{Binding SubmitCommand}" Padding="12,4" />
+            <Button AutomationProperties.AutomationId="NewJob.Back"
+                    Content="Back" Command="{Binding BackCommand}" Margin="0,0,8,0" Padding="12,4" />
+            <Button AutomationProperties.AutomationId="NewJob.Next"
+                    Content="Next" Command="{Binding NextCommand}" Margin="0,0,8,0" Padding="12,4" />
+            <Button AutomationProperties.AutomationId="NewJob.Submit"
+                    Content="Submit" Command="{Binding SubmitCommand}" Padding="12,4" />
         </StackPanel>
 
-        <TextBlock Text="{Binding SubmitMessage}" Foreground="DarkGreen" Margin="0,8,0,0" TextWrapping="Wrap" />
-        <TextBlock Text="{Binding LastSubmittedRunId, StringFormat='Last submitted: {0}'}" Margin="0,8,0,0" />
+        <TextBlock AutomationProperties.AutomationId="NewJob.SubmitMessage"
+                   Text="{Binding SubmitMessage}" Foreground="DarkGreen" Margin="0,8,0,0" TextWrapping="Wrap" />
+        <TextBlock AutomationProperties.AutomationId="NewJob.LastSubmittedRunId"
+                   Text="{Binding LastSubmittedRunId, StringFormat='Last submitted: {0}'}" Margin="0,8,0,0" />
     </StackPanel>
 </UserControl>

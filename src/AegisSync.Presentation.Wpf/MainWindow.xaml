@@ -15,9 +15,12 @@
         <Border Grid.Row="0" Background="#202830" Padding="12,8">
             <StackPanel Orientation="Horizontal" DataContext="{Binding ServiceStatus}">
                 <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
-                <TextBlock Foreground="White" Text="{Binding MasterState}" Margin="0,0,12,0" />
-                <TextBlock Foreground="LightGray" Text="{Binding MasterMessage}" />
-                <Button Margin="20,0,0,0" Content="Refresh" Command="{Binding RefreshCommand}" />
+                <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
+                           Foreground="White" Text="{Binding MasterState}" Margin="0,0,12,0" />
+                <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
+                           Foreground="LightGray" Text="{Binding MasterMessage}" />
+                <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
+                        Margin="20,0,0,0" Content="Refresh" Command="{Binding RefreshCommand}" />
             </StackPanel>
         </Border>
 
@@ -29,13 +32,17 @@
             </Grid.ColumnDefinitions>
 
             <StackPanel Grid.Column="0" Background="#2A323C" Margin="0">
-                <Button Content="Jobs" Margin="8" Padding="8,6"
+                <Button AutomationProperties.AutomationId="Nav.Jobs"
+                        Content="Jobs" Margin="8" Padding="8,6"
                         Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Jobs}" />
-                <Button Content="New job" Margin="8" Padding="8,6"
+                <Button AutomationProperties.AutomationId="Nav.NewJob"
+                        Content="New job" Margin="8" Padding="8,6"
                         Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.NewJob}" />
-                <Button Content="Profiles" Margin="8" Padding="8,6"
+                <Button AutomationProperties.AutomationId="Nav.Profiles"
+                        Content="Profiles" Margin="8" Padding="8,6"
                         Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Profiles}" />
-                <Button Content="Reports" Margin="8" Padding="8,6"
+                <Button AutomationProperties.AutomationId="Nav.Reports"
+                        Content="Reports" Margin="8" Padding="8,6"
                         Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Reports}" />
             </StackPanel>
 

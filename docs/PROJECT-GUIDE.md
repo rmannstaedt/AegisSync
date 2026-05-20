@@ -211,6 +211,16 @@ dotnet build AegisSync.slnx
 dotnet test AegisSync.slnx
 ```
 
+WPF UI automation tests live in `tests/AegisSync.Presentation.Wpf.Tests`. They launch the
+real WPF executable plus master/endpoint service-host processes, so they are opt-in and skipped
+by the normal solution test run unless explicitly enabled:
+
+```powershell
+$env:AEGISSYNC_RUN_UI_TESTS = "1"
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj
+Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
+```
+
 If the final project layout differs, adjust commands accordingly.
 
 ## Testing strategy

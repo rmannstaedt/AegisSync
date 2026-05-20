@@ -14,12 +14,15 @@
 
         <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="2" Orientation="Horizontal" Margin="0,0,0,8">
             <TextBlock Text="Jobs" FontSize="20" FontWeight="Bold" />
-            <Button Content="Refresh" Margin="20,0,0,0" Command="{Binding RefreshCommand}" />
-            <TextBlock Margin="20,0,0,0" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
+            <Button AutomationProperties.AutomationId="Jobs.Refresh"
+                    Content="Refresh" Margin="20,0,0,0" Command="{Binding RefreshCommand}" />
+            <TextBlock AutomationProperties.AutomationId="Jobs.ErrorMessage"
+                       Margin="20,0,0,0" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
         </StackPanel>
 
         <GroupBox Grid.Row="1" Grid.Column="0" Header="Running" Margin="0,0,8,8">
-            <DataGrid ItemsSource="{Binding Running}" AutoGenerateColumns="False"
+            <DataGrid AutomationProperties.AutomationId="Jobs.RunningGrid"
+                      ItemsSource="{Binding Running}" AutoGenerateColumns="False"
                       IsReadOnly="True" SelectedItem="{Binding SelectedJob, Mode=TwoWay}"
                       HeadersVisibility="Column">
                 <DataGrid.Columns>
@@ -32,7 +35,8 @@
         </GroupBox>
 
         <GroupBox Grid.Row="2" Grid.Column="0" Header="Recent" Margin="0,0,8,0">
-            <DataGrid ItemsSource="{Binding Recent}" AutoGenerateColumns="False"
+            <DataGrid AutomationProperties.AutomationId="Jobs.RecentGrid"
+                      ItemsSource="{Binding Recent}" AutoGenerateColumns="False"
                       IsReadOnly="True" SelectedItem="{Binding SelectedJob, Mode=TwoWay}"
                       HeadersVisibility="Column">
                 <DataGrid.Columns>
@@ -55,21 +59,31 @@
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.Row="0">
-                    <TextBlock FontWeight="Bold" Text="{Binding RunId, TargetNullValue='No job selected'}" />
-                    <TextBlock Text="{Binding Status.Status, StringFormat='Status: {0}'}" />
-                    <TextBlock Text="{Binding Status.TotalActions, StringFormat='Actions: {0}'}" />
-                    <TextBlock Text="{Binding Status.IsCancelRequested, StringFormat='Cancel requested: {0}'}" />
-                    <TextBlock Foreground="DarkRed" Text="{Binding ErrorMessage}" TextWrapping="Wrap" />
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.RunId"
+                               FontWeight="Bold" Text="{Binding RunId, TargetNullValue='No job selected'}" />
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.Status"
+                               Text="{Binding Status.Status, StringFormat='Status: {0}'}" />
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.TotalActions"
+                               Text="{Binding Status.TotalActions, StringFormat='Actions: {0}'}" />
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.CancelRequested"
+                               Text="{Binding Status.IsCancelRequested, StringFormat='Cancel requested: {0}'}" />
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.ErrorMessage"
+                               Foreground="DarkRed" Text="{Binding ErrorMessage}" TextWrapping="Wrap" />
                 </StackPanel>
 
                 <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,8">
-                    <Button Content="Refresh" Command="{Binding RefreshCommand}" Margin="0,0,8,0" Padding="10,4" />
-                    <Button Content="Pause" Command="{Binding PauseCommand}" Margin="0,0,8,0" Padding="10,4" />
-                    <Button Content="Resume" Command="{Binding ResumeCommand}" Margin="0,0,8,0" Padding="10,4" />
-                    <Button Content="Cancel" Command="{Binding CancelCommand}" Padding="10,4" />
+                    <Button AutomationProperties.AutomationId="JobDetails.Refresh"
+                            Content="Refresh" Command="{Binding RefreshCommand}" Margin="0,0,8,0" Padding="10,4" />
+                    <Button AutomationProperties.AutomationId="JobDetails.Pause"
+                            Content="Pause" Command="{Binding PauseCommand}" Margin="0,0,8,0" Padding="10,4" />
+                    <Button AutomationProperties.AutomationId="JobDetails.Resume"
+                            Content="Resume" Command="{Binding ResumeCommand}" Margin="0,0,8,0" Padding="10,4" />
+                    <Button AutomationProperties.AutomationId="JobDetails.Cancel"
+                            Content="Cancel" Command="{Binding CancelCommand}" Padding="10,4" />
                 </StackPanel>
 
-                <DataGrid Grid.Row="2" ItemsSource="{Binding Events}" AutoGenerateColumns="False"
+                <DataGrid AutomationProperties.AutomationId="JobDetails.EventsGrid"
+                          Grid.Row="2" ItemsSource="{Binding Events}" AutoGenerateColumns="False"
                           IsReadOnly="True" HeadersVisibility="Column">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="45" />
@@ -81,9 +95,12 @@
                 </DataGrid>
 
                 <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,0">
-                    <TextBlock Text="{Binding Report.Summary.Finalized, StringFormat='Finalized: {0}'}" Margin="0,0,16,0" />
-                    <TextBlock Text="{Binding Report.Summary.Failed, StringFormat='Failed: {0}'}" Margin="0,0,16,0" />
-                    <TextBlock Text="{Binding Report.Summary.Abandoned, StringFormat='Abandoned: {0}'}" />
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.ReportFinalized"
+                               Text="{Binding Report.Summary.Finalized, StringFormat='Finalized: {0}'}" Margin="0,0,16,0" />
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.ReportFailed"
+                               Text="{Binding Report.Summary.Failed, StringFormat='Failed: {0}'}" Margin="0,0,16,0" />
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.ReportAbandoned"
+                               Text="{Binding Report.Summary.Abandoned, StringFormat='Abandoned: {0}'}" />
                 </StackPanel>
             </Grid>
         </GroupBox>
