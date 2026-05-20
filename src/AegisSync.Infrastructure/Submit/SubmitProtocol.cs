@@ -88,6 +88,10 @@ public static class SubmitProtocol
                     ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue
             };
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch
         {
             return null;
@@ -113,10 +117,8 @@ public sealed class FileSubmitQueue
     }
 
     // Phase 7: *.processing.json files left in the submit folder by a crashed master.
-    // The corresponding job is already recorded in the JobStore (the master claims and
-    // creates the job before doing real work), so recovery uses the JobStore as the source
-    // of truth. These files are reported here purely so the master host can delete them
-    // after recovery succeeds.
+    // Recovery compares each file with the JobStore: completed jobs can drop the claim,
+    // non-terminal jobs keep it for inspection, and claims without a job are requeued.
     public IReadOnlyList<string> ListOrphanedProcessingFiles()
     {
         if (!Directory.Exists(_submitFolder)) return [];

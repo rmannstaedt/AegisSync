@@ -75,6 +75,7 @@ public sealed class InMemoryJobPauseController : IJobPauseController
         {
             ct.ThrowIfCancellationRequested();
             Task gate;
+            TaskCompletionSource gateSource;
             lock (_lock)
             {
                 if (!_byRunId.TryGetValue(runId, out var s) || !s.Paused)
@@ -82,12 +83,13 @@ public sealed class InMemoryJobPauseController : IJobPauseController
                 if (s.CancelRequested)
                     throw new OperationCanceledException("Cancelled via control channel.", ct);
                 s.PauseGate ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                gate = s.PauseGate.Task;
+                gateSource = s.PauseGate;
+                gate = gateSource.Task;
             }
             using var registration = ct.Register(static state =>
             {
                 if (state is TaskCompletionSource tcs) tcs.TrySetCanceled();
-            }, _byRunId.TryGetValue(runId, out var snap) ? snap.PauseGate : null);
+            }, gateSource);
             try { await gate.ConfigureAwait(false); }
             catch (TaskCanceledException) { throw new OperationCanceledException(ct); }
         }

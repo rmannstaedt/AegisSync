@@ -144,6 +144,45 @@ public sealed class EndpointRecoveryServiceTests
     }
 
     [Fact]
+    public async Task Recover_IncomingValidMarker_WithPayload_LeftQueued()
+    {
+        var (svc, fs, abandoned, reader) = Build();
+        var incoming = EndpointJobLayout.Incoming(JobsRoot);
+        fs.AddDirectory(incoming);
+        var stagedPath = Path.Combine(incoming, "run-1.act-0001.payload.aegissync-part");
+        fs.AddFile(stagedPath, new byte[] { 1, 2, 3 }, Now);
+        var markerPath = Path.Combine(incoming, EndpointJobLayout.MarkerFileName("run-1", "act-0001"));
+        fs.AddFile(markerPath, ""u8.ToArray(), Now);
+        reader.Configure(markerPath, BuildMarker("run-1", "act-0001", stagedPath));
+
+        var report = await svc.RecoverAsync(JobsRoot);
+
+        Assert.Empty(report.Items);
+        Assert.Empty(abandoned.Written);
+        Assert.True(fs.HasFile(markerPath));
+        Assert.True(fs.HasFile(stagedPath));
+    }
+
+    [Fact]
+    public async Task Recover_IncomingMalformedMarker_Abandoned_MalformedMarker()
+    {
+        var (svc, fs, abandoned, reader) = Build();
+        var incoming = EndpointJobLayout.Incoming(JobsRoot);
+        fs.AddDirectory(incoming);
+        var markerPath = Path.Combine(incoming, "run-1.act-bad.ready.json");
+        fs.AddFile(markerPath, ""u8.ToArray(), Now);
+        reader.ThrowFactory = _ => new InvalidDataException("boom");
+
+        var report = await svc.RecoverAsync(JobsRoot);
+
+        var item = Assert.Single(report.Items);
+        Assert.Equal(AbandonReason.MalformedMarker, item.Reason);
+        Assert.False(fs.HasFile(markerPath));
+        Assert.True(fs.HasFile(Path.Combine(EndpointJobLayout.Abandoned(JobsRoot, "run-1", "act-bad"),
+            "marker.malformed.json")));
+    }
+
+    [Fact]
     public async Task Recover_IsIdempotent_SecondPassMakesNoNewAbandonments()
     {
         var (svc, fs, abandoned, reader) = Build();

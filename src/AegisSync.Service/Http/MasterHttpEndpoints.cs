@@ -148,6 +148,8 @@ public static class MasterHttpEndpoints
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            if (JobStatuses.IsTerminal(job.Metadata.Status))
+                return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });
 
             pause.RequestCancel(runId);
             return Results.Ok(new JobControlResult(runId, "cancel-requested", pause.IsPaused(runId), pause.IsCancelRequested(runId)));

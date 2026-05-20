@@ -77,6 +77,13 @@ public sealed class MasterPlanSubmissionService
             await _jobStore.UpdateStatusAsync(job, JobStatus.Completed, cancellationToken);
             return MasterPlanSubmissionResult.Success(job, report);
         }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            // User cancellation is an explicit terminal job outcome. Host shutdown still
+            // propagates below so recovery can resume the in-flight job later.
+            await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
+            throw;
+        }
         catch (OperationCanceledException)
         {
             // Leave status = Running so master-host recovery picks the job up on restart.

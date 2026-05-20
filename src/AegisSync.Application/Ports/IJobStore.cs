@@ -13,10 +13,10 @@ public interface IJobStore
 
     Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default);
 
-    // Phase 7: only jobs whose Status is not Completed. Used by master-host startup recovery.
+    // Phase 7/8: only jobs whose Status is not terminal. Used by master-host startup recovery.
     Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
 
-    // Phase 7: persist a lifecycle transition (Created → Running → Completed). Updates
+    // Phase 7/8: persist a lifecycle transition. Updates
     // LastUpdatedAt as a side effect.
     Task UpdateStatusAsync(
         JobHandle job,

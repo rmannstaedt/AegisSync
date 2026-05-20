@@ -189,7 +189,7 @@ public sealed class MasterHostedService : BackgroundService
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
             // Phase 8: user cancelled THIS job via the control channel. Complete the submit
-            // file (the job's Cancelled status was set by the HTTP endpoint) and keep serving.
+            // file after the submission service has persisted the Cancelled job status.
             Console.WriteLine($"[master] Job cancelled by user: runId={request.RunId}");
             _submitQueue.Complete(claim);
         }

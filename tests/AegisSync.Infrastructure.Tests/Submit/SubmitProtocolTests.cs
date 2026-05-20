@@ -31,6 +31,24 @@ public sealed class SubmitProtocolTests : IDisposable
     }
 
     [Fact]
+    public async Task TryReadAsync_WhenCancelled_ThrowsOperationCanceled()
+    {
+        var request = new SubmitRequest
+        {
+            RunId = "run-1",
+            PlanPath = @"C:\tmp\plan.json",
+            SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
+        };
+        await SubmitProtocol.WriteAsync(request, _dir.Root);
+        var path = Path.Combine(_dir.Root, SubmitProtocol.SubmitFileName(request.RunId));
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            SubmitProtocol.TryReadAsync(path, cts.Token));
+    }
+
+    [Fact]
     public async Task FileSubmitQueue_TryClaim_RenamesAndReadsSubmitFile()
     {
         var request = new SubmitRequest

@@ -108,10 +108,49 @@ public sealed class EndpointRecoveryService
     private async Task ProcessIncomingAsync(
         string jobsRoot, string incoming, List<RecoveredItem> entries, CancellationToken ct)
     {
+        // Queued ready markers own their referenced payloads. Only payloads not referenced
+        // by a valid incoming marker are stale enough to abandon.
+        var referencedPayloads = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var markerPath in _fs.EnumerateFiles(incoming, "*.ready.json").ToList())
+        {
+            ct.ThrowIfCancellationRequested();
+            var fileName = Path.GetFileName(markerPath);
+            var ids = EndpointJobLayout.TryParseClaimIds(fileName);
+            ReadyMarker? marker = null;
+            try
+            {
+                marker = await _markerReader.ReadAsync(markerPath, ct);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                marker = null;
+            }
+
+            var (runId, actionId) = marker is not null
+                ? (marker.RunId, marker.ActionId)
+                : ids ?? ("_unknown", Path.GetFileNameWithoutExtension(fileName));
+
+            if (marker is null ||
+                !EndpointJobLayout.IsSafeSegment(runId) ||
+                !EndpointJobLayout.IsSafeSegment(actionId))
+            {
+                await AbandonMalformedAsync(jobsRoot, runId, actionId, markerPath, ct);
+                entries.Add(new RecoveredItem(runId, actionId, AbandonReason.MalformedMarker));
+                continue;
+            }
+
+            if (!string.IsNullOrWhiteSpace(marker.StagedPayloadPath))
+                referencedPayloads.Add(NormalizePathForComparison(marker.StagedPayloadPath));
+        }
+
         // Orphan payloads: .aegissync-part files in incoming/ with no matching marker.
         foreach (var partPath in _fs.EnumerateFiles(incoming, "*.aegissync-part").ToList())
         {
             ct.ThrowIfCancellationRequested();
+            if (referencedPayloads.Contains(NormalizePathForComparison(partPath)))
+                continue;
+
             var name = Path.GetFileName(partPath);
             // Staged payloads are named "<runId>.<actionId>.<sanitized>.aegissync-part"; we can't
             // reliably split the action id out, but we can record the file for forensics.
@@ -136,6 +175,12 @@ public sealed class EndpointRecoveryService
 
             entries.Add(new RecoveredItem(runId, actionId, AbandonReason.PayloadWithoutReadyMarker));
         }
+    }
+
+    private static string NormalizePathForComparison(string path)
+    {
+        try { return Path.GetFullPath(path); }
+        catch { return path; }
     }
 
     private async Task AbandonClaimedAsync(

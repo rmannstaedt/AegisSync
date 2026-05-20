@@ -69,6 +69,25 @@ public sealed class MasterPlanSubmissionServiceTests
         Assert.Equal("submit-run", store.CreatedJob?.Plan.RunIdCandidate);
     }
 
+    [Fact]
+    public async Task ProcessAsync_UserCancellation_MarksJobCancelled()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(Plan()), new UserCancelExecutor());
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-cancel",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: ""));
+
+        Assert.Equal([JobStatus.Running, JobStatus.Cancelled], store.StatusTransitions);
+    }
+
     private static MasterPlanSubmissionService BuildService(
         FakeJobStore store,
         ISyncPlanReader planReader,
@@ -128,6 +147,15 @@ public sealed class MasterPlanSubmissionServiceTests
                 }, cancellationToken);
             }
         }
+    }
+
+    private sealed class UserCancelExecutor : IStagedPlanExecutor
+    {
+        public Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default) =>
+            throw new OperationCanceledException("Cancelled via control channel.");
     }
 
     private sealed class FakeMarkdownReportWriter : IMarkdownReportWriter

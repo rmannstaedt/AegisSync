@@ -169,4 +169,26 @@ public sealed class MasterHttpContractTests
         var reloaded = await host.JobStore.LoadJobAsync("run-to-cancel");
         Assert.Equal(JobStatus.Running, reloaded.Metadata.Status);
     }
+
+    [Fact]
+    public async Task Cancel_TerminalRunId_Returns400_AndDoesNotSetCancelFlag()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-completed",
+            LeftRoot = "L", RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Completed);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.CancelAsync("run-completed"));
+
+        Assert.False(host.PauseController.IsCancelRequested("run-completed"));
+    }
 }
