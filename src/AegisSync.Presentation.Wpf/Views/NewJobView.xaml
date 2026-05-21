@@ -47,20 +47,41 @@
                     </Style>
                 </Border.Style>
 
-                <StackPanel DataContext="{Binding PairsStep}">
-                    <TextBlock Text="Step 1 — Choose source &amp; destination folders"
+                <Grid DataContext="{Binding PairsStep}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0"
+                               Text="Step 1 — Choose source &amp; destination folders"
                                FontWeight="Bold" Margin="0,0,0,8" />
 
-                    <TextBlock Text="Profiles (optional — pick one to prefill below):" Margin="0,4" />
-                    <ComboBox AutomationProperties.AutomationId="NewJob.Pairs.Profiles"
+                    <TextBlock Grid.Row="1"
+                               Text="Profiles (optional — pick one to prefill below):" Margin="0,4" />
+                    <ComboBox Grid.Row="2"
+                              AutomationProperties.AutomationId="NewJob.Pairs.Profiles"
                               ItemsSource="{Binding AvailableProfiles}"
                               DisplayMemberPath="DisplayName"
                               SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
                               Margin="0,0,0,12" />
-                    <TextBlock Text="{Binding ProfileErrorMessage}" Foreground="DarkRed"
+                    <TextBlock Grid.Row="3"
+                               Text="{Binding ProfileErrorMessage}" Foreground="DarkRed"
                                Margin="0,-8,0,8" TextWrapping="Wrap" />
-                    <DataGrid ItemsSource="{Binding JobPairs}" AutoGenerateColumns="False"
-                              IsReadOnly="True" HeadersVisibility="Column" Height="120"
+                    <DataGrid Grid.Row="4"
+                              ItemsSource="{Binding JobPairs}" AutoGenerateColumns="False"
+                              IsReadOnly="True" HeadersVisibility="Column"
+                              MinHeight="120"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              ScrollViewer.HorizontalScrollBarVisibility="Auto"
                               Margin="0,0,0,12">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Pair" Binding="{Binding DisplayName}" Width="160" />
@@ -70,44 +91,53 @@
                         </DataGrid.Columns>
                     </DataGrid>
 
-                    <TextBlock Text="Left (source) path:" Margin="0,4" />
-                    <DockPanel LastChildFill="True">
-                        <Button DockPanel.Dock="Right" Content="Browse…"
+                    <TextBlock Grid.Row="5" Text="Left (source) path:" Margin="0,4" />
+                    <DockPanel Grid.Row="6" LastChildFill="True">
+                        <Button DockPanel.Dock="Left" Content="Browse..."
                                 AutomationProperties.AutomationId="NewJob.Pairs.PickLeft"
-                                Command="{Binding PickLeftCommand}" Margin="6,0,0,0" Padding="10,2" />
+                                Command="{Binding PickLeftCommand}" Margin="0,0,6,0" Padding="10,2" />
                         <TextBox AutomationProperties.AutomationId="NewJob.Pairs.LeftPath"
                                  Text="{Binding LeftPath, UpdateSourceTrigger=PropertyChanged}" />
                     </DockPanel>
 
-                    <TextBlock Text="Right (destination) path:" Margin="0,8,0,4" />
-                    <DockPanel LastChildFill="True">
-                        <Button DockPanel.Dock="Right" Content="Browse…"
+                    <TextBlock Grid.Row="7" Text="Right (destination) path:" Margin="0,8,0,4" />
+                    <DockPanel Grid.Row="8" LastChildFill="True">
+                        <Button DockPanel.Dock="Left" Content="Browse..."
                                 AutomationProperties.AutomationId="NewJob.Pairs.PickRight"
-                                Command="{Binding PickRightCommand}" Margin="6,0,0,0" Padding="10,2" />
-                        <Button DockPanel.Dock="Right" Content="Create under…"
+                                Command="{Binding PickRightCommand}" Margin="0,0,6,0" Padding="10,2" />
+                        <Button DockPanel.Dock="Left" Content="Create under..."
                                 AutomationProperties.AutomationId="NewJob.Pairs.PickRightParent"
                                 Command="{Binding PickRightParentCommand}"
                                 ToolTip="Pick an existing parent folder; AegisSync will use the left folder name as the new destination folder."
-                                Margin="6,0,0,0" Padding="10,2" />
+                                Margin="0,0,6,0" Padding="10,2" />
                         <TextBox AutomationProperties.AutomationId="NewJob.Pairs.RightPath"
                                  Text="{Binding RightPath, UpdateSourceTrigger=PropertyChanged}" />
                     </DockPanel>
 
-                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                    <StackPanel Grid.Row="9" Orientation="Horizontal" Margin="0,12,0,0">
                         <TextBlock Text="Sync mode:" Margin="0,0,4,0" VerticalAlignment="Center" />
                         <ComboBox AutomationProperties.AutomationId="NewJob.Pairs.SyncMode"
                                   SelectedItem="{Binding SyncMode, Mode=TwoWay}" Width="160" Margin="0,0,16,0">
                             <d:SyncMode>OneWayLeftToRight</d:SyncMode>
                             <d:SyncMode>VerifyOnly</d:SyncMode>
                         </ComboBox>
-                        <TextBlock Text="Compare mode:" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <TextBlock Text="Compare mode:" Margin="0,0,4,0" VerticalAlignment="Center">
+                            <TextBlock.ToolTip>
+                                <TextBlock TextWrapping="Wrap" MaxWidth="420"
+                                           Text="Fast compares file size and modified timestamp. Choose it when timestamps are trusted and you want a quicker comparison. Checksum reads file contents and compares hashes. Choose it when you want stronger proof; it is slower on large folders." />
+                            </TextBlock.ToolTip>
+                        </TextBlock>
                         <ComboBox AutomationProperties.AutomationId="NewJob.Pairs.CompareMode"
                                   SelectedItem="{Binding CompareMode, Mode=TwoWay}" Width="120">
+                            <ComboBox.ToolTip>
+                                <TextBlock TextWrapping="Wrap" MaxWidth="420"
+                                           Text="Fast compares file size and modified timestamp. Choose it when timestamps are trusted and you want a quicker comparison. Checksum reads file contents and compares hashes. Choose it when you want stronger proof; it is slower on large folders." />
+                            </ComboBox.ToolTip>
                             <d:CompareMode>Fast</d:CompareMode>
                             <d:CompareMode>Checksum</d:CompareMode>
                         </ComboBox>
                     </StackPanel>
-                </StackPanel>
+                </Grid>
             </Border>
 
             <!-- Step 2: Preflight -->

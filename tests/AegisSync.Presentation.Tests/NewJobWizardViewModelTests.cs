@@ -37,6 +37,28 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task NextAsync_FromPairs_NormalizesManualPathInputsBeforePreflight()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new NewJobWizardViewModel(client)
+        {
+            PairsStep =
+            {
+                LeftPath = "\tC:\\Source Folder  ",
+                RightPath = "  H:\\Destination Folder\t"
+            }
+        };
+
+        await vm.NextAsync();
+
+        Assert.Equal(@"C:\Source Folder", vm.PairsStep.LeftPath);
+        Assert.Equal(@"H:\Destination Folder", vm.PairsStep.RightPath);
+        var request = Assert.Single(client.PreflightCalls);
+        Assert.Equal(@"C:\Source Folder", request.LeftPath);
+        Assert.Equal(@"H:\Destination Folder", request.RightPath);
+    }
+
+    [Fact]
     public async Task NextAsync_FromPreflight_RunsCompare_AndAdvancesPlanPath()
     {
         var client = new FakeMasterControlClient
@@ -118,6 +140,26 @@ public sealed class NewJobWizardViewModelTests
             EndpointJobsFolder = @"H:\AegisSyncJobs"
         };
         await vm.SubmitAsync();
+        var sent = Assert.Single(client.Submissions);
+        Assert.Equal(@"C:\plan.json", sent.PlanPath);
+        Assert.Equal(@"H:\AegisSyncJobs", sent.EndpointJobsFolder);
+    }
+
+    [Fact]
+    public async Task Submit_NormalizesManualSubmitPaths()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new NewJobWizardViewModel(client)
+        {
+            CurrentStep = WizardStep.Submit,
+            PlanPath = "\tC:\\plan.json  ",
+            EndpointJobsFolder = "  H:\\AegisSyncJobs\t"
+        };
+
+        await vm.SubmitAsync();
+
+        Assert.Equal(@"C:\plan.json", vm.PlanPath);
+        Assert.Equal(@"H:\AegisSyncJobs", vm.EndpointJobsFolder);
         var sent = Assert.Single(client.Submissions);
         Assert.Equal(@"C:\plan.json", sent.PlanPath);
         Assert.Equal(@"H:\AegisSyncJobs", sent.EndpointJobsFolder);

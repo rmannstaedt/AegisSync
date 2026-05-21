@@ -52,7 +52,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
     {
         if (_folderPicker is null) return;
         var picked = await _folderPicker.PickFolderAsync("Pick the LEFT (source) folder", LeftPath);
-        if (picked is not null) LeftPath = picked;
+        if (picked is not null) LeftPath = CleanPathText(picked);
     }
 
     [RelayCommand]
@@ -60,7 +60,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
     {
         if (_folderPicker is null) return;
         var picked = await _folderPicker.PickFolderAsync("Pick the RIGHT (destination) folder", RightPath);
-        if (picked is not null) RightPath = picked;
+        if (picked is not null) RightPath = CleanPathText(picked);
     }
 
     [RelayCommand]
@@ -70,43 +70,89 @@ public partial class FolderPairsStepViewModel : ObservableObject
         var picked = await _folderPicker.PickFolderAsync(
             "Pick the parent folder where the RIGHT destination folder should be created",
             GetRightParentInitialPath());
-        if (picked is not null) RightPath = Path.Combine(picked, GetLeftFolderName());
+        var parentPath = CleanPathText(picked);
+        if (parentPath is not null) RightPath = Path.Combine(parentPath, GetLeftFolderName());
     }
 
     private string? GetRightParentInitialPath()
     {
-        if (string.IsNullOrWhiteSpace(RightPath))
+        var rightPath = CleanPathText(RightPath);
+        if (rightPath is null)
             return null;
 
-        var trimmed = TrimTrailingSeparators(RightPath);
+        var trimmed = TrimTrailingSeparators(rightPath);
         return Path.GetDirectoryName(trimmed) ?? trimmed;
     }
 
     private string GetLeftFolderName()
     {
-        if (string.IsNullOrWhiteSpace(LeftPath))
+        var leftPath = CleanPathText(LeftPath);
+        if (leftPath is null)
             return "NewFolder";
 
-        var folderName = Path.GetFileName(TrimTrailingSeparators(LeftPath));
+        var folderName = Path.GetFileName(TrimTrailingSeparators(leftPath));
         return string.IsNullOrWhiteSpace(folderName) ? "NewFolder" : folderName;
     }
 
-    private static string TrimTrailingSeparators(string path) =>
-        path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    private static string? CleanPathText(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        return path.Trim();
+    }
+
+    private static string TrimTrailingSeparators(string path)
+    {
+        var trimmed = path.Trim();
+        var root = Path.GetPathRoot(trimmed);
+        if (!string.IsNullOrWhiteSpace(root) &&
+            string.Equals(trimmed, root, StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed;
+        }
+
+        return trimmed.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
 
     public bool IsReady => JobPairs.Count > 0 ||
-        (!string.IsNullOrWhiteSpace(LeftPath) && !string.IsNullOrWhiteSpace(RightPath));
+        (CleanPathText(LeftPath) is not null && CleanPathText(RightPath) is not null);
 
-    public WizardPair? ToPair() => IsReady ? new WizardPair
+    public void NormalizePathInputs()
     {
-        Id = SelectedFolderPair?.Id ?? "pair-1",
-        DisplayName = SelectedFolderPair?.DisplayName ?? "Pair 1",
-        LeftPath = LeftPath!,
-        RightPath = RightPath!,
-        SyncMode = SyncMode,
-        CompareMode = CompareMode,
-        ProfilePath = SelectedProfile?.Path
-    } : null;
+        var leftPath = CleanPathText(LeftPath);
+        var rightPath = CleanPathText(RightPath);
+
+        if (!string.Equals(LeftPath, leftPath, StringComparison.Ordinal))
+            LeftPath = leftPath;
+
+        if (!string.Equals(RightPath, rightPath, StringComparison.Ordinal))
+            RightPath = rightPath;
+
+        OnPropertyChanged(nameof(IsReady));
+    }
+
+    public WizardPair? ToPair()
+    {
+        if (JobPairs.Count > 0)
+            return JobPairs[0];
+
+        var leftPath = CleanPathText(LeftPath);
+        var rightPath = CleanPathText(RightPath);
+        if (leftPath is null || rightPath is null)
+            return null;
+
+        return new WizardPair
+        {
+            Id = SelectedFolderPair?.Id ?? "pair-1",
+            DisplayName = SelectedFolderPair?.DisplayName ?? "Pair 1",
+            LeftPath = leftPath ?? "",
+            RightPath = rightPath ?? "",
+            SyncMode = SyncMode,
+            CompareMode = CompareMode,
+            ProfilePath = SelectedProfile?.Path
+        };
+    }
 
     public IReadOnlyList<WizardPair> ToPairs()
     {
@@ -139,8 +185,8 @@ public partial class FolderPairsStepViewModel : ObservableObject
         AddProfilePair(summary, pair);
         SelectedProfile = summary;
         SelectedFolderPair = pair;
-        LeftPath = pair.LeftPath;
-        RightPath = pair.RightPath;
+        LeftPath = CleanPathText(pair.LeftPath);
+        RightPath = CleanPathText(pair.RightPath);
         if (Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var sm)) SyncMode = sm;
         if (Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var cm)) CompareMode = cm;
         OnPropertyChanged(nameof(IsReady));
@@ -158,8 +204,8 @@ public partial class FolderPairsStepViewModel : ObservableObject
             var first = pairs.First(p => p.IsEnabled);
             SelectedProfile = summary;
             SelectedFolderPair = first;
-            LeftPath = first.LeftPath;
-            RightPath = first.RightPath;
+            LeftPath = CleanPathText(first.LeftPath);
+            RightPath = CleanPathText(first.RightPath);
             if (Enum.TryParse<SyncMode>(first.SyncMode, ignoreCase: true, out var sm)) SyncMode = sm;
             if (Enum.TryParse<CompareMode>(first.CompareMode, ignoreCase: true, out var cm)) CompareMode = cm;
         }
@@ -177,8 +223,8 @@ public partial class FolderPairsStepViewModel : ObservableObject
         {
             Id = pair.Id,
             DisplayName = string.IsNullOrWhiteSpace(pair.DisplayName) ? pair.Id : pair.DisplayName,
-            LeftPath = pair.LeftPath,
-            RightPath = pair.RightPath,
+            LeftPath = CleanPathText(pair.LeftPath) ?? "",
+            RightPath = CleanPathText(pair.RightPath) ?? "",
             ProfilePath = summary.Path,
             SyncMode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var sm) ? sm : SyncMode.OneWayLeftToRight,
             CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var cm) ? cm : CompareMode.Checksum

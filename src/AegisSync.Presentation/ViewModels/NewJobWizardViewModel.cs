@@ -95,6 +95,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             case WizardStep.Pairs:
                 // Advance and immediately run preflight.
                 _definitionSubmitted = false;
+                PairsStep.NormalizePathInputs();
                 _jobPairs.Clear();
                 _jobPairs.AddRange(PairsStep.ToPairs());
                 _reviewedPlans.Clear();
@@ -202,6 +203,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSubmit))]
     public async Task SubmitAsync(CancellationToken ct = default)
     {
+        NormalizeSubmitPathInputs();
         if ((_reviewedPlans.Count == 0 && string.IsNullOrWhiteSpace(PlanPath)) ||
             string.IsNullOrWhiteSpace(EndpointJobsFolder)) return;
 
@@ -286,6 +288,20 @@ public partial class NewJobWizardViewModel : ObservableObject
         && (_reviewedPlans.Count > 0 || !string.IsNullOrWhiteSpace(PlanPath))
         && !string.IsNullOrWhiteSpace(EndpointJobsFolder)
         && !IsSubmitting;
+
+    private void NormalizeSubmitPathInputs()
+    {
+        PlanPath = CleanPathText(PlanPath);
+        EndpointJobsFolder = CleanPathText(EndpointJobsFolder);
+    }
+
+    private static string? CleanPathText(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        return path.Trim();
+    }
 
     partial void OnCurrentStepChanged(WizardStep value)
     {

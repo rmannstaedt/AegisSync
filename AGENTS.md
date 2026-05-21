@@ -151,13 +151,14 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Do not change C# source code during documentation-only tasks unless explicitly asked.
 - Run `dotnet build AegisSync.slnx` after meaningful code changes.
 - Run relevant tests after meaningful code changes.
+- For command-line builds/tests, prefer `-nodeReuse:false` to avoid leaving idle MSBuild worker processes behind on the developer machine.
 - Documentation-only changes do not require a build unless source or project files changed.
 - For documentation-only changes, check cross-references, filenames, and terminology for consistency.
 
 If the app or service locks output DLLs, stop the relevant process or build to a temporary output directory:
 
 ```powershell
-dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
 ```
 
 ## Service and job safety checklist

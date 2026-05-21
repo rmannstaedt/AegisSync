@@ -172,6 +172,34 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void FolderPairsStep_ToPair_TrimsOuterWhitespaceFromManualPaths()
+    {
+        var vm = new FolderPairsStepViewModel
+        {
+            LeftPath = "\tC:\\Source Folder  ",
+            RightPath = "  D:\\Target Folder\t"
+        };
+
+        var pair = Assert.IsType<WizardPair>(vm.ToPair());
+
+        Assert.Equal(@"C:\Source Folder", pair.LeftPath);
+        Assert.Equal(@"D:\Target Folder", pair.RightPath);
+    }
+
+    [Fact]
+    public void FolderPairsStep_WhitespaceOnlyPath_IsNotReady()
+    {
+        var vm = new FolderPairsStepViewModel
+        {
+            LeftPath = "\t  ",
+            RightPath = @"D:\Target"
+        };
+
+        Assert.False(vm.IsReady);
+        Assert.Null(vm.ToPair());
+    }
+
+    [Fact]
     public void FolderPairsStep_ApplyProfilePair_PopulatesFields()
     {
         var vm = new FolderPairsStepViewModel();
@@ -192,6 +220,25 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void FolderPairsStep_ApplyProfilePair_TrimsOuterWhitespaceFromProfilePaths()
+    {
+        var vm = new FolderPairsStepViewModel();
+        var summary = new ProfileSummaryDto("backup", "p", "p1", "Backup", 1);
+        var pair = new FolderPairDto(
+            "pair-1", "First", true,
+            "  D:\\Photos\t", "\tH:\\Backup\\Photos  ",
+            null, null,
+            "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+            "ReportOnly", "LeaveUnresolved");
+
+        vm.ApplyProfilePair(summary, pair);
+
+        Assert.Equal(@"D:\Photos", vm.LeftPath);
+        Assert.Equal(@"H:\Backup\Photos", vm.RightPath);
+        Assert.Equal(@"D:\Photos", Assert.Single(vm.JobPairs).LeftPath);
+    }
+
+    [Fact]
     public async Task FolderPairsStep_PickRightParent_UsesLeftFolderNameAsNewDestination()
     {
         var picker = new FakeFolderPicker(@"D:\Backups");
@@ -204,6 +251,20 @@ public sealed class WizardStepViewModelsTests
 
         Assert.Equal(@"D:\Backups\Holiday 2026", vm.RightPath);
         Assert.Equal("Pick the parent folder where the RIGHT destination folder should be created", picker.LastTitle);
+    }
+
+    [Fact]
+    public async Task FolderPairsStep_PickRightParent_TrimsPickedParentAndLeftPath()
+    {
+        var picker = new FakeFolderPicker("\tD:\\Backups  ");
+        var vm = new FolderPairsStepViewModel(picker)
+        {
+            LeftPath = "  C:\\Photos\\Holiday 2026\t"
+        };
+
+        await vm.PickRightParentAsync();
+
+        Assert.Equal(@"D:\Backups\Holiday 2026", vm.RightPath);
     }
 
     private sealed class FakeFolderPicker(string? pickedPath) : IFolderPicker
