@@ -95,8 +95,36 @@ public sealed class WizardStepViewModelsTests
 
         Assert.True(vm.HasPlan);
         Assert.Equal(2, vm.Actions.Count);
+        Assert.Equal(2, vm.FilteredActions.Count);
         Assert.Contains("CopyNew=1", vm.Summary);
         Assert.Contains("Overwrite=1", vm.Summary);
+    }
+
+    [Fact]
+    public void PlanReviewStep_FiltersActionsByPathTypeAndApproval()
+    {
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalCopyBytes: 12345,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "photos/a.bin", "CopyNew", "OnlyInLeft", 100, "Process"),
+                new PlanActionDto("act-0002", "docs/b.bin", "CopyOverwrite", "Different", 12245, "Ignore")
+            ]));
+
+        vm.FilterText = "docs";
+        Assert.Equal("act-0002", Assert.Single(vm.FilteredActions).ActionId);
+
+        vm.FilterText = null;
+        vm.TypeFilter = "CopyNew";
+        Assert.Equal("act-0001", Assert.Single(vm.FilteredActions).ActionId);
+
+        vm.TypeFilter = "All";
+        vm.ApprovalFilter = "Ignore";
+        Assert.Equal("act-0002", Assert.Single(vm.FilteredActions).ActionId);
     }
 
     [Fact]

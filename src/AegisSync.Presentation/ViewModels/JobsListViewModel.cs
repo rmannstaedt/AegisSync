@@ -32,15 +32,22 @@ public partial class JobsListViewModel : ObservableObject
         try
         {
             var jobs = await _client.ListJobsAsync(ct);
+            var groups = await _client.ListJobGroupsAsync(ct);
+            var groupedRunIds = groups
+                .SelectMany(g => g.Children.Select(c => c.RunId))
+                .ToHashSet(StringComparer.Ordinal);
+
             Running.Clear();
             Recent.Clear();
+            foreach (var g in groups.OrderByDescending(g => g.CreatedAt))
+            {
+                AddRow(new JobRowViewModel(g));
+            }
+
             foreach (var j in jobs.OrderByDescending(j => j.CreatedAt))
             {
-                var row = new JobRowViewModel(j);
-                if (JobStatuses.IsTerminal(j.Status))
-                    Recent.Add(row);
-                else
-                    Running.Add(row);
+                if (!groupedRunIds.Contains(j.RunId))
+                    AddRow(new JobRowViewModel(j));
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -64,8 +71,11 @@ public partial class JobsListViewModel : ObservableObject
     {
         try
         {
-            await Details!.LoadAsync(runId);
-            // Phase 8.1: surface the job folder so Open-folder / Open-report commands work.
+            if (SelectedJob?.IsGroup == true)
+                await Details!.LoadGroupAsync(runId);
+            else
+                await Details!.LoadAsync(runId);
+
             Details.JobFolder = SelectedJob?.JobFolder;
         }
         catch (OperationCanceledException) { }
@@ -73,6 +83,14 @@ public partial class JobsListViewModel : ObservableObject
         {
             ErrorMessage = ex.Message;
         }
+    }
+
+    private void AddRow(JobRowViewModel row)
+    {
+        if (JobStatuses.IsTerminal(row.Status))
+            Recent.Add(row);
+        else
+            Running.Add(row);
     }
 }
 
@@ -87,9 +105,23 @@ public partial class JobRowViewModel : ObservableObject
         JobFolder = summary.JobFolder;
     }
 
+    public JobRowViewModel(JobGroupSummaryDto summary)
+    {
+        RunId = summary.GroupId;
+        CreatedAt = summary.CreatedAt;
+        LastUpdatedAt = summary.LastUpdatedAt;
+        Status = summary.Status;
+        JobFolder = summary.GroupFolder;
+        IsGroup = true;
+        ChildCount = summary.Children.Count;
+    }
+
     public string RunId { get; }
     public DateTimeOffset CreatedAt { get; }
     public DateTimeOffset? LastUpdatedAt { get; }
     public JobStatus Status { get; }
     public string JobFolder { get; }
+    public bool IsGroup { get; }
+    public int ChildCount { get; }
+    public string Kind => IsGroup ? $"Group ({ChildCount})" : "Run";
 }

@@ -21,6 +21,7 @@ public partial class JobDetailsViewModel : ObservableObject
     private string? _errorMessage;
 
     public ObservableCollection<ActionEventDto> Events { get; } = [];
+    public ObservableCollection<JobGroupChildRowViewModel> GroupChildren { get; } = [];
 
     [ObservableProperty]
     private RunReport? _report;
@@ -40,6 +41,18 @@ public partial class JobDetailsViewModel : ObservableObject
     public async Task LoadAsync(string runId, CancellationToken ct = default)
     {
         RunId = runId;
+        IsGroup = false;
+        GroupChildren.Clear();
+        Events.Clear();
+        LastEventIndex = 0;
+        Report = null;
+        await RefreshAsync(ct);
+    }
+
+    public async Task LoadGroupAsync(string groupId, CancellationToken ct = default)
+    {
+        RunId = groupId;
+        IsGroup = true;
         Events.Clear();
         LastEventIndex = 0;
         Report = null;
@@ -54,6 +67,25 @@ public partial class JobDetailsViewModel : ObservableObject
         ErrorMessage = null;
         try
         {
+            if (IsGroup)
+            {
+                var group = await _client.GetJobGroupAsync(RunId, ct);
+                GroupChildren.Clear();
+                if (group is null)
+                {
+                    Status = null;
+                    ErrorMessage = "Job group was not found.";
+                }
+                else
+                {
+                    foreach (var child in group.Children)
+                        GroupChildren.Add(new JobGroupChildRowViewModel(child));
+                    Status = ToStatus(group);
+                    JobFolder = group.GroupFolder;
+                }
+                return;
+            }
+
             Status = await _client.GetJobAsync(RunId, ct);
             var newEvents = await _client.GetEventsAsync(RunId, since: LastEventIndex, ct);
             foreach (var ev in newEvents) Events.Add(ev);
@@ -104,9 +136,12 @@ public partial class JobDetailsViewModel : ObservableObject
 
     public bool HasRunId => RunId is not null;
 
-    public bool CanPause => Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
-    public bool CanResume => Status is { IsPaused: true };
-    public bool CanCancel => Status is { } s && !JobStatuses.IsTerminal(s.Status);
+    [ObservableProperty]
+    private bool _isGroup;
+
+    public bool CanPause => !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
+    public bool CanResume => !IsGroup && Status is { IsPaused: true };
+    public bool CanCancel => !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status);
 
     public bool IsRunning => Status is { } s && !JobStatuses.IsTerminal(s.Status);
 
@@ -138,4 +173,48 @@ public partial class JobDetailsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsRunning));
     }
+
+    partial void OnIsGroupChanged(bool value)
+    {
+        PauseCommand.NotifyCanExecuteChanged();
+        ResumeCommand.NotifyCanExecuteChanged();
+        CancelCommand.NotifyCanExecuteChanged();
+    }
+
+    private static JobStatusDto ToStatus(JobGroupSummaryDto group) =>
+        new(
+            RunId: group.GroupId,
+            Status: group.Status,
+            CreatedAt: group.CreatedAt,
+            LastUpdatedAt: group.LastUpdatedAt,
+            TotalActions: group.Children.Count,
+            Approved: 0,
+            CopyingToStaging: group.Children.Count(c => c.Status == JobStatus.Running),
+            DestinationVerifying: 0,
+            Finalized: group.Children.Count(c => c.Status == JobStatus.Completed),
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false);
+}
+
+public sealed class JobGroupChildRowViewModel
+{
+    public JobGroupChildRowViewModel(JobGroupChildDto child)
+    {
+        RunId = child.RunId;
+        FolderPairId = child.FolderPairId;
+        DisplayName = child.DisplayName;
+        Status = child.Status;
+        JobFolder = child.JobFolder;
+        LastUpdatedAt = child.LastUpdatedAt;
+    }
+
+    public string RunId { get; }
+    public string? FolderPairId { get; }
+    public string? DisplayName { get; }
+    public JobStatus Status { get; }
+    public string? JobFolder { get; }
+    public DateTimeOffset? LastUpdatedAt { get; }
 }

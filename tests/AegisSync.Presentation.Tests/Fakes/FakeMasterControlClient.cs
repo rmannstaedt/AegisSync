@@ -6,11 +6,13 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public bool ThrowOnHealth { get; set; }
 
     public List<JobSummaryDto> Jobs { get; } = [];
+    public List<JobGroupSummaryDto> JobGroups { get; } = [];
     public Dictionary<string, JobStatusDto> JobStatuses { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
 
     public List<SubmitDto> Submissions { get; } = [];
+    public List<SubmitGroupDto> GroupSubmissions { get; } = [];
     public List<string> CancelCalls { get; } = [];
     public List<string> PauseCalls { get; } = [];
     public List<string> ResumeCalls { get; } = [];
@@ -26,6 +28,12 @@ public sealed class FakeMasterControlClient : IMasterControlClient
 
     public Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default) =>
         Task.FromResult(JobStatuses.TryGetValue(runId, out var s) ? s : null);
+
+    public Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<JobGroupSummaryDto>>(JobGroups.ToList());
+
+    public Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(JobGroups.FirstOrDefault(g => string.Equals(g.GroupId, groupId, StringComparison.Ordinal)));
 
     public Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
         string runId, int since = 0, CancellationToken cancellationToken = default)
@@ -43,6 +51,18 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         Submissions.Add(request);
         var runId = Guid.NewGuid().ToString("N");
         return Task.FromResult(new SubmitResultDto(runId, $"submit/{runId}.submit.json"));
+    }
+
+    public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
+    {
+        GroupSubmissions.Add(request);
+        var groupId = $"group-{Guid.NewGuid():N}";
+        var children = request.Plans.Select(_ =>
+        {
+            var runId = Guid.NewGuid().ToString("N");
+            return new SubmitResultDto(runId, $"submit/{runId}.submit.json");
+        }).ToArray();
+        return Task.FromResult(new SubmitGroupResultDto(groupId, $"groups/{groupId}", children));
     }
 
     public Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default)
@@ -71,6 +91,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Func<PlanRequestDto, PlanResultDto>? PlanResultFactory { get; set; }
     public List<PreflightRequestDto> PreflightCalls { get; } = [];
     public Func<PreflightRequestDto, PreflightResultDto>? PreflightResultFactory { get; set; }
+    public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
+    public List<WizardTaskDto> WizardTasks { get; } = [];
+    public List<string> WizardTaskCancelCalls { get; } = [];
 
     public List<ProfileSummaryDto> Profiles { get; } = [];
     public Dictionary<string, ProfileDto> ProfilesByName { get; } = new(StringComparer.Ordinal);
@@ -103,13 +126,42 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
     }
 
+    public Task<PlanResultDto> SavePlanApprovalsAsync(
+        PlanApprovalRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        PlanApprovalCalls.Add(request);
+        var actions = request.Actions.Select(a => new PlanActionDto(
+            a.ActionId,
+            a.ActionId + ".bin",
+            "CopyNew",
+            "OnlyInLeft",
+            1,
+            a.Approval)).ToArray();
+        return Task.FromResult(new PlanResultDto(
+            request.PlanPath,
+            "L",
+            "R",
+            "OneWayLeftToRight",
+            "Checksum",
+            actions.Length,
+            actions.Length,
+            0,
+            0,
+            0,
+            actions.Length,
+            actions));
+    }
+
     public Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
     {
         ScanCalls.Add(request);
         var result = ScanResultFactory?.Invoke(request) ?? new ScanResultDto(
             ManifestPath: $"scratch/{Guid.NewGuid():N}.manifest.jsonl",
             FileCount: 0, ErrorCount: 0, TotalBytes: 0);
-        return Task.FromResult(CompletedTask("Scan", scanResult: result));
+        var task = CompletedTask("Scan", scanResult: result);
+        WizardTasks.Insert(0, task);
+        return Task.FromResult(task);
     }
 
     public Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
@@ -121,27 +173,46 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             SyncMode: request.SyncMode, CompareMode: request.CompareMode,
             TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
             TotalCopyBytes: 0, Actions: []);
-        return Task.FromResult(CompletedTask("Plan", planResult: result));
+        var task = CompletedTask("Plan", planResult: result);
+        WizardTasks.Insert(0, task);
+        return Task.FromResult(task);
     }
 
     public Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
     {
         PreflightCalls.Add(request);
         var result = PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]);
-        return Task.FromResult(CompletedTask("Preflight", preflightResult: result));
+        var task = CompletedTask("Preflight", preflightResult: result);
+        WizardTasks.Insert(0, task);
+        return Task.FromResult(task);
     }
 
     public Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
-        Task.FromResult<WizardTaskDto?>(null);
+        Task.FromResult(WizardTasks.FirstOrDefault(t => t.TaskId == taskId));
 
     public Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<WizardTaskDto>>([]);
+        Task.FromResult<IReadOnlyList<WizardTaskDto>>(WizardTasks.ToList());
 
-    public Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(new WizardTaskDto(
+    public Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        WizardTaskCancelCalls.Add(taskId);
+        var existing = WizardTasks.FirstOrDefault(t => t.TaskId == taskId);
+        var cancelled = (existing ?? new WizardTaskDto(
             taskId, "Unknown", "Cancelled", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
             new WizardTaskProgressDto("Cancelled.", 0, 0, 0, null),
-            null, null, null, null));
+            null, null, null, null)) with
+        {
+            Status = "Cancelled",
+            CompletedAt = DateTimeOffset.UtcNow,
+            Progress = (existing?.Progress ?? new WizardTaskProgressDto(null, 0, 0, 0, null)) with
+            {
+                Stage = "Cancelled."
+            }
+        };
+        WizardTasks.RemoveAll(t => t.TaskId == taskId);
+        WizardTasks.Insert(0, cancelled);
+        return Task.FromResult(cancelled);
+    }
 
     private static WizardTaskDto CompletedTask(
         string kind,
@@ -171,6 +242,13 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     {
         SaveProfileCalls.Add(request);
         ProfilesByName[request.Name] = request.Profile;
+        Profiles.RemoveAll(p => string.Equals(p.Name, request.Name, StringComparison.Ordinal));
+        Profiles.Add(new ProfileSummaryDto(
+            request.Name,
+            $@"C:\profiles\{request.Name}.profile.json",
+            request.Profile.Id,
+            request.Profile.Name,
+            request.Profile.FolderPairs.Count));
         return Task.CompletedTask;
     }
 }

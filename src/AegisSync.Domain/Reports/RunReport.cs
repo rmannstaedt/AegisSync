@@ -2,9 +2,8 @@ namespace AegisSync.Domain;
 
 public sealed record RunReport
 {
-    // Phase 7: schemaVersion bumped to "3" to add the per-action AbandonReason and the
-    // Summary.Abandoned count.
-    public string SchemaVersion { get; init; } = "3";
+    // Phase 8.5: schemaVersion bumped to "4" to add per-action user approval.
+    public string SchemaVersion { get; init; } = "4";
     public required string RunId { get; init; }
     public required DateTimeOffset GeneratedAt { get; init; }
     public required SyncMode SyncMode { get; init; }
@@ -35,6 +34,7 @@ public sealed record ActionReportEntry
     public required string RelativePath { get; init; }
     public required SyncActionType Type { get; init; }
     public required ActionReason Reason { get; init; }
+    public PlanActionApproval Approval { get; init; } = PlanActionApproval.Process;
     public required ActionState FinalState { get; init; }
     public string? Message { get; init; }
     public string? ExpectedChecksum { get; init; }

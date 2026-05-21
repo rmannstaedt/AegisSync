@@ -26,6 +26,8 @@
                             Command="{Binding Editor.NewProfileCommand}" />
                     <Button Content="Open in editor" Padding="10,2"
                             Command="{Binding LoadSelectedIntoEditorCommand}" />
+                    <Button Content="Copy for new job" Margin="4,0,0,0" Padding="10,2"
+                            Command="{Binding CopySelectedForNewJobCommand}" />
                 </StackPanel>
                 <DataGrid ItemsSource="{Binding Profiles}" AutoGenerateColumns="False"
                           IsReadOnly="True"

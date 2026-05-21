@@ -38,6 +38,9 @@
                 <Button AutomationProperties.AutomationId="Nav.NewJob"
                         Content="New job" Margin="8" Padding="8,6"
                         Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.NewJob}" />
+                <Button AutomationProperties.AutomationId="Nav.WizardTasks"
+                        Content="Wizard tasks" Margin="8" Padding="8,6"
+                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.WizardTasks}" />
                 <Button AutomationProperties.AutomationId="Nav.Profiles"
                         Content="Profiles" Margin="8" Padding="8,6"
                         Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Profiles}" />
@@ -56,6 +59,9 @@
                             </DataTrigger>
                             <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.NewJob}">
                                 <Setter Property="Content" Value="{Binding NewJob}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.WizardTasks}">
+                                <Setter Property="Content" Value="{Binding WizardTasks}" />
                             </DataTrigger>
                             <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Profiles}">
                                 <Setter Property="Content" Value="{Binding Profiles}" />

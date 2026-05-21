@@ -64,6 +64,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
 
         var clock = new SystemClock();
         var jobStore = new FileSystemJobStore(jobsRoot, clock);
+        var jobGroupStore = new FileSystemJobGroupStore(jobsRoot, clock);
         var pauseController = new InMemoryJobPauseController();
         var options = new MasterServiceOptions
         {
@@ -83,6 +84,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IClock>(clock);
         builder.Services.AddSingleton<IJobStore>(jobStore);
+        builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
         builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());
         builder.Services.AddSingleton<ISyncPlanWriter>(new JsonSyncPlanWriter());
         builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());

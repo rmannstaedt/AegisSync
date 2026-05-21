@@ -14,6 +14,7 @@ public partial class MainWindow : Window
             {
                 await vm.ServiceStatus.RefreshAsync();
                 await vm.JobsList.RefreshAsync();
+                await vm.WizardTasks.RefreshAsync();
             }
         };
     }

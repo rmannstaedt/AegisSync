@@ -53,8 +53,9 @@ Done (in `master`):
   HTTP cancel does not mark the job terminal before execution has quiesced. `AegisSync.Presentation` (net10.0, no WPF) holds the
   ViewModels (CommunityToolkit.Mvvm); `AegisSync.Presentation.Wpf` (net10.0-windows) is the
   WinExe with nav rail, service status banner, Jobs / New job / Profiles / Reports pages. The original
-  Phase 8 first cut submitted existing artifacts; Phase 8.1 now wires WPF-native one-pair scan/plan
-  and profile editing, while durable multi-pair/per-file review remains Phase 8.5.
+  Phase 8 first cut submitted existing artifacts; Phase 8.1 wires WPF-native scan/plan and profile
+  editing; Phase 8.5 adds durable wizard tasks, multi-pair serial review, per-file approval, and
+  grouped multi-pair submission.
   `tests/AegisSync.Presentation.Tests` covers VM state and command outcomes;
   `AegisSync.Service.Tests` adds HTTP contract tests. Design notes:
   `.ai/context/phase8-ui-control-channel-design.md`, ADR-014, ADR-015, ADR-016.
@@ -68,20 +69,23 @@ Done (in `master`):
   with the marker through folders; `IEndpointOperationRegistry` is runtime truth for "this claim
   is being processed right now"; `EndpointRecoveryService` walks `incoming/`+`working/` on
   startup and transitions everything not freshly resumed to `abandoned/<runId>/<actionId>/`
-  with a structured `AbandonReason`. Reports v3 add an Abandoned section. CLI gains
-  `abandoned list` and `abandoned show`. Design notes: `.ai/context/phase7-resume-design.md`,
+  with a structured `AbandonReason`. Reports v3 added an Abandoned section; current Reports v4
+  also include per-action user approval. CLI gains `abandoned list` and `abandoned show`.
+  Design notes: `.ai/context/phase7-resume-design.md`,
   ADR-013.
+
+Implemented through Phase 8.5:
+
+- Durable wizard scan/preflight/plan tasks with WPF reconnect/status/cancel.
+- Serial multi-pair wizard review, copy-profile-for-new-job workflow, per-file `Process`/`Ignore`
+  approval persistence in plan artifacts, executor skip behavior for ignored actions, and Reports v4
+  approval fields.
+- Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
+  submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
+  progress streams.
 
 Not yet implemented:
 
-- **Phase 8.5 remaining** — The durable wizard-task foundation is in place for scan/preflight/plan:
-  the master exposes `POST /wizard/tasks/scan|plan|preflight`, `GET /wizard/tasks[/id]`, and
-  `POST /wizard/tasks/{id}/cancel`; task records persist under the wizard scratch `Tasks/` folder;
-  the HTTP client polls these tasks; and the WPF compare step shows task progress and can cancel
-  the active scan/plan task. Still remaining: full WPF reconnect UI for listed tasks, real-time
-  per-folder-pair progress, serial multi-pair plan review, copy-job/profile workflow for creating a
-  new job with a different folder-pair set, and persisted per-file action approval (`Process`/`Ignore`
-  for directional work; `Ignore`/`Left-to-right`/`Right-to-left` for two-way/sync work).
 - **Phases 9+** — Deep verification, quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
 

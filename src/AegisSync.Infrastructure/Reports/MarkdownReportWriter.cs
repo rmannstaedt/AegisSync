@@ -29,12 +29,12 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter
         sb.AppendLine();
         sb.AppendLine("## Actions");
         sb.AppendLine();
-        sb.AppendLine("| Id | Path | Type | Reason | Final state | Expected hash | Actual hash | Message |");
-        sb.AppendLine("|---|---|---|---|---|---|---|---|");
+        sb.AppendLine("| Id | Path | Type | Reason | Approval | Final state | Expected hash | Actual hash | Message |");
+        sb.AppendLine("|---|---|---|---|---|---|---|---|---|");
         foreach (var a in report.Actions)
         {
             sb.AppendLine(
-                $"| `{a.ActionId}` | `{a.RelativePath}` | {a.Type} | {a.Reason} | {a.FinalState} | " +
+                $"| `{a.ActionId}` | `{a.RelativePath}` | {a.Type} | {a.Reason} | {a.Approval} | {a.FinalState} | " +
                 $"{Short(a.ExpectedChecksum)} | {Short(a.ActualChecksum)} | {Escape(a.Message)} |");
         }
 

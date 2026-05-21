@@ -133,7 +133,7 @@ Manifests, diffs, and plans produced by the wizard land in a configured **scratc
 Scope guardrails (preserved):
 
 - The UI never reads or writes files directly. Every engine call goes through HTTP (UI-ROLE-001).
-- Scan/hash work happens **inside the master service process**, not inside the WPF executable. Long-running calls are synchronous over HTTP for this first cut; large-corpus jobs still use the CLI. Phase 8.5 will switch these endpoints to durable background tasks with polling/cancel/reconnect semantics.
+- Scan/hash work happens **inside the master service process**, not inside the WPF executable. Phase 8.5 switches the WPF path to durable background wizard tasks with polling/cancel/reconnect semantics; the older synchronous endpoints remain for compatibility.
 - The endpoint role of the service is unchanged.
 
 ## ADR-018 — Multi-pair wizard work is serially reviewed, durable, and per-file approvable
@@ -142,7 +142,7 @@ Profiles can contain multiple folder pairs, but the user should not be forced in
 
 Decisions:
 
-- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, and UI reconnect after close/reopen.
+- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, UI reconnect after close/reopen, serial multi-pair review, per-file action approval, and grouped multi-pair submission.
 - A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc "run only this subset today" toggles.
 - To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. The UI needs a visible copy-job/copy-profile-for-new-job command.
 - For N folder pairs, the wizard produces N plan artifacts and reviews them serially: one folder pair at a time, with "pair X of N" context.

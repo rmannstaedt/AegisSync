@@ -186,4 +186,77 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(@"H:\Backup\Photos", vm.PairsStep.RightPath);
         Assert.True(vm.CanGoNext);
     }
+
+    [Fact]
+    public async Task MultiPairProfile_ReviewsEachPairSerially_AndSubmitsAllPlans()
+    {
+        var client = new FakeMasterControlClient
+        {
+            PreflightResultFactory = _ => new PreflightResultDto([])
+        };
+        client.PlanResultFactory = req =>
+        {
+            var index = client.PlanCalls.Count;
+            return new PlanResultDto(
+                PlanPath: $@"C:\scratch\pair-{index}.plan.json",
+                LeftRoot: "L", RightRoot: "R",
+                SyncMode: req.SyncMode, CompareMode: req.CompareMode,
+                TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                TotalCopyBytes: 100,
+                Actions:
+                [
+                    new PlanActionDto($"act-{index:0000}", "a.bin", "CopyNew", "OnlyInLeft", 100)
+                ]);
+        };
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                Pair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
+                Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")
+            ],
+            Endpoints: []);
+
+        var vm = new NewJobWizardViewModel(client);
+        await vm.ApplyProfileAsync(summary);
+
+        Assert.Equal(2, vm.PairsStep.JobPairs.Count);
+
+        await vm.NextAsync(); // pair 1 preflight
+        await vm.NextAsync(); // pair 1 compare
+        await vm.NextAsync(); // pair 1 review
+        vm.PlanReviewStep.Actions.Single().Approval = "Ignore";
+        await vm.NextAsync(); // save pair 1, pair 2 preflight
+
+        Assert.Equal(WizardStep.Preflight, vm.CurrentStep);
+        Assert.Contains("Pair 2 of 2", vm.CurrentPairLabel);
+
+        await vm.NextAsync(); // pair 2 compare
+        await vm.NextAsync(); // pair 2 review
+        await vm.NextAsync(); // submit step
+
+        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
+        Assert.Equal(2, client.PlanApprovalCalls.Count);
+        Assert.Equal("Ignore", client.PlanApprovalCalls[0].Actions.Single().Approval);
+
+        vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
+        await vm.SubmitAsync();
+
+        Assert.Empty(client.Submissions);
+        var group = Assert.Single(client.GroupSubmissions);
+        Assert.Equal(2, group.Plans.Count);
+        Assert.Equal("photos", group.Plans[0].FolderPairId);
+        Assert.Equal("Docs", group.Plans[1].DisplayName);
+        Assert.StartsWith("group-", vm.LastSubmittedRunId);
+        Assert.Contains("Submitted job group", vm.SubmitMessage);
+    }
+
+    private static FolderPairDto Pair(string id, string display, string left, string right) =>
+        new(
+            id, display, true,
+            left, right,
+            null, null,
+            "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+            "ReportOnly", "LeaveUnresolved");
 }

@@ -51,6 +51,73 @@ public sealed class JobsListViewModelTests
         Assert.Equal(JobStatus.Running, details.Status?.Status);
     }
 
+    [Fact]
+    public async Task Refresh_ShowsGroupAndHidesGroupedChildRuns()
+    {
+        var client = new FakeMasterControlClient();
+        client.Jobs.Add(new JobSummaryDto("child-1", Now, Now, JobStatus.Running, @"C:\Jobs\child-1"));
+        client.Jobs.Add(new JobSummaryDto("other", Now.AddMinutes(-1), Now, JobStatus.Completed, @"C:\Jobs\other"));
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now.AddMinutes(1),
+            Now.AddMinutes(1),
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan.json",
+                    @"H:\Jobs",
+                    "photos",
+                    "Photos",
+                    JobStatus.Running,
+                    @"C:\Jobs\child-1",
+                    Now)
+            ]));
+
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+
+        var row = Assert.Single(vm.Running);
+        Assert.Equal("group-1", row.RunId);
+        Assert.True(row.IsGroup);
+        Assert.Equal(["other"], vm.Recent.Select(r => r.RunId).ToArray());
+    }
+
+    [Fact]
+    public async Task SelectingGroup_LoadsChildProgressStreams()
+    {
+        var client = new FakeMasterControlClient();
+        var group = new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan.json",
+                    @"H:\Jobs",
+                    "photos",
+                    "Photos",
+                    JobStatus.Running,
+                    @"C:\Jobs\child-1",
+                    Now)
+            ]);
+        client.JobGroups.Add(group);
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+        vm.SelectedJob = vm.Running.Single();
+
+        await WaitUntilAsync(() => details.GroupChildren.Count == 1);
+        Assert.True(details.IsGroup);
+        Assert.Equal("group-1", details.RunId);
+        Assert.Equal("Photos", details.GroupChildren.Single().DisplayName);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> condition)
     {
         var deadline = DateTimeOffset.UtcNow.AddSeconds(2);

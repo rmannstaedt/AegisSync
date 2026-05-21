@@ -37,6 +37,7 @@ public partial class App : System.Windows.Application
         services.AddSingleton<JobsListViewModel>();
         services.AddSingleton<JobDetailsViewModel>();
         services.AddSingleton<NewJobWizardViewModel>();
+        services.AddSingleton<WizardTasksViewModel>();
         services.AddSingleton<ProfilesViewModel>();
         services.AddSingleton<ProfileEditorViewModel>();
         services.AddSingleton<ReportsListViewModel>();

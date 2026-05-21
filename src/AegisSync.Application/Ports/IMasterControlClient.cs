@@ -9,9 +9,12 @@ public interface IMasterControlClient
     Task<MasterHealth> GetHealthAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default);
     Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default);
+    Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(string runId, int since = 0, CancellationToken cancellationToken = default);
     Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default);
     Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default);
+    Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default);
     Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default);
@@ -21,6 +24,7 @@ public interface IMasterControlClient
     Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
     Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+    Task<PlanResultDto> SavePlanApprovalsAsync(PlanApprovalRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
@@ -59,6 +63,24 @@ public sealed record JobStatusDto(
     bool IsPaused,
     bool IsCancelRequested);
 
+public sealed record JobGroupSummaryDto(
+    string GroupId,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? LastUpdatedAt,
+    JobStatus Status,
+    string GroupFolder,
+    IReadOnlyList<JobGroupChildDto> Children);
+
+public sealed record JobGroupChildDto(
+    string RunId,
+    string PlanPath,
+    string EndpointJobsFolder,
+    string? FolderPairId,
+    string? DisplayName,
+    JobStatus Status,
+    string? JobFolder,
+    DateTimeOffset? LastUpdatedAt);
+
 public sealed record ActionEventDto(
     int Index,
     string ActionId,
@@ -70,6 +92,19 @@ public sealed record ActionEventDto(
 public sealed record SubmitDto(string PlanPath, string EndpointJobsFolder);
 
 public sealed record SubmitResultDto(string RunId, string SubmitFile);
+
+public sealed record SubmitGroupDto(IReadOnlyList<SubmitGroupPlanDto> Plans);
+
+public sealed record SubmitGroupPlanDto(
+    string PlanPath,
+    string EndpointJobsFolder,
+    string? FolderPairId,
+    string? DisplayName);
+
+public sealed record SubmitGroupResultDto(
+    string GroupId,
+    string GroupFolder,
+    IReadOnlyList<SubmitResultDto> Children);
 
 public sealed record JobControlResult(string RunId, string Outcome, bool Paused, bool CancelRequested);
 
@@ -128,13 +163,23 @@ public sealed record PlanActionDto(
     string RelativePath,
     string Type,
     string Reason,
-    long? ExpectedSizeBytes);
+    long? ExpectedSizeBytes,
+    string Approval = "Process");
+
+public sealed record PlanApprovalRequestDto(
+    string PlanPath,
+    IReadOnlyList<PlanActionApprovalDto> Actions);
+
+public sealed record PlanActionApprovalDto(
+    string ActionId,
+    string Approval);
 
 public sealed record PreflightRequestDto(
     string? ProfilePath,
     string? LeftPath,        // ad-hoc pair: when ProfilePath is null, the wizard supplies these
     string? RightPath,
-    string? PlanPath);
+    string? PlanPath,
+    string? FolderPairId = null);
 
 public sealed record PreflightResultDto(IReadOnlyList<PreflightIssueDto> Issues);
 

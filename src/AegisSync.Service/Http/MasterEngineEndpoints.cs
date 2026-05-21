@@ -176,7 +176,41 @@ public static class MasterEngineEndpoints
                     RelativePath: a.RelativePath.Value,
                     Type: a.Type.ToString(),
                     Reason: a.Reason.ToString(),
-                    ExpectedSizeBytes: a.ExpectedSizeBytes)).ToArray()));
+                    ExpectedSizeBytes: a.ExpectedSizeBytes,
+                    Approval: a.Approval.ToString())).ToArray()));
+        });
+
+        app.MapPost("/plan/approvals", async (
+            PlanApprovalRequestDto request,
+            ISyncPlanReader planReader,
+            ISyncPlanWriter planWriter,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.PlanPath))
+                return Results.BadRequest(new { error = "plan-path-required" });
+            if (!File.Exists(request.PlanPath))
+                return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
+
+            var approvals = new Dictionary<string, PlanActionApproval>(StringComparer.Ordinal);
+            foreach (var item in request.Actions)
+            {
+                if (string.IsNullOrWhiteSpace(item.ActionId))
+                    return Results.BadRequest(new { error = "action-id-required" });
+                if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out var approval))
+                    return Results.BadRequest(new { error = "unknown-approval", actionId = item.ActionId, value = item.Approval });
+                approvals[item.ActionId] = approval;
+            }
+
+            var plan = await planReader.ReadAsync(request.PlanPath, ct);
+            var updated = plan with
+            {
+                Actions = plan.Actions.Select(a => approvals.TryGetValue(a.ActionId, out var approval)
+                    ? a with { Approval = approval }
+                    : a).ToArray()
+            };
+
+            await planWriter.WriteAsync(updated, request.PlanPath, ct);
+            return Results.Ok(PlanToDto(updated, request.PlanPath));
         });
 
         app.MapPost("/preflight", async (
@@ -193,6 +227,21 @@ public static class MasterEngineEndpoints
                 if (!File.Exists(request.ProfilePath))
                     return Results.BadRequest(new { error = "profile-not-found", path = request.ProfilePath });
                 profile = await profileRepo.ReadAsync(request.ProfilePath, ct);
+                if (!string.IsNullOrWhiteSpace(request.FolderPairId))
+                {
+                    var pair = profile.FolderPairs.FirstOrDefault(p =>
+                        string.Equals(p.Id, request.FolderPairId, StringComparison.Ordinal));
+                    if (pair is null)
+                        return Results.BadRequest(new { error = "folder-pair-not-found", folderPairId = request.FolderPairId });
+                    profile = new SyncProfile
+                    {
+                        SchemaVersion = profile.SchemaVersion,
+                        Id = profile.Id,
+                        Name = profile.Name,
+                        FolderPairs = [pair],
+                        Endpoints = profile.Endpoints
+                    };
+                }
             }
             else if (!string.IsNullOrWhiteSpace(request.LeftPath) && !string.IsNullOrWhiteSpace(request.RightPath))
             {
@@ -430,4 +479,32 @@ public static class MasterEngineEndpoints
         }).ToArray(),
         Endpoints = dto.Endpoints.Select(e => new EndpointDefinition { Id = e.Id, MachineName = e.MachineName }).ToArray()
     };
+
+    private static PlanResultDto PlanToDto(SyncPlan plan, string planPath)
+    {
+        var byType = plan.Actions.GroupBy(a => a.Type).ToDictionary(g => g.Key, g => g.Count());
+        var totalCopyBytes = plan.Actions
+            .Where(a => a.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
+            .Sum(a => a.ExpectedSizeBytes ?? 0L);
+
+        return new PlanResultDto(
+            PlanPath: planPath,
+            LeftRoot: plan.LeftRoot,
+            RightRoot: plan.RightRoot,
+            SyncMode: plan.SyncMode.ToString(),
+            CompareMode: plan.CompareMode.ToString(),
+            TotalActions: plan.Actions.Count,
+            CopyNew: byType.GetValueOrDefault(SyncActionType.CopyNew),
+            CopyOverwrite: byType.GetValueOrDefault(SyncActionType.CopyOverwrite),
+            Verify: byType.GetValueOrDefault(SyncActionType.Verify),
+            Report: byType.GetValueOrDefault(SyncActionType.Report),
+            TotalCopyBytes: totalCopyBytes,
+            Actions: plan.Actions.Select(a => new PlanActionDto(
+                ActionId: a.ActionId,
+                RelativePath: a.RelativePath.Value,
+                Type: a.Type.ToString(),
+                Reason: a.Reason.ToString(),
+                ExpectedSizeBytes: a.ExpectedSizeBytes,
+                Approval: a.Approval.ToString())).ToArray());
+    }
 }

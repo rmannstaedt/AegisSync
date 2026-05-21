@@ -64,6 +64,33 @@ public sealed class MasterHttpContractTests
     }
 
     [Fact]
+    public async Task SubmitGroup_WritesSubmitFilesAndReturnsAggregatedGroup()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var firstPlan = Path.Combine(host.JobsRoot, "pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "pair-2.plan.json");
+        await WritePlanAsync(firstPlan, "run-pair-1");
+        await WritePlanAsync(secondPlan, "run-pair-2");
+
+        var result = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(firstPlan, host.EndpointJobsFolder, "photos", "Photos"),
+            new SubmitGroupPlanDto(secondPlan, host.EndpointJobsFolder, "docs", "Docs")
+        ]));
+
+        Assert.StartsWith("group-", result.GroupId);
+        Assert.Equal(2, result.Children.Count);
+        Assert.All(result.Children, child => Assert.True(File.Exists(child.SubmitFile)));
+
+        var groups = await client.ListJobGroupsAsync();
+        var group = Assert.Single(groups);
+        Assert.Equal(result.GroupId, group.GroupId);
+        Assert.Equal(JobStatus.Created, group.Status);
+        Assert.Equal(["photos", "docs"], group.Children.Select(c => c.FolderPairId ?? "").ToArray());
+    }
+
+    [Fact]
     public async Task PauseResume_KnownRunId_TogglesPauseController()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();
@@ -191,4 +218,16 @@ public sealed class MasterHttpContractTests
 
         Assert.False(host.PauseController.IsCancelRequested("run-completed"));
     }
+
+    private static Task WritePlanAsync(string path, string runId) =>
+        new JsonSyncPlanWriter().WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = runId,
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        }, path);
 }

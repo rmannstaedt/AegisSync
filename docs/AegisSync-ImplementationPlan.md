@@ -1199,7 +1199,7 @@ choose per-file actions, and submit only after all folder pairs in the job pass 
 ### What is still simulated / not implemented
 
 - Two-way conflict resolution still depends on later baseline/two-way phases, but the action-choice surface is designed to support it.
-- Parent-job/child-run internals may begin minimal; the UI-visible contract is the important part.
+- Parent-job/child-run internals begin with a minimal durable group artifact plus child run IDs; richer group-level pause/cancel/report aggregation can be expanded in later hardening.
 - Cleanup/retention policy for old wizard task artifacts remains Phase 14 unless it blocks correctness.
 
 ### Automated tests

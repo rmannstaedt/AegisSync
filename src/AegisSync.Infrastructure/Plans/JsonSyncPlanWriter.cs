@@ -27,6 +27,7 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
                 relativePath = a.RelativePath.Value,
                 type = a.Type.ToString(),
                 reason = a.Reason.ToString(),
+                approval = a.Approval.ToString(),
                 expectedSizeBytes = a.ExpectedSizeBytes,
                 expectedLastModifiedUtc = a.ExpectedLastModifiedUtc,
                 expectedChecksum = a.ExpectedChecksum,

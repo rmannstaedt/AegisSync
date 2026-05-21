@@ -35,6 +35,7 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
                 RelativePath = RelativeFilePath.Parse(actionEl.GetProperty("relativePath").GetString()!),
                 Type = Enum.Parse<SyncActionType>(actionEl.GetProperty("type").GetString()!, ignoreCase: true),
                 Reason = Enum.Parse<ActionReason>(actionEl.GetProperty("reason").GetString()!, ignoreCase: true),
+                Approval = ReadEnum(actionEl, "approval", PlanActionApproval.Process),
                 ExpectedSizeBytes = ReadNullableLong(actionEl, "expectedSizeBytes"),
                 ExpectedLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedLastModifiedUtc"),
                 ExpectedChecksum = ReadNullableString(actionEl, "expectedChecksum"),
@@ -74,4 +75,11 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
         parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
             ? el.GetString()
             : null;
+
+    private static T ReadEnum<T>(JsonElement parent, string name, T fallback)
+        where T : struct, Enum =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String &&
+        Enum.TryParse<T>(el.GetString(), ignoreCase: true, out var parsed)
+            ? parsed
+            : fallback;
 }

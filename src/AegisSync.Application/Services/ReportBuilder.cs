@@ -58,6 +58,7 @@ public sealed class ReportBuilder
                 RelativePath = action.RelativePath.Value,
                 Type = action.Type,
                 Reason = action.Reason,
+                Approval = action.Approval,
                 FinalState = current.State,
                 Message = current.LastMessage,
                 ExpectedChecksum = action.ExpectedChecksum,

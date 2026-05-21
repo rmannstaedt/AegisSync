@@ -54,7 +54,8 @@ Phases 0–8.1 of `docs/AegisSync-ImplementationPlan.md` are implemented and uni
   `<runId>.<actionId>.endpoint-events.jsonl` log next to its marker; `EndpointRecoveryService`
   classifies anything in `incoming/`+`working/` that does not match a freshly resumed in-process
   operation as `abandoned/<runId>/<actionId>/` with a structured `AbandonReason` — never deletes,
-  never uses time-based heuristics. Reports v3 add an Abandoned section.
+  never uses time-based heuristics. Reports v3 added an Abandoned section; current Reports v4
+  also include per-action user approval.
 - Phase 8.1 closes the GUI gap so the WPF wizard runs scan/compare/plan/preflight without the
   CLI: new master HTTP endpoints `POST /scan|/plan|/preflight` and `GET|POST /profiles[/name]`
   (ADR-017); per-step wizard ViewModels with step-gated Next; profile editor View;
@@ -73,14 +74,18 @@ Phases 0–8.1 of `docs/AegisSync-ImplementationPlan.md` are implemented and uni
 - User-facing CLI documentation: `docs/AegisSync-CliReference.md`. New: `abandoned list`,
   `abandoned show`, and the `--http-port` flag on the master service host.
 
+Implemented through Phase 8.5:
+
+- Durable wizard scan/preflight/plan tasks with WPF reconnect/status/cancel.
+- Serial multi-pair wizard review, copy-profile-for-new-job workflow, per-file `Process`/`Ignore`
+  approval persistence in plan artifacts, executor skip behavior for ignored actions, and Reports v4
+  approval fields.
+- Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
+  submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
+  progress streams.
+
 Not yet implemented:
 
-- **Phase 8.5 remaining** — The durable wizard-task foundation is implemented for scan/preflight/plan:
-  the master owns background task records under the wizard scratch folder, exposes task
-  start/status/list/cancel endpoints, and the WPF compare step polls progress and can cancel the
-  active scan/plan task. Still remaining: full WPF reconnect UI for listed tasks, real-time
-  per-folder-pair progress, serial multi-pair plan review, copy-job/profile workflow for creating a
-  new job with a different folder-pair set, and persisted per-file action approval.
 - **Hardening phases** — Deep verification, quarantine/rename-incoming, right-to-left,
   two-way baseline + execution, operational hardening.
 - **Master-side stale-payload reaper** — deferred to Phase 11 (AEGIS→FIREBIRD direction).
@@ -118,9 +123,8 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Continue Phase 8.5 — build the WPF reconnect/list surface for durable wizard tasks, then move into
-multi-pair serial plan review and per-file action approval. This should land before Phase 9 so the
-GUI workflow is production-shaped before deep verification adds more long-running work.
+Next recommended step: proceed to Phase 9 deep verification, unless the user wants a final UI/manual
+test polish pass over Phase 8.5 first.
 
 ## Session completion checklist
 

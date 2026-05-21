@@ -23,6 +23,7 @@
             <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
                 <TextBlock Text="Step:" FontWeight="Bold" />
                 <TextBlock Text="{Binding CurrentStep}" Margin="6,0,12,0" />
+                <TextBlock Text="{Binding CurrentPairLabel}" FontWeight="SemiBold" Margin="0,0,12,0" />
                 <TextBlock Foreground="Gray"
                            Text="(Pairs → Preflight → Compare → PlanReview → Submit)" />
             </StackPanel>
@@ -51,6 +52,16 @@
                               Margin="0,0,0,12" />
                     <TextBlock Text="{Binding ProfileErrorMessage}" Foreground="DarkRed"
                                Margin="0,-8,0,8" TextWrapping="Wrap" />
+                    <DataGrid ItemsSource="{Binding JobPairs}" AutoGenerateColumns="False"
+                              IsReadOnly="True" HeadersVisibility="Column" Height="120"
+                              Margin="0,0,0,12">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Pair" Binding="{Binding DisplayName}" Width="160" />
+                            <DataGridTextColumn Header="Left" Binding="{Binding LeftPath}" Width="*" />
+                            <DataGridTextColumn Header="Right" Binding="{Binding RightPath}" Width="*" />
+                            <DataGridTextColumn Header="Mode" Binding="{Binding SyncMode}" Width="130" />
+                        </DataGrid.Columns>
+                    </DataGrid>
 
                     <TextBlock Text="Left (source) path:" Margin="0,4" />
                     <DockPanel LastChildFill="True">
@@ -168,14 +179,32 @@
                     <TextBlock Text="{Binding Summary}" Margin="0,0,0,4" />
                     <TextBlock Text="{Binding PlanPath, StringFormat='Plan path: {0}'}"
                                Foreground="Gray" Margin="0,0,0,8" />
-                    <DataGrid ItemsSource="{Binding Actions}" AutoGenerateColumns="False"
-                              IsReadOnly="True" HeadersVisibility="Column" Height="280">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" Width="220" Margin="0,0,12,0" />
+                        <TextBlock Text="Type:" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <ComboBox ItemsSource="{Binding TypeFilters}" SelectedItem="{Binding TypeFilter, Mode=TwoWay}"
+                                  Width="130" Margin="0,0,12,0" />
+                        <TextBlock Text="Approval:" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <ComboBox ItemsSource="{Binding ApprovalFilters}" SelectedItem="{Binding ApprovalFilter, Mode=TwoWay}"
+                                  Width="130" />
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding FilteredActions}" AutoGenerateColumns="False"
+                              IsReadOnly="False" HeadersVisibility="Column" Height="280">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Action" Binding="{Binding ActionId}" Width="100" />
-                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="120" />
-                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="140" />
-                            <DataGridTextColumn Header="Size (bytes)" Binding="{Binding ExpectedSizeBytes}" Width="120" />
-                            <DataGridTextColumn Header="Path" Binding="{Binding RelativePath}" Width="*" />
+                            <DataGridTextColumn Header="Action" Binding="{Binding ActionId}" Width="100" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="120" IsReadOnly="True" />
+                            <DataGridTemplateColumn Header="Approval" Width="110">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <ComboBox ItemsSource="{Binding AvailableApprovals}"
+                                                  SelectedItem="{Binding Approval, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="140" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Size (bytes)" Binding="{Binding ExpectedSizeBytes}" Width="120" IsReadOnly="True" />
+                            <DataGridTextColumn Header="Path" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </StackPanel>

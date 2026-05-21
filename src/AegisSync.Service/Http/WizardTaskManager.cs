@@ -279,7 +279,8 @@ public sealed class WizardTaskManager
                 a.RelativePath.Value,
                 a.Type.ToString(),
                 a.Reason.ToString(),
-                a.ExpectedSizeBytes)).ToArray());
+                a.ExpectedSizeBytes,
+                a.Approval.ToString())).ToArray());
 
         return Read(taskId)! with
         {
@@ -295,6 +296,21 @@ public sealed class WizardTaskManager
         if (!string.IsNullOrWhiteSpace(request.ProfilePath))
         {
             profile = await _profileRepo.ReadAsync(request.ProfilePath, ct);
+            if (!string.IsNullOrWhiteSpace(request.FolderPairId))
+            {
+                var pair = profile.FolderPairs.FirstOrDefault(p =>
+                    string.Equals(p.Id, request.FolderPairId, StringComparison.Ordinal));
+                if (pair is null)
+                    throw new InvalidOperationException($"Folder pair '{request.FolderPairId}' was not found in the profile.");
+                profile = new SyncProfile
+                {
+                    SchemaVersion = profile.SchemaVersion,
+                    Id = profile.Id,
+                    Name = profile.Name,
+                    FolderPairs = [pair],
+                    Endpoints = profile.Endpoints
+                };
+            }
         }
         else if (!string.IsNullOrWhiteSpace(request.LeftPath) && !string.IsNullOrWhiteSpace(request.RightPath))
         {

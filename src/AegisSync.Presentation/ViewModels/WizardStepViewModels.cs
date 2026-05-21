@@ -5,6 +5,8 @@ namespace AegisSync.Presentation;
 
 public sealed class WizardPair
 {
+    public string Id { get; init; } = "pair-1";
+    public string DisplayName { get; init; } = "Pair 1";
     public string LeftPath { get; init; } = "";
     public string RightPath { get; init; } = "";
     public SyncMode SyncMode { get; init; } = SyncMode.OneWayLeftToRight;
@@ -38,6 +40,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
     private string? _profileErrorMessage;
 
     public ObservableCollection<ProfileSummaryDto> AvailableProfiles { get; } = [];
+    public ObservableCollection<WizardPair> JobPairs { get; } = [];
 
     public FolderPairsStepViewModel(IFolderPicker? folderPicker = null)
     {
@@ -60,10 +63,13 @@ public partial class FolderPairsStepViewModel : ObservableObject
         if (picked is not null) RightPath = picked;
     }
 
-    public bool IsReady => !string.IsNullOrWhiteSpace(LeftPath) && !string.IsNullOrWhiteSpace(RightPath);
+    public bool IsReady => JobPairs.Count > 0 ||
+        (!string.IsNullOrWhiteSpace(LeftPath) && !string.IsNullOrWhiteSpace(RightPath));
 
     public WizardPair? ToPair() => IsReady ? new WizardPair
     {
+        Id = SelectedFolderPair?.Id ?? "pair-1",
+        DisplayName = SelectedFolderPair?.DisplayName ?? "Pair 1",
         LeftPath = LeftPath!,
         RightPath = RightPath!,
         SyncMode = SyncMode,
@@ -71,23 +77,85 @@ public partial class FolderPairsStepViewModel : ObservableObject
         ProfilePath = SelectedProfile?.Path
     } : null;
 
+    public IReadOnlyList<WizardPair> ToPairs()
+    {
+        if (JobPairs.Count > 0)
+            return JobPairs.ToArray();
+
+        var pair = ToPair();
+        return pair is null ? [] : [pair];
+    }
+
     // Apply a profile's first folder pair to populate the form (Phase 8.1 first cut handles
     // one-pair profiles; multi-pair selection is a follow-up).
     public void ApplyProfilePair(ProfileSummaryDto summary, FolderPairDto pair)
     {
         ProfileErrorMessage = null;
+        JobPairs.Clear();
+        AddProfilePair(summary, pair);
         SelectedProfile = summary;
         SelectedFolderPair = pair;
         LeftPath = pair.LeftPath;
         RightPath = pair.RightPath;
         if (Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var sm)) SyncMode = sm;
         if (Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var cm)) CompareMode = cm;
+        OnPropertyChanged(nameof(IsReady));
+    }
+
+    public void ApplyProfilePairs(ProfileSummaryDto summary, IReadOnlyList<FolderPairDto> pairs)
+    {
+        ProfileErrorMessage = null;
+        JobPairs.Clear();
+        foreach (var pair in pairs.Where(p => p.IsEnabled))
+            AddProfilePair(summary, pair);
+
+        if (JobPairs.Count > 0)
+        {
+            var first = pairs.First(p => p.IsEnabled);
+            SelectedProfile = summary;
+            SelectedFolderPair = first;
+            LeftPath = first.LeftPath;
+            RightPath = first.RightPath;
+            if (Enum.TryParse<SyncMode>(first.SyncMode, ignoreCase: true, out var sm)) SyncMode = sm;
+            if (Enum.TryParse<CompareMode>(first.CompareMode, ignoreCase: true, out var cm)) CompareMode = cm;
+        }
+        else
+        {
+            SetProfileError($"Profile '{summary.DisplayName}' has no enabled folder pairs.");
+        }
+
+        OnPropertyChanged(nameof(IsReady));
+    }
+
+    private void AddProfilePair(ProfileSummaryDto summary, FolderPairDto pair)
+    {
+        JobPairs.Add(new WizardPair
+        {
+            Id = pair.Id,
+            DisplayName = string.IsNullOrWhiteSpace(pair.DisplayName) ? pair.Id : pair.DisplayName,
+            LeftPath = pair.LeftPath,
+            RightPath = pair.RightPath,
+            ProfilePath = summary.Path,
+            SyncMode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var sm) ? sm : SyncMode.OneWayLeftToRight,
+            CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var cm) ? cm : CompareMode.Checksum
+        });
     }
 
     public void SetProfileError(string message) => ProfileErrorMessage = message;
 
-    partial void OnLeftPathChanged(string? value) => OnPropertyChanged(nameof(IsReady));
-    partial void OnRightPathChanged(string? value) => OnPropertyChanged(nameof(IsReady));
+    partial void OnLeftPathChanged(string? value)
+    {
+        if (SelectedProfile is null)
+            JobPairs.Clear();
+        OnPropertyChanged(nameof(IsReady));
+    }
+
+    partial void OnRightPathChanged(string? value)
+    {
+        if (SelectedProfile is null)
+            JobPairs.Clear();
+        OnPropertyChanged(nameof(IsReady));
+    }
 }
 
 public partial class PreflightStepViewModel : ObservableObject
@@ -125,7 +193,8 @@ public partial class PreflightStepViewModel : ObservableObject
                 ProfilePath: pair.ProfilePath,
                 LeftPath: pair.ProfilePath is null ? pair.LeftPath : null,
                 RightPath: pair.ProfilePath is null ? pair.RightPath : null,
-                PlanPath: null), ct);
+                PlanPath: null,
+                FolderPairId: pair.ProfilePath is null ? null : pair.Id), ct);
             foreach (var issue in result.Issues) Issues.Add(issue);
             HasRun = true;
         }
@@ -318,24 +387,96 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private PlanResultDto? _plan;
 
-    public ObservableCollection<PlanActionDto> Actions { get; } = [];
+    public ObservableCollection<PlanActionReviewViewModel> Actions { get; } = [];
+    public ObservableCollection<PlanActionReviewViewModel> FilteredActions { get; } = [];
+
+    [ObservableProperty]
+    private string? _filterText;
+
+    [ObservableProperty]
+    private string? _typeFilter;
+
+    [ObservableProperty]
+    private string? _approvalFilter;
+
+    public IReadOnlyList<string> TypeFilters { get; } = ["All", "CopyNew", "CopyOverwrite", "Verify", "Report"];
+    public IReadOnlyList<string> ApprovalFilters { get; } = ["All", "Process", "Ignore", "LeftToRight", "RightToLeft"];
 
     public void Load(PlanResultDto plan)
     {
         Plan = plan;
         Actions.Clear();
-        foreach (var a in plan.Actions) Actions.Add(a);
+        foreach (var a in plan.Actions) Actions.Add(new PlanActionReviewViewModel(a));
+        ApplyFilters();
     }
 
     public void Reset()
     {
         Plan = null;
         Actions.Clear();
+        FilteredActions.Clear();
+        FilterText = null;
+        TypeFilter = null;
+        ApprovalFilter = null;
     }
 
     public bool HasPlan => Plan is not null;
     public string PlanPath => Plan?.PlanPath ?? "";
+    public PlanApprovalRequestDto? ToApprovalRequest() => Plan is null
+        ? null
+        : new PlanApprovalRequestDto(
+            Plan.PlanPath,
+            Actions.Select(a => new PlanActionApprovalDto(a.ActionId, a.Approval)).ToArray());
+
     public string Summary => Plan is null
         ? ""
         : $"{Plan.TotalActions} action(s)  ·  CopyNew={Plan.CopyNew}  ·  Overwrite={Plan.CopyOverwrite}  ·  Verify={Plan.Verify}  ·  Report={Plan.Report}  ·  bytes≈{Plan.TotalCopyBytes:N0}";
+
+    partial void OnFilterTextChanged(string? value) => ApplyFilters();
+    partial void OnTypeFilterChanged(string? value) => ApplyFilters();
+    partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
+
+    private void ApplyFilters()
+    {
+        var query = Actions.AsEnumerable();
+        if (!string.IsNullOrWhiteSpace(FilterText))
+        {
+            var needle = FilterText.Trim();
+            query = query.Where(a =>
+                a.RelativePath.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
+                a.ActionId.Contains(needle, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (!string.IsNullOrWhiteSpace(TypeFilter) && TypeFilter != "All")
+            query = query.Where(a => string.Equals(a.Type, TypeFilter, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(ApprovalFilter) && ApprovalFilter != "All")
+            query = query.Where(a => string.Equals(a.Approval, ApprovalFilter, StringComparison.OrdinalIgnoreCase));
+
+        FilteredActions.Clear();
+        foreach (var action in query)
+            FilteredActions.Add(action);
+    }
+}
+
+public partial class PlanActionReviewViewModel : ObservableObject
+{
+    public PlanActionReviewViewModel(PlanActionDto action)
+    {
+        ActionId = action.ActionId;
+        RelativePath = action.RelativePath;
+        Type = action.Type;
+        Reason = action.Reason;
+        ExpectedSizeBytes = action.ExpectedSizeBytes;
+        Approval = string.IsNullOrWhiteSpace(action.Approval) ? "Process" : action.Approval;
+    }
+
+    public string ActionId { get; }
+    public string RelativePath { get; }
+    public string Type { get; }
+    public string Reason { get; }
+    public long? ExpectedSizeBytes { get; }
+    public IReadOnlyList<string> AvailableApprovals { get; } = ["Process", "Ignore"];
+
+    [ObservableProperty]
+    private string _approval = "Process";
 }

@@ -35,6 +35,7 @@ public sealed class JsonReportWriter : IJsonReportWriter
                 relativePath = a.RelativePath,
                 type = a.Type.ToString(),
                 reason = a.Reason.ToString(),
+                approval = a.Approval.ToString(),
                 finalState = a.FinalState.ToString(),
                 message = a.Message,
                 expectedChecksum = a.ExpectedChecksum,

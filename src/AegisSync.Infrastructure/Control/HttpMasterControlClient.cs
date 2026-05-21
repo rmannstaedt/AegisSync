@@ -49,6 +49,17 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         return await response.Content.ReadFromJsonAsync<JobStatusDto>(JsonOptions, cancellationToken);
     }
 
+    public async Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
+        (await _http.GetFromJsonAsync<JobGroupSummaryDto[]>("job-groups", JsonOptions, cancellationToken)) ?? [];
+
+    public async Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync($"job-groups/{Uri.EscapeDataString(groupId)}", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<JobGroupSummaryDto>(JsonOptions, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
         string runId, int since = 0, CancellationToken cancellationToken = default)
     {
@@ -69,6 +80,13 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         var response = await _http.PostAsJsonAsync("jobs/submit", request, JsonOptions, cancellationToken);
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<SubmitResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("job-groups/submit", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<SubmitGroupResultDto>(JsonOptions, cancellationToken))!;
     }
 
     public Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -108,6 +126,15 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         var task = await StartPreflightTaskAsync(request, cancellationToken);
         task = await WaitForTaskAsync(task.TaskId, cancellationToken);
         return task.PreflightResult ?? throw new InvalidOperationException("Preflight task completed without a preflight result.");
+    }
+
+    public async Task<PlanResultDto> SavePlanApprovalsAsync(
+        PlanApprovalRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("plan/approvals", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<PlanResultDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default)

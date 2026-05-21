@@ -151,6 +151,7 @@ static async Task<int> RunMasterAsync(
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
     var jobStore = new FileSystemJobStore(jobsRoot, clock);
+    var jobGroupStore = new FileSystemJobGroupStore(jobsRoot, clock);
     var planReader = new JsonSyncPlanReader();
     var planWriter = new JsonSyncPlanWriter();
     var manifestReader = new JsonlManifestReader();
@@ -203,6 +204,7 @@ static async Task<int> RunMasterAsync(
 
     builder.Services.AddSingleton<IClock>(clock);
     builder.Services.AddSingleton<IJobStore>(jobStore);
+    builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
     builder.Services.AddSingleton<ISyncPlanReader>(planReader);
     builder.Services.AddSingleton<ISyncPlanWriter>(planWriter);
     builder.Services.AddSingleton<IManifestReader>(manifestReader);

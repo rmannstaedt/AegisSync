@@ -26,6 +26,7 @@
                       IsReadOnly="True" SelectedItem="{Binding SelectedJob, Mode=TwoWay}"
                       HeadersVisibility="Column">
                 <DataGrid.Columns>
+                    <DataGridTextColumn Header="Kind"     Binding="{Binding Kind}"         Width="90" />
                     <DataGridTextColumn Header="Run id"   Binding="{Binding RunId}"        Width="200" />
                     <DataGridTextColumn Header="Started"  Binding="{Binding CreatedAt}"    Width="160" />
                     <DataGridTextColumn Header="Status"   Binding="{Binding Status}"       Width="120" />
@@ -40,6 +41,7 @@
                       IsReadOnly="True" SelectedItem="{Binding SelectedJob, Mode=TwoWay}"
                       HeadersVisibility="Column">
                 <DataGrid.Columns>
+                    <DataGridTextColumn Header="Kind"     Binding="{Binding Kind}"         Width="90" />
                     <DataGridTextColumn Header="Run id"   Binding="{Binding RunId}"        Width="200" />
                     <DataGridTextColumn Header="Created"  Binding="{Binding CreatedAt}"    Width="160" />
                     <DataGridTextColumn Header="Status"   Binding="{Binding Status}"       Width="120" />
@@ -89,12 +91,44 @@
                 <DataGrid AutomationProperties.AutomationId="JobDetails.EventsGrid"
                           Grid.Row="2" ItemsSource="{Binding Events}" AutoGenerateColumns="False"
                           IsReadOnly="True" HeadersVisibility="Column">
+                    <DataGrid.Style>
+                        <Style TargetType="DataGrid">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.Style>
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="45" />
                         <DataGridTextColumn Header="Action" Binding="{Binding ActionId}" Width="110" />
                         <DataGridTextColumn Header="From" Binding="{Binding FromState}" Width="130" />
                         <DataGridTextColumn Header="To" Binding="{Binding ToState}" Width="130" />
                         <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="*" />
+                    </DataGrid.Columns>
+                </DataGrid>
+
+                <DataGrid AutomationProperties.AutomationId="JobDetails.GroupChildrenGrid"
+                          Grid.Row="2" ItemsSource="{Binding GroupChildren}" AutoGenerateColumns="False"
+                          IsReadOnly="True" HeadersVisibility="Column">
+                    <DataGrid.Style>
+                        <Style TargetType="DataGrid">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGrid.Style>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Pair" Binding="{Binding DisplayName}" Width="140" />
+                        <DataGridTextColumn Header="Run id" Binding="{Binding RunId}" Width="180" />
+                        <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110" />
+                        <DataGridTextColumn Header="Updated" Binding="{Binding LastUpdatedAt}" Width="160" />
+                        <DataGridTextColumn Header="Folder" Binding="{Binding JobFolder}" Width="*" />
                     </DataGrid.Columns>
                 </DataGrid>
 

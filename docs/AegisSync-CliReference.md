@@ -768,7 +768,7 @@ aegissync report --job <runId> [--format <md|json>]
 Reports include:
 - Run id, generated time, sync mode, compare mode, left/right roots.
 - Summary counts: Planned / Finalized / Reported / Skipped / Failed / Verification failed.
-- Per-action table: id, path, type, reason, final state, expected hash, actual hash, message.
+- Per-action table: id, path, type, reason, user approval, final state, expected hash, actual hash, message.
 - A "Failed payloads" section listing the on-disk locations of any failed staged payloads.
 
 Reports are also written to the job folder under `reports\report.md` and `reports\report.json` during `execute`;
@@ -1217,8 +1217,11 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 | GET    | `/jobs`                       | All jobs newest-first.                                        |
 | GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
 | GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |
-| GET    | `/jobs/{runId}/report`        | Returns Reports v3 JSON when written, else 404.               |
+| GET    | `/jobs/{runId}/report`        | Returns Reports v4 JSON when written, else 404.               |
 | POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → validates the plan, chooses the run id, and writes a `*.submit.json` file the master watcher then claims. |
+| GET    | `/job-groups`                 | Lists grouped multi-pair submissions with aggregated parent status and child run streams. |
+| GET    | `/job-groups/{groupId}`       | Returns one grouped multi-pair submission.                    |
+| POST   | `/job-groups/submit`          | `{ plans: [...] }` → writes one durable group artifact plus one `*.submit.json` child run per reviewed folder pair. |
 | POST   | `/jobs/{runId}/cancel`        | Sets the in-process cancel flag without marking the job terminal. |
 | POST   | `/jobs/{runId}/pause`         | Soft pause (executor stops between actions).                  |
 | POST   | `/jobs/{runId}/resume`        | Release the pause gate.                                       |
@@ -1234,7 +1237,8 @@ so the GUI runs scan / compare / plan / preflight without dropping to the CLI.
 |--------|----------------------------|--------------------------------------------------------------------------------------------------|
 | POST   | `/scan`                    | `{ folder, hash }` → runs `ScanService`; returns a manifest path + `{ fileCount, errorCount, totalBytes }`. |
 | POST   | `/plan`                    | `{ leftManifestPath, rightManifestPath, syncMode, compareMode }` → runs compare + plan; returns plan path + action summary + the full action list. |
-| POST   | `/preflight`               | `{ profilePath?, leftPath?, rightPath?, planPath? }` → runs `PreflightService`; returns the issue list. |
+| POST   | `/plan/approvals`          | `{ planPath, actions: [{ actionId, approval }] }` → persists per-action approval choices into the plan artifact. |
+| POST   | `/preflight`               | `{ profilePath?, folderPairId?, leftPath?, rightPath?, planPath? }` → runs `PreflightService`; returns the issue list. |
 | GET    | `/profiles`                | Lists `*.profile.json` files in `--profiles-folder`.                                              |
 | GET    | `/profiles/{name}`         | Loads one profile.                                                                                |
 | POST   | `/profiles`                | `{ name, profile }` → writes/updates a profile file under `--profiles-folder`.                    |

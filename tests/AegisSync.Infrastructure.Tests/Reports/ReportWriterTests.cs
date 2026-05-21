@@ -46,10 +46,11 @@ public class ReportWriterTests
     public void Json_IncludesSchemaVersionAndSummary()
     {
         var json = new JsonReportWriter().Render(SampleReport());
-        Assert.Contains("\"schemaVersion\": \"3\"", json);
+        Assert.Contains("\"schemaVersion\": \"4\"", json);
         Assert.Contains("\"planned\": 3", json);
         Assert.Contains("\"finalized\": 2", json);
         Assert.Contains("\"abandoned\": 0", json);
+        Assert.Contains("\"approval\": \"Process\"", json);
         Assert.Contains("\"act-0001\"", json);
         Assert.Contains("\"OneWayLeftToRight\"", json);
     }

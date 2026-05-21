@@ -10,6 +10,7 @@ public partial class MainWindowViewModel : ObservableObject
     public JobsListViewModel JobsList { get; }
     public JobDetailsViewModel JobDetails { get; }
     public NewJobWizardViewModel NewJob { get; }
+    public WizardTasksViewModel WizardTasks { get; }
     public ProfilesViewModel Profiles { get; }
     public ReportsListViewModel Reports { get; }
 
@@ -18,6 +19,7 @@ public partial class MainWindowViewModel : ObservableObject
         JobsListViewModel jobsList,
         JobDetailsViewModel jobDetails,
         NewJobWizardViewModel newJob,
+        WizardTasksViewModel wizardTasks,
         ProfilesViewModel profiles,
         ReportsListViewModel reports)
     {
@@ -25,6 +27,7 @@ public partial class MainWindowViewModel : ObservableObject
         JobsList = jobsList;
         JobDetails = jobDetails;
         NewJob = newJob;
+        WizardTasks = wizardTasks;
         Profiles = profiles;
         Reports = reports;
     }

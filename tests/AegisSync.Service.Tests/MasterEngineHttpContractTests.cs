@@ -92,6 +92,33 @@ public sealed class MasterEngineHttpContractTests
     }
 
     [Fact]
+    public async Task PlanApprovals_PersistsUserChoicesIntoPlanArtifact()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var left = Path.Combine(host.JobsRoot, "..", "ApprovalLeft");
+        var right = Path.Combine(host.JobsRoot, "..", "ApprovalRight");
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        await File.WriteAllTextAsync(Path.Combine(left, "a.txt"), "alpha");
+
+        var ls = await client.ScanAsync(new ScanRequestDto(left, Hash: true));
+        var rs = await client.ScanAsync(new ScanRequestDto(right, Hash: true));
+        var plan = await client.PlanAsync(new PlanRequestDto(
+            ls.ManifestPath, rs.ManifestPath, "OneWayLeftToRight", "Checksum"));
+
+        var updated = await client.SavePlanApprovalsAsync(new PlanApprovalRequestDto(
+            plan.PlanPath,
+            [new PlanActionApprovalDto(plan.Actions[0].ActionId, "Ignore")]));
+
+        Assert.Equal("Ignore", Assert.Single(updated.Actions).Approval);
+        var reloaded = await new JsonSyncPlanReader().ReadAsync(plan.PlanPath);
+        Assert.Equal(PlanActionApproval.Ignore, Assert.Single(reloaded.Actions).Approval);
+    }
+
+
+    [Fact]
     public async Task Preflight_AdHocPair_ReturnsIssuesList()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

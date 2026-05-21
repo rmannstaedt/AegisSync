@@ -82,10 +82,24 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         {
             case SyncActionType.CopyNew:
             case SyncActionType.CopyOverwrite:
+                if (action.Approval == PlanActionApproval.Ignore)
+                {
+                    await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                        "Skipped by user during plan review.",
+                        new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
+                    return;
+                }
                 await ExecuteCopyAsync(job, action, endpointJobs, recordState, ct);
                 break;
 
             case SyncActionType.Verify:
+                if (action.Approval == PlanActionApproval.Ignore)
+                {
+                    await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                        "Skipped by user during plan review.",
+                        new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
+                    return;
+                }
                 await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Failed,
                     "Verify actions are not supported in staged mode yet.", null, recordState, ct);
                 break;

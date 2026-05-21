@@ -9,6 +9,7 @@ public sealed record SyncAction
     public required RelativeFilePath RelativePath { get; init; }
     public required SyncActionType Type { get; init; }
     public required ActionReason Reason { get; init; }
+    public PlanActionApproval Approval { get; init; } = PlanActionApproval.Process;
 
     // Snapshot of the source-side file at plan time. For CopyNew / CopyOverwrite /
     // Verify these describe the file we expect to copy/verify. For Report (right-only),

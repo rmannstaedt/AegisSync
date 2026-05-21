@@ -19,8 +19,8 @@ public class RunReportTests
                 Failed = 0, VerificationFailed = 0, Reported = 0
             }
         };
-        // Reports v3 (Phase 7): adds Summary.Abandoned + per-action AbandonReason.
-        Assert.Equal("3", report.SchemaVersion);
+        // Reports v4 (Phase 8.5): adds per-action plan approval.
+        Assert.Equal("4", report.SchemaVersion);
         Assert.Empty(report.Actions);
     }
 }
