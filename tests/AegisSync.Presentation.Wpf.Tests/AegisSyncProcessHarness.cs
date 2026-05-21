@@ -96,7 +96,10 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--role endpoint",
             "--console",
             "--jobs", Quote(EndpointJobs),
-            "--allowlist", Quote(Right)
+            "--pairing-key", "ui-test-pairing-key",
+            "--master-id", "ui-test-master",
+            "--endpoint-id", "ui-test-endpoint",
+            "--key-id", "ui-test"
         ]);
         _processes.Add(StartProcess(ServiceExePath, args));
     }
@@ -110,7 +113,11 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--submit-folder", Quote(Submit),
             "--endpoint-jobs", Quote(EndpointJobs),
             "--jobs-root", Quote(MasterJobs),
-            "--http-port", Port.ToString()
+            "--http-port", Port.ToString(),
+            "--pairing-key", "ui-test-pairing-key",
+            "--master-id", "ui-test-master",
+            "--endpoint-id", "ui-test-endpoint",
+            "--key-id", "ui-test"
         ]);
         _processes.Add(StartProcess(ServiceExePath, args));
     }

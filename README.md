@@ -180,8 +180,8 @@ aegissync report --job <runId>
 For the current service-host topology, run endpoint and master hosts in separate consoles, then submit a plan:
 
 ```powershell
-AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
-AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs" --http-port 9444
+AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\Jobs" --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs" --http-port 9444 --pairing-key "local-dev-pairing-key"
 aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
 aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
 AegisSync.Presentation.Wpf --master-url "http://127.0.0.1:9444"

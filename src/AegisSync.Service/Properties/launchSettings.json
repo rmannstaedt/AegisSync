@@ -3,7 +3,7 @@
     "AegisSync.Master": {
       "commandName": "Project",
       "launchBrowser": false,
-      "commandLineArgs": "--role master --console --http-port 9444 --submit-folder C:\\Tmp\\AegisSync\\Submit --jobs-root C:\\Tmp\\AegisSync\\Jobs --endpoint-jobs C:\\Tmp\\AegisSync\\EndpointJobs --profiles-folder C:\\Tmp\\AegisSync\\Profiles --scratch-folder C:\\Tmp\\AegisSync\\Scratch",
+      "commandLineArgs": "--role master --console --http-port 9444 --submit-folder C:\\Tmp\\AegisSync\\Submit --jobs-root C:\\Tmp\\AegisSync\\Jobs --endpoint-jobs C:\\Tmp\\AegisSync\\EndpointJobs --profiles-folder C:\\Tmp\\AegisSync\\Profiles --scratch-folder C:\\Tmp\\AegisSync\\Scratch --pairing-key local-dev-pairing-key --master-id local-master --endpoint-id local-endpoint --key-id local-dev",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       }
@@ -11,7 +11,7 @@
     "AegisSync Endpoint Service": {
       "commandName": "Project",
       "launchBrowser": false,
-      "commandLineArgs": "--role endpoint --console --jobs C:\\Tmp\\AegisSync\\EndpointJobs --allowlist C:\\Tmp\\AegisSync\\Right",
+      "commandLineArgs": "--role endpoint --console --jobs C:\\Tmp\\AegisSync\\EndpointJobs --pairing-key local-dev-pairing-key --master-id local-master --endpoint-id local-endpoint --key-id local-dev",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       }

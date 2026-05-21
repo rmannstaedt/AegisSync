@@ -59,6 +59,15 @@ public static class SubmitCommand
                 ? Guid.NewGuid().ToString("N")
                 : plan.RunIdCandidate;
 
+            var safety = new SuspiciousBatchPlanSafetyGuard().Assess(plan);
+            if (safety.IsBlocked)
+            {
+                Console.Error.WriteLine("Plan blocked by suspicious-batch guard:");
+                foreach (var finding in safety.Findings)
+                    Console.Error.WriteLine($"  {finding.Code}: {finding.Message}");
+                return 2;
+            }
+
             var request = new SubmitRequest
             {
                 RunId = runId,

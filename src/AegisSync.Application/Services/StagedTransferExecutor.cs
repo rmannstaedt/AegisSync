@@ -216,7 +216,7 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
             case PollResultKind.Rejected:
                 await EmitAndTrackAsync(job, action,
                     ActionState.DestinationVerifying, ActionState.Failed,
-                    "Endpoint rejected (allowlist).",
+                    "Endpoint rejected by policy.",
                     new() { ["message"] = pollOutcome.Failure?.Message ?? "" }, recordState, ct);
                 break;
 
@@ -271,7 +271,7 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
                 {
                     return failure.FailureStage switch
                     {
-                        "AllowlistViolation" => new PollResult(PollResultKind.Rejected, null, failure),
+                        "EndpointPolicyRejected" => new PollResult(PollResultKind.Rejected, null, failure),
                         "EndpointHashMismatch" => new PollResult(PollResultKind.HashMismatch, null, failure),
                         _ => new PollResult(PollResultKind.OtherFailure, null, failure)
                     };

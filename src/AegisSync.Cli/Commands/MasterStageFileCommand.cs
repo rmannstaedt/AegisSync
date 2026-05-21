@@ -2,8 +2,9 @@ namespace AegisSync.Cli.Commands;
 
 public static class MasterStageFileCommand
 {
-    public static Command Build(MasterStagingService staging)
+    public static Command Build(Func<IReadyMarkerTrustService, MasterStagingService> stagingFactory)
     {
+        var trustOptions = new ReadyMarkerTrustCommandOptions();
         var sourceOption = new Option<FileInfo>("--source", [])
         {
             Description = "Source file path.",
@@ -46,6 +47,7 @@ public static class MasterStageFileCommand
         cmd.Add(overwriteOption);
         cmd.Add(runIdOption);
         cmd.Add(actionIdOption);
+        trustOptions.AddTo(cmd);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
@@ -86,6 +88,15 @@ public static class MasterStageFileCommand
                 }
             }
 
+            IReadyMarkerTrustService trust;
+            try { trust = trustOptions.CreateRequired(pr); }
+            catch (InvalidOperationException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+
+            var staging = stagingFactory(trust);
             var outcome = await staging.StageFileAsync(
                 source.FullName,
                 dest,

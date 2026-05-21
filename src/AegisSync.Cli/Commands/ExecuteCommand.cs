@@ -6,11 +6,12 @@ public static class ExecuteCommand
         ISyncPlanReader planReader,
         IJobStore jobStore,
         LocalSyncExecutor localExecutor,
-        IStagedPlanExecutor stagedExecutor,
+        Func<IReadyMarkerTrustService, IStagedPlanExecutor> stagedExecutorFactory,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter mdWriter,
         IJsonReportWriter jsonWriter)
     {
+        var trustOptions = new ReadyMarkerTrustCommandOptions();
         var planOption = new Option<FileInfo>("--plan", [])
         {
             Description = "Plan JSON file.",
@@ -30,6 +31,7 @@ public static class ExecuteCommand
         cmd.Add(planOption);
         cmd.Add(modeOption);
         cmd.Add(endpointJobsOption);
+        trustOptions.AddTo(cmd);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
@@ -58,6 +60,17 @@ public static class ExecuteCommand
                 }
             }
 
+            IReadyMarkerTrustService? trust = null;
+            if (staged)
+            {
+                try { trust = trustOptions.CreateRequired(pr); }
+                catch (InvalidOperationException ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    return 1;
+                }
+            }
+
             var plan = await planReader.ReadAsync(planFile.FullName, ct);
             var job = await jobStore.CreateJobAsync(plan, profileId: null, ct);
 
@@ -66,7 +79,7 @@ public static class ExecuteCommand
             Console.WriteLine($"Executing {plan.Actions.Count} action(s) ...");
 
             if (staged)
-                await stagedExecutor.ExecuteAsync(job, endpointJobs!, ct);
+                await stagedExecutorFactory(trust!).ExecuteAsync(job, endpointJobs!, ct);
             else
                 await localExecutor.ExecuteAsync(job, ct);
 

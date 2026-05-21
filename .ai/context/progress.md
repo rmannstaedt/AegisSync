@@ -160,10 +160,14 @@ AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onb
 
 ## Recommended next focus
 
-Phase 8.6 — trusted endpoint pairing, optional path restrictions, and the first ransomware
-propagation guard. Mandatory destination allowlists should be replaced before Phase 9 because the
-intended AEGIS receiver may span many drives. Master-side planning/submission should also block or
-escalate suspicious mass overwrite/delete/extension-change plans, including scheduled jobs.
+Phase 8.6 is implemented: service-host and staged CLI ready markers are signed with HMAC-SHA256
+pairing keys, endpoint destination roots are optional restricted mode rather than mandatory
+allowlists, the UI health banner surfaces pairing status, and submit/service paths block suspicious
+overwrite waves, excessive overwrite bytes, same-size overwrite waves, and suspicious
+new-extension waves before execution.
+
+Next focus: Phase 9 deep verification. Delete-wave safety checks remain tied to future explicit
+delete actions.
 
 ## Known priority
 

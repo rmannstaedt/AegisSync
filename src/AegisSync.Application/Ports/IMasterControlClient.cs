@@ -38,7 +38,14 @@ public interface IMasterControlClient
     Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default);
 }
 
-public sealed record MasterHealth(string Status, string Role, string Version);
+public sealed record MasterHealth(
+    string Status,
+    string Role,
+    string Version,
+    bool ReadyMarkerSigningEnabled = false,
+    string? MasterId = null,
+    string? EndpointId = null,
+    string? KeyId = null);
 
 public sealed record JobSummaryDto(
     string RunId,

@@ -65,6 +65,39 @@ public sealed class ReadyMarkerRoundTripTests : IDisposable
     }
 
     [Fact]
+    public async Task RoundTrip_SignedMarker_PreservesAndValidatesAuthorization()
+    {
+        var trust = new HmacReadyMarkerTrustService(
+            masterId: "firebird",
+            endpointId: "aegis",
+            keyId: "k1",
+            sharedSecret: "shared-test-secret");
+        var marker = trust.Sign(Sample());
+
+        var path = await _writer.WriteAsync(marker, _dir.Root);
+        var read = await _reader.ReadAsync(path);
+
+        Assert.NotNull(read.Authorization);
+        Assert.Equal("firebird", read.Authorization!.MasterId);
+        Assert.True(trust.Validate(read).IsAuthorized);
+    }
+
+    [Fact]
+    public void HmacTrust_RejectsTamperedMarker()
+    {
+        var trust = new HmacReadyMarkerTrustService("firebird", "aegis", "k1", "shared-test-secret");
+        var marker = trust.Sign(Sample()) with
+        {
+            FinalDestinationPath = @"C:\Other\file.bin"
+        };
+
+        var validation = trust.Validate(marker);
+
+        Assert.False(validation.IsAuthorized);
+        Assert.Contains("signature", validation.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task Read_UnknownSchemaVersion_Throws()
     {
         var path = Path.Combine(_dir.Root, "bogus.ready.json");

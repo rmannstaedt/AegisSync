@@ -21,6 +21,16 @@ public sealed record ReadyMarker
     public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
     public FinalizationMode FinalizationMode { get; init; } = FinalizationMode.CreateNew;
     public DateTimeOffset WrittenAt { get; init; }
+    public ReadyMarkerAuthorization? Authorization { get; init; }
+}
+
+public sealed record ReadyMarkerAuthorization
+{
+    public required string MasterId { get; init; }
+    public required string EndpointId { get; init; }
+    public required string KeyId { get; init; }
+    public string Algorithm { get; init; } = "HMAC-SHA256";
+    public required string Signature { get; init; }
 }
 
 public enum ReadyMarkerOperation

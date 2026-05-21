@@ -4,7 +4,7 @@ public enum EndpointResultStatus
 {
     Succeeded,
     Failed,
-    Rejected      // allowlist violation, precondition failure, or other refusal before I/O
+    Rejected      // endpoint policy rejection, authorization failure, precondition failure, or other refusal before I/O
 }
 
 // SR-ENDPOINT-005: result artifacts are durable. Written under

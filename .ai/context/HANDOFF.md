@@ -116,9 +116,9 @@ Not yet implemented:
 - Modified/new files are checksum-verified by default.
 - Endpoint services verify staged payloads locally before finalization.
 - Ready markers are written only after payload copy is complete and closed.
-- Endpoint work should move next to trusted-pair authorization. Mandatory destination allowlists are
-  being replaced by optional restricted-path policy because AEGIS may receive backups across many
-  drives.
+- Endpoint work is authorized by trusted-pair ready-marker signatures in the service-host topology.
+  Mandatory destination allowlists have been replaced by optional restricted-path policy because
+  AEGIS may receive backups across many drives.
 - Destructive operations are valid when explicitly planned and accepted, but suspicious mass
   overwrite/delete/extension-change plans must be blocked or escalated before execution.
 - Endpoint services do not execute arbitrary remote commands.
@@ -127,10 +127,10 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Next recommended step: Phase 8.6 trusted endpoint pairing, optional path restrictions, and the
-first ransomware propagation guard. This replaces mandatory endpoint allowlists before Phase 9 deep
-verification and adds the master-side safety gate that prevents scheduled or interactive jobs from
-blindly propagating suspicious mass damage.
+Next recommended step: Phase 9 deep verification. Phase 8.6 now has HMAC-SHA256 ready-marker
+signatures for service-host and staged CLI flows, optional restricted-path policy, UI-visible
+pairing status, and suspicious-batch guards for overwrite waves, excessive overwrite bytes,
+same-size overwrite waves, and suspicious new-extension waves.
 
 ## Session completion checklist
 

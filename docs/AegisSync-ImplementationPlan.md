@@ -592,8 +592,8 @@ Application + Infrastructure:
 
 CLI:
 
-- `aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folder>` — master-role command that writes one staged payload plus its ready marker.
-- `aegissync endpoint process-once --jobs <folder> --allowlist <roots...>` — endpoint-role command that processes one waiting marker.
+- `aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folder> --pairing-key <key>` — master-role command that writes one staged payload plus its signed ready marker.
+- `aegissync endpoint process-once --jobs <folder> --pairing-key <key> [--allowlist <roots...>]` — endpoint-role command that processes one waiting marker; `--allowlist` enables optional restricted-root mode.
 - `aegissync master read-result --jobs <folder> --action <actionId>` — master-role command that reads the endpoint result and prints success/failure.
 
 Architectural notes:
@@ -630,12 +630,13 @@ Success case:
 aegissync master stage-file `
   --source "D:\AegisSyncTest\Firebird\Source\film.mov" `
   --dest   "H:\AegisSyncTest\Aegis\Dest\film.mov" `
-  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs"
+  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
+  --pairing-key "<shared-secret>"
 
 # 2. Endpoint processes the marker.
 aegissync endpoint process-once `
   --jobs      "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
-  --allowlist "H:\AegisSyncTest\Aegis\Dest"
+  --pairing-key "<shared-secret>"
 
 # 3. Master reads the result.
 aegissync master read-result `
@@ -653,7 +654,7 @@ Failure case (hash mismatch): corrupt the staged payload between steps 1 and 2 (
 Step 2 should print `failed`, move the staged payload to `failed/<runId>/<actionId>/payload.aegissync-failed`,
 write `failure.json` with `failureStage: "EndpointHashMismatch"` plus expected/actual hashes, and **not** create or modify the destination file.
 
-Allowlist violation case: pass `--allowlist H:\Other\Path` so the destination is rejected. Step 2 should print `rejected` and never open the destination file.
+Restricted-path rejection case: pass `--allowlist H:\Other\Path` so the destination is rejected. Step 2 should print `rejected` and never open the destination file.
 
 ### What this proves
 
@@ -718,8 +719,8 @@ Application:
 
 CLI:
 
-- `aegissync execute --plan plan.json --mode staged` — executes the approved plan through the staged path.
-- `aegissync endpoint run --jobs <folder> --allowlist <roots...>` — long-running endpoint-role loop that drains markers until cancelled.
+- `aegissync execute --plan plan.json --mode staged --pairing-key <key>` — executes the approved plan through the staged path.
+- `aegissync endpoint run --jobs <folder> --pairing-key <key> [--allowlist <roots...>]` — long-running endpoint-role loop that drains markers until cancelled; `--allowlist` enables optional restricted-root mode.
 
 The Phase 3 `aegissync execute` (local in-process mode) remains available for local same-volume sync; the `--mode staged` switch selects the new path.
 
@@ -738,7 +739,7 @@ A user can execute a whole plan over the staged path and observe per-action prog
 # In one PowerShell window: start the endpoint loop.
 aegissync endpoint run `
   --jobs      "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
-  --allowlist "H:\AegisSyncTest\Aegis\Dest"
+  --pairing-key "<shared-secret>"
 
 # In another window: build and execute a plan over the staged path.
 aegissync scan "D:\AegisSyncTest\Firebird\Source" --hash --out left.manifest.jsonl
@@ -748,7 +749,8 @@ aegissync plan --left left.manifest.jsonl `
                --mode oneway-lr `
                --out plan.json
 aegissync execute --plan plan.json --mode staged `
-                  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs"
+                  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
 
 aegissync report --job <runId>
 ```
@@ -834,11 +836,12 @@ Two console processes the user can launch independently and exercise via the CLI
 # Window A — endpoint host.
 AegisSync.Service --role endpoint --console `
                   --jobs      "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
-                  --allowlist "H:\AegisSyncTest\Aegis\Dest"
+                  --pairing-key "<shared-secret>"
 
 # Window B — master host.
 AegisSync.Service --role master --console `
-                  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs"
+                  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
 
 # Window C — submit work.
 aegissync plan --left left.manifest.jsonl `
@@ -1234,6 +1237,12 @@ Each phase below uses the same eight-section structure but is described more bri
 
 ## Phase 8.6 — Trusted endpoint pairing and optional path restrictions
 
+Status: implemented. Service-host and low-level staged CLI paths use HMAC-SHA256 signed ready
+markers with a shared pairing key; endpoint path restrictions are optional restricted mode; and the
+master-side suspicious-batch guard blocks overwrite waves, excessive overwrite bytes, same-size
+overwrite waves, and suspicious new-extension waves before submit or service execution. Delete-wave
+detection remains tied to future explicit delete actions.
+
 ### Purpose
 
 Replace mandatory endpoint path allowlists with a trust model that fits the intended
@@ -1249,8 +1258,8 @@ executing a plan that suddenly overwrites, deletes, or renames a large portion o
 ### Engineering work
 
 - Add a trusted-pair endpoint authorization model for master-to-endpoint work:
-  - shared secret, certificate, or signed job/marker envelope;
-  - durable endpoint pairing/config artifact;
+  - shared secret plus signed ready-marker envelope;
+  - pairing config through service-host options/config file;
   - verification before any endpoint claim, hash, or finalization work.
 - Make path restrictions optional restricted-mode policy rather than mandatory endpoint behavior.
 - Keep mandatory path sanity checks:
@@ -1267,8 +1276,9 @@ executing a plan that suddenly overwrites, deletes, or renames a large portion o
   - deletes and overwrites are permitted when generated by the selected sync/copy policy, but must
     be explicit plan actions;
   - plan summaries must count deletes, overwrites, extension changes, and total changed bytes;
-  - suspicious batches such as unusually high modified-file percentage, large delete waves, broad
-    extension changes, or sudden timestamp waves are blocked or escalated before execution;
+  - suspicious overwrite waves, excessive overwrite bytes, same-size overwrite waves, and
+    suspicious new-extension waves are blocked before execution in the current plan model;
+  - large delete waves are blocked or escalated once explicit delete actions exist;
   - scheduled/automation jobs obey the same guard and cannot silently bypass it.
 - Update safety requirements, system architecture, CLI reference, AGENTS/project standards, and
   tests to replace mandatory allowlist language with trusted-pair endpoint authorization.
@@ -1287,7 +1297,7 @@ propagation event rather than an ordinary synchronization.
 1. Start the master, endpoint, and WPF UI.
 2. Run a local one-way test to a destination outside the old `C:\Tmp\AegisSync\Right` sandbox.
 3. Confirm endpoint execution succeeds when the trusted-pair configuration is valid.
-4. Break/remove the trust configuration and confirm endpoint work is rejected before destination
+4. Break/remove the service-host trust configuration and confirm endpoint work is rejected before destination
    I/O.
 5. Enable optional restricted mode with a narrow root and confirm out-of-policy destinations fail
    with explicit restricted-mode wording.
@@ -1309,15 +1319,18 @@ propagation event rather than an ordinary synchronization.
 
 - Full certificate lifecycle, rotation, and Windows service account hardening may remain Phase 14
   operational hardening unless needed for correctness.
+- Delete-wave detection awaits explicit delete actions. The Phase 8.6 guard covers the current
+  non-delete plan model.
 
 ### Automated tests
 
 - Application tests for endpoint authorization success/failure before claim/finalization.
-- Service/CLI tests proving `--allowlist` is not required in trusted-pair mode.
+- Service/WPF harness tests proving `--allowlist` is not required in trusted-pair mode.
 - Restricted-mode tests proving optional roots still block out-of-policy destinations.
 - Regression tests for unsafe path rejection independent of allowlist/restricted mode.
-- Plan/submission tests for suspicious batch detection: high delete count, high overwrite count,
-  extension-change wave, and normal-change false-positive control.
+- Plan/submission tests for suspicious batch detection: high overwrite count, overwrite bytes,
+  same-size overwrite waves, suspicious new-extension waves, and normal-change false-positive
+  control in the current model.
 - Scheduled-job tests proving automation cannot bypass the suspicious-batch guard.
 
 ### Exit criteria
@@ -1325,9 +1338,10 @@ propagation event rather than an ordinary synchronization.
 - Normal endpoint startup no longer requires an allowlist.
 - Endpoint work is rejected without valid trusted-pair authorization.
 - Destination paths outside the former dev allowlist can succeed in trusted-pair mode.
-- Deletes and overwrites remain available as explicit planned actions, but suspicious mass-change
-  plans are blocked or escalated before execution.
-- Scheduled jobs obey the same destructive/suspicious-batch policy as interactive jobs.
+- Overwrites remain available as explicit planned actions, but suspicious overwrite waves,
+  excessive overwrite bytes, same-size overwrite waves, and suspicious new-extension waves are
+  blocked before execution.
+- HTTP and service-based submissions obey the same suspicious-batch policy as interactive submits.
 - All docs and standards stop treating allowlists as a mandatory invariant.
 
 ---

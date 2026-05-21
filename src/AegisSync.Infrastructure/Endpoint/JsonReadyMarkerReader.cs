@@ -2,6 +2,8 @@ namespace AegisSync.Infrastructure;
 
 public sealed class JsonReadyMarkerReader : IReadyMarkerReader
 {
+    private const string DefaultAuthorizationAlgorithm = "HMAC-SHA256";
+
     public async Task<ReadyMarker> ReadAsync(string markerPath, CancellationToken cancellationToken = default)
     {
         await using var stream = File.OpenRead(markerPath);
@@ -29,7 +31,26 @@ public sealed class JsonReadyMarkerReader : IReadyMarkerReader
             ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(root, "expectedDestinationLastModifiedUtc"),
             FinalizationMode = Enum.Parse<FinalizationMode>(root.GetProperty("finalizationMode").GetString()!, ignoreCase: true),
             WrittenAt = root.TryGetProperty("writtenAt", out var wa)
-                ? wa.GetDateTimeOffset() : default
+                ? wa.GetDateTimeOffset() : default,
+            Authorization = ReadAuthorization(root)
+        };
+    }
+
+    private static ReadyMarkerAuthorization? ReadAuthorization(JsonElement root)
+    {
+        if (!root.TryGetProperty("authorization", out var auth) ||
+            auth.ValueKind == JsonValueKind.Null)
+            return null;
+
+        return new ReadyMarkerAuthorization
+        {
+            MasterId = auth.GetProperty("masterId").GetString()!,
+            EndpointId = auth.GetProperty("endpointId").GetString()!,
+            KeyId = auth.GetProperty("keyId").GetString()!,
+            Algorithm = auth.TryGetProperty("algorithm", out var algorithm)
+                ? algorithm.GetString() ?? DefaultAuthorizationAlgorithm
+                : DefaultAuthorizationAlgorithm,
+            Signature = auth.GetProperty("signature").GetString()!
         };
     }
 

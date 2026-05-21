@@ -1,8 +1,8 @@
 // AegisSync Service Host — master or endpoint role.
 //
 // Usage:
-//   AegisSync.Service [--config <path>] --role master   [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
-//   AegisSync.Service [--config <path>] --role endpoint  --jobs <folder> --allowlist <root> [<root> ...]
+//   AegisSync.Service [--config <path>] --role master   --pairing-key <key> [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
+//   AegisSync.Service [--config <path>] --role endpoint --pairing-key <key> --jobs <folder> [--allowlist <root> ...]
 
 var roleOption = new Option<string>("--role", [])
 {
@@ -38,9 +38,29 @@ var jobsFolderOption = new Option<string?>("--jobs", [])
 
 var allowlistOption = new Option<string[]?>("--allowlist", [])
 {
-    Description = "One or more allowed destination roots (endpoint role).",
+    Description = "Optional restricted-mode destination roots (endpoint role).",
     Arity = ArgumentArity.ZeroOrMore,
     AllowMultipleArgumentsPerToken = true
+};
+
+var pairingKeyOption = new Option<string?>("--pairing-key", [])
+{
+    Description = "Shared trusted-pair key used to sign/verify ready markers. Prefix with 'base64:' for base64 input."
+};
+
+var masterIdOption = new Option<string?>("--master-id", [])
+{
+    Description = "Trusted master id for marker signatures. Defaults to 'master'."
+};
+
+var endpointIdOption = new Option<string?>("--endpoint-id", [])
+{
+    Description = "Endpoint id for marker signatures. Defaults to 'endpoint'."
+};
+
+var keyIdOption = new Option<string?>("--key-id", [])
+{
+    Description = "Pairing key id for marker signatures. Defaults to 'default'."
 };
 
 var consoleOption = new Option<bool>("--console", [])
@@ -71,6 +91,10 @@ rootCommand.Add(endpointJobsOption);
 rootCommand.Add(jobsRootOption);
 rootCommand.Add(jobsFolderOption);
 rootCommand.Add(allowlistOption);
+rootCommand.Add(pairingKeyOption);
+rootCommand.Add(masterIdOption);
+rootCommand.Add(endpointIdOption);
+rootCommand.Add(keyIdOption);
 rootCommand.Add(consoleOption);
 rootCommand.Add(httpPortOption);
 rootCommand.Add(profilesFolderOption);
@@ -107,11 +131,19 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             httpPort: pr.GetValue(httpPortOption) ?? config?.HttpPort,
             profilesFolder: pr.GetValue(profilesFolderOption) ?? config?.ProfilesFolder ?? "",
             scratchFolder: pr.GetValue(scratchFolderOption) ?? config?.ScratchFolder ?? "",
+            pairingKey: pr.GetValue(pairingKeyOption) ?? config?.PairingKey,
+            masterId: pr.GetValue(masterIdOption) ?? config?.MasterId ?? "master",
+            endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
+            keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
             ct),
 
         "endpoint" => await RunEndpointAsync(
             jobsFolder: pr.GetValue(jobsFolderOption) ?? config?.Jobs,
             allowlistRoots: UseConfiguredAllowlist(pr.GetValue(allowlistOption), config),
+            pairingKey: pr.GetValue(pairingKeyOption) ?? config?.PairingKey,
+            masterId: pr.GetValue(masterIdOption) ?? config?.MasterId ?? "master",
+            endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
+            keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
             ct),
 
         _ => ReportUnknownRole(role)
@@ -129,6 +161,10 @@ static async Task<int> RunMasterAsync(
     int? httpPort,
     string profilesFolder,
     string scratchFolder,
+    string? pairingKey,
+    string masterId,
+    string endpointId,
+    string keyId,
     CancellationToken ct)
 {
     try
@@ -147,6 +183,11 @@ static async Task<int> RunMasterAsync(
         Console.Error.WriteLine(ex.Message);
         return 1;
     }
+    if (string.IsNullOrWhiteSpace(pairingKey))
+    {
+        Console.Error.WriteLine("--pairing-key is required for the master role so ready markers can be signed.");
+        return 1;
+    }
 
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
@@ -162,9 +203,10 @@ static async Task<int> RunMasterAsync(
     var scanService = new ScanService(fileSystemReader, hashCalculator, manifestWriter, clock);
     var preflightService = new PreflightService(fs);
     var markerWriter = new JsonReadyMarkerWriter();
+    var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);
     var endpointResultReader = new JsonEndpointResultReader();
     var abandonedReader = new JsonAbandonedRecordReader();
-    var stagingService = new MasterStagingService(fs, markerWriter, clock);
+    var stagingService = new MasterStagingService(fs, markerWriter, clock, markerTrust);
     var pauseController = new InMemoryJobPauseController();
     var innerExecutor = new StagedTransferExecutor(
         fs, stagingService, endpointResultReader, clock,
@@ -174,8 +216,9 @@ static async Task<int> RunMasterAsync(
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();
     var jsonWriter = new JsonReportWriter();
+    var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard();
     var processor = new MasterPlanSubmissionService(
-        jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter);
+        jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter, planSafetyGuard);
     var reconciliation = new MasterJobReconciliationService(endpointResultReader, abandonedReader, clock);
     var recoveryService = new MasterJobRecoveryService(
         jobStore, executor, reconciliation, reportBuilder, mdWriter, jsonWriter);
@@ -186,7 +229,11 @@ static async Task<int> RunMasterAsync(
         EndpointJobsFolder = defaultEndpointJobs,
         JobsRoot = jobsRoot,
         ProfilesFolder = profilesFolder,
-        ScratchFolder = scratchFolder
+        ScratchFolder = scratchFolder,
+        ReadyMarkerSigningEnabled = true,
+        MasterId = masterId,
+        EndpointId = endpointId,
+        KeyId = keyId
     };
     var submitQueue = new FileSubmitQueue(submitFolder);
 
@@ -212,6 +259,7 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
     builder.Services.AddSingleton(scanService);
     builder.Services.AddSingleton(preflightService);
+    builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton<WizardTaskManager>();
     builder.Services.AddSingleton(submitQueue);
@@ -237,20 +285,27 @@ static async Task<int> RunMasterAsync(
 
 // ── endpoint host ─────────────────────────────────────────────────────────────
 
-static async Task<int> RunEndpointAsync(string? jobsFolder, string[]? allowlistRoots, CancellationToken ct)
+static async Task<int> RunEndpointAsync(
+    string? jobsFolder,
+    string[]? allowlistRoots,
+    string? pairingKey,
+    string masterId,
+    string endpointId,
+    string keyId,
+    CancellationToken ct)
 {
     if (string.IsNullOrWhiteSpace(jobsFolder))
     {
         Console.Error.WriteLine("--jobs is required for the endpoint role.");
         return 1;
     }
-
-    var roots = allowlistRoots ?? [];
-    if (roots.Length == 0)
+    if (string.IsNullOrWhiteSpace(pairingKey))
     {
-        Console.Error.WriteLine("--allowlist requires at least one root for the endpoint role.");
+        Console.Error.WriteLine("--pairing-key is required for the endpoint role so ready markers can be verified.");
         return 1;
     }
+
+    var roots = allowlistRoots ?? [];
 
     try
     {
@@ -268,12 +323,13 @@ static async Task<int> RunEndpointAsync(string? jobsFolder, string[]? allowlistR
     var fs = new SystemFileSystem();
     var hashCalculator = new StreamingSha256HashCalculator();
     var markerReader = new JsonReadyMarkerReader();
+    var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);
     var endpointResultWriter = new JsonEndpointResultWriter();
     var claimEventLog = new JsonlEndpointClaimEventLog();
     var registry = new InMemoryEndpointOperationRegistry();
     var abandonedWriter = new JsonAbandonedRecordWriter();
     var endpointService = new EndpointService(
-        fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, registry, clock);
+        fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, registry, clock, markerTrust);
     var recoveryService = new EndpointRecoveryService(
         fs, markerReader, claimEventLog, endpointResultWriter, hashCalculator, abandonedWriter, registry, clock);
     var runner = new EndpointRunner(endpointService);
@@ -306,6 +362,15 @@ static int ReportUnknownRole(string role)
 static string[]? UseConfiguredAllowlist(string[]? commandLineRoots, ServiceHostConfig? config) =>
     commandLineRoots is { Length: > 0 } ? commandLineRoots : config?.Allowlist;
 
+static IReadyMarkerTrustService CreateMarkerTrust(
+    string pairingKey,
+    string masterId,
+    string endpointId,
+    string keyId)
+{
+    return new HmacReadyMarkerTrustService(masterId, endpointId, keyId, pairingKey);
+}
+
 public sealed class ServiceHostConfig
 {
     public static string DefaultPath =>
@@ -319,6 +384,10 @@ public sealed class ServiceHostConfig
     public string? JobsRoot { get; init; }
     public string? Jobs { get; init; }
     public string[]? Allowlist { get; init; }
+    public string? PairingKey { get; init; }
+    public string? MasterId { get; init; }
+    public string? EndpointId { get; init; }
+    public string? KeyId { get; init; }
     public int? HttpPort { get; init; }
     public string? ProfilesFolder { get; init; }
     public string? ScratchFolder { get; init; }

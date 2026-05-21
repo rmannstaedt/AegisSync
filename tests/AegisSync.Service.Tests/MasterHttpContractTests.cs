@@ -16,6 +16,10 @@ public sealed class MasterHttpContractTests
 
         Assert.Equal("ok", health.Status);
         Assert.Equal("master", health.Role);
+        Assert.True(health.ReadyMarkerSigningEnabled);
+        Assert.Equal("test-master", health.MasterId);
+        Assert.Equal("test-endpoint", health.EndpointId);
+        Assert.Equal("test-key", health.KeyId);
     }
 
     [Fact]

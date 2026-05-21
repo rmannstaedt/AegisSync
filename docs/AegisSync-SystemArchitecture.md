@@ -310,7 +310,12 @@ receive data across many drives. Optional restricted-mode path policies may be c
 deployments that need local root scoping, and those deployments must fail out-of-policy paths before
 destination I/O.
 
-Example:
+In the current service-host implementation, the master signs each ready marker with HMAC-SHA256
+using the configured pairing key and identifiers (`masterId`, `endpointId`, `keyId`). The endpoint
+validates that signature before it claims the marker, hashes a staged payload, or touches the final
+destination. Missing or invalid authorization is recorded as `EndpointAuthorizationFailed`.
+
+Optional restricted-path example:
 
 ```json
 {
@@ -352,3 +357,7 @@ policy. Before execution, it should evaluate the approved plan for suspicious pa
 When triggered, the master blocks or escalates the run before transfer begins. The endpoint still
 verifies trust, hashes, and finalizes; it is not responsible for deciding whether a plan looks like
 ransomware. Scheduled jobs obey the same guard as interactive jobs.
+
+The current guard blocks suspicious overwrite waves, excessive overwrite bytes, same-size overwrite
+waves, and suspicious new-extension waves in the current non-delete plan model. Delete-wave
+detection follows when explicit delete actions are introduced.

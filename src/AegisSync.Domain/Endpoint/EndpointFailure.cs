@@ -8,7 +8,7 @@ public sealed record EndpointFailure
     public string SchemaVersion { get; init; } = "1";
     public required string RunId { get; init; }
     public required string ActionId { get; init; }
-    public required string FailureStage { get; init; }   // e.g. "EndpointHashMismatch", "AllowlistViolation"
+    public required string FailureStage { get; init; }   // e.g. "EndpointHashMismatch", "EndpointPolicyRejected"
     public required DateTimeOffset RecordedAt { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string? ActualChecksum { get; init; }

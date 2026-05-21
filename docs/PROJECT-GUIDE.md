@@ -320,7 +320,8 @@ Use this when you want to exercise endpoint-local verification and finalization,
 Window A, endpoint loop:
 
 ```powershell
-aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
+$key = aegissync pairing generate-key
+aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --pairing-key $key
 ```
 
 Window B, master-side execution:
@@ -328,7 +329,8 @@ Window B, master-side execution:
 ```powershell
 aegissync execute --plan "C:\Tmp\AegisDemo\plan.json" `
                   --mode staged `
-                  --endpoint-jobs "D:\AegisDemo\Jobs"
+                  --endpoint-jobs "D:\AegisDemo\Jobs" `
+                  --pairing-key $key
 ```
 
 The master stages payloads on the destination volume, writes ready markers, waits for endpoint result artifacts, updates the job event log, and writes reports.
@@ -343,9 +345,10 @@ configuration file.
 Window A, endpoint service host:
 
 ```powershell
+$key = aegissync pairing generate-key
 AegisSync.Service --role endpoint --console `
                   --jobs "D:\AegisDemo\Jobs" `
-                  --allowlist "D:\AegisDemo\Dest"
+                  --pairing-key $key
 ```
 
 Window B, master service host:
@@ -354,7 +357,8 @@ Window B, master service host:
 AegisSync.Service --role master --console `
                   --submit-folder "C:\Tmp\AegisDemo\Submit" `
                   --endpoint-jobs "D:\AegisDemo\Jobs" `
-                  --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+                  --jobs-root "C:\Tmp\AegisDemo\MasterJobs" `
+                  --pairing-key $key
 ```
 
 Window C, create and submit work:

@@ -2,7 +2,7 @@ namespace AegisSync.Presentation.Tests;
 
 public sealed class FakeMasterControlClient : IMasterControlClient
 {
-    public MasterHealth Health { get; set; } = new("ok", "master", "8.0.0");
+    public MasterHealth Health { get; set; } = new("ok", "master", "8.0.0", true, "master", "endpoint", "default");
     public bool ThrowOnHealth { get; set; }
 
     public List<JobSummaryDto> Jobs { get; } = [];

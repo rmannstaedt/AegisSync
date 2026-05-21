@@ -1,14 +1,12 @@
 # AegisSync CLI Reference
 
 This is the user-facing reference for `aegissync` and the console-runnable `AegisSync.Service` host
-as they exist today (post-Phase 8.5, with some lower-level CLI surfaces still reflecting the earlier
-Phase 6 protocol).
+as they exist today (post-Phase 8.6, with trusted endpoint pairing and optional restricted-path
+policy).
 Every command, every option, every exit code, every artifact it produces — with examples.
 
-Implementation note: current endpoint CLI commands still use `--allowlist` because that is the
-implemented Phase 4–8 endpoint safety mechanism. Phase 8.6 changes the architecture to trusted
-endpoint pairing by default and makes root restrictions optional restricted-mode policy. Until that
-phase lands in code, the command examples remain accurate for the current executable.
+Implementation note: all staged master/endpoint paths require a shared pairing key. `--allowlist`
+is optional restricted-path mode; it is not the primary trust boundary.
 
 The CLI binary is `aegissync.exe` (Windows apphost) or `aegissync.dll` (run via `dotnet aegissync.dll`).
 Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identically.
@@ -34,7 +32,8 @@ Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identicall
    - 3.12 [`endpoint run`](#312-endpoint-run)
    - 3.13 [`submit`](#313-submit)
    - 3.14 [`status`](#314-status)
-   - 3.15 [`abandoned list` / `abandoned show`](#315-abandoned)
+   - 3.15 [`pairing generate-key`](#315-pairing)
+   - 3.16 [`abandoned list` / `abandoned show`](#316-abandoned)
 4. [Service host](#4-service-host)
 5. [Artifact locations](#5-artifact-locations)
 6. [File formats](#6-file-formats)
@@ -63,7 +62,7 @@ All commands follow the same convention:
 | 0    | Success. Whatever the command intended to do, it did.                        |
 | 1    | Usage error (bad arguments, missing required option, unrecognised mode).     |
 | 2    | Action ran but produced failures / verification mismatches / actions failed. |
-| 3    | Endpoint policy rejection, currently allowlist rejection in the implemented CLI. |
+| 3    | Endpoint policy rejection.                                                  |
 |------|------------------------------------------------------------------------------|
 
 PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
@@ -73,7 +72,7 @@ PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
 - Long options only: `--out`, `--mode`, `--hash`. No short-form aliases.
 - Switches with a value: `--out path\to\file.jsonl`. Equals is also accepted (`--out=path\to\file.jsonl`).
 - Switches without a value: `--hash`, `--overwrite`. Presence = true.
-- Multi-value: `--allowlist <root1> <root2> ...`. Order does not matter.
+- Multi-value: `--allowlist <root1> <root2> ...`. Order does not matter. When supplied, it enables optional restricted-path mode for the endpoint.
 - File and directory arguments are passed as strings; quoting is required when they contain spaces.
 
 ### Paths
@@ -675,6 +674,7 @@ Run an approved plan. Two modes: local (Phase 3) or staged (Phase 5).
 
 ```
 aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <folder>]
+                 [--pairing-key <key>] [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
 ```
 
 #### Options
@@ -684,6 +684,10 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 | `--plan`          | yes         | file   | —       | Plan JSON to execute.                                                                                            |
 | `--mode`          | no          | enum   | `local` | `local` = in-process executor; `staged` = master/endpoint protocol.                                              |
 | `--endpoint-jobs` | conditional | folder | —       | Required when `--mode staged`. Path to the endpoint AegisSyncJobs folder (typically on AEGIS, accessed via SMB). |
+| `--pairing-key`   | conditional | string | —       | Required when `--mode staged`. Shared key used to sign ready markers. Prefix with `base64:` for base64 input.    |
+| `--master-id`     | no          | string | master  | Trusted master id written into marker authorization.                                                             |
+| `--endpoint-id`   | no          | string | endpoint| Endpoint id written into marker authorization.                                                                   |
+| `--key-id`        | no          | string | default | Pairing key id written into marker authorization.                                                                |
 |-------------------|-------------|--------|---------|------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
@@ -727,7 +731,8 @@ aegissync execute --plan .\plan.json
 
 # Staged sync to an endpoint running on AEGIS via SMB.
 aegissync execute --plan .\plan.json --mode staged `
-                  --endpoint-jobs "\\AEGIS\AegisSyncJobs"
+                  --endpoint-jobs "\\AEGIS\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
 ```
 
 #### Output
@@ -806,8 +811,10 @@ Use this to drive the staged protocol manually (one file at a time).
 
 ```
 aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folder>
+                            --pairing-key <key>
                             [--source-root <path>] [--overwrite]
                             [--run-id <id>] [--action-id <id>]
+                            [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
 ```
 
 #### Options
@@ -821,6 +828,10 @@ aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folde
 | `--overwrite`     | no       | flag   | false      | Allow finalization to replace an existing destination.                                                                                                 |
 | `--run-id`        | no       | string | new GUID   | Stable run id for this stage operation.                                                                                                                |
 | `--action-id`     | no       | string | `act-0001` | Stable action id.                                                                                                                                      |
+| `--pairing-key`   | yes      | string | —          | Shared key used to sign the ready marker. Prefix with `base64:` for base64 input.                                                                      |
+| `--master-id`     | no       | string | master     | Trusted master id written into marker authorization.                                                                                                   |
+| `--endpoint-id`   | no       | string | endpoint   | Endpoint id written into marker authorization.                                                                                                         |
+| `--key-id`        | no       | string | default    | Pairing key id written into marker authorization.                                                                                                      |
 |-------------------|----------|--------|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
@@ -847,7 +858,8 @@ The endpoint will not see the marker until the rename completes (SR-STAGE-006).
 aegissync master stage-file `
   --source "D:\Source\film.mov" `
   --dest   "H:\Backup\film.mov" `
-  --endpoint-jobs "H:\AegisSyncJobs"
+  --endpoint-jobs "H:\AegisSyncJobs" `
+  --pairing-key "<shared-secret>"
 
 # With --source-root: preserves "videos/2025/film.mov" as the marker's relativePath.
 aegissync master stage-file `
@@ -856,7 +868,8 @@ aegissync master stage-file `
   --dest        "H:\Backup\videos\2025\film.mov" `
   --endpoint-jobs "H:\AegisSyncJobs" `
   --run-id      "run-2026-05-18" `
-  --action-id   "act-0001"
+  --action-id   "act-0001" `
+  --pairing-key "<shared-secret>"
 ```
 
 #### Output
@@ -941,7 +954,9 @@ Endpoint role. Process exactly one waiting ready marker, then exit.
 #### Synopsis
 
 ```
-aegissync endpoint process-once --jobs <folder> --allowlist <root> [<root> ...]
+aegissync endpoint process-once --jobs <folder> --pairing-key <key>
+                                [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
+                                [--allowlist <root> [<root> ...]]
 ```
 
 #### Options
@@ -949,20 +964,25 @@ aegissync endpoint process-once --jobs <folder> --allowlist <root> [<root> ...]
 | Option        | Required | Type              | Description                                                                                                                                                  |
 |---------------|----------|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--jobs`      | yes      | folder            | The endpoint AegisSyncJobs folder to drain from.                                                                                                             |
-| `--allowlist` | yes      | one or more paths | Allowed destination roots. A marker's `finalDestinationPath` must lie under one of these roots; otherwise the action is rejected before any destination I/O. |
+| `--pairing-key` | yes    | string            | Shared key used to verify ready-marker authorization. Prefix with `base64:` for base64 input.                                                               |
+| `--master-id` | no       | string            | Trusted master id. Defaults to `master`.                                                                                                                     |
+| `--endpoint-id` | no     | string            | This endpoint id. Defaults to `endpoint`.                                                                                                                    |
+| `--key-id`    | no       | string            | Trusted pairing key id. Defaults to `default`.                                                                                                               |
+| `--allowlist` | no       | one or more paths | Optional restricted-mode destination roots. When omitted, safe absolute destination paths are allowed. When supplied, `finalDestinationPath` must lie under one of these roots. |
 |---------------|----------|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
 
 1. Scan `<jobs>\incoming\` for the first `*.ready.json`. Exit with "no markers to process" if none.
-2. Read the marker. Move it to `<jobs>\working\`.
-3. Check the marker's `finalDestinationPath` against the allowlist. Reject (writes failure.json under `failed/`) if outside.
-4. Confirm the staged payload exists on disk.
-5. Re-check destination precondition (e.g. `CreateNew` and destination already exists → fail).
-6. Hash the staged payload locally with SHA-256.
-7. Compare against the marker's `expectedChecksum`. On match: atomic-move to the final destination, write `completed/<runId>/<actionId>/result.json`.
+2. Read the marker and verify trusted-master authorization.
+3. Move authorized markers to `<jobs>\working\`.
+4. Check the marker's `finalDestinationPath` against endpoint path policy. Reject (writes failure.json under `failed/`) if unsafe or outside configured restricted roots.
+5. Confirm the staged payload exists on disk.
+6. Re-check destination precondition (e.g. `CreateNew` and destination already exists → fail).
+7. Hash the staged payload locally with SHA-256.
+8. Compare against the marker's `expectedChecksum`. On match: atomic-move to the final destination, write `completed/<runId>/<actionId>/result.json`.
    On mismatch: move the staged payload to `failed/<runId>/<actionId>/payload.aegissync-failed`, write `failure.json` with `failureStage: "EndpointHashMismatch"`.
-8. Delete the marker from `<jobs>\working\`.
+9. Delete the marker from `<jobs>\working\`.
 
 #### Exit codes
 
@@ -971,17 +991,18 @@ aegissync endpoint process-once --jobs <folder> --allowlist <root> [<root> ...]
 | 0    | Action succeeded (or there was nothing to do).                              |
 | 1    | Usage error.                                                                |
 | 2    | Action failed (hash mismatch, staged payload missing, precondition failed). |
-| 3    | Action rejected (allowlist violation).                                      |
+| 3    | Action rejected by endpoint policy.                                         |
 |------|-----------------------------------------------------------------------------|
 
 #### Examples
 
 ```powershell
 aegissync endpoint process-once --jobs "H:\AegisSyncJobs" `
-                                --allowlist "H:\Backup"
+                                --pairing-key "<shared-secret>"
 
-# Multiple allowed roots:
+# Optional restricted roots:
 aegissync endpoint process-once --jobs "H:\AegisSyncJobs" `
+                                --pairing-key "<shared-secret>" `
                                 --allowlist "H:\Backup" "G:\Archive"
 ```
 
@@ -1003,7 +1024,9 @@ Endpoint role. Drain ready markers in a loop until cancelled (Ctrl+C).
 #### Synopsis
 
 ```
-aegissync endpoint run --jobs <folder> --allowlist <root> [<root> ...]
+aegissync endpoint run --jobs <folder> --pairing-key <key>
+                     [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
+                     [--allowlist <root> [<root> ...]]
 ```
 
 #### Options
@@ -1012,7 +1035,7 @@ Same as [`endpoint process-once`](#311-endpoint-process-once).
 
 #### Behaviour
 
-1. Print the configured `--jobs` folder and allowlist.
+1. Print the configured `--jobs` folder and path-policy mode.
 2. Loop:
    - Try to process one marker via the same logic as `process-once`.
    - If processed: log the outcome and loop immediately for the next.
@@ -1030,14 +1053,14 @@ Same as [`endpoint process-once`](#311-endpoint-process-once).
 #### Examples
 
 ```powershell
-aegissync endpoint run --jobs "H:\AegisSyncJobs" --allowlist "H:\Backup"
+aegissync endpoint run --jobs "H:\AegisSyncJobs" --pairing-key "<shared-secret>"
 ```
 
 #### Output (interactive)
 
 ```
 Endpoint running. Jobs: H:\AegisSyncJobs
-Allowlist: H:\Backup
+Restricted roots: (off)
 Press Ctrl+C to stop.
 [14:30:02] run=run-2026-05-18 action=act-0001 status=Succeeded — Finalized.
 [14:30:02] run=run-2026-05-18 action=act-0002 status=Succeeded — Finalized.
@@ -1131,7 +1154,37 @@ of querying the master process; a richer control channel is deferred to the WPF/
 
 ---
 
-### 3.15 `abandoned`
+### 3.15 `pairing`
+
+Trusted endpoint pairing helper commands.
+
+##### `pairing generate-key`
+
+```
+aegissync pairing generate-key [--bytes <count>]
+```
+
+Generates a random base64 pairing key suitable for `--pairing-key` or service configuration files.
+The default is 32 random bytes and the output includes the required `base64:` prefix.
+
+Example:
+
+```powershell
+$key = aegissync pairing generate-key
+AegisSync.Service --role endpoint --jobs "H:\AegisSyncJobs" --pairing-key $key
+```
+
+Exit codes:
+
+| Code | Meaning                                |
+|------|----------------------------------------|
+| 0    | Key printed.                           |
+| 1    | Usage error, such as `--bytes < 32`.   |
+|------|----------------------------------------|
+
+---
+
+### 3.16 `abandoned`
 
 Inspect the endpoint's `abandoned/` folder produced by Phase 7 startup recovery. The endpoint moves
 unsafe restart residue (claimed-but-orphaned markers, orphan payloads, malformed markers) into
@@ -1171,17 +1224,22 @@ Prints the raw `abandoned.json` content for one record.
 
 `AegisSync.Service` is a console-runnable host for the Phase 6 master and endpoint roles. It is
 composition-only: the hosted roles reuse the same Application and Infrastructure services exercised by
-the CLI.
+the CLI. In the service-host topology, both roles require the same pairing configuration so the
+master can sign ready markers and the endpoint can verify them before local I/O.
 
 ### Master role
 
 ```
 AegisSync.Service --role master --console `
                   [--config <file>] `
+                  --pairing-key <key> `
                   [--submit-folder <folder>] `
                   [--endpoint-jobs <folder>] `
                   [--jobs-root <folder>] `
                   [--http-port <port>] `
+                  [--master-id <id>] `
+                  [--endpoint-id <id>] `
+                  [--key-id <id>] `
                   [--profiles-folder <folder>] `
                   [--scratch-folder <folder>]
 ```
@@ -1207,7 +1265,11 @@ configuration property names; JSON property casing is not significant:
   "jobsRoot": "C:\\ProgramData\\AegisSync\\Jobs",
   "httpPort": 9444,
   "profilesFolder": "C:\\ProgramData\\AegisSync\\Profiles",
-  "scratchFolder": "C:\\ProgramData\\AegisSync\\WizardScratch"
+  "scratchFolder": "C:\\ProgramData\\AegisSync\\WizardScratch",
+  "pairingKey": "local-dev-pairing-key",
+  "masterId": "master",
+  "endpointId": "endpoint",
+  "keyId": "default"
 }
 ```
 
@@ -1219,7 +1281,7 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 
 | Method | Path                          | Purpose                                                       |
 |--------|-------------------------------|---------------------------------------------------------------|
-| GET    | `/healthz`                    | Master alive + version.                                       |
+| GET    | `/healthz`                    | Master alive, version, and ready-marker signing status.       |
 | GET    | `/jobs`                       | All jobs newest-first.                                        |
 | GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
 | GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |
@@ -1273,18 +1335,23 @@ Files there persist until manually cleaned; disposing them is operator policy (P
 ```
 AegisSync.Service --role endpoint --console `
                   [--config <file>] `
+                  --pairing-key <key> `
                   --jobs <folder> `
-                  --allowlist <root> [<root> ...]
+                  [--master-id <id>] `
+                  [--endpoint-id <id>] `
+                  [--key-id <id>] `
+                  [--allowlist <root> [<root> ...]]
 ```
 
-The endpoint drains ready markers from the endpoint jobs folder in the same way as
-`aegissync endpoint run`, enforcing the configured allowlist before destination I/O.
-Endpoint configuration uses the same file shape; the endpoint-specific keys are `role`, `jobs`,
-and `allowlist`.
+The endpoint drains ready markers from the endpoint jobs folder and verifies that each marker was
+signed by the paired master before claiming and touching local destination paths. `--pairing-key`
+is required for the service host. `--master-id`, `--endpoint-id`, and `--key-id` default to
+`master`, `endpoint`, and `default`; use matching values on both service roles.
 
-This is the current implemented restricted-root behavior. Phase 8.6 replaces mandatory
-`--allowlist` startup with trusted endpoint pairing and keeps root scoping as optional restricted
-mode.
+`--allowlist` is optional restricted mode. When omitted, safe absolute destination paths are
+allowed. When supplied, destination paths must also lie under one of the configured roots.
+Endpoint configuration uses the same file shape; the endpoint-specific keys are `role`, `jobs`,
+`pairingKey`, `masterId`, `endpointId`, `keyId`, and optional `allowlist`.
 
 ---
 
@@ -1384,7 +1451,14 @@ Indented JSON written via temp + atomic rename.
   "expectedChecksum": "a1b2c3d4…",
   "expectedChecksumAlgorithm": "SHA-256",
   "finalizationMode": "CreateNew",
-  "writtenAt": "2026-05-18T…"
+  "writtenAt": "2026-05-18T…",
+  "authorization": {
+    "masterId": "master",
+    "endpointId": "endpoint",
+    "keyId": "default",
+    "algorithm": "HMAC-SHA256",
+    "signature": "base64-signature..."
+  }
 }
 ```
 
@@ -1422,8 +1496,9 @@ Indented JSON written via temp + atomic rename.
 }
 ```
 
-`failureStage` is one of: `EndpointHashMismatch`, `AllowlistViolation`, `StagedPayloadMissing`,
-`DestinationPreconditionFailed`, `MalformedMarker`.
+`failureStage` is one of: `EndpointHashMismatch`, `EndpointPolicyRejected`,
+`EndpointAuthorizationFailed`, `StagedPayloadMissing`, `DestinationPreconditionFailed`,
+`MalformedMarker`.
 
 ### Submit request (`<runId>.submit.json`)
 
@@ -1533,7 +1608,8 @@ aegissync execute   --plan "$tmp\plan.json"
 Window A (endpoint, simulating AEGIS):
 
 ```powershell
-aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
+$key = aegissync pairing generate-key
+aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --pairing-key $key
 ```
 
 Window B (master, simulating FIREBIRD):
@@ -1545,7 +1621,8 @@ aegissync scan "D:\AegisDemo\Dest" --hash --out "$env:TEMP\right.jsonl"
 aegissync plan --left "$env:TEMP\left.jsonl" --right "$env:TEMP\right.jsonl" `
                --mode oneway-lr --compare checksum --out "$env:TEMP\plan.json"
 aegissync execute --plan "$env:TEMP\plan.json" --mode staged `
-                  --endpoint-jobs "D:\AegisDemo\Jobs"
+                  --endpoint-jobs "D:\AegisDemo\Jobs" `
+                  --pairing-key $key
 ```
 
 Ctrl+C window A when done.
@@ -1555,9 +1632,10 @@ Ctrl+C window A when done.
 Window A (endpoint host):
 
 ```powershell
+$key = aegissync pairing generate-key
 AegisSync.Service --role endpoint --console `
                   --jobs "D:\AegisDemo\Jobs" `
-                  --allowlist "D:\AegisDemo\Dest"
+                  --pairing-key $key
 ```
 
 Window B (master host):
@@ -1565,7 +1643,8 @@ Window B (master host):
 ```powershell
 AegisSync.Service --role master --console `
                   --submit-folder "D:\AegisDemo\Submit" `
-                  --endpoint-jobs "D:\AegisDemo\Jobs"
+                  --endpoint-jobs "D:\AegisDemo\Jobs" `
+                  --pairing-key $key
 ```
 
 Window C (submit work and inspect status):
@@ -1584,18 +1663,34 @@ installed and the destination folder on a local volume.
 On AEGIS:
 
 ```powershell
-aegissync endpoint run --jobs "H:\AegisSyncJobs" --allowlist "H:\Backup"
+AegisSync.Service --role endpoint --console `
+                  --jobs "H:\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
 ```
 
-On FIREBIRD:
+On FIREBIRD, create the plan:
 
 ```powershell
 aegissync scan "D:\Source"           --hash --out "C:\tmp\left.jsonl"
 aegissync scan "\\AEGIS\Backup"      --hash --out "C:\tmp\right.jsonl"
 aegissync plan --left "C:\tmp\left.jsonl" --right "C:\tmp\right.jsonl" `
                --mode oneway-lr --compare checksum --out "C:\tmp\plan.json"
-aegissync execute --plan "C:\tmp\plan.json" --mode staged `
-                  --endpoint-jobs "\\AEGIS\AegisSyncJobs"
+```
+
+In a FIREBIRD master-service window:
+
+```powershell
+AegisSync.Service --role master --console `
+                  --submit-folder "C:\ProgramData\AegisSync\Submit" `
+                  --endpoint-jobs "\\AEGIS\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
+```
+
+Then submit from another FIREBIRD shell:
+
+```powershell
+aegissync submit --plan "C:\tmp\plan.json" `
+                 --submit-folder "C:\ProgramData\AegisSync\Submit"
 ```
 
 Local hashing happens on AEGIS, which is the whole point — large destination files never travel back over the wire for verification.
@@ -1606,11 +1701,13 @@ Local hashing happens on AEGIS, which is the whole point — large destination f
 # Stage one file.
 aegissync master stage-file --source "D:\Source\big.mov" `
                             --dest   "H:\Backup\big.mov" `
-                            --endpoint-jobs "H:\AegisSyncJobs"
+                            --endpoint-jobs "H:\AegisSyncJobs" `
+                            --pairing-key "<shared-secret>"
 # (note the printed run-id and action-id)
 
 # Run the endpoint once.
-aegissync endpoint process-once --jobs "H:\AegisSyncJobs" --allowlist "H:\Backup"
+aegissync endpoint process-once --jobs "H:\AegisSyncJobs" `
+                                --pairing-key "<shared-secret>"
 
 # Read back the result.
 aegissync master read-result --jobs "H:\AegisSyncJobs" `

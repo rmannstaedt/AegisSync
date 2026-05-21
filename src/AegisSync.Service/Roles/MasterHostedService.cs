@@ -22,6 +22,11 @@ public sealed class MasterServiceOptions
     /// Defaults to &lt;JobsRoot&gt;/WizardScratch if empty.
     /// </summary>
     public string ScratchFolder { get; init; } = "";
+
+    public bool ReadyMarkerSigningEnabled { get; init; }
+    public string MasterId { get; init; } = "master";
+    public string EndpointId { get; init; } = "endpoint";
+    public string KeyId { get; init; } = "default";
 }
 
 /// <summary>

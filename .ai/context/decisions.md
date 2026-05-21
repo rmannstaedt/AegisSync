@@ -174,6 +174,11 @@ FIREBIRD-to-AEGIS backup topology because AEGIS may receive data across many dri
 must instead accept work only from its configured trusted/paired master. Optional restricted-path
 mode remains available for deployments that want root scoping.
 
+Implementation: service-host and staged CLI flows use HMAC-SHA256 signed ready markers with a
+shared pairing key plus `masterId`, `endpointId`, and `keyId`. The endpoint verifies the signature
+before claiming work or touching local destination paths. Optional restricted roots are available
+but are not the primary trust boundary.
+
 AegisSync also needs a guard against becoming a ransomware propagation tool. It does not try to
 survive malware that already owns a machine or service account, but before execution the master must
 detect suspicious mass-change plans such as broad overwrite waves, delete waves, extension-change
@@ -182,3 +187,6 @@ human/operator approval. Scheduled jobs obey the same guard.
 
 Destructive operations are not forbidden. Deletes and overwrites are allowed when the selected
 sync/copy policy produces explicit plan actions and the user or automation policy accepts that plan.
+The current implementation blocks suspicious overwrite waves, excessive overwrite bytes, same-size
+overwrite waves, and suspicious new-extension waves. Delete-wave checks follow when plans can
+represent explicit delete actions.

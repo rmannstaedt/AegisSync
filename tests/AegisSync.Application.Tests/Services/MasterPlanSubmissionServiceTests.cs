@@ -70,6 +70,38 @@ public sealed class MasterPlanSubmissionServiceTests
     }
 
     [Fact]
+    public async Task ProcessAsync_SuspiciousPlan_FailsBeforeCreatingJob()
+    {
+        var plan = Plan() with
+        {
+            Actions = Enumerable.Range(1, 20).Select(i => new SyncAction
+            {
+                ActionId = $"act-{i:0000}",
+                RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
+                Type = SyncActionType.CopyOverwrite,
+                Reason = ActionReason.Different,
+                ExpectedSizeBytes = 100
+            }).ToArray()
+        };
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(plan), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-suspicious",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("suspicious-batch", result.Message);
+        Assert.Null(store.CreatedJob);
+    }
+
+    [Fact]
     public async Task ProcessAsync_UserCancellation_MarksJobCancelled()
     {
         var store = new FakeJobStore();

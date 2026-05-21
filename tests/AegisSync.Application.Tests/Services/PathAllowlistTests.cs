@@ -68,4 +68,17 @@ public class PathAllowlistTests
         var allow = new PathAllowlist([@"C:\Dest"]);
         Assert.False(allow.IsAllowed(@"C:\Dest\..\Outside\file.bin"));
     }
+
+    [Fact]
+    public void UnrestrictedPolicy_AllowsSafeAbsolutePaths()
+    {
+        Assert.False(UnrestrictedEndpointPathPolicy.Instance.RestrictedModeEnabled);
+        Assert.True(UnrestrictedEndpointPathPolicy.Instance.IsAllowed(@"D:\AnyDisk\file.bin"));
+    }
+
+    [Fact]
+    public void UnrestrictedPolicy_RejectsDriveRelativePaths()
+    {
+        Assert.False(UnrestrictedEndpointPathPolicy.Instance.IsAllowed(@"D:relative\file.bin"));
+    }
 }

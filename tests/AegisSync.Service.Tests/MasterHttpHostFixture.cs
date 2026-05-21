@@ -72,7 +72,11 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             JobsRoot = jobsRoot,
             EndpointJobsFolder = endpointJobs,
             ProfilesFolder = profilesFolder,
-            ScratchFolder = scratchFolder
+            ScratchFolder = scratchFolder,
+            ReadyMarkerSigningEnabled = true,
+            MasterId = "test-master",
+            EndpointId = "test-endpoint",
+            KeyId = "test-key"
         };
 
         var builder = WebApplication.CreateBuilder();
@@ -90,6 +94,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
         builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
+        builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard());
         builder.Services.AddSingleton(new ScanService(
             new FileSystemReader(),
             new StreamingSha256HashCalculator(),

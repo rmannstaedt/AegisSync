@@ -6,10 +6,14 @@ public static class MasterHttpEndpoints
 {
     public static void MapAll(WebApplication app)
     {
-        app.MapGet("/healthz", () => Results.Ok(new MasterHealth(
+        app.MapGet("/healthz", (MasterServiceOptions options) => Results.Ok(new MasterHealth(
             Status: "ok",
             Role: "master",
-            Version: typeof(MasterHttpEndpoints).Assembly.GetName().Version?.ToString() ?? "0.0.0")));
+            Version: typeof(MasterHttpEndpoints).Assembly.GetName().Version?.ToString() ?? "0.0.0",
+            ReadyMarkerSigningEnabled: options.ReadyMarkerSigningEnabled,
+            MasterId: options.MasterId,
+            EndpointId: options.EndpointId,
+            KeyId: options.KeyId)));
 
         app.MapGet("/jobs", async (IJobStore jobStore, CancellationToken ct) =>
         {
@@ -128,6 +132,7 @@ public static class MasterHttpEndpoints
             SubmitDto request,
             MasterServiceOptions options,
             ISyncPlanReader planReader,
+            IPlanSafetyGuard planSafetyGuard,
             IClock clock,
             CancellationToken ct) =>
         {
@@ -156,6 +161,13 @@ public static class MasterHttpEndpoints
             {
                 return Results.BadRequest(new { error = "unsafe-run-id", detail = ex.Message });
             }
+            var safety = planSafetyGuard.Assess(plan);
+            if (safety.IsBlocked)
+                return Results.BadRequest(new
+                {
+                    error = "suspicious-plan",
+                    findings = safety.Findings
+                });
             var submitRequest = new SubmitRequest
             {
                 RunId = runId,
@@ -173,6 +185,7 @@ public static class MasterHttpEndpoints
             MasterServiceOptions options,
             ISyncPlanReader planReader,
             IJobGroupStore groupStore,
+            IPlanSafetyGuard planSafetyGuard,
             IClock clock,
             CancellationToken ct) =>
         {
@@ -198,6 +211,14 @@ public static class MasterHttpEndpoints
                 {
                     return Results.BadRequest(new { error = "plan-read-failed", planPath = item.PlanPath, detail = ex.Message });
                 }
+                var safety = planSafetyGuard.Assess(plan);
+                if (safety.IsBlocked)
+                    return Results.BadRequest(new
+                    {
+                        error = "suspicious-plan",
+                        planPath = item.PlanPath,
+                        findings = safety.Findings
+                    });
 
                 var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
                     ? Guid.NewGuid().ToString("N")
