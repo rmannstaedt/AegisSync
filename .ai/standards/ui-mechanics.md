@@ -1,0 +1,54 @@
+# AegisSync UI Mechanics Standards
+
+Use this file for WPF/MVVM changes involving profile editing, folder-pair editing, plan review, filtering, action approval/skipping,
+progress display, report viewing, or UI state.
+
+## UI role
+
+The UI is a control surface. It manages user intent and displays status. It must not perform long-running transfer, hashing,
+verification, endpoint finalization, durable job execution, or resume logic.
+
+## MVVM boundaries
+
+- ViewModels own UI state, commands, validation state, filters, selection, and display models.
+- Application services own workflow and policy.
+- Infrastructure owns concrete filesystem, persistence, hashing, endpoint, and report implementations.
+- Code-behind is acceptable only for WPF-specific view mechanics.
+
+## Profile and folder-pair behaviour
+
+- Profile edits should not be silently lost.
+- Folder pairs should show enabled state, left/right paths, direction, compare mode, and verification mode.
+- Direction must be clear for one-way sync.
+
+## Plan review behaviour
+
+- Plan review is mandatory before execution.
+- Action reasons should be visible.
+- Large action lists need filtering by folder pair, action, status, conflict, and error.
+- Safe edits include approve, skip, quarantine, rename incoming, or mark conflict unresolved.
+- Avoid ambiguous “keep both” wording.
+
+## Execution and progress behaviour
+
+- Execution starts only from an approved plan.
+- Execution is submitted to the master service.
+- UI remains responsive during long-running work.
+- Status distinguishes copy, verification, finalization, skip, fail, pending, mismatch, cancellation, and completion.
+- Copy success and verification success are distinct.
+
+## Warnings
+
+Warn clearly for:
+
+- deletion;
+- replacement without quarantine;
+- no-verification mode;
+- conflicts;
+- source-changed/unstable files;
+- verification mismatch;
+- endpoint unavailable or not allowlisted.
+
+## Testing posture
+
+Prefer ViewModel tests for early UI behaviour. Avoid brittle visual automation until the engine and main workflows are stable.

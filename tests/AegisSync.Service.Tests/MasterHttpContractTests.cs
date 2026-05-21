@@ -1,0 +1,194 @@
+using AegisSync.Infrastructure;
+
+namespace AegisSync.Service.Tests;
+
+// Phase 8: contract tests exercising the master service's HTTP control channel end-to-end
+// (Kestrel + minimal-API handlers + HttpMasterControlClient round-trip).
+public sealed class MasterHttpContractTests
+{
+    [Fact]
+    public async Task Health_ReportsOkAndMasterRole()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var health = await client.GetHealthAsync();
+
+        Assert.Equal("ok", health.Status);
+        Assert.Equal("master", health.Role);
+    }
+
+    [Fact]
+    public async Task ListJobs_NoJobs_ReturnsEmpty()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var jobs = await client.ListJobsAsync();
+        Assert.Empty(jobs);
+    }
+
+    [Fact]
+    public async Task GetJob_UnknownRunId_ReturnsNull()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var job = await client.GetJobAsync("nope");
+        Assert.Null(job);
+    }
+
+    [Fact]
+    public async Task Submit_WritesSubmitFile()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var planPath = Path.Combine(host.JobsRoot, "plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = "run-from-plan",
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        }, planPath);
+
+        var result = await client.SubmitAsync(new SubmitDto(
+            PlanPath: planPath,
+            EndpointJobsFolder: host.EndpointJobsFolder));
+
+        Assert.Equal("run-from-plan", result.RunId);
+        Assert.True(File.Exists(result.SubmitFile));
+    }
+
+    [Fact]
+    public async Task PauseResume_KnownRunId_TogglesPauseController()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var job = await host.JobStore.CreateJobAsync(new SyncPlan
+        {
+            RunIdCandidate = "run-1",
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        });
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+
+        var pauseResult = await client.PauseAsync("run-1");
+        Assert.True(pauseResult.Paused);
+        Assert.True(host.PauseController.IsPaused("run-1"));
+
+        var resumeResult = await client.ResumeAsync("run-1");
+        Assert.False(resumeResult.Paused);
+        Assert.False(host.PauseController.IsPaused("run-1"));
+    }
+
+    [Fact]
+    public async Task Pause_UnknownRunId_Returns404()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.PauseAsync("does-not-exist"));
+    }
+
+    [Fact]
+    public async Task Cancel_UnknownRunId_Returns404()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.CancelAsync("does-not-exist"));
+    }
+
+    [Fact]
+    public async Task GetJob_KnownRunId_RoundTripsStatus()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        // Seed: create a job through the JobStore (same path the master uses).
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-roundtrip",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft
+                }
+            ]
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+
+        var status = await client.GetJobAsync("run-roundtrip");
+
+        Assert.NotNull(status);
+        Assert.Equal(JobStatus.Running, status!.Status);
+        Assert.Equal(1, status.TotalActions);
+        Assert.Equal(1, status.Approved);
+    }
+
+    [Fact]
+    public async Task Cancel_KnownRunId_RequestsCancelWithoutMarkingTerminal()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-to-cancel",
+            LeftRoot = "L", RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+
+        var result = await client.CancelAsync("run-to-cancel");
+
+        Assert.True(result.CancelRequested);
+        Assert.True(host.PauseController.IsCancelRequested("run-to-cancel"));
+
+        var reloaded = await host.JobStore.LoadJobAsync("run-to-cancel");
+        Assert.Equal(JobStatus.Running, reloaded.Metadata.Status);
+    }
+
+    [Fact]
+    public async Task Cancel_TerminalRunId_Returns400_AndDoesNotSetCancelFlag()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-completed",
+            LeftRoot = "L", RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Completed);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.CancelAsync("run-completed"));
+
+        Assert.False(host.PauseController.IsCancelRequested("run-completed"));
+    }
+}

@@ -1,0 +1,152 @@
+namespace AegisSync.Application;
+
+// Generates a SyncPlan for SyncMode.VerifyOnly or SyncMode.OneWayLeftToRight.
+//
+// Invariants enforced:
+//   BR-ONEWAY-001: Left is authoritative in OneWayLeftToRight.
+//   BR-ONEWAY-003: Files only on the non-authoritative side become Report actions, not deletes.
+//   BR-ONEWAY-004: The authoritative side is never targeted; no action ever writes to the left.
+//   BR-DELETE-001: Deletion is never the default; no Delete actions emitted.
+//   BR-PLAN-002: Every action carries a reason.
+public sealed class OneWayLeftToRightPlanGenerator
+{
+    private readonly IClock _clock;
+
+    public OneWayLeftToRightPlanGenerator(IClock clock) => _clock = clock;
+
+    public SyncPlan Generate(
+        DiffResult diff,
+        SyncMode syncMode,
+        string leftRoot,
+        string rightRoot,
+        string? runIdCandidate = null)
+    {
+        if (syncMode is not (SyncMode.VerifyOnly or SyncMode.OneWayLeftToRight))
+        {
+            throw new ArgumentException(
+                $"OneWayLeftToRightPlanGenerator does not support sync mode {syncMode}. " +
+                $"Use VerifyOnly or OneWayLeftToRight.",
+                nameof(syncMode));
+        }
+
+        var actions = new List<SyncAction>(diff.Entries.Count);
+        var nextId = 1;
+
+        foreach (var entry in diff.Entries)
+        {
+            var action = syncMode switch
+            {
+                SyncMode.OneWayLeftToRight => MapOneWay(entry),
+                SyncMode.VerifyOnly => MapVerifyOnly(entry),
+                _ => null
+            };
+
+            if (action is not null)
+            {
+                actions.Add(action with { ActionId = $"act-{nextId:D4}" });
+                nextId++;
+            }
+        }
+
+        return new SyncPlan
+        {
+            RunIdCandidate = runIdCandidate ?? Guid.NewGuid().ToString("N"),
+            LeftRoot = leftRoot,
+            RightRoot = rightRoot,
+            SyncMode = syncMode,
+            CompareMode = diff.CompareMode,
+            GeneratedAt = _clock.UtcNow,
+            Actions = actions
+        };
+    }
+
+    private static SyncAction? MapOneWay(DiffEntry entry) => entry.Kind switch
+    {
+        DiffKind.Same => null, // matching files generate no action by default
+        DiffKind.OnlyInLeft => CopyFromLeft(entry, SyncActionType.CopyNew, ActionReason.OnlyInLeft),
+        DiffKind.Different => CopyFromLeft(entry, SyncActionType.CopyOverwrite, ActionReason.Different),
+        DiffKind.OnlyInRight => ReportFromRight(entry, ActionReason.OnlyInRight),
+        DiffKind.Unstable => UnstableReport(entry),
+        _ => null
+    };
+
+    private static SyncAction? MapVerifyOnly(DiffEntry entry) => entry.Kind switch
+    {
+        DiffKind.Same => null, // VerifyOnly with default scope ignores matching files
+        DiffKind.OnlyInLeft => ReportFromLeft(entry, ActionReason.OnlyInLeft),
+        DiffKind.OnlyInRight => ReportFromRight(entry, ActionReason.OnlyInRight),
+        DiffKind.Different => ReportFromLeft(entry, ActionReason.Different),
+        DiffKind.Unstable => UnstableReport(entry),
+        _ => null
+    };
+
+    // Placeholder ActionId — final IDs are assigned during the foreach loop in Generate().
+    private const string PlaceholderId = "";
+
+    private static SyncAction CopyFromLeft(DiffEntry entry, SyncActionType type, ActionReason reason)
+    {
+        var l = entry.Left!;
+        return new SyncAction
+        {
+            ActionId = PlaceholderId,
+            RelativePath = entry.RelativePath,
+            Type = type,
+            Reason = reason,
+            ExpectedSizeBytes = l.SizeBytes,
+            ExpectedLastModifiedUtc = l.LastModifiedUtc,
+            ExpectedChecksum = l.Checksum,
+            ExpectedChecksumAlgorithm = l.ChecksumAlgorithm,
+            ExpectedDestinationSizeBytes = entry.Right?.SizeBytes,
+            ExpectedDestinationLastModifiedUtc = entry.Right?.LastModifiedUtc
+        };
+    }
+
+    private static SyncAction ReportFromRight(DiffEntry entry, ActionReason reason)
+    {
+        var r = entry.Right!;
+        return new SyncAction
+        {
+            ActionId = PlaceholderId,
+            RelativePath = entry.RelativePath,
+            Type = SyncActionType.Report,
+            Reason = reason,
+            ExpectedSizeBytes = r.SizeBytes,
+            ExpectedLastModifiedUtc = r.LastModifiedUtc,
+            ExpectedChecksum = r.Checksum,
+            ExpectedChecksumAlgorithm = r.ChecksumAlgorithm
+        };
+    }
+
+    private static SyncAction ReportFromLeft(DiffEntry entry, ActionReason reason)
+    {
+        var l = entry.Left!;
+        return new SyncAction
+        {
+            ActionId = PlaceholderId,
+            RelativePath = entry.RelativePath,
+            Type = SyncActionType.Report,
+            Reason = reason,
+            ExpectedSizeBytes = l.SizeBytes,
+            ExpectedLastModifiedUtc = l.LastModifiedUtc,
+            ExpectedChecksum = l.Checksum,
+            ExpectedChecksumAlgorithm = l.ChecksumAlgorithm
+        };
+    }
+
+    private static SyncAction UnstableReport(DiffEntry entry)
+    {
+        // Prefer left-side metadata if available; fall back to right.
+        var source = entry.Left ?? entry.Right!;
+        return new SyncAction
+        {
+            ActionId = PlaceholderId,
+            RelativePath = entry.RelativePath,
+            Type = SyncActionType.Report,
+            Reason = ActionReason.Unstable,
+            ExpectedSizeBytes = source.SizeBytes,
+            ExpectedLastModifiedUtc = source.LastModifiedUtc,
+            ExpectedChecksum = source.Checksum,
+            ExpectedChecksumAlgorithm = source.ChecksumAlgorithm
+        };
+    }
+}

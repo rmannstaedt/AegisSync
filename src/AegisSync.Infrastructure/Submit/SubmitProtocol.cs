@@ -1,0 +1,191 @@
+namespace AegisSync.Infrastructure;
+
+/// <summary>
+/// File-based submit protocol: the CLI drops a *.submit.json in the submit folder;
+/// the master service picks it up and executes the plan.  (Phase 6)
+/// </summary>
+public sealed record SubmitRequest
+{
+    public string SchemaVersion { get; init; } = "1";
+    public required string RunId { get; init; }
+    public required string PlanPath { get; init; }
+    public string EndpointJobsFolder { get; init; } = "";
+    public DateTimeOffset SubmittedAt { get; init; }
+}
+
+public static class SubmitProtocol
+{
+    private static readonly JsonSerializerOptions WriteOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+    };
+
+    /// <summary>Default submit folder: %ProgramData%\AegisSync\Submit\</summary>
+    public static string DefaultSubmitFolder =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "AegisSync", "Submit");
+
+    public static string SubmitFileName(string runId)
+    {
+        EndpointJobLayout.EnsureSafeSegment(runId);
+        return $"{runId}.submit.json";
+    }
+
+    /// <summary>Write a submit request file atomically (temp + rename).</summary>
+    public static async Task WriteAsync(
+        SubmitRequest request,
+        string submitFolder,
+        CancellationToken cancellationToken = default)
+    {
+        EndpointJobLayout.EnsureSafeSegment(request.RunId);
+        Directory.CreateDirectory(submitFolder);
+        var finalPath = Path.Combine(submitFolder, SubmitFileName(request.RunId));
+        var tmpPath = finalPath + ".tmp";
+
+        await using (var stream = new FileStream(
+            tmpPath, FileMode.Create, FileAccess.Write, FileShare.None,
+            bufferSize: 4096, useAsync: true))
+        {
+            await JsonSerializer.SerializeAsync(stream, request, WriteOptions, cancellationToken);
+        }
+
+        File.Move(tmpPath, finalPath, overwrite: true);
+    }
+
+    /// <summary>Read a submit request file; returns null if unreadable or malformed.</summary>
+    public static async Task<SubmitRequest?> TryReadAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            await using var stream = File.OpenRead(path);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+            var root = doc.RootElement;
+
+            var schemaVersion = root.TryGetProperty("schemaVersion", out var sv)
+                && sv.ValueKind == JsonValueKind.String
+                ? sv.GetString()
+                : "1";
+            if (schemaVersion != "1")
+                return null;
+
+            var runId = root.GetProperty("runId").GetString();
+            var planPath = root.GetProperty("planPath").GetString();
+            if (string.IsNullOrWhiteSpace(runId) || string.IsNullOrWhiteSpace(planPath))
+                return null;
+            EndpointJobLayout.EnsureSafeSegment(runId);
+
+            return new SubmitRequest
+            {
+                RunId = runId,
+                PlanPath = planPath,
+                EndpointJobsFolder = root.TryGetProperty("endpointJobsFolder", out var ejf) && ejf.ValueKind == JsonValueKind.String
+                    ? ejf.GetString() ?? "" : "",
+                SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
+                    ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+}
+
+public sealed record ClaimedSubmitRequest(SubmitRequest Request, string ProcessingPath);
+
+public sealed class FileSubmitQueue
+{
+    private readonly string _submitFolder;
+
+    public FileSubmitQueue(string submitFolder) => _submitFolder = submitFolder;
+
+    public IReadOnlyList<string> ListPendingSubmitFiles()
+    {
+        Directory.CreateDirectory(_submitFolder);
+        return Directory
+            .EnumerateFiles(_submitFolder, "*.submit.json")
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    // Phase 7: *.processing.json files left in the submit folder by a crashed master.
+    // Recovery compares each file with the JobStore: completed jobs can drop the claim,
+    // non-terminal jobs keep it for inspection, and claims without a job are requeued.
+    public IReadOnlyList<string> ListOrphanedProcessingFiles()
+    {
+        if (!Directory.Exists(_submitFolder)) return [];
+        return Directory
+            .EnumerateFiles(_submitFolder, "*.processing.json")
+            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    public async Task<ClaimedSubmitRequest?> TryClaimAsync(
+        string submitFilePath,
+        CancellationToken cancellationToken = default)
+    {
+        var processingPath = ToProcessingPath(submitFilePath);
+
+        try
+        {
+            File.Move(submitFilePath, processingPath, overwrite: false);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+
+        var request = await SubmitProtocol.TryReadAsync(processingPath, cancellationToken);
+        return request is null
+            ? null
+            : new ClaimedSubmitRequest(request, processingPath);
+    }
+
+    public void Complete(ClaimedSubmitRequest claim) => File.Delete(claim.ProcessingPath);
+
+    public bool TryRequeueProcessingFile(string processingFilePath, out string submitFilePath)
+    {
+        submitFilePath = ToSubmitPath(processingFilePath);
+        try
+        {
+            File.Move(processingFilePath, submitFilePath, overwrite: false);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private static string ToProcessingPath(string submitFilePath)
+    {
+        var fileName = Path.GetFileName(submitFilePath);
+        if (!fileName.EndsWith(".submit.json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Submit file must end with .submit.json: {submitFilePath}", nameof(submitFilePath));
+
+        var directory = Path.GetDirectoryName(submitFilePath) ?? "";
+        var processingFileName = fileName[..^".submit.json".Length] + ".processing.json";
+        return Path.Combine(directory, processingFileName);
+    }
+
+    private static string ToSubmitPath(string processingFilePath)
+    {
+        var fileName = Path.GetFileName(processingFilePath);
+        if (!fileName.EndsWith(".processing.json", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException(
+                $"Processing file must end with .processing.json: {processingFilePath}",
+                nameof(processingFilePath));
+
+        var directory = Path.GetDirectoryName(processingFilePath) ?? "";
+        var submitFileName = fileName[..^".processing.json".Length] + ".submit.json";
+        return Path.Combine(directory, submitFileName);
+    }
+}

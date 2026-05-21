@@ -1,0 +1,97 @@
+namespace AegisSync.Application.Tests;
+
+public sealed class JobStatusServiceTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 5, 19, 12, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task GetSnapshotsAsync_ReplaysEventLogIntoStatusCounts()
+    {
+        var log = new FakeActionEventLog();
+        await log.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = Now,
+            FromState = ActionState.Approved,
+            ToState = ActionState.Finalized
+        });
+        await log.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0002",
+            Timestamp = Now,
+            FromState = ActionState.Approved,
+            ToState = ActionState.DestinationVerifying
+        });
+
+        var store = new SingleJobStore(new JobHandle
+        {
+            RunId = "run-1",
+            JobFolder = @"C:\jobs\run-1",
+            Metadata = new JobMetadata { RunId = "run-1", CreatedAt = Now },
+            Plan = new SyncPlan
+            {
+                RunIdCandidate = "run-1",
+                Actions =
+                [
+                    Action("act-0001"),
+                    Action("act-0002")
+                ]
+            },
+            EventLog = log
+        });
+
+        var snapshots = await new JobStatusService(store).GetSnapshotsAsync();
+
+        var snapshot = Assert.Single(snapshots);
+        Assert.Equal(2, snapshot.TotalActions);
+        Assert.Equal(1, snapshot.Finalized);
+        Assert.Equal(1, snapshot.DestinationVerifying);
+        Assert.False(snapshot.IsComplete);
+    }
+
+    private static SyncAction Action(string id) => new()
+    {
+        ActionId = id,
+        RelativePath = RelativeFilePath.Parse($"{id}.txt"),
+        Type = SyncActionType.CopyNew,
+        Reason = ActionReason.OnlyInLeft
+    };
+
+    private sealed class SingleJobStore(JobHandle job) : IJobStore
+    {
+        public Task<JobHandle> CreateJobAsync(
+            SyncPlan plan,
+            string? profileId = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(job);
+
+        public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JobSummary>>(
+                [new JobSummary(job.RunId, job.Metadata.CreatedAt, job.JobFolder, job.Metadata.Status)]);
+
+        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JobSummary>>(
+                job.Metadata.Status == JobStatus.Completed
+                    ? []
+                    : [new JobSummary(job.RunId, job.Metadata.CreatedAt, job.JobFolder, job.Metadata.Status)]);
+
+        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task WriteCurrentStateAsync(
+            JobHandle job,
+            IReadOnlyList<ActionCurrentState> states,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task WriteReportAsync(
+            JobHandle job,
+            string reportFileName,
+            string content,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+}

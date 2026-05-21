@@ -1,0 +1,53 @@
+using AegisSync.Cli.Commands;
+
+var hashCalculator = new StreamingSha256HashCalculator();
+var clock = new SystemClock();
+var manifestReader = new JsonlManifestReader();
+var planReader = new JsonSyncPlanReader();
+var planWriter = new JsonSyncPlanWriter();
+var profileRepo = new JsonProfileRepository();
+var fs = new SystemFileSystem();
+var preflightService = new PreflightService(fs);
+var jobRoot = FileSystemJobStore.DefaultRoot;
+var jobStore = new FileSystemJobStore(jobRoot, clock);
+var localExecutor = new LocalSyncExecutor(fs, hashCalculator, clock);
+var reportBuilder = new ReportBuilder(clock);
+var mdReportWriter = new MarkdownReportWriter();
+var jsonReportWriter = new JsonReportWriter();
+
+var markerWriter = new JsonReadyMarkerWriter();
+var markerReader = new JsonReadyMarkerReader();
+var endpointResultWriter = new JsonEndpointResultWriter();
+var endpointResultReader = new JsonEndpointResultReader();
+var abandonedReader = new JsonAbandonedRecordReader();
+var claimEventLog = new JsonlEndpointClaimEventLog();
+var endpointRegistry = new InMemoryEndpointOperationRegistry();
+var masterStaging = new MasterStagingService(fs, markerWriter, clock);
+var endpointService = new EndpointService(
+    fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, endpointRegistry, clock);
+var endpointRunner = new EndpointRunner(endpointService);
+var innerStagedExecutor = new StagedTransferExecutor(fs, masterStaging, endpointResultReader, clock);
+var stagedExecutor = new ResumableStagedExecutor(innerStagedExecutor, clock);
+
+var scanService = new ScanService(
+    new FileSystemReader(),
+    hashCalculator,
+    new JsonlManifestWriter(),
+    clock);
+
+var rootCommand = new RootCommand("AegisSync — verified file synchronization");
+rootCommand.Add(ScanCommand.Build(scanService));
+rootCommand.Add(InspectFileCommand.Build(hashCalculator));
+rootCommand.Add(CompareCommand.Build(manifestReader));
+rootCommand.Add(PlanCommand.Build(manifestReader, planWriter, clock));
+rootCommand.Add(ProfileCommand.Build(profileRepo));
+rootCommand.Add(PreflightCommand.Build(profileRepo, planReader, preflightService, jobRoot));
+rootCommand.Add(ExecuteCommand.Build(planReader, jobStore, localExecutor, stagedExecutor, reportBuilder, mdReportWriter, jsonReportWriter));
+rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter));
+rootCommand.Add(MasterCommand.Build(masterStaging));
+rootCommand.Add(EndpointCommand.Build(endpointService, endpointRunner));
+rootCommand.Add(SubmitCommand.Build(planReader));
+rootCommand.Add(StatusCommand.Build(clock));
+rootCommand.Add(AbandonedCommand.Build(abandonedReader));
+
+return await rootCommand.Parse(args).InvokeAsync();

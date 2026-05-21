@@ -1,0 +1,55 @@
+using System.Windows;
+using AegisSync.Application;
+using AegisSync.Domain;
+using AegisSync.Infrastructure;
+using AegisSync.Presentation;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace AegisSync.Presentation.Wpf;
+
+public partial class App : System.Windows.Application
+{
+    private IServiceProvider? _services;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        // Composition root. The HTTP base address is configurable via --master-url on the
+        // command line; default points at 127.0.0.1:9444 to match the documented default.
+        // ADR-014: loopback only.
+        var masterUrl = "http://127.0.0.1:9444";
+        for (var i = 0; i < e.Args.Length - 1; i++)
+        {
+            if (string.Equals(e.Args[i], "--master-url", StringComparison.OrdinalIgnoreCase))
+                masterUrl = e.Args[i + 1];
+        }
+
+        var services = new ServiceCollection();
+        services.AddSingleton<IClock>(new SystemClock());
+        services.AddSingleton<IMasterControlClient>(_ => new HttpMasterControlClient(masterUrl));
+        services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
+
+        services.AddSingleton<ServiceStatusViewModel>();
+        services.AddSingleton<JobsListViewModel>();
+        services.AddSingleton<JobDetailsViewModel>();
+        services.AddSingleton<NewJobWizardViewModel>();
+        services.AddSingleton<ProfilesViewModel>();
+        services.AddSingleton<ReportsListViewModel>();
+        services.AddSingleton<MainWindowViewModel>();
+
+        _services = services.BuildServiceProvider();
+
+        var window = new MainWindow
+        {
+            DataContext = _services.GetRequiredService<MainWindowViewModel>()
+        };
+        window.Show();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if (_services is IDisposable disposable) disposable.Dispose();
+        base.OnExit(e);
+    }
+}

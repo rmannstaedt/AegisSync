@@ -1,0 +1,212 @@
+namespace AegisSync.Infrastructure;
+
+public sealed class FileSystemJobStore : IJobStore
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+
+    private readonly string _root;
+    private readonly IClock _clock;
+    private readonly JsonSyncPlanWriter _planWriter = new();
+    private readonly JsonSyncPlanReader _planReader = new();
+
+    public FileSystemJobStore(string root, IClock clock)
+    {
+        _root = root;
+        _clock = clock;
+    }
+
+    public static string DefaultRoot =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "AegisSync", "Jobs");
+
+    public async Task<JobHandle> CreateJobAsync(
+        SyncPlan plan,
+        string? profileId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
+            ? Guid.NewGuid().ToString("N")
+            : plan.RunIdCandidate;
+        EndpointJobLayout.EnsureSafeSegment(runId);
+
+        var jobFolder = Path.Combine(_root, runId);
+        Directory.CreateDirectory(jobFolder);
+        Directory.CreateDirectory(Path.Combine(jobFolder, "logs"));
+        Directory.CreateDirectory(Path.Combine(jobFolder, "reports"));
+
+        var metadata = new JobMetadata
+        {
+            RunId = runId,
+            CreatedAt = _clock.UtcNow,
+            ProfileId = profileId,
+            Status = JobStatus.Created,
+            LastUpdatedAt = _clock.UtcNow
+        };
+
+        await WriteJobJsonAsync(jobFolder, metadata, cancellationToken);
+        await _planWriter.WriteAsync(plan, Path.Combine(jobFolder, "plan.json"), cancellationToken);
+
+        var eventLogPath = Path.Combine(jobFolder, "action-events.jsonl");
+        if (!File.Exists(eventLogPath))
+            await File.WriteAllTextAsync(eventLogPath, "", cancellationToken);
+
+        return new JobHandle
+        {
+            RunId = runId,
+            JobFolder = jobFolder,
+            Metadata = metadata,
+            Plan = plan,
+            EventLog = new JsonlActionEventLog(eventLogPath)
+        };
+    }
+
+    public async Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        EndpointJobLayout.EnsureSafeSegment(runId);
+        var jobFolder = Path.Combine(_root, runId);
+        if (!Directory.Exists(jobFolder))
+            throw new DirectoryNotFoundException($"Job folder not found: {jobFolder}");
+
+        var metadata = await ReadJobJsonAsync(jobFolder, cancellationToken);
+        var plan = await _planReader.ReadAsync(Path.Combine(jobFolder, "plan.json"), cancellationToken);
+        var eventLogPath = Path.Combine(jobFolder, "action-events.jsonl");
+
+        return new JobHandle
+        {
+            RunId = runId,
+            JobFolder = jobFolder,
+            Metadata = metadata,
+            Plan = plan,
+            EventLog = new JsonlActionEventLog(eventLogPath)
+        };
+    }
+
+    public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(EnumerateSummaries(filter: null));
+
+    public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(EnumerateSummaries(filter: s => !JobStatuses.IsTerminal(s.Status)));
+
+    public async Task UpdateStatusAsync(
+        JobHandle job,
+        JobStatus status,
+        CancellationToken cancellationToken = default)
+    {
+        var updated = job.Metadata with { Status = status, LastUpdatedAt = _clock.UtcNow };
+        await WriteJobJsonAsync(job.JobFolder, updated, cancellationToken);
+        // JobHandle.Metadata is init-only; callers that need the fresh value should reload.
+        // We don't mutate the in-memory record on purpose — recovery and status callers
+        // always read job.json directly.
+    }
+
+    public async Task WriteCurrentStateAsync(
+        JobHandle job,
+        IReadOnlyList<ActionCurrentState> states,
+        CancellationToken cancellationToken = default)
+    {
+        var dto = new
+        {
+            schemaVersion = "1",
+            runId = job.RunId,
+            generatedAt = _clock.UtcNow,
+            actions = states.Select(s => new
+            {
+                actionId = s.ActionId,
+                state = s.State.ToString(),
+                lastTransitionAt = s.LastTransitionAt,
+                lastMessage = s.LastMessage
+            }).ToArray()
+        };
+
+        var path = Path.Combine(job.JobFolder, "current-state.json");
+        await using var stream = new FileStream(
+            path, FileMode.Create, FileAccess.Write, FileShare.None,
+            bufferSize: 4096, useAsync: true);
+        await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
+    }
+
+    public async Task WriteReportAsync(
+        JobHandle job,
+        string reportFileName,
+        string content,
+        CancellationToken cancellationToken = default)
+    {
+        var path = Path.Combine(job.JobFolder, "reports", reportFileName);
+        await File.WriteAllTextAsync(path, content, Encoding.UTF8, cancellationToken);
+    }
+
+    private IReadOnlyList<JobSummary> EnumerateSummaries(Func<JobSummary, bool>? filter)
+    {
+        var summaries = new List<JobSummary>();
+        if (!Directory.Exists(_root)) return summaries;
+
+        foreach (var jobFolder in Directory.EnumerateDirectories(_root))
+        {
+            var jobJsonPath = Path.Combine(jobFolder, "job.json");
+            if (!File.Exists(jobJsonPath)) continue;
+            try
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(jobJsonPath));
+                var root = doc.RootElement;
+                var runId = root.GetProperty("runId").GetString()!;
+                var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
+                var status = root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String
+                    ? Enum.Parse<JobStatus>(st.GetString()!, ignoreCase: true)
+                    : JobStatus.Created;
+                var summary = new JobSummary(runId, createdAt, jobFolder, status);
+                if (filter is null || filter(summary))
+                    summaries.Add(summary);
+            }
+            catch
+            {
+                // Skip unreadable job folders.
+            }
+        }
+        return summaries;
+    }
+
+    private static async Task WriteJobJsonAsync(string jobFolder, JobMetadata metadata, CancellationToken ct)
+    {
+        var dto = new
+        {
+            schemaVersion = metadata.SchemaVersion,
+            runId = metadata.RunId,
+            createdAt = metadata.CreatedAt,
+            profileId = metadata.ProfileId,
+            status = metadata.Status.ToString(),
+            lastUpdatedAt = metadata.LastUpdatedAt
+        };
+        var path = Path.Combine(jobFolder, "job.json");
+        await using var stream = new FileStream(
+            path, FileMode.Create, FileAccess.Write, FileShare.None,
+            bufferSize: 4096, useAsync: true);
+        await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
+    }
+
+    private static async Task<JobMetadata> ReadJobJsonAsync(string jobFolder, CancellationToken ct)
+    {
+        var path = Path.Combine(jobFolder, "job.json");
+        await using var stream = File.OpenRead(path);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        var root = doc.RootElement;
+        return new JobMetadata
+        {
+            SchemaVersion = root.TryGetProperty("schemaVersion", out var sv) && sv.ValueKind == JsonValueKind.String
+                ? sv.GetString()! : "2",
+            RunId = root.GetProperty("runId").GetString()!,
+            CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset(),
+            ProfileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
+                ? pid.GetString() : null,
+            Status = root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String
+                ? Enum.Parse<JobStatus>(st.GetString()!, ignoreCase: true)
+                : JobStatus.Created,
+            LastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
+                ? lu.GetDateTimeOffset() : null
+        };
+    }
+}

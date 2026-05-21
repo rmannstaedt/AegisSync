@@ -1,0 +1,130 @@
+# AegisSync Decisions
+
+This file records durable architectural and implementation decisions for AI-assisted work. Update it when a decision changes or a new durable decision is made.
+
+## ADR-001 — Verified sync over blind copy
+
+AegisSync exists to produce trustworthy synchronization jobs, not merely to copy files.
+
+Consequences:
+
+- Copy completion alone is not success.
+- Modified/new files are checksum-verified by default.
+- Reports and durable artifacts matter.
+
+## ADR-002 — Staged workflow
+
+The workflow is:
+
+```text
+preflight -> compare -> plan review -> sync execution -> endpoint verification -> report
+```
+
+Compare and execution are intentionally separated by a reviewable plan.
+
+## ADR-003 — Initial topology
+
+The initial real-world topology is:
+
+```text
+FIREBIRD: UI + master service
+AEGIS: endpoint service
+```
+
+The UI controls and observes. The master service executes. The endpoint service verifies and finalizes local payloads.
+
+## ADR-004 — Service-owned long-running work
+
+Long-running transfer, hashing, verification, finalization, durable execution, and resume logic belong in services and Application workflows,
+not in WPF code-behind or UI ViewModels.
+
+## ADR-005 — Endpoint-local verification
+
+For networked folder pairs, destination-side verification should be performed locally by the endpoint service to avoid reading
+multi-terabyte destination contents back over SMB.
+
+## ADR-006 — File-based endpoint protocol first
+
+The initial remote endpoint communication model uses SMB-visible job/staging/result folders rather than a custom remote API.
+
+Consequences:
+
+- Remote coordination remains inspectable.
+- Job/result artifacts are ordinary files.
+- Endpoint allowlists and ready markers are mandatory safety controls.
+
+## ADR-007 — Destination-volume staging
+
+Large payloads should be staged on the same volume as their final destination to permit cheap same-volume finalization moves.
+
+## ADR-008 — Ready markers declare payload completeness
+
+Endpoint services process ready markers, not raw payload files. A ready marker is written only after payload copy is complete and closed.
+
+## ADR-009 — Job-level resume, not partial-file resume initially
+
+AegisSync supports job-level resume. Interrupted individual file transfers may be redone from the beginning. Partial-file resume is not an early requirement.
+
+## ADR-010 — One-way first, two-way later
+
+The first stable feature set is verified one-way synchronization. Two-way sync requires stored baseline state and explicit conflict handling.
+
+## ADR-011 — Inspectable artifacts
+
+Profiles, manifests, plans, job state, endpoint results, and reports should use inspectable formats such as JSON, JSON Lines, Markdown, and HTML.
+
+## ADR-012 — Hyphenated documentation filenames
+
+Documentation filenames use hyphens, for example `PROJECT-GUIDE.md` and `AegisSync-SystemArchitecture.md`.
+
+## ADR-014 — UI↔master control channel: localhost HTTP + JSON
+
+Phase 8 adds a UI control surface (`AegisSync.Presentation.Wpf`) that needs to drive interactive controls (status polling, cancel, pause/resume, list jobs, list events, list reports) against the master service.
+
+The chosen transport is **localhost HTTP plus a small JSON contract** served by `Microsoft.AspNetCore` (minimal API) hosted inside `AegisSync.Service` when running in the master role. The Phase 6 file-based submit protocol is **retained** (the UI's "Submit" calls into the same `MasterPlanSubmissionService` via HTTP, which then writes the durable submit artifact). HTTP adds *new* surfaces on top.
+
+Rationale:
+
+- Inspectable with `curl`, easier to test than named pipes.
+- Plays well with `Microsoft.Extensions.Hosting`, which is already in the master service.
+- Loopback-only binding (`http://127.0.0.1:<port>`) keeps the API off the network without bringing in TLS work in Phase 8.
+- Submit stays file-based so the durable-artifact safety property of Phase 6 is preserved.
+
+Consequences:
+
+- New port `AegisSync.Application.IMasterControlClient` + concrete `Infrastructure.HttpMasterControlClient`.
+- Master service composition adds Kestrel; default bind `http://127.0.0.1:<port>` with `--http-port` flag (no default port chosen here; lands during 8a).
+- ViewModels (and `Presentation.Tests`) talk to the port, not to HTTP directly; tests use a `FakeMasterControlClient`.
+- Tests cover the HTTP contract end-to-end in `AegisSync.Service.Tests`.
+
+## ADR-015 — MVVM helper: CommunityToolkit.Mvvm
+
+`AegisSync.Presentation` uses `CommunityToolkit.Mvvm` for `ObservableObject`, `[ObservableProperty]`, and `RelayCommand` source generators. No alternative MVVM frameworks are introduced. ViewModels stay `net10.0` (no WPF dependency).
+
+## ADR-016 — Soft pause/resume semantics
+
+Phase 8 introduces job-level **soft pause/resume**, not action-level. When paused:
+
+- The master finishes the currently-executing action.
+- The executor's outer loop (`ResumableStagedExecutor.ExecuteAsync` → inner `StagedTransferExecutor.ExecuteAsync`) checks an `IJobPauseController` between actions and waits (with cancellation support) while the job is paused.
+- Resume releases the gate.
+
+Pause state is **in-process only**: not durable, not propagated to the endpoint. On master-host restart, any paused job comes back up as Running and continues. This matches `SR-JOB-004` (job-level resume); per-action restart from beginning remains the contract. A future hardening phase may add durable pause state.
+
+Cancel uses the existing `CancellationToken` plumbing — the in-flight action is interrupted; the job stays Running so master-host recovery picks it back up. Cancelling a paused job is allowed and immediately throws `OperationCanceledException` from the pause gate.
+
+## ADR-013 — Endpoint-owned durable state, no time-based stale heuristics
+
+Recovery decisions on the endpoint are driven by explicit durable state, not by inferences from file age, modification timestamps, or any other indirect signal.
+
+The endpoint continuously maintains durable per-claim state during normal operation. On restart, recovery reconstructs that state from artifacts. Anything in `working/` that does not correspond to a freshly-resumed in-process operation is transitioned to `abandoned/` with a structured reason code. "Stale" is not a state; the absence of clear ownership is itself the evidence.
+
+Consequences:
+
+- The endpoint must write durable state updates as it claims, hashes, verifies, finalizes, fails, or abandons work, not only at restart.
+- A runtime `IEndpointOperationRegistry` represents live operations; durable artifacts represent persisted truth. Recovery reasons over both.
+- The vocabulary of endpoint states (`queued`, `working`, `completed`, `failed`, `abandoned`) and abandonment reasons (`EndpointRestartedWithClaimedMarker`, `PayloadWithoutReadyMarker`, `MarkerReferencesMissingPayload`, `MalformedMarker`, ...) lives in Domain.
+- The master applies the same model to its own FIREBIRD-side staging for consistency.
+- Time thresholds, "old enough to be stale" rules, and any similar heuristics are rejected as the basis for safety decisions.
+
+See `.ai/context/phase7-resume-design.md` for the detailed model.

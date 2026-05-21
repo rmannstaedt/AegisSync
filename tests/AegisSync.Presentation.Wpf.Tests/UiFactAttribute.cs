@@ -1,0 +1,19 @@
+namespace AegisSync.Presentation.Wpf.Tests;
+
+public sealed class UiFactAttribute : FactAttribute
+{
+    public UiFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "WPF UI automation tests require Windows.";
+            return;
+        }
+
+        if (!string.Equals(Environment.GetEnvironmentVariable("AEGISSYNC_RUN_UI_TESTS"), "1",
+                StringComparison.Ordinal))
+        {
+            Skip = "Set AEGISSYNC_RUN_UI_TESTS=1 to run WPF UI automation tests.";
+        }
+    }
+}

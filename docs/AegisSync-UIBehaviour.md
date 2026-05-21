@@ -1,0 +1,175 @@
+# AegisSync UI Behaviour Rules
+
+These rules define stable UI behaviour without committing to exact screen layout. They are suitable for WPF ViewModel design and tests
+even while the visual design is still early.
+
+## UI role
+
+### UI-ROLE-001 — UI is a control surface
+
+The UI controls and observes jobs. It does not perform long-running transfer, hashing, verification, endpoint finalization,
+durable job execution, or resume logic.
+
+### UI-ROLE-002 — Services own execution state
+
+The UI displays service state but does not become the durable source of job truth.
+
+### UI-ROLE-003 — UI actions map to explicit workflow stages
+
+UI commands should make the current stage clear: preflight, compare, plan review, execution, verification, report, repair/retry.
+
+## Profile and folder-pair behaviour
+
+### UI-PROFILE-001 — Profiles are user-visible
+
+The UI allows users to create, load, save, rename, and delete profiles.
+
+### UI-PROFILE-002 — Unsaved profile changes are visible
+
+The UI should make unsaved profile/folder-pair changes visible and should not discard them silently.
+
+### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
+
+The UI lists folder pairs with enabled state, display name, left path, right path, sync mode, compare mode, and verification mode.
+
+### UI-FOLDERPAIR-002 — Folder pairs can be enabled or disabled
+
+The user can enable or disable each folder pair.
+
+### UI-FOLDERPAIR-003 — Direction is explicit
+
+For one-way sync, the UI must make the authoritative side and direction clear.
+
+## Preflight and compare behaviour
+
+### UI-PREFLIGHT-001 — Preflight problems are separated by severity
+
+The UI should distinguish blocking errors from warnings.
+
+### UI-PREFLIGHT-002 — Unsafe path relationships are prominent
+
+Nested source/destination hazards must be shown clearly.
+
+### UI-COMPARE-001 — Compare creates a plan or explainable failure
+
+A compare run either produces a proposed plan or explains why it could not.
+
+### UI-COMPARE-002 — Compare mode is visible
+
+The UI shows whether a run used fast compare or checksum compare.
+
+## Plan review behaviour
+
+### UI-PLAN-001 — Plan review is mandatory before execution
+
+The user must be able to review proposed actions before execution.
+
+### UI-PLAN-002 — Plan summaries are visible
+
+The UI shows action counts, total bytes, conflicts, errors, target-only files, and other important summaries before execution.
+
+### UI-PLAN-003 — Plan actions can be filtered
+
+The UI should allow filtering by folder pair, action type, status, conflict state, and error state.
+
+### UI-PLAN-004 — Safe action editing only
+
+The UI permits only safe plan edits such as approve, skip, quarantine, rename incoming, or leave conflict unresolved.
+
+### UI-PLAN-005 — Action reasons are visible
+
+Users should be able to see why each action was proposed.
+
+### UI-PLAN-006 — Ambiguous keep-both wording is avoided
+
+Use explicit language such as “rename incoming file” or “copy incoming as numbered duplicate.”
+
+## Execution control behaviour
+
+### UI-EXEC-001 — Execution starts only from an approved plan
+
+The UI must not start execution without an approved plan.
+
+### UI-EXEC-002 — Execution is submitted to the master service
+
+The UI submits approved jobs to the FIREBIRD master service rather than executing them directly.
+
+### UI-EXEC-003 — Long-running commands do not block UI
+
+The UI thread must remain responsive during scan, compare, copy, hash, verification, and report operations.
+
+### UI-EXEC-004 — Pause/resume/cancel states are visible
+
+The UI shows whether pause, resume, cancel, and retry are available and what state the job is in.
+
+## Progress and status behaviour
+
+### UI-STATUS-001 — Progress distinguishes workflow stage
+
+The UI shows whether work is scanning, comparing, awaiting approval, copying, awaiting endpoint verification, verifying, finalizing, reporting, or complete.
+
+### UI-STATUS-002 — Per-action state is visible when useful
+
+For large jobs, users should be able to inspect per-action status.
+
+### UI-STATUS-003 — Endpoint status is visible
+
+The UI should display relevant master service and endpoint service availability/status.
+
+### UI-STATUS-004 — Copy success and verification success are distinct
+
+The UI must not present copied files as verified until checksum verification has succeeded.
+
+### UI-STATUS-005 — Failures remain inspectable
+
+Failures, mismatches, skipped actions, and unstable files should remain available after the job completes.
+
+## Warning behaviour
+
+### UI-WARN-001 — Deletion requires strong warning
+
+Deletion requires clear warning and explicit user action/configuration.
+
+### UI-WARN-002 — Replacement without quarantine requires warning
+
+Replacement of existing files without quarantine should be clearly signposted.
+
+### UI-WARN-003 — No-verification mode requires warning
+
+If no-verification mode is available, the UI must make clear that no content proof will be produced.
+
+### UI-WARN-004 — Conflicts are not hidden
+
+Conflicts must remain visible until explicitly resolved or left unresolved.
+
+### UI-WARN-005 — Source-changed actions are visible
+
+Files that changed during scan/hash/transfer must be shown as unstable or invalid rather than successful.
+
+## Report behaviour
+
+### UI-REPORT-001 — Reports are easy to open
+
+After a run completes, the UI should provide a clear way to open the final report.
+
+### UI-REPORT-002 — Report history is available later
+
+The UI should eventually expose previous reports.
+
+### UI-REPORT-003 — Report state matches job state
+
+The UI should not display a job as successfully complete if the report indicates failures or mismatches.
+
+## Early UI scope
+
+### UI-SCOPE-001 — Initial UI may be minimal
+
+The initial UI may be simple as long as it preserves profile/folder-pair management, compare, plan review, approval, status, and report access.
+
+### UI-SCOPE-002 — Layout is not yet fixed
+
+These rules constrain behaviour, not exact layout, colors, screen structure, or visual style.
+
+### UI-SCOPE-003 — ViewModel tests should target behaviour
+
+Early UI tests should focus on ViewModel state and command behaviour rather than brittle visual automation.

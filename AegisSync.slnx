@@ -1,3 +1,67 @@
 <Solution>
-  <Project Path="AegisSync.csproj" />
+  <Folder Name="/Solution Items/">
+    <File Path="AGENTS.md" />
+    <File Path="CLAUDE.md" />
+    <File Path="Directory.Build.props" />
+    <File Path="README.md" />
+  </Folder>
+
+  <Folder Name="/docs/">
+    <File Path="docs/PROJECT-GUIDE.md" />
+    <File Path="docs/AegisSync-CliReference.md" />
+    <File Path="docs/AegisSync-Design.md" />
+    <File Path="docs/AegisSync-Requirements.md" />
+    <File Path="docs/AegisSync-SystemArchitecture.md" />
+    <File Path="docs/AegisSync-ImplementationPlan.md" />
+    <File Path="docs/AegisSync-NumberedRules-Index.md" />
+    <File Path="docs/AegisSync-BusinessRules.md" />
+    <File Path="docs/AegisSync-SafetyRequirements.md" />
+    <File Path="docs/AegisSync-QualityRequirements.md" />
+    <File Path="docs/AegisSync-UIBehaviour.md" />
+    <File Path="docs/AegisSync-UIConcept.md" />
+    <File Path="docs/Claude-Code-Operating-Reference.md" />
+  </Folder>
+  <Folder Name="/.ai/" />
+
+  <Folder Name="/.ai/context/">
+    <File Path=".ai/context/architecture.md" />
+    <File Path=".ai/context/decisions.md" />
+    <File Path=".ai/context/HANDOFF.md" />
+    <File Path=".ai/context/phase7-resume-design.md" />
+    <File Path=".ai/context/phase8-ui-control-channel-design.md" />
+    <File Path=".ai/context/progress.md" />
+  </Folder>
+
+  <Folder Name="/.ai/prompts/">
+    <File Path=".ai/prompts/onboarding.md" />
+  </Folder>
+
+  <Folder Name="/.ai/skills/">
+    <File Path=".ai/skills/architecture-review.md" />
+    <File Path=".ai/skills/code-review.md" />
+    <File Path=".ai/skills/documentation-refresh.md" />
+    <File Path=".ai/skills/handoff-generation.md" />
+    <File Path=".ai/skills/refactor-planning.md" />
+  </Folder>
+
+  <Folder Name="/.ai/standards/">
+    <File Path=".ai/standards/architecture-principles.md" />
+    <File Path=".ai/standards/coding-standards.md" />
+    <File Path=".ai/standards/persistence-and-artifacts.md" />
+    <File Path=".ai/standards/service-and-job-design.md" />
+    <File Path=".ai/standards/ui-mechanics.md" />
+  </Folder>
+  <Project Path="src/AegisSync.Application/AegisSync.Application.csproj" />
+  <Project Path="src/AegisSync.Cli/AegisSync.Cli.csproj" />
+  <Project Path="src/AegisSync.Domain/AegisSync.Domain.csproj" />
+  <Project Path="src/AegisSync.Infrastructure/AegisSync.Infrastructure.csproj" />
+  <Project Path="src/AegisSync.Presentation/AegisSync.Presentation.csproj" />
+  <Project Path="src/AegisSync.Presentation.Wpf/AegisSync.Presentation.Wpf.csproj" />
+  <Project Path="src/AegisSync.Service/AegisSync.Service.csproj" />
+  <Project Path="tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj" />
+  <Project Path="tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj" />
+  <Project Path="tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj" />
+  <Project Path="tests/AegisSync.Presentation.Tests/AegisSync.Presentation.Tests.csproj" />
+  <Project Path="tests/AegisSync.Presentation.Wpf.Tests/AegisSync.Presentation.Wpf.Tests.csproj" />
+  <Project Path="tests/AegisSync.Service.Tests/AegisSync.Service.Tests.csproj" />
 </Solution>

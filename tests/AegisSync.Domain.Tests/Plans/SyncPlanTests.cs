@@ -1,0 +1,81 @@
+namespace AegisSync.Domain.Tests;
+
+public class SyncPlanTests
+{
+    [Fact]
+    public void NewPlan_DefaultSchemaVersion_IsOne()
+    {
+        Assert.Equal("1", new SyncPlan().SchemaVersion);
+    }
+
+    [Fact]
+    public void NewPlan_DefaultSyncMode_IsVerifyOnly()
+    {
+        // VerifyOnly is the safest default — no copies, no destructive operations.
+        Assert.Equal(SyncMode.VerifyOnly, new SyncPlan().SyncMode);
+    }
+
+    [Fact]
+    public void NewPlan_DefaultCompareMode_IsFast()
+    {
+        Assert.Equal(CompareMode.Fast, new SyncPlan().CompareMode);
+    }
+
+    [Fact]
+    public void NewPlan_Actions_IsEmpty()
+    {
+        Assert.Empty(new SyncPlan().Actions);
+    }
+
+    [Fact]
+    public void SyncAction_RequiresIdPathTypeAndReason()
+    {
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.OnlyInLeft
+        };
+        Assert.Equal("act-0001", action.ActionId);
+        Assert.Equal("a.txt", action.RelativePath.Value);
+        Assert.Equal(SyncActionType.CopyNew, action.Type);
+        Assert.Equal(ActionReason.OnlyInLeft, action.Reason);
+    }
+
+    [Fact]
+    public void SyncAction_OptionalExpectedFields_DefaultToNull()
+    {
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.Report,
+            Reason = ActionReason.Same
+        };
+        Assert.Null(action.ExpectedSizeBytes);
+        Assert.Null(action.ExpectedLastModifiedUtc);
+        Assert.Null(action.ExpectedChecksum);
+        Assert.Null(action.ExpectedChecksumAlgorithm);
+    }
+
+    [Fact]
+    public void SyncActionType_HasNoDeleteValue()
+    {
+        // BR-DELETE-001: deletion is never the default; it must not exist as a
+        // first-class action type in the standard plan vocabulary.
+        var names = Enum.GetNames<SyncActionType>();
+        Assert.DoesNotContain("Delete", names);
+    }
+
+    [Fact]
+    public void ActionReason_ContainsAllDiffOutcomes()
+    {
+        var names = Enum.GetNames<ActionReason>();
+        Assert.Contains("Same", names);
+        Assert.Contains("OnlyInLeft", names);
+        Assert.Contains("OnlyInRight", names);
+        Assert.Contains("Different", names);
+        Assert.Contains("Unstable", names);
+    }
+}

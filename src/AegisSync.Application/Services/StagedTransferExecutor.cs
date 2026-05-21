@@ -1,0 +1,312 @@
+namespace AegisSync.Application;
+
+// Phase 5 executor. Runs a whole plan through the master/endpoint staged-transfer protocol.
+//
+// Per-action state machine emitted to the event log:
+//   Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized
+//                                                                         → DestinationVerificationFailed
+//                                                                         → Failed
+// Source drift or missing source short-circuits to Skipped.
+public sealed class StagedTransferExecutor : IStagedPlanExecutor
+{
+    private readonly IFileSystem _fs;
+    private readonly MasterStagingService _stagingService;
+    private readonly IEndpointResultReader _resultReader;
+    private readonly IClock _clock;
+    private readonly StagedTransferExecutorOptions _options;
+    private readonly IJobPauseController? _pauseController;
+
+    public StagedTransferExecutor(
+        IFileSystem fs,
+        MasterStagingService stagingService,
+        IEndpointResultReader resultReader,
+        IClock clock,
+        StagedTransferExecutorOptions? options = null,
+        IJobPauseController? pauseController = null)
+    {
+        _fs = fs;
+        _stagingService = stagingService;
+        _resultReader = resultReader;
+        _clock = clock;
+        _options = options ?? new StagedTransferExecutorOptions();
+        _pauseController = pauseController;
+    }
+
+    public async Task ExecuteAsync(
+        JobHandle job,
+        string endpointJobsFolder,
+        CancellationToken cancellationToken = default)
+    {
+        foreach (var action in job.Plan.Actions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Phase 8 (ADR-016): honor soft pause/cancel between actions.
+            if (_pauseController is not null)
+            {
+                if (_pauseController.IsCancelRequested(job.RunId))
+                    throw new OperationCanceledException("Cancelled via control channel.");
+                await _pauseController.WaitWhilePausedAsync(job.RunId, cancellationToken);
+                if (_pauseController.IsCancelRequested(job.RunId))
+                    throw new OperationCanceledException("Cancelled via control channel.");
+            }
+
+            // Track the last state emitted so an outer-catch failure event records
+            // an accurate FromState (L1).
+            var last = ActionState.Approved;
+
+            try
+            {
+                await ExecuteSingleAsync(job, action, endpointJobsFolder, s => last = s, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // SR-FILE-005: contained per-action error.
+                await EmitAsync(job, action, last, ActionState.Failed,
+                    "Unhandled error",
+                    new Dictionary<string, string> { ["error"] = ex.Message },
+                    cancellationToken);
+            }
+        }
+    }
+
+    private async Task ExecuteSingleAsync(
+        JobHandle job, SyncAction action, string endpointJobs,
+        Action<ActionState> recordState, CancellationToken ct)
+    {
+        switch (action.Type)
+        {
+            case SyncActionType.CopyNew:
+            case SyncActionType.CopyOverwrite:
+                await ExecuteCopyAsync(job, action, endpointJobs, recordState, ct);
+                break;
+
+            case SyncActionType.Verify:
+                await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Failed,
+                    "Verify actions are not supported in staged mode yet.", null, recordState, ct);
+                break;
+
+            case SyncActionType.Report:
+                await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Finalized,
+                    "Reported; no action taken.", null, recordState, ct);
+                break;
+        }
+    }
+
+    private async Task ExecuteCopyAsync(
+        JobHandle job, SyncAction action, string endpointJobs,
+        Action<ActionState> recordState, CancellationToken ct)
+    {
+        var sourcePath = CombineUnderRoot(job.Plan.LeftRoot, action.RelativePath);
+        var finalDestPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);
+
+        var meta = _fs.TryGetMetadata(sourcePath);
+        if (meta is null)
+        {
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                "Source missing at execution time.",
+                new() { ["sourcePath"] = sourcePath }, recordState, ct);
+            return;
+        }
+        if (HasDrifted(action, meta))
+        {
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                "Source drifted from plan (size or mtime changed).",
+                new() { ["sourcePath"] = sourcePath }, recordState, ct);
+            return;
+        }
+
+        await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.CopyingToStaging,
+            "Streaming source to destination-volume staging.", null, recordState, ct);
+
+        StageOutcome stage;
+        try
+        {
+            stage = await _stagingService.StageFileAsync(
+                sourcePath: sourcePath,
+                finalDestinationPath: finalDestPath,
+                endpointJobsFolder: endpointJobs,
+                relativePath: action.RelativePath,            // M2: preserve subpath
+                runId: job.RunId,
+                actionId: action.ActionId,
+                finalizationMode: action.Type == SyncActionType.CopyOverwrite
+                    ? FinalizationMode.Overwrite
+                    : FinalizationMode.CreateNew,
+                expectedDestinationSizeBytes: action.ExpectedDestinationSizeBytes,
+                expectedDestinationLastModifiedUtc: action.ExpectedDestinationLastModifiedUtc,
+                cancellationToken: ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await EmitAndTrackAsync(job, action, ActionState.CopyingToStaging, ActionState.Failed,
+                $"Staging failed: {ex.Message}",
+                new() { ["error"] = ex.Message }, recordState, ct);
+            return;
+        }
+
+        await EmitAndTrackAsync(job, action, ActionState.CopyingToStaging, ActionState.CopiedToStaging,
+            $"Staged {stage.Marker.ExpectedSizeBytes} bytes; hash={stage.Marker.ExpectedChecksum}.",
+            new()
+            {
+                ["stagingPath"] = stage.StagedPayloadPath,
+                ["stagingHash"] = stage.Marker.ExpectedChecksum,
+                ["bytes"] = stage.Marker.ExpectedSizeBytes.ToString()
+            },
+            recordState, ct);
+
+        if (_options.AfterStageAsync is not null)
+            await _options.AfterStageAsync(stage, ct);
+
+        await EmitAndTrackAsync(job, action, ActionState.CopiedToStaging, ActionState.DestinationVerifying,
+            "Awaiting endpoint result.",
+            new() { ["markerPath"] = stage.MarkerPath }, recordState, ct);
+
+        var pollOutcome = await PollForResultAsync(endpointJobs, job.RunId, action.ActionId, ct);
+
+        switch (pollOutcome.Kind)
+        {
+            case PollResultKind.Succeeded:
+                await EmitAndTrackAsync(job, action,
+                    ActionState.DestinationVerifying, ActionState.Finalized,
+                    "Endpoint finalized.",
+                    new()
+                    {
+                        ["actualHash"] = pollOutcome.Result?.ActualChecksum ?? "",
+                        ["expectedHash"] = pollOutcome.Result?.ExpectedChecksum ?? ""
+                    }, recordState, ct);
+                break;
+
+            case PollResultKind.HashMismatch:
+                {
+                    var fp = EndpointJobLayout.FailedPayloadPath(endpointJobs, job.RunId, action.ActionId);
+                    await EmitAndTrackAsync(job, action,
+                        ActionState.DestinationVerifying, ActionState.DestinationVerificationFailed,
+                        $"Endpoint hash mismatch: expected {pollOutcome.Failure?.ExpectedChecksum}, got {pollOutcome.Failure?.ActualChecksum}.",
+                        new()
+                        {
+                            ["failedPayloadPath"] = fp,
+                            ["actualHash"] = pollOutcome.Failure?.ActualChecksum ?? "",
+                            ["expectedHash"] = pollOutcome.Failure?.ExpectedChecksum ?? ""
+                        }, recordState, ct);
+                    break;
+                }
+
+            case PollResultKind.Rejected:
+                await EmitAndTrackAsync(job, action,
+                    ActionState.DestinationVerifying, ActionState.Failed,
+                    "Endpoint rejected (allowlist).",
+                    new() { ["message"] = pollOutcome.Failure?.Message ?? "" }, recordState, ct);
+                break;
+
+            case PollResultKind.OtherFailure:
+                await EmitAndTrackAsync(job, action,
+                    ActionState.DestinationVerifying, ActionState.Failed,
+                    $"Endpoint failure: {pollOutcome.Failure?.FailureStage}.",
+                    new()
+                    {
+                        ["failureStage"] = pollOutcome.Failure?.FailureStage ?? "",
+                        ["message"] = pollOutcome.Failure?.Message ?? ""
+                    }, recordState, ct);
+                break;
+
+            case PollResultKind.Timeout:
+                await EmitAndTrackAsync(job, action,
+                    ActionState.DestinationVerifying, ActionState.Failed,
+                    "Timed out waiting for endpoint result.", null, recordState, ct);
+                break;
+        }
+    }
+
+    private enum PollResultKind { Succeeded, HashMismatch, Rejected, OtherFailure, Timeout }
+
+    private sealed record PollResult(
+        PollResultKind Kind,
+        EndpointResult? Result,
+        EndpointFailure? Failure);
+
+    private async Task<PollResult> PollForResultAsync(
+        string endpointJobs, string runId, string actionId, CancellationToken ct)
+    {
+        var completedPath = EndpointJobLayout.CompletedResultPath(endpointJobs, runId, actionId);
+        var failurePath = EndpointJobLayout.FailedFailurePath(endpointJobs, runId, actionId);
+        var deadline = _clock.UtcNow + _options.PerActionTimeout;
+
+        while (_clock.UtcNow < deadline)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            if (_fs.FileExists(completedPath))
+            {
+                var result = await _resultReader.TryReadResultAsync(completedPath, ct);
+                if (result is not null && result.Status == EndpointResultStatus.Succeeded)
+                    return new PollResult(PollResultKind.Succeeded, result, null);
+            }
+
+            if (_fs.FileExists(failurePath))
+            {
+                var failure = await _resultReader.TryReadFailureAsync(failurePath, ct);
+                if (failure is not null)
+                {
+                    return failure.FailureStage switch
+                    {
+                        "AllowlistViolation" => new PollResult(PollResultKind.Rejected, null, failure),
+                        "EndpointHashMismatch" => new PollResult(PollResultKind.HashMismatch, null, failure),
+                        _ => new PollResult(PollResultKind.OtherFailure, null, failure)
+                    };
+                }
+            }
+
+            await Task.Delay(_options.PollInterval, ct);
+        }
+
+        return new PollResult(PollResultKind.Timeout, null, null);
+    }
+
+    private static bool HasDrifted(SyncAction action, FileMetadataSnapshot meta)
+    {
+        if (action.ExpectedSizeBytes is { } expectedSize && expectedSize != meta.SizeBytes) return true;
+        if (action.ExpectedLastModifiedUtc is { } expectedMtime && expectedMtime != meta.LastModifiedUtc) return true;
+        return false;
+    }
+
+    private static string CombineUnderRoot(string root, RelativeFilePath relative)
+    {
+        var native = relative.Value.Replace('/', Path.DirectorySeparatorChar);
+        return Path.Combine(root, native);
+    }
+
+    private async Task EmitAndTrackAsync(
+        JobHandle job, SyncAction action,
+        ActionState from, ActionState to,
+        string? message, Dictionary<string, string>? details,
+        Action<ActionState> recordState, CancellationToken ct)
+    {
+        recordState(to);
+        await EmitAsync(job, action, from, to, message, details, ct);
+    }
+
+    private async Task EmitAsync(
+        JobHandle job, SyncAction action,
+        ActionState from, ActionState to,
+        string? message, IReadOnlyDictionary<string, string>? details,
+        CancellationToken ct)
+    {
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = action.ActionId,
+            Timestamp = _clock.UtcNow,
+            FromState = from,
+            ToState = to,
+            Message = message,
+            Details = details
+        }, ct);
+    }
+}

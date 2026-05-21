@@ -1,0 +1,146 @@
+namespace AegisSync.Infrastructure.Tests;
+
+public sealed class JsonSyncPlanRoundTripTests : IDisposable
+{
+    private readonly TempDirectory _dir = new();
+    private readonly JsonSyncPlanWriter _writer = new();
+    private readonly JsonSyncPlanReader _reader = new();
+
+    public void Dispose() => _dir.Dispose();
+
+    private string PlanPath() => System.IO.Path.Combine(_dir.Root, "plan.json");
+
+    [Fact]
+    public async Task RoundTrip_EmptyPlan_PreservesMetadata()
+    {
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-1",
+            LeftRoot = @"C:\Left",
+            RightRoot = @"C:\Right",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = new DateTimeOffset(2025, 6, 1, 12, 0, 0, TimeSpan.Zero),
+            Actions = []
+        };
+        var path = PlanPath();
+        await _writer.WriteAsync(plan, path);
+
+        var read = await _reader.ReadAsync(path);
+
+        Assert.Equal("1", read.SchemaVersion);
+        Assert.Equal(plan.RunIdCandidate, read.RunIdCandidate);
+        Assert.Equal(plan.LeftRoot, read.LeftRoot);
+        Assert.Equal(plan.RightRoot, read.RightRoot);
+        Assert.Equal(plan.SyncMode, read.SyncMode);
+        Assert.Equal(plan.CompareMode, read.CompareMode);
+        Assert.Equal(plan.GeneratedAt, read.GeneratedAt);
+        Assert.Empty(read.Actions);
+    }
+
+    [Fact]
+    public async Task RoundTrip_PlanWithActions_PreservesAllActionFields()
+    {
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-2",
+            LeftRoot = @"C:\Left",
+            RightRoot = @"C:\Right",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Fast,
+            GeneratedAt = new DateTimeOffset(2025, 6, 1, 12, 0, 0, TimeSpan.Zero),
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.txt"),
+                    Type = SyncActionType.CopyOverwrite,
+                    Reason = ActionReason.Different,
+                    ExpectedSizeBytes = 1024,
+                    ExpectedLastModifiedUtc = new DateTimeOffset(2025, 1, 15, 0, 0, 0, TimeSpan.Zero),
+                    ExpectedChecksum = "abc123",
+                    ExpectedChecksumAlgorithm = "SHA-256",
+                    ExpectedDestinationSizeBytes = 2048,
+                    ExpectedDestinationLastModifiedUtc = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero)
+                },
+                new SyncAction
+                {
+                    ActionId = "act-0002",
+                    RelativePath = RelativeFilePath.Parse("sub/c.txt"),
+                    Type = SyncActionType.Report,
+                    Reason = ActionReason.OnlyInRight
+                }
+            ]
+        };
+
+        var path = PlanPath();
+        await _writer.WriteAsync(plan, path);
+        var read = await _reader.ReadAsync(path);
+
+        Assert.Equal(2, read.Actions.Count);
+
+        var a = read.Actions.Single(x => x.RelativePath.Value == "a.txt");
+        Assert.Equal("act-0001", a.ActionId);
+        Assert.Equal(SyncActionType.CopyOverwrite, a.Type);
+        Assert.Equal(ActionReason.Different, a.Reason);
+        Assert.Equal(1024, a.ExpectedSizeBytes);
+        Assert.Equal(new DateTimeOffset(2025, 1, 15, 0, 0, 0, TimeSpan.Zero), a.ExpectedLastModifiedUtc);
+        Assert.Equal("abc123", a.ExpectedChecksum);
+        Assert.Equal("SHA-256", a.ExpectedChecksumAlgorithm);
+        Assert.Equal(2048, a.ExpectedDestinationSizeBytes);
+        Assert.Equal(new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero), a.ExpectedDestinationLastModifiedUtc);
+
+        var c = read.Actions.Single(x => x.RelativePath.Value == "sub/c.txt");
+        Assert.Equal(SyncActionType.Report, c.Type);
+        Assert.Equal(ActionReason.OnlyInRight, c.Reason);
+        Assert.Null(c.ExpectedSizeBytes);
+        Assert.Null(c.ExpectedLastModifiedUtc);
+        Assert.Null(c.ExpectedChecksum);
+        Assert.Null(c.ExpectedChecksumAlgorithm);
+    }
+
+    [Fact]
+    public async Task RoundTrip_PlanIncludesSchemaVersion()
+    {
+        var plan = new SyncPlan { RunIdCandidate = "r" };
+        var path = PlanPath();
+        await _writer.WriteAsync(plan, path);
+
+        var json = await File.ReadAllTextAsync(path);
+        Assert.Contains("\"schemaVersion\"", json);
+        Assert.Contains("\"1\"", json);
+    }
+
+    [Fact]
+    public async Task Reader_UnknownSchemaVersion_Throws()
+    {
+        var path = PlanPath();
+        const string bogus = """
+            {
+              "schemaVersion": "999",
+              "runIdCandidate": "r",
+              "leftRoot": "L",
+              "rightRoot": "R",
+              "syncMode": "OneWayLeftToRight",
+              "compareMode": "Fast",
+              "generatedAt": "2025-01-01T00:00:00+00:00",
+              "actions": []
+            }
+            """;
+        await File.WriteAllTextAsync(path, bogus);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => _reader.ReadAsync(path));
+    }
+
+    [Fact]
+    public async Task Writer_ProducesIndentedReadableJson()
+    {
+        var plan = new SyncPlan { RunIdCandidate = "r" };
+        var path = PlanPath();
+        await _writer.WriteAsync(plan, path);
+
+        var json = await File.ReadAllTextAsync(path);
+        Assert.Contains("\n", json); // indented JSON has newlines
+    }
+}

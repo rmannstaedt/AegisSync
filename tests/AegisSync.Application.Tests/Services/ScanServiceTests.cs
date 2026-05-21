@@ -1,0 +1,244 @@
+namespace AegisSync.Application.Tests;
+
+public class ScanServiceTests
+{
+    private static readonly DateTimeOffset FixedTime =
+        new(2025, 6, 1, 12, 0, 0, TimeSpan.Zero);
+
+    private static (ScanService Service, FakeManifestWriter Writer, FakeHashCalculator Hasher) Build(
+        IReadOnlyList<FileSystemEntry>? entries = null,
+        FakeHashCalculator? hasher = null,
+        DateTimeOffset? now = null)
+    {
+        var writer = new FakeManifestWriter();
+        var hashCalculator = hasher ?? new FakeHashCalculator();
+        var service = new ScanService(
+            new FakeFileSystemReader(entries ?? []),
+            hashCalculator,
+            writer,
+            new FakeClock(now ?? FixedTime));
+        return (service, writer, hashCalculator);
+    }
+
+    private static FileSystemEntry MakeEntry(string relative, long size, DateTimeOffset mtime) =>
+        new(RelativeFilePath.Parse(relative), @"C:\left\" + relative.Replace('/', '\\'), size, mtime);
+
+    [Fact]
+    public async Task ScanAsync_WritesHeaderWithCorrectFields()
+    {
+        var (service, writer, _) = Build();
+        var request = new ScanRequest(
+            RootPath: @"C:\left",
+            OutputPath: "manifest.jsonl",
+            FolderPairId: "pair-1",
+            RunId: "run-abc");
+
+        await service.ScanAsync(request);
+
+        Assert.NotNull(writer.WrittenHeader);
+        Assert.Equal("run-abc", writer.WrittenHeader!.RunId);
+        Assert.Equal("pair-1", writer.WrittenHeader.FolderPairId);
+        Assert.Equal(@"C:\left", writer.WrittenHeader.RootPath);
+        Assert.Equal(FixedTime, writer.WrittenHeader.ScannedAt);
+    }
+
+    [Fact]
+    public async Task ScanAsync_GeneratesRunId_WhenNotProvided()
+    {
+        var (service, writer, _) = Build();
+        var request = new ScanRequest(RootPath: @"C:\left", OutputPath: "manifest.jsonl");
+
+        await service.ScanAsync(request);
+
+        Assert.NotNull(writer.WrittenHeader);
+        Assert.NotEmpty(writer.WrittenHeader!.RunId);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WritesOneEntryPerFile()
+    {
+        var entries = new[]
+        {
+            MakeEntry("a.txt", 10, FixedTime),
+            MakeEntry("b/c.txt", 20, FixedTime)
+        };
+        var (service, writer, _) = Build(entries);
+        var request = new ScanRequest(RootPath: @"C:\left", OutputPath: "manifest.jsonl");
+
+        await service.ScanAsync(request);
+
+        Assert.Equal(2, writer.WrittenEntries.Count);
+        Assert.Equal("a.txt", writer.WrittenEntries[0].RelativePath.Value);
+        Assert.Equal("b/c.txt", writer.WrittenEntries[1].RelativePath.Value);
+    }
+
+    [Fact]
+    public async Task ScanAsync_FooterTotalFilesMatchesEntryCount()
+    {
+        var entries = new[]
+        {
+            MakeEntry("a.txt", 1, FixedTime),
+            MakeEntry("b.txt", 2, FixedTime),
+            MakeEntry("c.txt", 3, FixedTime)
+        };
+        var (service, writer, _) = Build(entries);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl"));
+
+        Assert.Equal(3, writer.WrittenFooter!.TotalFiles);
+    }
+
+    [Fact]
+    public async Task ScanAsync_EmptyFolder_WritesZeroEntries()
+    {
+        var (service, writer, _) = Build([]);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl"));
+
+        Assert.Empty(writer.WrittenEntries);
+        Assert.Equal(0, writer.WrittenFooter!.TotalFiles);
+    }
+
+    [Fact]
+    public async Task ScanAsync_PreservesFileSizeAndTimestamp()
+    {
+        var ts = new DateTimeOffset(2024, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        var entries = new[] { MakeEntry("file.txt", 4096, ts) };
+        var (service, writer, _) = Build(entries);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl"));
+
+        var entry = Assert.Single(writer.WrittenEntries);
+        Assert.Equal(4096, entry.SizeBytes);
+        Assert.Equal(ts, entry.LastModifiedUtc);
+    }
+
+    [Fact]
+    public async Task ScanAsync_FooterCompletedAt_IsAfterOrEqualToScannedAt()
+    {
+        var (service, writer, _) = Build();
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl"));
+
+        // FakeClock returns a fixed time, so both timestamps are equal.
+        Assert.Equal(writer.WrittenHeader!.ScannedAt, writer.WrittenFooter!.CompletedAt);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WithoutComputeHash_DoesNotCallHashCalculator()
+    {
+        var entries = new[] { MakeEntry("a.txt", 1, FixedTime) };
+        var (service, writer, hasher) = Build(entries);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl", ComputeHash: false));
+
+        Assert.Empty(hasher.RequestedPaths);
+        var entry = Assert.Single(writer.WrittenEntries);
+        Assert.Null(entry.Checksum);
+        Assert.Null(entry.ChecksumAlgorithm);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WithComputeHash_WritesChecksumAndAlgorithm()
+    {
+        var entries = new[] { MakeEntry("a.txt", 1, FixedTime) };
+        var hasher = new FakeHashCalculator(_ => new HashOutcome("FAKE", "abcdef", FileStatus.Ok));
+        var (service, writer, _) = Build(entries, hasher);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl", ComputeHash: true));
+
+        var entry = Assert.Single(writer.WrittenEntries);
+        Assert.Equal("abcdef", entry.Checksum);
+        Assert.Equal("FAKE", entry.ChecksumAlgorithm);
+        Assert.Equal(FileStatus.Ok, entry.Status);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WithComputeHash_PassesAbsolutePathToHasher()
+    {
+        var entries = new[] { MakeEntry("sub/a.txt", 1, FixedTime) };
+        var (service, _, hasher) = Build(entries);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl", ComputeHash: true));
+
+        Assert.Equal(@"C:\left\sub\a.txt", Assert.Single(hasher.RequestedPaths));
+    }
+
+    [Fact]
+    public async Task ScanAsync_HashOutcomeUnstable_PropagatesStatus()
+    {
+        var entries = new[] { MakeEntry("a.txt", 1, FixedTime) };
+        var hasher = new FakeHashCalculator(_ => new HashOutcome("FAKE", null, FileStatus.Unstable));
+        var (service, writer, _) = Build(entries, hasher);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl", ComputeHash: true));
+
+        var entry = Assert.Single(writer.WrittenEntries);
+        Assert.Equal(FileStatus.Unstable, entry.Status);
+        Assert.Null(entry.Checksum);
+    }
+
+    [Fact]
+    public async Task ScanAsync_HashCalculatorThrows_WritesErrorEntryAndContinues()
+    {
+        var entries = new[]
+        {
+            MakeEntry("good.txt", 1, FixedTime),
+            MakeEntry("bad.txt", 1, FixedTime),
+            MakeEntry("also-good.txt", 1, FixedTime)
+        };
+        var hasher = new FakeHashCalculator(path =>
+        {
+            if (path.EndsWith("bad.txt"))
+                throw new IOException("simulated read failure");
+            return new HashOutcome("FAKE", "ok", FileStatus.Ok);
+        });
+        var (service, writer, _) = Build(entries, hasher);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl", ComputeHash: true));
+
+        Assert.Equal(2, writer.WrittenEntries.Count);
+        var error = Assert.Single(writer.WrittenErrors);
+        Assert.Equal("bad.txt", error.RelativePath.Value);
+        Assert.Equal("simulated read failure", error.Error);
+        Assert.Equal(2, writer.WrittenFooter!.TotalFiles);
+        Assert.Equal(1, writer.WrittenFooter.TotalErrors);
+    }
+
+    [Fact]
+    public async Task ScanAsync_ReaderError_WritesErrorEntryAndContinues()
+    {
+        var entries = new[]
+        {
+            MakeEntry("good.txt", 1, FixedTime),
+            new FileSystemEntry(RelativeFilePath.Parse("blocked"), "", 0, default, "access denied")
+        };
+        var (service, writer, _) = Build(entries);
+
+        await service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl"));
+
+        Assert.Single(writer.WrittenEntries);
+        var error = Assert.Single(writer.WrittenErrors);
+        Assert.Equal("blocked", error.RelativePath.Value);
+        Assert.Equal("access denied", error.Error);
+        Assert.Equal(1, writer.WrittenFooter!.TotalFiles);
+        Assert.Equal(1, writer.WrittenFooter.TotalErrors);
+    }
+
+    [Fact]
+    public async Task ScanAsync_CancellationRequested_Stops()
+    {
+        var entries = new[]
+        {
+            MakeEntry("a.txt", 1, FixedTime),
+            MakeEntry("b.txt", 1, FixedTime),
+            MakeEntry("c.txt", 1, FixedTime)
+        };
+        var (service, _, _) = Build(entries);
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ScanAsync(new ScanRequest(@"C:\left", "manifest.jsonl"), cts.Token));
+    }
+}
