@@ -62,4 +62,57 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         ResumeCalls.Add(runId);
         return Task.FromResult(new JobControlResult(runId, "resumed", false, false));
     }
+
+    // ── Phase 8.1 ────────────────────────────────────────────────────────────
+
+    public List<ScanRequestDto> ScanCalls { get; } = [];
+    public Func<ScanRequestDto, ScanResultDto>? ScanResultFactory { get; set; }
+    public List<PlanRequestDto> PlanCalls { get; } = [];
+    public Func<PlanRequestDto, PlanResultDto>? PlanResultFactory { get; set; }
+    public List<PreflightRequestDto> PreflightCalls { get; } = [];
+    public Func<PreflightRequestDto, PreflightResultDto>? PreflightResultFactory { get; set; }
+
+    public List<ProfileSummaryDto> Profiles { get; } = [];
+    public Dictionary<string, ProfileDto> ProfilesByName { get; } = new(StringComparer.Ordinal);
+    public List<SaveProfileRequestDto> SaveProfileCalls { get; } = [];
+
+    public Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        ScanCalls.Add(request);
+        var defaultResult = new ScanResultDto(
+            ManifestPath: $"scratch/{Guid.NewGuid():N}.manifest.jsonl",
+            FileCount: 0, ErrorCount: 0, TotalBytes: 0);
+        return Task.FromResult(ScanResultFactory?.Invoke(request) ?? defaultResult);
+    }
+
+    public Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        PlanCalls.Add(request);
+        var defaultResult = new PlanResultDto(
+            PlanPath: $"scratch/{Guid.NewGuid():N}.plan.json",
+            LeftRoot: "L", RightRoot: "R",
+            SyncMode: request.SyncMode, CompareMode: request.CompareMode,
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 0, Actions: []);
+        return Task.FromResult(PlanResultFactory?.Invoke(request) ?? defaultResult);
+    }
+
+    public Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
+    {
+        PreflightCalls.Add(request);
+        return Task.FromResult(PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
+    }
+
+    public Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ProfileSummaryDto>>(Profiles.ToList());
+
+    public Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default) =>
+        Task.FromResult(ProfilesByName.TryGetValue(name, out var p) ? p : null);
+
+    public Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
+    {
+        SaveProfileCalls.Add(request);
+        ProfilesByName[request.Name] = request.Profile;
+        return Task.CompletedTask;
+    }
 }

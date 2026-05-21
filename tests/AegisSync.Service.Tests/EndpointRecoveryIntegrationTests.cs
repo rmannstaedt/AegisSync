@@ -45,11 +45,13 @@ public sealed class EndpointRecoveryIntegrationTests : IDisposable
         Assert.True(File.Exists(markerPath));
 
         var fs = new SystemFileSystem();
+        var hashCalculator = new StreamingSha256HashCalculator();
+        var resultWriter = new JsonEndpointResultWriter();
         var claimLog = new JsonlEndpointClaimEventLog();
         var abandonedWriter = new JsonAbandonedRecordWriter();
         var registry = new InMemoryEndpointOperationRegistry();
         var recovery = new EndpointRecoveryService(
-            fs, markerReader, claimLog, abandonedWriter, registry, clock);
+            fs, markerReader, claimLog, resultWriter, hashCalculator, abandonedWriter, registry, clock);
 
         var report = await recovery.RecoverAsync(endpointJobs);
 

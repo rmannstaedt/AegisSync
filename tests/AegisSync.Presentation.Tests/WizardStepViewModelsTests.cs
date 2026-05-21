@@ -1,0 +1,133 @@
+namespace AegisSync.Presentation.Tests;
+
+public sealed class WizardStepViewModelsTests
+{
+    [Fact]
+    public async Task PreflightStep_RunWithErrors_BlocksAdvance()
+    {
+        var client = new FakeMasterControlClient
+        {
+            PreflightResultFactory = _ => new PreflightResultDto(
+                [new PreflightIssueDto("Error", "MISSING", "left path missing", "L")])
+        };
+        var vm = new PreflightStepViewModel(client);
+        await vm.RunAsync(new WizardPair { LeftPath = "L", RightPath = "R" });
+
+        Assert.Single(vm.Issues);
+        Assert.Equal(1, vm.ErrorCount);
+        Assert.True(vm.HasRun);
+        Assert.False(vm.CanAdvance);
+    }
+
+    [Fact]
+    public async Task PreflightStep_RunWithoutErrors_AllowsAdvance()
+    {
+        var client = new FakeMasterControlClient
+        {
+            PreflightResultFactory = _ => new PreflightResultDto(
+                [new PreflightIssueDto("Info", "INFO", "informational", null)])
+        };
+        var vm = new PreflightStepViewModel(client);
+        await vm.RunAsync(new WizardPair { LeftPath = "L", RightPath = "R" });
+
+        Assert.True(vm.CanAdvance);
+        Assert.Equal(0, vm.ErrorCount);
+        Assert.Equal(1, vm.InfoCount);
+    }
+
+    [Fact]
+    public async Task CompareStep_Run_ChainsScanLeftScanRightPlan()
+    {
+        var client = new FakeMasterControlClient
+        {
+            PlanResultFactory = req => new PlanResultDto(
+                PlanPath: "/tmp/out.plan.json",
+                LeftRoot: "L", RightRoot: "R",
+                SyncMode: req.SyncMode, CompareMode: req.CompareMode,
+                TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                TotalCopyBytes: 10,
+                Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)])
+        };
+        var vm = new CompareStepViewModel(client);
+        await vm.RunAsync(new WizardPair
+        {
+            LeftPath = @"C:\L", RightPath = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum
+        });
+
+        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.True(client.ScanCalls[0].Hash);
+        Assert.Equal(@"C:\L", client.ScanCalls[0].Folder);
+        Assert.Equal(@"C:\R", client.ScanCalls[1].Folder);
+        Assert.Single(client.PlanCalls);
+        Assert.Equal("OneWayLeftToRight", client.PlanCalls[0].SyncMode);
+        Assert.True(vm.HasResult);
+        Assert.Equal("/tmp/out.plan.json", vm.PlanResult!.PlanPath);
+    }
+
+    [Fact]
+    public async Task CompareStep_FastCompareMode_RunsScansWithoutHash()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new CompareStepViewModel(client);
+        await vm.RunAsync(new WizardPair
+        {
+            LeftPath = "L", RightPath = "R",
+            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Fast
+        });
+        Assert.All(client.ScanCalls, c => Assert.False(c.Hash));
+    }
+
+    [Fact]
+    public void PlanReviewStep_Load_PopulatesActionsAndSummary()
+    {
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalCopyBytes: 12345,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 100),
+                new PlanActionDto("act-0002", "b.bin", "CopyOverwrite", "Different", 12245)
+            ]));
+
+        Assert.True(vm.HasPlan);
+        Assert.Equal(2, vm.Actions.Count);
+        Assert.Contains("CopyNew=1", vm.Summary);
+        Assert.Contains("Overwrite=1", vm.Summary);
+    }
+
+    [Fact]
+    public void FolderPairsStep_IsReady_RequiresBothPaths()
+    {
+        var vm = new FolderPairsStepViewModel();
+        Assert.False(vm.IsReady);
+        vm.LeftPath = "L";
+        Assert.False(vm.IsReady);
+        vm.RightPath = "R";
+        Assert.True(vm.IsReady);
+        Assert.NotNull(vm.ToPair());
+    }
+
+    [Fact]
+    public void FolderPairsStep_ApplyProfilePair_PopulatesFields()
+    {
+        var vm = new FolderPairsStepViewModel();
+        var summary = new ProfileSummaryDto("backup", "p", "p1", "Backup", 1);
+        var pair = new FolderPairDto(
+            "pair-1", "First", true,
+            @"D:\Photos", @"H:\Backup\Photos",
+            null, null,
+            "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+            "ReportOnly", "LeaveUnresolved");
+        vm.ApplyProfilePair(summary, pair);
+
+        Assert.Equal(@"D:\Photos", vm.LeftPath);
+        Assert.Equal(@"H:\Backup\Photos", vm.RightPath);
+        Assert.Equal(SyncMode.OneWayLeftToRight, vm.SyncMode);
+        Assert.Equal(CompareMode.Checksum, vm.CompareMode);
+        Assert.NotNull(vm.SelectedProfile);
+    }
+}

@@ -1,54 +1,64 @@
 namespace AegisSync.Presentation;
 
-// Profiles page (UIConcept §7.2). Lists profile files in a folder and lets the user pick one;
-// editing-in-detail lands as a separate editor view. For Phase 8 first cut we surface
-// "open / pick" via paths; full profile editor is a stub.
+// Phase 8 first cut: lists profile files via the master service's /profiles endpoint.
+// Phase 8.1 adds an editor (`ProfileEditorViewModel`) for create / edit / save.
 public partial class ProfilesViewModel : ObservableObject
 {
-    private readonly IProfileRepository _repository;
+    private readonly IMasterControlClient _client;
 
-    public ObservableCollection<ProfileRowViewModel> Profiles { get; } = [];
+    public ObservableCollection<ProfileSummaryDto> Profiles { get; } = [];
 
     [ObservableProperty]
-    private ProfileRowViewModel? _selectedProfile;
+    private ProfileSummaryDto? _selectedProfile;
+
+    [ObservableProperty]
+    private bool _isLoading;
 
     [ObservableProperty]
     private string? _errorMessage;
 
-    public ProfilesViewModel(IProfileRepository repository) => _repository = repository;
+    public ProfileEditorViewModel Editor { get; }
 
-    // Loads from a folder of *.profile.json files; for Phase 8 first cut the folder is supplied
-    // by the host (composition root). The view passes the listing in via this method.
-    public async Task LoadFromFilesAsync(IReadOnlyList<string> profilePaths, CancellationToken ct = default)
+    public ProfilesViewModel(IMasterControlClient client, ProfileEditorViewModel editor)
     {
-        Profiles.Clear();
+        _client = client;
+        Editor = editor;
+    }
+
+    [RelayCommand]
+    public async Task RefreshAsync(CancellationToken ct = default)
+    {
+        IsLoading = true;
         ErrorMessage = null;
-        foreach (var path in profilePaths)
+        try
         {
-            try
-            {
-                var profile = await _repository.ReadAsync(path, ct);
-                Profiles.Add(new ProfileRowViewModel(profile, path));
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                ErrorMessage = $"Could not read {path}: {ex.Message}";
-            }
+            var list = await _client.ListProfilesAsync(ct);
+            Profiles.Clear();
+            foreach (var p in list) Profiles.Add(p);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            IsLoading = false;
         }
     }
-}
 
-public sealed class ProfileRowViewModel
-{
-    public ProfileRowViewModel(SyncProfile profile, string path)
+    [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
+    public async Task LoadSelectedIntoEditorAsync(CancellationToken ct = default)
     {
-        Profile = profile;
-        Path = path;
+        if (SelectedProfile is null) return;
+        await Editor.LoadAsync(SelectedProfile.Name, ct);
     }
 
-    public SyncProfile Profile { get; }
-    public string Path { get; }
-    public string Name => Profile.Name;
-    public int FolderPairCount => Profile.FolderPairs.Count;
+    public bool HasSelectedProfile => SelectedProfile is not null;
+
+    partial void OnSelectedProfileChanged(ProfileSummaryDto? value)
+    {
+        LoadSelectedIntoEditorCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(HasSelectedProfile));
+    }
 }

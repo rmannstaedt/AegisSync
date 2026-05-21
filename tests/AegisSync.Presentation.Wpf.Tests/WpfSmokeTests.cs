@@ -33,11 +33,12 @@ public sealed class WpfSmokeTests
     }
 
     [UiFact]
-    public async Task NewJob_SubmitsExistingPlan_AndJobAppearsInUi()
+    public async Task NewJob_WizardBuildsPlanSubmitsJob_AndJobAppearsInUi()
     {
         await using var harness = await AegisSyncProcessHarness.StartAsync();
-        var runId = $"ui-{Guid.NewGuid():N}";
-        var planPath = await harness.CreateEmptyPlanAsync(runId);
+        Directory.CreateDirectory(harness.Left);
+        Directory.CreateDirectory(harness.Right);
+        await File.WriteAllTextAsync(Path.Combine(harness.Left, "hello.txt"), "hello from ui");
 
         var app = LaunchWpf(harness);
         try
@@ -49,25 +50,38 @@ public sealed class WpfSmokeTests
                 "master service status to become Ok");
 
             Click(window, "Nav.NewJob");
-            SetText(window, "NewJob.PlanPath", planPath);
+            SetText(window, "NewJob.Pairs.LeftPath", harness.Left);
+            SetText(window, "NewJob.Pairs.RightPath", harness.Right);
+
+            Click(window, "NewJob.Next");
+            WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
+                "preflight to finish and Next to become enabled");
+            Click(window, "NewJob.Next");
+            WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
+                "compare to finish and Next to become enabled");
+            Click(window, "NewJob.Next");
+            Click(window, "NewJob.Next");
             SetText(window, "NewJob.EndpointJobsFolder", harness.EndpointJobs);
-            Click(window, "NewJob.Next");
-            Click(window, "NewJob.Next");
-            Click(window, "NewJob.Next");
-            Click(window, "NewJob.Next");
             WaitUntil(() => WaitForElement(window, "NewJob.Submit").IsEnabled,
                 "submit button to become enabled");
 
             Click(window, "NewJob.Submit");
 
-            WaitUntil(() => WaitForElement(window, "NewJob.LastSubmittedRunId").Name.Contains(runId,
-                    StringComparison.OrdinalIgnoreCase),
+            var submittedRunId = "";
+            WaitUntil(() =>
+                {
+                    var text = WaitForElement(window, "NewJob.LastSubmittedRunId").Name;
+                    const string prefix = "Last submitted: ";
+                    if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+                    submittedRunId = text[prefix.Length..].Trim();
+                    return submittedRunId.Length > 0;
+                },
                 "submitted run id to appear");
-            await harness.WaitForJobAsync(runId, AegisSync.Domain.JobStatus.Completed);
+            await harness.WaitForJobAsync(submittedRunId, AegisSync.Domain.JobStatus.Completed);
 
             Click(window, "Nav.Jobs");
             Click(window, "Jobs.Refresh");
-            WaitUntil(() => WindowContainsText(window, runId), "submitted job to appear in the jobs page");
+            WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted job to appear in the jobs page");
         }
         finally
         {

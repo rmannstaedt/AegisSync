@@ -113,6 +113,43 @@ Pause state is **in-process only**: not durable, not propagated to the endpoint.
 
 Cancel uses the existing `CancellationToken` plumbing — the in-flight action is interrupted; the job stays Running so master-host recovery picks it back up. Cancelling a paused job is allowed and immediately throws `OperationCanceledException` from the pause gate.
 
+## ADR-017 — Engine operations exposed over the same HTTP control channel
+
+Phase 8.1 extends the master service's loopback HTTP channel (ADR-014) with endpoints that drive the engine on behalf of the WPF wizard, so the GUI can run a full job end-to-end without dropping to the CLI.
+
+New surfaces:
+
+- `POST /scan` — runs `ScanService` against a folder; returns a manifest path + counts.
+- `POST /plan` — runs `FastComparer`/`ChecksumComparer` + `OneWayLeftToRightPlanGenerator` against two manifest paths; returns a plan path + summary.
+- `POST /preflight` — runs `PreflightService` against an optional profile + optional plan; returns the issue list.
+- `GET /profiles` — lists `*.profile.json` files in a configured profiles folder.
+- `GET /profiles/{name}` — reads one profile.
+- `POST /profiles` — writes one profile (create-or-update by `name`).
+
+All accept and return JSON. They are still loopback-only and unauthenticated (ADR-014).
+
+Manifests, diffs, and plans produced by the wizard land in a configured **scratch folder** owned by the master service. The wizard refers to them by path through subsequent calls; nothing is hidden behind opaque session ids in this first cut. Garbage-collection of the scratch folder is operator policy (Phase 14); for now it accumulates and the operator can prune manually.
+
+Scope guardrails (preserved):
+
+- The UI never reads or writes files directly. Every engine call goes through HTTP (UI-ROLE-001).
+- Scan/hash work happens **inside the master service process**, not inside the WPF executable. Long-running calls are synchronous over HTTP for this first cut; large-corpus jobs still use the CLI. Phase 8.5 will switch these endpoints to durable background tasks with polling/cancel/reconnect semantics.
+- The endpoint role of the service is unchanged.
+
+## ADR-018 — Multi-pair wizard work is serially reviewed, durable, and per-file approvable
+
+Profiles can contain multiple folder pairs, but the user should not be forced into a dense all-at-once grid for approval. The UI may use `docs/screenshots/FreeFileSync interface.png` as a reference for the amount of state users need to inspect, but AegisSync should walk the user through consequences per folder pair.
+
+Decisions:
+
+- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, and UI reconnect after close/reopen.
+- A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc "run only this subset today" toggles.
+- To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. The UI needs a visible copy-job/copy-profile-for-new-job command.
+- For N folder pairs, the wizard produces N plan artifacts and reviews them serially: one folder pair at a time, with "pair X of N" context.
+- If any folder pair fails preflight or cannot produce a valid plan, no execution submission happens for the current job until the issue is resolved and all job pairs pass preflight.
+- Plan review must support per-file action decisions. Directional copy/update actions need `Process` or `Ignore`; two-way/sync actions need `Ignore`, `Left-to-right`, or `Right-to-left`.
+- Per-file choices are persisted in plan/job artifacts and must appear in reports as user-approved/user-ignored choices, not merely transient UI state.
+
 ## ADR-013 — Endpoint-owned durable state, no time-based stale heuristics
 
 Recovery decisions on the endpoint are driven by explicit durable state, not by inferences from file age, modification timestamps, or any other indirect signal.

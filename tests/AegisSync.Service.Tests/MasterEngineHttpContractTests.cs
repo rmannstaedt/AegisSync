@@ -1,0 +1,155 @@
+using AegisSync.Infrastructure;
+
+namespace AegisSync.Service.Tests;
+
+// Phase 8.1: HTTP contract tests for the wizard-supporting engine endpoints.
+public sealed class MasterEngineHttpContractTests
+{
+    [Fact]
+    public async Task Scan_WritesManifest_AndReturnsCounts()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        // Arrange: a folder with 2 files.
+        var source = Path.Combine(host.JobsRoot, "..", "Source");
+        Directory.CreateDirectory(source);
+        await File.WriteAllTextAsync(Path.Combine(source, "a.txt"), "alpha");
+        await File.WriteAllTextAsync(Path.Combine(source, "b.txt"), "beta");
+
+        var result = await client.ScanAsync(new ScanRequestDto(source, Hash: true));
+
+        Assert.True(File.Exists(result.ManifestPath));
+        Assert.Equal(2, result.FileCount);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.True(result.TotalBytes > 0);
+    }
+
+    [Fact]
+    public async Task Scan_NonexistentFolder_Returns400()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.ScanAsync(new ScanRequestDto(@"C:\does\not\exist\definitely", Hash: false)));
+    }
+
+    [Fact]
+    public async Task Plan_FromTwoManifests_ProducesExpectedActionCounts()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        // Two folders: left has 2 files, right is empty → 2 CopyNew actions expected.
+        var left = Path.Combine(host.JobsRoot, "..", "Left");
+        var right = Path.Combine(host.JobsRoot, "..", "Right");
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        await File.WriteAllTextAsync(Path.Combine(left, "a.txt"), "alpha");
+        await File.WriteAllTextAsync(Path.Combine(left, "b.txt"), "beta");
+
+        var ls = await client.ScanAsync(new ScanRequestDto(left, Hash: true));
+        var rs = await client.ScanAsync(new ScanRequestDto(right, Hash: true));
+
+        var planResult = await client.PlanAsync(new PlanRequestDto(
+            LeftManifestPath: ls.ManifestPath,
+            RightManifestPath: rs.ManifestPath,
+            SyncMode: "OneWayLeftToRight",
+            CompareMode: "Checksum"));
+
+        Assert.True(File.Exists(planResult.PlanPath));
+        Assert.Equal(2, planResult.TotalActions);
+        Assert.Equal(2, planResult.CopyNew);
+        Assert.Equal(0, planResult.CopyOverwrite);
+        Assert.Equal(2, planResult.Actions.Count);
+    }
+
+    [Fact]
+    public async Task Preflight_AdHocPair_ReturnsIssuesList()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var existing = Path.Combine(host.JobsRoot, "..", "PreflightLeft");
+        Directory.CreateDirectory(existing);
+
+        var result = await client.PreflightAsync(new PreflightRequestDto(
+            ProfilePath: null,
+            LeftPath: existing,
+            RightPath: @"H:\NeverExisted_" + Guid.NewGuid().ToString("N"),
+            PlanPath: null));
+
+        Assert.NotNull(result);
+        // Right path doesn't exist → at minimum, a warning is reported.
+        Assert.Contains(result.Issues, i => i.Code == "PREFLIGHT_RIGHT_MISSING");
+    }
+
+    [Fact]
+    public async Task Profiles_SaveListGet_RoundTrips()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var dto = new ProfileDto(
+            SchemaVersion: "1",
+            Id: "my-id",
+            Name: "My Profile",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "Pair 1", true,
+                    @"C:\Source", @"H:\Dest",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+
+        await client.SaveProfileAsync(new SaveProfileRequestDto("test-profile", dto));
+
+        var list = await client.ListProfilesAsync();
+        Assert.Contains(list, s => s.Name == "test-profile");
+
+        var loaded = await client.GetProfileAsync("test-profile");
+        Assert.NotNull(loaded);
+        Assert.Equal("my-id", loaded!.Id);
+        Assert.Single(loaded.FolderPairs);
+        Assert.Equal(@"C:\Source", loaded.FolderPairs[0].LeftPath);
+    }
+
+    [Fact]
+    public async Task Profiles_GetUnknown_ReturnsNull()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var loaded = await client.GetProfileAsync("never-saved-" + Guid.NewGuid().ToString("N"));
+        Assert.Null(loaded);
+    }
+
+    [Fact]
+    public async Task Profiles_SaveInvalidProfile_Returns400()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var dto = new ProfileDto(
+            SchemaVersion: "1",
+            Id: "",
+            Name: "Invalid",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "Pair 1", true,
+                    @"C:\Same", @"C:\Same",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SaveProfileAsync(new SaveProfileRequestDto("invalid-profile", dto)));
+    }
+}

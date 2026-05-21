@@ -19,6 +19,8 @@ public sealed class EndpointRecoveryService
     private readonly IFileSystem _fs;
     private readonly IReadyMarkerReader _markerReader;
     private readonly IEndpointClaimEventLog _claimLog;
+    private readonly IEndpointResultWriter _resultWriter;
+    private readonly IHashCalculator _hashCalculator;
     private readonly IAbandonedRecordWriter _abandonedWriter;
     private readonly IEndpointOperationRegistry _registry;
     private readonly IClock _clock;
@@ -27,6 +29,8 @@ public sealed class EndpointRecoveryService
         IFileSystem fs,
         IReadyMarkerReader markerReader,
         IEndpointClaimEventLog claimLog,
+        IEndpointResultWriter resultWriter,
+        IHashCalculator hashCalculator,
         IAbandonedRecordWriter abandonedWriter,
         IEndpointOperationRegistry registry,
         IClock clock)
@@ -34,6 +38,8 @@ public sealed class EndpointRecoveryService
         _fs = fs;
         _markerReader = markerReader;
         _claimLog = claimLog;
+        _resultWriter = resultWriter;
+        _hashCalculator = hashCalculator;
         _abandonedWriter = abandonedWriter;
         _registry = registry;
         _clock = clock;
@@ -93,8 +99,16 @@ public sealed class EndpointRecoveryService
             if (_registry.IsActive(runId, actionId))
                 continue; // live operation owns it; leave alone
 
+            var workingLogPath = Path.Combine(working,
+                EndpointJobLayout.ClaimEventLogFileName(runId, actionId));
+
             var payloadPath = marker.StagedPayloadPath;
             var payloadExists = !string.IsNullOrEmpty(payloadPath) && _fs.FileExists(payloadPath);
+            if (!payloadExists &&
+                await TryRecoverAlreadyFinalizedAsync(jobsRoot, marker, markerPath, workingLogPath, ct))
+            {
+                continue;
+            }
 
             var reason = payloadExists
                 ? AbandonReason.EndpointRestartedWithClaimedMarker
@@ -183,6 +197,61 @@ public sealed class EndpointRecoveryService
         catch { return path; }
     }
 
+    private async Task<bool> TryRecoverAlreadyFinalizedAsync(
+        string jobsRoot,
+        ReadyMarker marker,
+        string markerPath,
+        string workingLogPath,
+        CancellationToken ct)
+    {
+        if (!_claimLog.Exists(workingLogPath))
+            return false;
+
+        var sawFinalizationAttempt = false;
+        await foreach (var ev in _claimLog.ReadAllAsync(workingLogPath, ct))
+        {
+            if (ev.Kind is EndpointEventKind.FinalizationStarted or EndpointEventKind.Finalized)
+            {
+                sawFinalizationAttempt = true;
+            }
+        }
+
+        if (!sawFinalizationAttempt || !_fs.FileExists(marker.FinalDestinationPath))
+            return false;
+
+        var meta = _fs.TryGetMetadata(marker.FinalDestinationPath);
+        if (meta?.SizeBytes != marker.ExpectedSizeBytes)
+            return false;
+
+        var hash = await _hashCalculator.ComputeAsync(marker.FinalDestinationPath, ct);
+        if (hash.Status != FileStatus.Ok ||
+            !string.Equals(hash.Hash, marker.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var result = new EndpointResult
+        {
+            RunId = marker.RunId,
+            ActionId = marker.ActionId,
+            Status = EndpointResultStatus.Succeeded,
+            CompletedAt = _clock.UtcNow,
+            ExpectedChecksum = marker.ExpectedChecksum,
+            ActualChecksum = hash.Hash,
+            FinalSizeBytes = meta.SizeBytes,
+            Message = "Recovered completed result from durable endpoint finalization log."
+        };
+        var resultPath = EndpointJobLayout.CompletedResultPath(jobsRoot, marker.RunId, marker.ActionId);
+        _fs.EnsureDirectoryFor(resultPath);
+        await _resultWriter.WriteResultAsync(result, resultPath, ct);
+
+        _fs.Delete(markerPath);
+        MoveClaimLogIfPresent(workingLogPath,
+            EndpointJobLayout.Completed(jobsRoot, marker.RunId, marker.ActionId),
+            marker.RunId, marker.ActionId);
+        return true;
+    }
+
     private async Task AbandonClaimedAsync(
         string jobsRoot, ReadyMarker marker, string markerPath,
         bool payloadExists, AbandonReason reason, CancellationToken ct)
@@ -246,6 +315,15 @@ public sealed class EndpointRecoveryService
                 _ => null
             }
         }, Path.Combine(dir, "abandoned.json"), ct);
+    }
+
+    private void MoveClaimLogIfPresent(string workingLogPath, string targetDir, string runId, string actionId)
+    {
+        if (!_claimLog.Exists(workingLogPath)) return;
+        _fs.EnsureDirectory(targetDir);
+        var targetPath = Path.Combine(targetDir, EndpointJobLayout.ClaimEventLogFileName(runId, actionId));
+        try { _fs.Move(workingLogPath, targetPath, overwrite: true); }
+        catch { /* best-effort: the completed/abandoned record is the durable source */ }
     }
 
     private async Task AbandonMalformedAsync(

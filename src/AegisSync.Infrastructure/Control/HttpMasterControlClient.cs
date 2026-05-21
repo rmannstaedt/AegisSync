@@ -86,4 +86,48 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<JobControlResult>(JsonOptions, ct))!;
     }
+
+    // ── Phase 8.1 engine + profile endpoints ─────────────────────────────────
+
+    public async Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("scan", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ScanResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("plan", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<PlanResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("preflight", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<PreflightResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync("profiles", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<ProfileSummaryDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
+
+    public async Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<ProfileDto>(JsonOptions, cancellationToken);
+    }
+
+    public async Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("profiles", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+    }
 }

@@ -28,7 +28,7 @@ AEGIS
 
 ## Implementation status
 
-Phases 0–8 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested:
+Phases 0–8.1 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested:
 
 - Solution skeleton; Domain primitives (`RelativeFilePath`, manifest records, plans, actions,
   jobs, endpoint domain types, reports); manifest scan/hash via `ScanService` and
@@ -55,6 +55,12 @@ Phases 0–8 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-
   classifies anything in `incoming/`+`working/` that does not match a freshly resumed in-process
   operation as `abandoned/<runId>/<actionId>/` with a structured `AbandonReason` — never deletes,
   never uses time-based heuristics. Reports v3 add an Abandoned section.
+- Phase 8.1 closes the GUI gap so the WPF wizard runs scan/compare/plan/preflight without the
+  CLI: new master HTTP endpoints `POST /scan|/plan|/preflight` and `GET|POST /profiles[/name]`
+  (ADR-017); per-step wizard ViewModels with step-gated Next; profile editor View;
+  auto-refresh on Job Details; Open-folder + Open-report buttons. New master flags
+  `--profiles-folder` and `--scratch-folder`.
+
 - Phase 8 wires the WPF control surface: master service binds an optional loopback HTTP control
   channel (`--http-port`) with `GET /healthz|/jobs|/jobs/{id}|/jobs/{id}/events|/jobs/{id}/report`
   and `POST /jobs/submit|/jobs/{id}/cancel|pause|resume`. `IJobPauseController` provides
@@ -69,6 +75,10 @@ Phases 0–8 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-
 
 Not yet implemented:
 
+- **Phase 8.5** — Durable/reconnectable wizard tasks for scan/preflight/plan, real-time
+  per-folder-pair progress, mid-task cancel, serial multi-pair plan review, copy-job/profile
+  workflow for creating a new job with a different folder-pair set, and persisted per-file
+  action approval.
 - **Hardening phases** — Deep verification, quarantine/rename-incoming, right-to-left,
   two-way baseline + execution, operational hardening.
 - **Master-side stale-payload reaper** — deferred to Phase 11 (AEGIS→FIREBIRD direction).
@@ -106,8 +116,9 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Phase 9 — deep verification (destination-side checksum verification of all files, not just
-modified + new), reflected in plan, executor, and report.
+Phase 8.5 — durable wizard tasks, multi-pair serial plan review, and per-file action approval.
+This should land before Phase 9 so the GUI workflow is production-shaped before deep verification
+adds more long-running work.
 
 ## Session completion checklist
 

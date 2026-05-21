@@ -3,6 +3,7 @@ using AegisSync.Application;
 using AegisSync.Domain;
 using AegisSync.Infrastructure;
 using AegisSync.Presentation;
+using AegisSync.Presentation.Wpf.Services;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AegisSync.Presentation.Wpf;
@@ -29,12 +30,15 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IClock>(new SystemClock());
         services.AddSingleton<IMasterControlClient>(_ => new HttpMasterControlClient(masterUrl));
         services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
+        services.AddSingleton<IFolderPicker, WpfFolderPicker>();
+        services.AddSingleton<IFileOpener, WpfFileOpener>();
 
         services.AddSingleton<ServiceStatusViewModel>();
         services.AddSingleton<JobsListViewModel>();
         services.AddSingleton<JobDetailsViewModel>();
         services.AddSingleton<NewJobWizardViewModel>();
         services.AddSingleton<ProfilesViewModel>();
+        services.AddSingleton<ProfileEditorViewModel>();
         services.AddSingleton<ReportsListViewModel>();
         services.AddSingleton<MainWindowViewModel>();
 

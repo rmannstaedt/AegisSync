@@ -2,12 +2,16 @@ namespace AegisSync.Presentation;
 
 // Reports page (UIConcept §7.3). Lists per-job report.json artifacts via the master control
 // channel — there is no separate report-history API surface yet, so we list all jobs and
-// fetch each report. Phase 8 first cut keeps this as a flat list keyed on job.
+// fetch each report. Phase 8.1 wires Open-file / Open-folder.
 public partial class ReportsListViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
+    private readonly IFileOpener? _fileOpener;
 
     public ObservableCollection<ReportRowViewModel> Reports { get; } = [];
+
+    [ObservableProperty]
+    private ReportRowViewModel? _selectedReport;
 
     [ObservableProperty]
     private bool _isLoading;
@@ -15,7 +19,11 @@ public partial class ReportsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public ReportsListViewModel(IMasterControlClient client) => _client = client;
+    public ReportsListViewModel(IMasterControlClient client, IFileOpener? fileOpener = null)
+    {
+        _client = client;
+        _fileOpener = fileOpener;
+    }
 
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
@@ -44,6 +52,30 @@ public partial class ReportsListViewModel : ObservableObject
         {
             IsLoading = false;
         }
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedReport))]
+    public void OpenSelectedReport()
+    {
+        if (SelectedReport is null || _fileOpener is null) return;
+        var path = System.IO.Path.Combine(SelectedReport.Summary.JobFolder, "reports", "report.md");
+        _fileOpener.OpenFile(path);
+    }
+
+    [RelayCommand(CanExecute = nameof(HasSelectedReport))]
+    public void OpenSelectedFolder()
+    {
+        if (SelectedReport is null || _fileOpener is null) return;
+        _fileOpener.RevealInFolder(SelectedReport.Summary.JobFolder);
+    }
+
+    public bool HasSelectedReport => SelectedReport is not null && _fileOpener is not null;
+
+    partial void OnSelectedReportChanged(ReportRowViewModel? value)
+    {
+        OpenSelectedReportCommand.NotifyCanExecuteChanged();
+        OpenSelectedFolderCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(HasSelectedReport));
     }
 }
 

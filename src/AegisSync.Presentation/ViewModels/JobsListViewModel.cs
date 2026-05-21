@@ -65,6 +65,8 @@ public partial class JobsListViewModel : ObservableObject
         try
         {
             await Details!.LoadAsync(runId);
+            // Phase 8.1: surface the job folder so Open-folder / Open-report commands work.
+            Details.JobFolder = SelectedJob?.JobFolder;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)

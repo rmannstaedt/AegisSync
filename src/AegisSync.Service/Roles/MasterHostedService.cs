@@ -10,6 +10,18 @@ public sealed class MasterServiceOptions
     /// May be empty if the master expects every submit request to supply its own endpoint-jobs path.
     /// </summary>
     public string EndpointJobsFolder { get; init; } = "";
+
+    /// <summary>
+    /// Phase 8.1: folder containing *.profile.json files the UI can list / read / write.
+    /// Empty disables the /profiles endpoints.
+    /// </summary>
+    public string ProfilesFolder { get; init; } = "";
+
+    /// <summary>
+    /// Phase 8.1: scratch folder where manifests / plans produced by /scan and /plan land.
+    /// Defaults to &lt;JobsRoot&gt;/WizardScratch if empty.
+    /// </summary>
+    public string ScratchFolder { get; init; } = "";
 }
 
 /// <summary>
@@ -81,7 +93,7 @@ public sealed class MasterHostedService : BackgroundService
         else
         {
             Console.WriteLine("[master] Running job-level recovery ...");
-            MasterRecoveryReport report;
+            MasterRecoveryReport? report = null;
             try
             {
                 report = await _recoveryService.RecoverAsync(_options.EndpointJobsFolder, ct);
@@ -90,10 +102,13 @@ public sealed class MasterHostedService : BackgroundService
             catch (Exception ex)
             {
                 Console.Error.WriteLine($"[master] Recovery failed: {ex.Message}");
-                return;
             }
 
-            if (report.Jobs.Count == 0)
+            if (report is null)
+            {
+                Console.Error.WriteLine("[master] Continuing submit-claim recovery after job recovery failure.");
+            }
+            else if (report.Jobs.Count == 0)
             {
                 Console.WriteLine("[master] Recovery: no non-terminal jobs.");
             }

@@ -1,10 +1,11 @@
 namespace AegisSync.Application;
 
-// Phase 8 (ADR-014): UI-side abstraction over the master service's HTTP control channel.
-// ViewModels and Presentation.Tests talk to this; the concrete HTTP client lives in
-// Infrastructure. Test fakes implement this directly.
+// Phase 8 (ADR-014) + Phase 8.1 (ADR-017): UI-side abstraction over the master service's HTTP
+// control channel. ViewModels and Presentation.Tests talk to this; the concrete HTTP client
+// lives in Infrastructure. Test fakes implement this directly.
 public interface IMasterControlClient
 {
+    // Job lifecycle (Phase 8).
     Task<MasterHealth> GetHealthAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default);
     Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default);
@@ -14,6 +15,17 @@ public interface IMasterControlClient
     Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default);
+
+    // Engine operations (Phase 8.1, ADR-017). The master service runs scan/compare/plan/preflight
+    // on behalf of the UI so the WPF executable never reads or writes files directly.
+    Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
+    Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
+    Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+
+    // Profile management (Phase 8.1).
+    Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default);
+    Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default);
+    Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default);
 }
 
 public sealed record MasterHealth(string Status, string Role, string Version);
@@ -54,3 +66,86 @@ public sealed record SubmitDto(string PlanPath, string EndpointJobsFolder);
 public sealed record SubmitResultDto(string RunId, string SubmitFile);
 
 public sealed record JobControlResult(string RunId, string Outcome, bool Paused, bool CancelRequested);
+
+// ── Phase 8.1 DTOs ───────────────────────────────────────────────────────────
+
+public sealed record ScanRequestDto(string Folder, bool Hash);
+
+public sealed record ScanResultDto(
+    string ManifestPath,
+    int FileCount,
+    int ErrorCount,
+    long TotalBytes);
+
+public sealed record PlanRequestDto(
+    string LeftManifestPath,
+    string RightManifestPath,
+    string SyncMode,        // "OneWayLeftToRight" | "VerifyOnly"
+    string CompareMode);    // "Fast" | "Checksum"
+
+public sealed record PlanResultDto(
+    string PlanPath,
+    string LeftRoot,
+    string RightRoot,
+    string SyncMode,
+    string CompareMode,
+    int TotalActions,
+    int CopyNew,
+    int CopyOverwrite,
+    int Verify,
+    int Report,
+    long TotalCopyBytes,
+    IReadOnlyList<PlanActionDto> Actions);
+
+public sealed record PlanActionDto(
+    string ActionId,
+    string RelativePath,
+    string Type,
+    string Reason,
+    long? ExpectedSizeBytes);
+
+public sealed record PreflightRequestDto(
+    string? ProfilePath,
+    string? LeftPath,        // ad-hoc pair: when ProfilePath is null, the wizard supplies these
+    string? RightPath,
+    string? PlanPath);
+
+public sealed record PreflightResultDto(IReadOnlyList<PreflightIssueDto> Issues);
+
+public sealed record PreflightIssueDto(
+    string Severity,    // "Info" | "Warning" | "Error"
+    string Code,
+    string Message,
+    string? Subject);
+
+public sealed record ProfileSummaryDto(
+    string Name,        // filename without .profile.json
+    string Path,
+    string Id,
+    string DisplayName,
+    int FolderPairCount);
+
+public sealed record ProfileDto(
+    string SchemaVersion,
+    string Id,
+    string Name,
+    IReadOnlyList<FolderPairDto> FolderPairs,
+    IReadOnlyList<EndpointDefinitionDto> Endpoints);
+
+public sealed record FolderPairDto(
+    string Id,
+    string DisplayName,
+    bool IsEnabled,
+    string LeftPath,
+    string RightPath,
+    string? LeftEndpointId,
+    string? RightEndpointId,
+    string SyncMode,
+    string CompareMode,
+    string VerificationMode,
+    string DeletePolicy,
+    string ConflictPolicy);
+
+public sealed record EndpointDefinitionDto(string Id, string MachineName);
+
+public sealed record SaveProfileRequestDto(string Name, ProfileDto Profile);

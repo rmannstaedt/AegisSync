@@ -271,6 +271,14 @@ aegissync compare --left <a.jsonl> --right <b.jsonl> --mode <fast|checksum> [--o
 
 `fast` and `checksum` are the only modes. There is no filesize-only mode (BR-COMPARE-002).
 
+`--mode checksum` requires that **both** manifests were produced with `scan --hash`.
+If a matched-pair entry on either side lacks a checksum, the command fails with exit code 2 and asks for
+a re-scan; nothing is re-hashed by `compare`.
+
+Note: a single-document JSON is written by `compare --out`. Not JSONL: the diff is bounded by its input
+manifests, carries document-level metadata (`schemaVersion`, `compareMode`), and is not consumed by any
+other AegisSync command (`plan` reads manifests directly).
+
 #### Behaviour
 
 1. Read both manifests. Schema version must be `"1"`.
@@ -287,12 +295,12 @@ aegissync compare --left <a.jsonl> --right <b.jsonl> --mode <fast|checksum> [--o
 
 #### Exit codes
 
-| Code | Meaning                                          |
-|------|--------------------------------------------------|
-| 0    | Diff completed.                                  |
-| 1    | Usage error.                                     |
-| 2    | Compare failed (missing checksum, safety error). |
-|------|--------------------------------------------------|
+| Code | Meaning                                            |
+|------|----------------------------------------------------|
+| 0    | Diff completed.                                    |
+| 1    | Usage error.                                       |
+| 2    | Compare failed (missing checksum or safety error). |
+|------|----------------------------------------------------|
 
 #### Examples
 
@@ -423,6 +431,107 @@ aegissync plan --left .\left.jsonl --right .\right.jsonl `
 
 ### 3.5 `profile`
 
+A profile is a **saved declaration of what you want to sync**, not a recipe for *how to do it right now*.
+
+#### The shape of a profile
+
+A profile is a **bundle of folder pairs that belong together**, each with its own sync rules,
+plus the named endpoint machines those pairs can point at:
+
+```text
+SyncProfile
+├── schemaVersion
+├── id              "photos-nightly"
+├── name            "Nightly photo backup"
+├── folderPairs[]   one or more FolderPair entries:
+│       ├── id                  "pair-photos"
+│       ├── displayName         "Photos archive"
+│       ├── isEnabled           true
+│       ├── leftPath            "D:\Photos"
+│       ├── rightPath           "H:\Backup\Photos"
+│       ├── leftEndpointId      null = local machine
+│       ├── rightEndpointId     "aegis"
+│       ├── syncMode            OneWayLeftToRight  ← per-pair, not profile-wide
+│       ├── compareMode         Fast
+│       ├── verificationMode    ModifiedAndNewFilesOnly
+│       ├── deletePolicy        ReportOnly
+│       └── conflictPolicy      LeaveUnresolved
+└── endpoints[]     named machine definitions:
+        ├── id            "aegis"
+        └── machineName   "AEGIS"
+```
+
+#### What a profile is for (in today's codebase)
+
+A profile is the user's stable answer to "what are my sync jobs, and where do they go?"
+It's the thing you keep, version, share, and edit between runs.
+
+Currently, only three things actually read a profile file:
+
+1. **`aegissync profile show`** — pretty-print it.
+2. **`aegissync profile validate`** — structural checks only (`ProfileValidator.Validate`):
+   every pair has an `id`, every pair has non-empty paths, no two pairs share an id, no pair
+   has identical left/right paths, no pair has left nested inside right (or vice versa).
+   No filesystem I/O.
+3. **`aegissync preflight --profile X.json`** — structural validation
+   + filesystem readiness checks (paths exist, free space, endpoint reachable, etc., depending
+   on what the `PreflightService` covers).
+
+That's the entire current consumer list inside the engine.
+The Phase 8 WPF Profiles page also reads profile files for display in the ViewModel.
+
+## What a profile is *not* for (today)
+
+This is the part that often surprises people coming from other sync tools:
+
+- **You do not `execute` a profile.** The execution input is a **`plan.json`**, not a profile.
+  The mental gap between "I have a profile" and "I have a job running" is currently filled by
+  the user typing `scan` → `plan` → `submit` for each pair manually.
+- **There is no `aegissync sync --profile X.json`** that loops over the profile's pairs, scans
+  each side, generates a plan, and submits. That bridge command doesn't exist.
+- **A profile is decoupled from the runtime artifacts.** Manifests carry their own `rootPath`
+  and plans carry their own `leftRoot`/`rightRoot`; neither references the profile that
+  conceptually spawned them. You can throw the profile away after planning and execution still
+  works fine.
+- **Several profile fields are forward-looking placeholders.** `isEnabled`, `deletePolicy`,
+  `conflictPolicy`, `verificationMode`, `leftEndpointId`/`rightEndpointId` exist on the
+  `FolderPair` record but aren't yet honored by the planner or the executor. They're declared
+  so the schema doesn't have to change later when Phases 9–13 (deep verify, quarantine/rename,
+  two-way + baseline) wire them up.
+
+## Why the profile/plan split exists
+
+The two-document split is intentional and worth understanding:
+
+- A **profile** says *"I want D:\Photos and H:\Backup\Photos to stay in sync, by Mirror 1→2,
+  fast compare."* It's user intent. It's stable across runs. You version it in source control
+  or save it to disk like a saved game.
+- A **plan** says *"Right now, given what's actually on disk, here are 124 files to copy,
+  8 to overwrite, 3 to report on, 0 to delete."* It's a snapshot of work to do. It's specific
+  to one moment in time.
+
+Profiles encode policy; plans encode pending work. The reviewable-plan safety model needs a fresh
+plan per execution; profiles let the user not re-declare the policy every time. The current CLI
+just hasn't grown the glue that would `scan-and-plan-all-pairs-from-a-profile` for you.
+
+## What the WPF Phase 8 surface does with profiles
+
+The `Profiles` page lists profile files; the `New-Job wizard` is designed to start from a
+profile's pair list and walk the user through scan → compare → plan review → submit per the
+selected pairs. As noted in the Phase 8 summary I gave you, the wizard's middle steps (the actual
+scan/compare/plan invocations) are stubbed in the first cut — for now the wizard's "Submit" still
+needs a pre-built `plan.json` path. Wiring the wizard to drive scan→plan from a profile is the
+natural next chunk after Phase 8.
+
+## TL;DR
+
+A profile is a **persistent, hand-edited (or wizard-generated) JSON document that declares a set
+of folder pairs and the policies you want applied to each**. The CLI currently uses it only for
+validation and preflight; the WPF Phase 8 UI uses it as the starting point of the New-Job wizard.
+It is **not** an execution input — runs still flow through `plan.json`. Closing that gap (a
+"run-this-profile-end-to-end" command/orchestrator) is a missing piece that would be a natural
+follow-on.
+
 Three subcommands for sync profile files.
 
 #### 3.5.1 `profile new`
@@ -444,7 +553,11 @@ aegissync profile new --out <p.json> [--id <id>] [--name <name>] [--left <path>]
 
 If both `--left` and `--right` are given, the profile starts with one `FolderPair`
 (`pair-1`, `SyncMode: OneWayLeftToRight`, `CompareMode: Checksum`, default policies).
-Otherwise the profile has zero pairs and you edit the JSON by hand.
+
+A profile holds a **set of folder pairs** managed together (e.g. a "nightly backup" profile may contain
+pairs for photos, documents, and code). `profile new` creates a profile with at most one initial pair
+from `--left`/`--right`; additional pairs are added by editing the JSON directly (a `profile add-pair`
+subcommand is a planned follow-up). Otherwise the profile has zero pairs and you edit the JSON by hand.
 
 ```powershell
 aegissync profile new --out .\demo.profile.json --id demo --name "Demo" `
@@ -1058,10 +1171,13 @@ the CLI.
 
 ```
 AegisSync.Service --role master --console `
+                  [--config <file>] `
                   [--submit-folder <folder>] `
                   [--endpoint-jobs <folder>] `
                   [--jobs-root <folder>] `
-                  [--http-port <port>]
+                  [--http-port <port>] `
+                  [--profiles-folder <folder>] `
+                  [--scratch-folder <folder>]
 ```
 
 The master watches the submit folder for `*.submit.json`, claims each request by renaming it to
@@ -1071,6 +1187,23 @@ files are left for inspection. If the master restarts with a claimed `.processin
 corresponding job folder, the claim is requeued as `*.submit.json` instead of being discarded.
 HTTP cancel is a non-terminal request: it sets the in-process cancel flag, the current service run
 stops between actions, and the job remains recoverable from durable job state.
+
+Both roles can load settings from a JSON configuration file. If `--config <file>` is omitted,
+`AegisSync.Service` reads `%ProgramData%\AegisSync\Config\service.json` when that file exists.
+Command-line options override values from the file. The supported keys match the service host
+configuration property names; JSON property casing is not significant:
+
+```json
+{
+  "role": "master",
+  "submitFolder": "C:\\ProgramData\\AegisSync\\Submit",
+  "endpointJobs": "H:\\AegisSyncJobs",
+  "jobsRoot": "C:\\ProgramData\\AegisSync\\Jobs",
+  "httpPort": 9444,
+  "profilesFolder": "C:\\ProgramData\\AegisSync\\Profiles",
+  "scratchFolder": "C:\\ProgramData\\AegisSync\\WizardScratch"
+}
+```
 
 #### Phase 8 HTTP control channel (`--http-port`)
 
@@ -1092,16 +1225,37 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 
 If `--http-port` is omitted, the master runs as before (file-based submit only, no HTTP).
 
+#### Phase 8.1 engine endpoints (ADR-017)
+
+When `--http-port` is set, the master also exposes the engine operations the WPF wizard needs
+so the GUI runs scan / compare / plan / preflight without dropping to the CLI.
+
+| Method | Path                       | Purpose                                                                                          |
+|--------|----------------------------|--------------------------------------------------------------------------------------------------|
+| POST   | `/scan`                    | `{ folder, hash }` → runs `ScanService`; returns a manifest path + `{ fileCount, errorCount, totalBytes }`. |
+| POST   | `/plan`                    | `{ leftManifestPath, rightManifestPath, syncMode, compareMode }` → runs compare + plan; returns plan path + action summary + the full action list. |
+| POST   | `/preflight`               | `{ profilePath?, leftPath?, rightPath?, planPath? }` → runs `PreflightService`; returns the issue list. |
+| GET    | `/profiles`                | Lists `*.profile.json` files in `--profiles-folder`.                                              |
+| GET    | `/profiles/{name}`         | Loads one profile.                                                                                |
+| POST   | `/profiles`                | `{ name, profile }` → writes/updates a profile file under `--profiles-folder`.                    |
+
+The wizard's scratch folder (`--scratch-folder`, defaults to `<jobs-root>/WizardScratch`) holds the
+manifests + plan files produced by `/scan` and `/plan`. Files there persist until manually cleaned;
+disposing them is operator policy (Phase 14).
+
 ### Endpoint role
 
 ```
 AegisSync.Service --role endpoint --console `
+                  [--config <file>] `
                   --jobs <folder> `
                   --allowlist <root> [<root> ...]
 ```
 
 The endpoint drains ready markers from the endpoint jobs folder in the same way as
 `aegissync endpoint run`, enforcing the configured allowlist before destination I/O.
+Endpoint configuration uses the same file shape; the endpoint-specific keys are `role`, `jobs`,
+and `allowlist`.
 
 ---
 

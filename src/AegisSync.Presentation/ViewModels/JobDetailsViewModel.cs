@@ -6,6 +6,7 @@ namespace AegisSync.Presentation;
 public partial class JobDetailsViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
+    private readonly IFileOpener? _fileOpener;
 
     [ObservableProperty]
     private string? _runId;
@@ -27,7 +28,14 @@ public partial class JobDetailsViewModel : ObservableObject
     [ObservableProperty]
     private int _lastEventIndex;
 
-    public JobDetailsViewModel(IMasterControlClient client) => _client = client;
+    [ObservableProperty]
+    private string? _jobFolder;     // populated from the job list; used by Open-folder.
+
+    public JobDetailsViewModel(IMasterControlClient client, IFileOpener? fileOpener = null)
+    {
+        _client = client;
+        _fileOpener = fileOpener;
+    }
 
     public async Task LoadAsync(string runId, CancellationToken ct = default)
     {
@@ -99,4 +107,35 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool CanPause => Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
     public bool CanResume => Status is { IsPaused: true };
     public bool CanCancel => Status is { } s && !JobStatuses.IsTerminal(s.Status);
+
+    public bool IsRunning => Status is { } s && !JobStatuses.IsTerminal(s.Status);
+
+    [RelayCommand(CanExecute = nameof(HasJobFolder))]
+    public void OpenJobFolder()
+    {
+        if (_fileOpener is null || string.IsNullOrWhiteSpace(JobFolder)) return;
+        _fileOpener.RevealInFolder(JobFolder);
+    }
+
+    [RelayCommand(CanExecute = nameof(HasJobFolder))]
+    public void OpenReportFile()
+    {
+        if (_fileOpener is null || string.IsNullOrWhiteSpace(JobFolder)) return;
+        var report = Path.Combine(JobFolder, "reports", "report.md");
+        _fileOpener.OpenFile(report);
+    }
+
+    public bool HasJobFolder => !string.IsNullOrWhiteSpace(JobFolder);
+
+    partial void OnJobFolderChanged(string? value)
+    {
+        OpenJobFolderCommand.NotifyCanExecuteChanged();
+        OpenReportFileCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(HasJobFolder));
+    }
+
+    partial void OnStatusChanged(JobStatusDto? value)
+    {
+        OnPropertyChanged(nameof(IsRunning));
+    }
 }

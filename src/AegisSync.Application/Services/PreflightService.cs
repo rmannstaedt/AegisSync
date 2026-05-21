@@ -17,7 +17,8 @@ public sealed class PreflightService
     public IReadOnlyList<PreflightCheckResult> Run(
         SyncProfile profile,
         string jobRootPath,
-        SyncPlan? plan = null)
+        SyncPlan? plan = null,
+        string? endpointJobsFolder = null)
     {
         var results = new List<PreflightCheckResult>();
         results.AddRange(ProfileValidator.Validate(profile));
@@ -83,9 +84,26 @@ public sealed class PreflightService
 
         if (profile.Endpoints.Count > 0)
         {
-            results.Add(new PreflightCheckResult(
-                PreflightSeverity.Info, "PREFLIGHT_ENDPOINT_CHECK_STUBBED",
-                "Endpoint availability check is not implemented yet (Phase 6)."));
+            if (string.IsNullOrWhiteSpace(endpointJobsFolder))
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Error, "PREFLIGHT_ENDPOINT_JOBS_NOT_CONFIGURED",
+                    "Profile declares endpoint(s), but no endpoint jobs folder is configured."));
+            }
+            else if (!_fileSystem.DirectoryExists(endpointJobsFolder))
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Error, "PREFLIGHT_ENDPOINT_JOBS_MISSING",
+                    $"Endpoint jobs folder '{endpointJobsFolder}' is not reachable.",
+                    Subject: endpointJobsFolder));
+            }
+            else
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Info, "PREFLIGHT_ENDPOINT_JOBS_REACHABLE",
+                    $"Endpoint jobs folder '{endpointJobsFolder}' is reachable.",
+                    Subject: endpointJobsFolder));
+            }
         }
 
         return results;

@@ -19,6 +19,8 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
     public string SubmitFolder { get; }
     public string JobsRoot { get; }
     public string EndpointJobsFolder { get; }
+    public string ProfilesFolder { get; }
+    public string ScratchFolder { get; }
     public InMemoryJobPauseController PauseController { get; }
     public FileSystemJobStore JobStore { get; }
 
@@ -29,6 +31,8 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         string submitFolder,
         string jobsRoot,
         string endpointJobsFolder,
+        string profilesFolder,
+        string scratchFolder,
         InMemoryJobPauseController pauseController,
         FileSystemJobStore jobStore)
     {
@@ -38,6 +42,8 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         SubmitFolder = submitFolder;
         JobsRoot = jobsRoot;
         EndpointJobsFolder = endpointJobsFolder;
+        ProfilesFolder = profilesFolder;
+        ScratchFolder = scratchFolder;
         PauseController = pauseController;
         JobStore = jobStore;
     }
@@ -48,9 +54,13 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var submitFolder = Path.Combine(tmp.Root, "submit");
         var jobsRoot = Path.Combine(tmp.Root, "jobs");
         var endpointJobs = Path.Combine(tmp.Root, "endpoint-jobs");
+        var profilesFolder = Path.Combine(tmp.Root, "profiles");
+        var scratchFolder = Path.Combine(tmp.Root, "scratch");
         Directory.CreateDirectory(submitFolder);
         Directory.CreateDirectory(jobsRoot);
         Directory.CreateDirectory(endpointJobs);
+        Directory.CreateDirectory(profilesFolder);
+        Directory.CreateDirectory(scratchFolder);
 
         var clock = new SystemClock();
         var jobStore = new FileSystemJobStore(jobsRoot, clock);
@@ -59,7 +69,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         {
             SubmitFolder = submitFolder,
             JobsRoot = jobsRoot,
-            EndpointJobsFolder = endpointJobs
+            EndpointJobsFolder = endpointJobs,
+            ProfilesFolder = profilesFolder,
+            ScratchFolder = scratchFolder
         };
 
         var builder = WebApplication.CreateBuilder();
@@ -72,11 +84,21 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IClock>(clock);
         builder.Services.AddSingleton<IJobStore>(jobStore);
         builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());
+        builder.Services.AddSingleton<ISyncPlanWriter>(new JsonSyncPlanWriter());
+        builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
+        builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
+        builder.Services.AddSingleton(new ScanService(
+            new FileSystemReader(),
+            new StreamingSha256HashCalculator(),
+            new JsonlManifestWriter(),
+            clock));
+        builder.Services.AddSingleton(new PreflightService(new SystemFileSystem()));
         builder.Services.AddSingleton(options);
 
         var app = builder.Build();
         MasterHttpEndpoints.MapAll(app);
+        MasterEngineEndpoints.MapAll(app);
         await app.StartAsync();
 
         // Resolve the bound port.
@@ -84,7 +106,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var addressesFeature = server.Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>();
         var address = addressesFeature!.Addresses.First();
 
-        return new MasterHttpHostFixture(app, tmp, address, submitFolder, jobsRoot, endpointJobs, pauseController, jobStore);
+        return new MasterHttpHostFixture(
+            app, tmp, address, submitFolder, jobsRoot, endpointJobs,
+            profilesFolder, scratchFolder, pauseController, jobStore);
     }
 
     public async ValueTask DisposeAsync()

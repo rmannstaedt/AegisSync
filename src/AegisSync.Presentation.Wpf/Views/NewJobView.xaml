@@ -1,37 +1,222 @@
 <UserControl x:Class="AegisSync.Presentation.Wpf.Views.NewJobView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel>
-        <TextBlock Text="New job" FontSize="20" FontWeight="Bold" Margin="0,0,0,8" />
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:p="clr-namespace:AegisSync.Presentation;assembly=AegisSync.Presentation"
+             xmlns:d="clr-namespace:AegisSync.Domain;assembly=AegisSync.Domain">
+    <UserControl.Resources>
+        <!-- Visibility-by-step converter pattern: each per-step panel binds its Visibility
+             via a DataTrigger keyed on CurrentStep. -->
+        <Style x:Key="StepPanel" TargetType="Border">
+            <Setter Property="BorderBrush" Value="#BBB" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="12" />
+            <Setter Property="Margin" Value="0,8" />
+            <Setter Property="Visibility" Value="Collapsed" />
+        </Style>
+    </UserControl.Resources>
 
-        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-            <TextBlock Text="Current step:" FontWeight="Bold" />
-            <TextBlock Text="{Binding CurrentStep}" Margin="6,0,0,0" />
-        </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="4">
+            <TextBlock Text="New job" FontSize="20" FontWeight="Bold" Margin="0,0,0,8" />
 
-        <GroupBox Header="Submit plan" Margin="0,0,0,8">
-            <StackPanel>
-                <TextBlock Text="Plan path:" Margin="0,4" />
-                <TextBox AutomationProperties.AutomationId="NewJob.PlanPath"
-                         Text="{Binding PlanPath, UpdateSourceTrigger=PropertyChanged}" />
-                <TextBlock Text="Endpoint jobs folder:" Margin="0,8,0,4" />
-                <TextBox AutomationProperties.AutomationId="NewJob.EndpointJobsFolder"
-                         Text="{Binding EndpointJobsFolder, UpdateSourceTrigger=PropertyChanged}" />
+            <!-- Step indicator -->
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <TextBlock Text="Step:" FontWeight="Bold" />
+                <TextBlock Text="{Binding CurrentStep}" Margin="6,0,12,0" />
+                <TextBlock Foreground="Gray"
+                           Text="(Pairs → Preflight → Compare → PlanReview → Submit)" />
             </StackPanel>
-        </GroupBox>
 
-        <StackPanel Orientation="Horizontal" Margin="0,8">
-            <Button AutomationProperties.AutomationId="NewJob.Back"
-                    Content="Back" Command="{Binding BackCommand}" Margin="0,0,8,0" Padding="12,4" />
-            <Button AutomationProperties.AutomationId="NewJob.Next"
-                    Content="Next" Command="{Binding NextCommand}" Margin="0,0,8,0" Padding="12,4" />
-            <Button AutomationProperties.AutomationId="NewJob.Submit"
-                    Content="Submit" Command="{Binding SubmitCommand}" Padding="12,4" />
+            <!-- Step 1: Pairs -->
+            <Border>
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Pairs}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <StackPanel DataContext="{Binding PairsStep}">
+                    <TextBlock Text="Step 1 — Choose source &amp; destination folders"
+                               FontWeight="Bold" Margin="0,0,0,8" />
+
+                    <TextBlock Text="Profiles (optional — pick one to prefill below):" Margin="0,4" />
+                    <ComboBox AutomationProperties.AutomationId="NewJob.Pairs.Profiles"
+                              ItemsSource="{Binding AvailableProfiles}"
+                              DisplayMemberPath="DisplayName"
+                              SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
+                              Margin="0,0,0,12" />
+                    <TextBlock Text="{Binding ProfileErrorMessage}" Foreground="DarkRed"
+                               Margin="0,-8,0,8" TextWrapping="Wrap" />
+
+                    <TextBlock Text="Left (source) path:" Margin="0,4" />
+                    <DockPanel LastChildFill="True">
+                        <Button DockPanel.Dock="Right" Content="Browse…"
+                                AutomationProperties.AutomationId="NewJob.Pairs.PickLeft"
+                                Command="{Binding PickLeftCommand}" Margin="6,0,0,0" Padding="10,2" />
+                        <TextBox AutomationProperties.AutomationId="NewJob.Pairs.LeftPath"
+                                 Text="{Binding LeftPath, UpdateSourceTrigger=PropertyChanged}" />
+                    </DockPanel>
+
+                    <TextBlock Text="Right (destination) path:" Margin="0,8,0,4" />
+                    <DockPanel LastChildFill="True">
+                        <Button DockPanel.Dock="Right" Content="Browse…"
+                                AutomationProperties.AutomationId="NewJob.Pairs.PickRight"
+                                Command="{Binding PickRightCommand}" Margin="6,0,0,0" Padding="10,2" />
+                        <TextBox AutomationProperties.AutomationId="NewJob.Pairs.RightPath"
+                                 Text="{Binding RightPath, UpdateSourceTrigger=PropertyChanged}" />
+                    </DockPanel>
+
+                    <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                        <TextBlock Text="Sync mode:" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <ComboBox AutomationProperties.AutomationId="NewJob.Pairs.SyncMode"
+                                  SelectedItem="{Binding SyncMode, Mode=TwoWay}" Width="160" Margin="0,0,16,0">
+                            <d:SyncMode>OneWayLeftToRight</d:SyncMode>
+                            <d:SyncMode>VerifyOnly</d:SyncMode>
+                        </ComboBox>
+                        <TextBlock Text="Compare mode:" Margin="0,0,4,0" VerticalAlignment="Center" />
+                        <ComboBox AutomationProperties.AutomationId="NewJob.Pairs.CompareMode"
+                                  SelectedItem="{Binding CompareMode, Mode=TwoWay}" Width="120">
+                            <d:CompareMode>Fast</d:CompareMode>
+                            <d:CompareMode>Checksum</d:CompareMode>
+                        </ComboBox>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Step 2: Preflight -->
+            <Border>
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Preflight}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <StackPanel DataContext="{Binding PreflightStep}">
+                    <TextBlock Text="Step 2 — Preflight" FontWeight="Bold" Margin="0,0,0,8" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                        <TextBlock Text="{Binding IsRunning, StringFormat='Running: {0}'}" />
+                        <TextBlock Text="{Binding ErrorCount, StringFormat='   Errors: {0}'}"
+                                   Foreground="DarkRed" Margin="12,0,0,0" />
+                        <TextBlock Text="{Binding WarningCount, StringFormat='   Warnings: {0}'}"
+                                   Foreground="DarkGoldenrod" Margin="12,0,0,0" />
+                        <TextBlock Text="{Binding InfoCount, StringFormat='   Info: {0}'}"
+                                   Margin="12,0,0,0" />
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding Issues}" AutoGenerateColumns="False"
+                              IsReadOnly="True" HeadersVisibility="Column" Height="220">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="80" />
+                            <DataGridTextColumn Header="Code" Binding="{Binding Code}" Width="220" />
+                            <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="200" />
+                            <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <TextBlock Foreground="DarkRed" Margin="0,4,0,0" Text="{Binding ErrorMessage}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Step 3: Compare -->
+            <Border>
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Compare}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <StackPanel DataContext="{Binding CompareStep}">
+                    <TextBlock Text="Step 3 — Scan &amp; build plan" FontWeight="Bold" Margin="0,0,0,8" />
+                    <TextBlock Text="{Binding StatusMessage}" Margin="0,0,0,4" />
+                    <TextBlock Foreground="DarkRed" Text="{Binding ErrorMessage}" />
+                    <TextBlock Margin="0,8,0,0"
+                               Text="{Binding LeftManifest.FileCount, StringFormat='Left manifest files: {0}', TargetNullValue='Left scan pending...'}" />
+                    <TextBlock Text="{Binding RightManifest.FileCount, StringFormat='Right manifest files: {0}', TargetNullValue='Right scan pending...'}" />
+                    <TextBlock Text="{Binding PlanResult.TotalActions, StringFormat='Plan actions: {0}', TargetNullValue='Plan pending...'}" />
+                </StackPanel>
+            </Border>
+
+            <!-- Step 4: Plan review -->
+            <Border>
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <StackPanel DataContext="{Binding PlanReviewStep}">
+                    <TextBlock Text="Step 4 — Plan review" FontWeight="Bold" Margin="0,0,0,8" />
+                    <TextBlock Text="{Binding Summary}" Margin="0,0,0,4" />
+                    <TextBlock Text="{Binding PlanPath, StringFormat='Plan path: {0}'}"
+                               Foreground="Gray" Margin="0,0,0,8" />
+                    <DataGrid ItemsSource="{Binding Actions}" AutoGenerateColumns="False"
+                              IsReadOnly="True" HeadersVisibility="Column" Height="280">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Action" Binding="{Binding ActionId}" Width="100" />
+                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="120" />
+                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="140" />
+                            <DataGridTextColumn Header="Size (bytes)" Binding="{Binding ExpectedSizeBytes}" Width="120" />
+                            <DataGridTextColumn Header="Path" Binding="{Binding RelativePath}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </StackPanel>
+            </Border>
+
+            <!-- Step 5: Submit -->
+            <Border>
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <StackPanel>
+                    <TextBlock Text="Step 5 — Submit" FontWeight="Bold" Margin="0,0,0,8" />
+                    <TextBlock Text="Plan path:" Margin="0,4" />
+                    <TextBox AutomationProperties.AutomationId="NewJob.PlanPath"
+                             Text="{Binding PlanPath, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Text="Endpoint jobs folder:" Margin="0,8,0,4" />
+                    <TextBox AutomationProperties.AutomationId="NewJob.EndpointJobsFolder"
+                             Text="{Binding EndpointJobsFolder, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock AutomationProperties.AutomationId="NewJob.SubmitMessage"
+                               Text="{Binding SubmitMessage}" Foreground="DarkGreen"
+                               Margin="0,8,0,0" TextWrapping="Wrap" />
+                    <TextBlock AutomationProperties.AutomationId="NewJob.LastSubmittedRunId"
+                               Text="{Binding LastSubmittedRunId, StringFormat='Last submitted: {0}'}"
+                               Margin="0,8,0,0" />
+                </StackPanel>
+            </Border>
+
+            <!-- Navigation -->
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <Button AutomationProperties.AutomationId="NewJob.Back"
+                        Content="Back" Command="{Binding BackCommand}"
+                        Margin="0,0,8,0" Padding="14,4" />
+                <Button AutomationProperties.AutomationId="NewJob.Next"
+                        Content="Next ➜" Command="{Binding NextCommand}"
+                        Margin="0,0,8,0" Padding="14,4" />
+                <Button AutomationProperties.AutomationId="NewJob.Submit"
+                        Content="Submit" Command="{Binding SubmitCommand}"
+                        Padding="14,4" />
+            </StackPanel>
         </StackPanel>
-
-        <TextBlock AutomationProperties.AutomationId="NewJob.SubmitMessage"
-                   Text="{Binding SubmitMessage}" Foreground="DarkGreen" Margin="0,8,0,0" TextWrapping="Wrap" />
-        <TextBlock AutomationProperties.AutomationId="NewJob.LastSubmittedRunId"
-                   Text="{Binding LastSubmittedRunId, StringFormat='Last submitted: {0}'}" Margin="0,8,0,0" />
-    </StackPanel>
+    </ScrollViewer>
 </UserControl>

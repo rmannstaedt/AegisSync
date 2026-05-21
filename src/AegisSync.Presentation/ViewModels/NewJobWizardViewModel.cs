@@ -9,20 +9,32 @@ public enum WizardStep
     Submit
 }
 
-// The 5-step New-Job wizard. UI views project this as a stepper; programmatically the VM
-// owns the current step + per-step state. For Phase 8 first cut the per-step VMs are simple
-// data holders and the actual scan/compare/plan work is expected to be done out of band
-// (CLI or future engine RPC endpoints); the wizard only carries the user-chosen pair, the
-// path to a plan.json artifact, and triggers submit via IMasterControlClient.
+// The 5-step New-Job wizard (UIConcept §5).
+// Phase 8.1 wires real per-step ViewModels so the wizard drives the engine end-to-end
+// through the master service's HTTP control channel — no CLI fallback.
+//
+// Step transitions:
+//   Pairs       — collect left/right paths (ad-hoc or from a profile)        → Next requires IsReady
+//   Preflight   — invoke /preflight                                          → Next requires zero Errors
+//   Compare     — invoke /scan ×2 + /plan                                    → Next requires HasResult
+//   PlanReview  — show the action list                                       → Next always enabled
+//   Submit      — POST /jobs/submit with the produced plan path              → terminal step
 public partial class NewJobWizardViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
+    private bool _applyingProfile;
+
+    public FolderPairsStepViewModel PairsStep { get; }
+    public PreflightStepViewModel PreflightStep { get; }
+    public CompareStepViewModel CompareStep { get; }
+    public PlanReviewStepViewModel PlanReviewStep { get; }
 
     [ObservableProperty]
     private WizardStep _currentStep = WizardStep.Pairs;
 
-    [ObservableProperty]
-    private string? _selectedProfilePath;
+    // The flat fields below remain so the existing "Submit plan" form keeps working
+    // for users who bring a pre-built plan.json. The wizard-produced plan path also
+    // flows into PlanPath after a successful Compare step.
 
     [ObservableProperty]
     private string? _planPath;
@@ -39,33 +51,78 @@ public partial class NewJobWizardViewModel : ObservableObject
     [ObservableProperty]
     private bool _isSubmitting;
 
-    public NewJobWizardViewModel(IMasterControlClient client) => _client = client;
+    public NewJobWizardViewModel(
+        IMasterControlClient client,
+        IFolderPicker? folderPicker = null)
+    {
+        _client = client;
+        PairsStep = new FolderPairsStepViewModel(folderPicker);
+        PreflightStep = new PreflightStepViewModel(client);
+        CompareStep = new CompareStepViewModel(client);
+        PlanReviewStep = new PlanReviewStepViewModel();
+        PairsStep.PropertyChanged += OnPairsStepPropertyChanged;
+    }
 
     [RelayCommand(CanExecute = nameof(CanGoNext))]
-    public void Next()
+    public async Task NextAsync(CancellationToken ct = default)
     {
-        CurrentStep = CurrentStep switch
+        switch (CurrentStep)
         {
-            WizardStep.Pairs => WizardStep.Preflight,
-            WizardStep.Preflight => WizardStep.Compare,
-            WizardStep.Compare => WizardStep.PlanReview,
-            WizardStep.PlanReview => WizardStep.Submit,
-            _ => CurrentStep
-        };
-        NotifyAllCanExecute();
+            case WizardStep.Pairs:
+                // Advance and immediately run preflight.
+                var pair = PairsStep.ToPair();
+                if (pair is null) return;
+                CurrentStep = WizardStep.Preflight;
+                NotifyAllCanExecute();
+                await PreflightStep.RunAsync(pair, ct);
+                NotifyAllCanExecute();
+                return;
+
+            case WizardStep.Preflight:
+                // Advance to Compare and immediately scan + plan.
+                var p2 = PairsStep.ToPair();
+                if (p2 is null) return;
+                CurrentStep = WizardStep.Compare;
+                NotifyAllCanExecute();
+                await CompareStep.RunAsync(p2, ct);
+                if (CompareStep.PlanResult is not null)
+                {
+                    PlanReviewStep.Load(CompareStep.PlanResult);
+                    PlanPath = CompareStep.PlanResult.PlanPath;
+                }
+                NotifyAllCanExecute();
+                return;
+
+            case WizardStep.Compare:
+                CurrentStep = WizardStep.PlanReview;
+                NotifyAllCanExecute();
+                return;
+
+            case WizardStep.PlanReview:
+                CurrentStep = WizardStep.Submit;
+                NotifyAllCanExecute();
+                return;
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanGoBack))]
     public void Back()
     {
-        CurrentStep = CurrentStep switch
+        switch (CurrentStep)
         {
-            WizardStep.Preflight => WizardStep.Pairs,
-            WizardStep.Compare => WizardStep.Preflight,
-            WizardStep.PlanReview => WizardStep.Compare,
-            WizardStep.Submit => WizardStep.PlanReview,
-            _ => CurrentStep
-        };
+            case WizardStep.Preflight:
+                PreflightStep.Reset();
+                CurrentStep = WizardStep.Pairs; break;
+            case WizardStep.Compare:
+                CompareStep.Reset();
+                PlanReviewStep.Reset();
+                PlanPath = null;
+                CurrentStep = WizardStep.Preflight; break;
+            case WizardStep.PlanReview:
+                CurrentStep = WizardStep.Compare; break;
+            case WizardStep.Submit:
+                CurrentStep = WizardStep.PlanReview; break;
+        }
         NotifyAllCanExecute();
     }
 
@@ -93,8 +150,18 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
     }
 
-    public bool CanGoNext => CurrentStep != WizardStep.Submit;
+    public bool CanGoNext => CurrentStep switch
+    {
+        WizardStep.Pairs => PairsStep.IsReady,
+        WizardStep.Preflight => PreflightStep.CanAdvance,
+        WizardStep.Compare => CompareStep.HasResult,
+        WizardStep.PlanReview => true,
+        WizardStep.Submit => false,
+        _ => false
+    };
+
     public bool CanGoBack => CurrentStep != WizardStep.Pairs;
+
     public bool CanSubmit => CurrentStep == WizardStep.Submit
         && !string.IsNullOrWhiteSpace(PlanPath)
         && !string.IsNullOrWhiteSpace(EndpointJobsFolder)
@@ -105,10 +172,78 @@ public partial class NewJobWizardViewModel : ObservableObject
     partial void OnEndpointJobsFolderChanged(string? value) => SubmitCommand.NotifyCanExecuteChanged();
     partial void OnIsSubmittingChanged(bool value) => SubmitCommand.NotifyCanExecuteChanged();
 
-    private void NotifyAllCanExecute()
+    /// <summary>Forces a re-evaluation of CanGoNext etc. when sub-VM state changes.</summary>
+    public void NotifyAllCanExecute()
     {
         NextCommand.NotifyCanExecuteChanged();
         BackCommand.NotifyCanExecuteChanged();
         SubmitCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanGoNext));
+        OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(CanSubmit));
+    }
+
+    /// <summary>Loads the available profiles into the Pairs step. Called on wizard open.</summary>
+    public async Task RefreshProfilesAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            var profiles = await _client.ListProfilesAsync(ct);
+            PairsStep.AvailableProfiles.Clear();
+            foreach (var p in profiles) PairsStep.AvailableProfiles.Add(p);
+        }
+        catch
+        {
+            // Profile listing is optional; ad-hoc pairs always work.
+        }
+    }
+
+    /// <summary>Pulls a profile's first folder pair into the Pairs step.</summary>
+    public async Task ApplyProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
+    {
+        try
+        {
+            _applyingProfile = true;
+            var profile = await _client.GetProfileAsync(summary.Name, ct);
+            if (profile is null)
+            {
+                PairsStep.SetProfileError($"Profile '{summary.Name}' was not found.");
+                return;
+            }
+            if (profile.FolderPairs.Count == 0)
+            {
+                PairsStep.SetProfileError($"Profile '{summary.Name}' has no folder pairs.");
+                return;
+            }
+            PairsStep.ApplyProfilePair(summary, profile.FolderPairs[0]);
+            NotifyAllCanExecute();
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            PairsStep.SetProfileError($"Could not load profile '{summary.Name}': {ex.Message}");
+        }
+        finally
+        {
+            _applyingProfile = false;
+        }
+    }
+
+    private void OnPairsStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(FolderPairsStepViewModel.LeftPath)
+            or nameof(FolderPairsStepViewModel.RightPath)
+            or nameof(FolderPairsStepViewModel.SyncMode)
+            or nameof(FolderPairsStepViewModel.CompareMode))
+        {
+            NotifyAllCanExecute();
+        }
+
+        if (!_applyingProfile &&
+            e.PropertyName == nameof(FolderPairsStepViewModel.SelectedProfile) &&
+            PairsStep.SelectedProfile is { } selected)
+        {
+            _ = ApplyProfileAsync(selected);
+        }
     }
 }

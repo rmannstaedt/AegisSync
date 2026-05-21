@@ -2,7 +2,7 @@
 
 ## Current state
 
-AegisSync is post-Phase 8 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
+AegisSync is post-Phase 8.1 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
 The local verified one-way sync engine, the file-based staged transfer protocol, job-level resume,
 the HTTP control channel, the `AegisSync.Presentation` ViewModel layer, and the
 `AegisSync.Presentation.Wpf` desktop client are all implemented end-to-end. The CLI control
@@ -34,6 +34,17 @@ Done (in `master`):
 - **Phase 6** — `AegisSync.Service` as a console-runnable host with role selection
   (`--role master/--role endpoint`), file-based submit queue, CLI `submit`, and CLI `status`.
   The service host is composition-only around Application workflows and Infrastructure adapters.
+- **Phase 8.1** — Closed the GUI gap so the WPF can drive a job end-to-end without the CLI.
+  New HTTP endpoints (ADR-017) on the master service: `POST /scan`, `POST /plan`,
+  `POST /preflight`, `GET /profiles`, `GET /profiles/{name}`, `POST /profiles`. New CLI flags
+  `--profiles-folder` and `--scratch-folder` for the master role. New wizard step ViewModels
+  (`FolderPairsStepViewModel`, `PreflightStepViewModel`, `CompareStepViewModel`,
+  `PlanReviewStepViewModel`); the New-Job wizard now runs scan/preflight/plan in-place and
+  flows the produced plan path into Submit. `ProfileEditorViewModel` lets the user create /
+  edit / save profiles from the GUI. Auto-refresh poll on Jobs + Job Details every 1.5s while
+  non-terminal. Open-folder / Open-report buttons on Job Details + Reports rows
+  (via `IFolderPicker` / `IFileOpener` abstractions with WPF concrete implementations).
+
 - **Phase 8** — WPF control surface. Master service binds an optional loopback HTTP control
   channel (`Microsoft.NET.Sdk.Web` + Kestrel + minimal API) via `--http-port`. New endpoints:
   `/healthz`, `/jobs`, `/jobs/{runId}`, `/jobs/{runId}/events`, `/jobs/{runId}/report`,
@@ -41,9 +52,9 @@ Done (in `master`):
   pause/cancel request state consulted by the executor between actions (ADR-016, soft pause);
   HTTP cancel does not mark the job terminal before execution has quiesced. `AegisSync.Presentation` (net10.0, no WPF) holds the
   ViewModels (CommunityToolkit.Mvvm); `AegisSync.Presentation.Wpf` (net10.0-windows) is the
-  WinExe with nav rail, service status banner, Jobs / New job / Profiles / Reports pages. The first-cut
-  New job and Profiles pages submit/load existing artifacts; WPF-native scan/compare/full plan review
-  and rich profile editing remain future UI work.
+  WinExe with nav rail, service status banner, Jobs / New job / Profiles / Reports pages. The original
+  Phase 8 first cut submitted existing artifacts; Phase 8.1 now wires WPF-native one-pair scan/plan
+  and profile editing, while durable multi-pair/per-file review remains Phase 8.5.
   `tests/AegisSync.Presentation.Tests` covers VM state and command outcomes;
   `AegisSync.Service.Tests` adds HTTP contract tests. Design notes:
   `.ai/context/phase8-ui-control-channel-design.md`, ADR-014, ADR-015, ADR-016.
@@ -63,6 +74,11 @@ Done (in `master`):
 
 Not yet implemented:
 
+- **Phase 8.5** — Durable/reconnectable wizard tasks for scan/preflight/plan, real-time
+  per-folder-pair progress, mid-scan/task cancel, serial multi-pair plan review, copy-job/profile
+  workflow for creating a new job with a different folder-pair set, and persisted per-file action
+  approval (`Process`/`Ignore` for directional work; `Ignore`/`Left-to-right`/`Right-to-left`
+  for two-way/sync work).
 - **Phases 9+** — Deep verification, quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
 

@@ -79,7 +79,11 @@
                     <Button AutomationProperties.AutomationId="JobDetails.Resume"
                             Content="Resume" Command="{Binding ResumeCommand}" Margin="0,0,8,0" Padding="10,4" />
                     <Button AutomationProperties.AutomationId="JobDetails.Cancel"
-                            Content="Cancel" Command="{Binding CancelCommand}" Padding="10,4" />
+                            Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,16,0" Padding="10,4" />
+                    <Button AutomationProperties.AutomationId="JobDetails.OpenFolder"
+                            Content="Open folder" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" Padding="10,4" />
+                    <Button AutomationProperties.AutomationId="JobDetails.OpenReport"
+                            Content="Open report" Command="{Binding OpenReportFileCommand}" Padding="10,4" />
                 </StackPanel>
 
                 <DataGrid AutomationProperties.AutomationId="JobDetails.EventsGrid"

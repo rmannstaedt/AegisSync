@@ -1028,7 +1028,8 @@ Expected:
 ### What is still simulated / not implemented
 
 - One-way left-to-right only. Right-to-left and two-way are later phases.
-- WPF-native profile editing, scan/compare execution, full plan review, and retry controls are not yet implemented; use the CLI for those workflows.
+- WPF-native profile editing, scan/compare execution, and first-cut plan review are extended in Phase 8.1; durable long-running wizard tasks and multi-pair/per-file approval are Phase 8.5.
+- Retry controls are not yet implemented.
 - Deep verification, quarantine, and rename-incoming are not yet wired into the UI (later phases).
 - Operational hardening (throttling, low-priority mode, report history, conservative cleanup UX) is deferred.
 - Windows-service installation flow for the master and endpoint hosts is operational hardening; Phase 8 still runs them in `--console` mode for smoke.
@@ -1051,6 +1052,168 @@ Tests stay contract-oriented: assertions target observable ViewModel state and c
 - A full verified one-way run can be driven from WPF on FIREBIRD against an endpoint service.
 - The Phase 5/6/7 reports are reachable from the WPF UI.
 - ViewModels are covered without any WPF dependency.
+
+---
+
+## Phase 8.1 — WPF wizard engine integration (M8.1)
+
+### Purpose
+
+Close the immediate GUI gap left by the Phase 8 first cut: the New-Job wizard should be able to
+drive scan, preflight, compare/plan, plan review, and submit through the master service without
+requiring the user to drop to the CLI for the middle of the workflow.
+
+### Engineering work
+
+Master HTTP engine endpoints:
+
+- `POST /scan` runs `ScanService` for one folder and writes the produced manifest into a master-owned scratch folder.
+- `POST /plan` compares two manifest paths and writes a one-way left-to-right plan artifact into scratch.
+- `POST /preflight` runs the preflight service against profile/plan input.
+- `GET /profiles`, `GET /profiles/{name}`, and `POST /profiles` let the WPF profile surface read and save profile JSON through the master.
+- Master role gains `--profiles-folder` and `--scratch-folder`.
+
+Presentation and WPF:
+
+- Add per-step wizard ViewModels for folder-pair entry/profile loading, preflight, compare/plan, plan review, and submit.
+- Add a profile editor ViewModel and WPF profile editor surface.
+- Add WPF abstractions/implementations for folder picking and opening job/report artifacts.
+- Add auto-refresh on running Jobs/Job Details.
+
+### User-testable deliverable
+
+The WPF app can create a simple one-pair left-to-right job from a profile or typed paths, run scan
+and plan through the master, show the produced plan summary, submit the plan, and monitor the job.
+
+### Manual test procedure
+
+Run endpoint and master hosts with HTTP enabled and scratch/profile folders configured. Launch WPF,
+create or load a one-pair profile, step through Preflight -> Compare -> Plan review -> Submit, then
+confirm the job appears in Jobs and produces a report.
+
+### What this proves
+
+- The WPF executable remains a control surface: scan/plan work runs in the master service process, not in the UI process.
+- The Phase 8 HTTP channel can support engine calls as well as job-control calls.
+- Profile editing and new-job flow can be driven without hand-written CLI artifacts.
+
+### What is still simulated / not implemented
+
+- `/scan` and `/plan` are synchronous HTTP calls in this phase. This is acceptable for small smoke tests but not for multi-TB production datasets.
+- Wizard scratch artifacts are durable files, but the wizard operation itself is not yet a durable/reconnectable background task.
+- The wizard currently handles one folder pair at a time.
+- Plan review is still a first-cut summary; full per-file action approval lands in Phase 8.5.
+
+### Automated tests
+
+- Presentation tests cover per-step ViewModel state transitions and command enablement.
+- Service tests cover the engine HTTP endpoint contracts.
+- WPF automation smoke tests may exercise the real master/endpoint/WPF topology, but remain opt-in so the normal test suite stays fast.
+
+### Exit criteria
+
+- A one-pair WPF-driven run can reach job submission without CLI scan/plan commands.
+- Profiles can be created/loaded/saved from the GUI without violating MVVM or layer boundaries.
+- Existing service/job tests continue to pass.
+
+---
+
+## Phase 8.5 — Durable wizard tasks, multi-pair review, and per-file approval (M8.5)
+
+### Purpose
+
+Make the GUI workflow production-shaped before deep verification and later sync modes add more
+complexity. Phase 8.5 turns scan/plan/preflight into durable, observable, cancellable master-owned
+tasks; it also defines the multi-pair review model and the per-file approval surface.
+
+The dense multi-folder-pair layout in `docs/screenshots/FreeFileSync interface.png` is kept as a
+reference for the kind of information users need to see, not as a layout to copy directly. AegisSync
+should walk the user through consequences per folder pair so large jobs remain understandable.
+
+### Engineering work
+
+Durable wizard/session task model:
+
+- Add master-owned wizard sessions or pre-execution job records with stable IDs, scratch folder, status, and event/progress artifacts.
+- Change long-running wizard operations to return quickly and run as background tasks:
+  - start scan left/right;
+  - start compare/plan;
+  - start preflight;
+  - cancel a running wizard task.
+- Add polling endpoints for task status, progress, result artifacts, and task events.
+- Persist enough task state that closing/reopening the WPF app can reconnect to in-progress or completed wizard work.
+- Treat scratch manifests/plans as owned artifacts with explicit lifecycle state rather than orphan files tied only to one HTTP request.
+- Ensure `ScanService` and related enumeration/hashing paths honor cancellation promptly between files and during hashing.
+
+Progress and cancellation UX:
+
+- Show progress separately for each folder pair and each side being scanned: current stage, files processed, bytes processed, error count, and current path where practical.
+- Add a visible Cancel command for in-progress pre-execution tasks. Cancellation records a durable cancelled state and leaves partial artifacts clearly marked for review/cleanup.
+- UI closure must not imply job/task loss. Reopening the UI must reconnect through the master service and show current state.
+
+Multi-pair workflow:
+
+- A new job created from a profile uses the job's enabled folder pairs as a coherent set; the wizard does not offer ad-hoc "run only these pairs today" toggles.
+- To run a subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. Add a visible "Copy job" / "Copy profile for new job" command to support this workflow.
+- For a profile with N folder pairs, produce N plan artifacts and review them serially in the wizard.
+- The review UI shows "folder pair X of N", pair name/id, left/right roots, compare mode, sync mode, counts, warnings, and plan artifact path.
+- If any folder pair fails preflight or cannot produce a valid plan, no pair in the current job is submitted for execution until the user resolves the issue and all selected job pairs pass preflight.
+- Submission creates a coherent parent job/run concept or equivalent grouping so the Jobs page can show both overall progress and per-folder-pair progress. Individual child runs may still exist internally, but the user sees one job with multiple progress streams.
+
+Per-file action approval:
+
+- Plan review must expose every proposed file/folder action for the current folder pair with filtering by path, action type, conflict/error state, size, and direction.
+- For directional copy/update jobs, each proposed action must allow at least:
+  - `Process`;
+  - `Ignore`.
+- For two-way/sync jobs, each proposed action must allow at least:
+  - `Ignore`;
+  - `Left-to-right`;
+  - `Right-to-left`.
+- The approved/ignored/direction choice must be persisted into the plan/job artifact, not held only in WPF memory.
+- Reports must distinguish planned, approved, ignored/skipped-by-user, executed, failed, and verification-failed actions.
+
+### User-testable deliverable
+
+The user can load a multi-pair profile, run durable scan/preflight/plan tasks with visible progress,
+cancel them, close/reopen WPF and reconnect, review each folder pair's proposed actions serially,
+choose per-file actions, and submit only after all folder pairs in the job pass preflight and review.
+
+### Manual test procedure
+
+1. Create a profile with at least three enabled folder pairs.
+2. Start a new WPF job from that profile.
+3. Observe independent scan/progress state per pair.
+4. Cancel a scan and confirm the master records a durable cancelled wizard task.
+5. Restart WPF and confirm the wizard/session can reconnect to the existing task state.
+6. Rerun the task, review each folder pair serially, ignore at least one file action, approve the rest, and submit.
+7. Confirm the Jobs page shows grouped overall progress plus per-folder-pair progress.
+8. Confirm reports preserve the user's per-file choices.
+
+### What this proves
+
+- Long-running GUI pre-execution work is master-owned, cancellable, observable, and reconnectable.
+- Multi-pair profiles do not silently collapse to the first pair.
+- The user remains in control of every planned file operation before execution.
+
+### What is still simulated / not implemented
+
+- Two-way conflict resolution still depends on later baseline/two-way phases, but the action-choice surface is designed to support it.
+- Parent-job/child-run internals may begin minimal; the UI-visible contract is the important part.
+- Cleanup/retention policy for old wizard task artifacts remains Phase 14 unless it blocks correctness.
+
+### Automated tests
+
+- Application tests for task state transitions, cancellation, reconnect/replay, and grouped folder-pair planning.
+- Presentation tests for multi-pair wizard navigation, serial plan review, per-file approval commands, and copy-job command behavior.
+- Service contract tests for async task start/status/cancel endpoints.
+- WPF automation tests for one small multi-pair run, including at least one ignored file action.
+
+### Exit criteria
+
+- A multi-pair WPF job cannot submit until every folder pair has passed preflight and plan review.
+- Closing WPF during scan/plan work does not lose the operation or hide its outcome.
+- Per-file action choices survive reload and appear in the final report.
 
 ---
 
