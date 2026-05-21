@@ -1239,9 +1239,24 @@ so the GUI runs scan / compare / plan / preflight without dropping to the CLI.
 | GET    | `/profiles/{name}`         | Loads one profile.                                                                                |
 | POST   | `/profiles`                | `{ name, profile }` → writes/updates a profile file under `--profiles-folder`.                    |
 
+#### Phase 8.5 durable wizard task endpoints
+
+The synchronous `/scan`, `/plan`, and `/preflight` endpoints remain available for compatibility.
+The WPF client now prefers durable wizard tasks so long-running pre-execution work is owned by the
+master service and can continue if the UI process disconnects.
+
+| Method | Path                              | Purpose                                                                 |
+|--------|-----------------------------------|-------------------------------------------------------------------------|
+| POST   | `/wizard/tasks/scan`              | Starts a background scan task; returns a durable task record immediately. |
+| POST   | `/wizard/tasks/plan`              | Starts a background compare/plan task from two manifest paths.           |
+| POST   | `/wizard/tasks/preflight`         | Starts a background preflight task.                                      |
+| GET    | `/wizard/tasks`                   | Lists persisted wizard tasks newest-first for UI reconnect.             |
+| GET    | `/wizard/tasks/{taskId}`          | Returns task status, progress, result, and error details.                |
+| POST   | `/wizard/tasks/{taskId}/cancel`   | Requests cancellation for a queued/running wizard task.                  |
+
 The wizard's scratch folder (`--scratch-folder`, defaults to `<jobs-root>/WizardScratch`) holds the
-manifests + plan files produced by `/scan` and `/plan`. Files there persist until manually cleaned;
-disposing them is operator policy (Phase 14).
+manifests + plan files produced by `/scan` and `/plan`, plus task records under `Tasks/<taskId>/`.
+Files there persist until manually cleaned; disposing them is operator policy (Phase 14).
 
 ### Endpoint role
 

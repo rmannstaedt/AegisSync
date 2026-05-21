@@ -74,11 +74,14 @@ Done (in `master`):
 
 Not yet implemented:
 
-- **Phase 8.5** — Durable/reconnectable wizard tasks for scan/preflight/plan, real-time
-  per-folder-pair progress, mid-scan/task cancel, serial multi-pair plan review, copy-job/profile
-  workflow for creating a new job with a different folder-pair set, and persisted per-file action
-  approval (`Process`/`Ignore` for directional work; `Ignore`/`Left-to-right`/`Right-to-left`
-  for two-way/sync work).
+- **Phase 8.5 remaining** — The durable wizard-task foundation is in place for scan/preflight/plan:
+  the master exposes `POST /wizard/tasks/scan|plan|preflight`, `GET /wizard/tasks[/id]`, and
+  `POST /wizard/tasks/{id}/cancel`; task records persist under the wizard scratch `Tasks/` folder;
+  the HTTP client polls these tasks; and the WPF compare step shows task progress and can cancel
+  the active scan/plan task. Still remaining: full WPF reconnect UI for listed tasks, real-time
+  per-folder-pair progress, serial multi-pair plan review, copy-job/profile workflow for creating a
+  new job with a different folder-pair set, and persisted per-file action approval (`Process`/`Ignore`
+  for directional work; `Ignore`/`Left-to-right`/`Right-to-left` for two-way/sync work).
 - **Phases 9+** — Deep verification, quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
 

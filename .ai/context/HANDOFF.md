@@ -75,10 +75,12 @@ Phases 0–8.1 of `docs/AegisSync-ImplementationPlan.md` are implemented and uni
 
 Not yet implemented:
 
-- **Phase 8.5** — Durable/reconnectable wizard tasks for scan/preflight/plan, real-time
-  per-folder-pair progress, mid-task cancel, serial multi-pair plan review, copy-job/profile
-  workflow for creating a new job with a different folder-pair set, and persisted per-file
-  action approval.
+- **Phase 8.5 remaining** — The durable wizard-task foundation is implemented for scan/preflight/plan:
+  the master owns background task records under the wizard scratch folder, exposes task
+  start/status/list/cancel endpoints, and the WPF compare step polls progress and can cancel the
+  active scan/plan task. Still remaining: full WPF reconnect UI for listed tasks, real-time
+  per-folder-pair progress, serial multi-pair plan review, copy-job/profile workflow for creating a
+  new job with a different folder-pair set, and persisted per-file action approval.
 - **Hardening phases** — Deep verification, quarantine/rename-incoming, right-to-left,
   two-way baseline + execution, operational hardening.
 - **Master-side stale-payload reaper** — deferred to Phase 11 (AEGIS→FIREBIRD direction).
@@ -116,9 +118,9 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Phase 8.5 — durable wizard tasks, multi-pair serial plan review, and per-file action approval.
-This should land before Phase 9 so the GUI workflow is production-shaped before deep verification
-adds more long-running work.
+Continue Phase 8.5 — build the WPF reconnect/list surface for durable wizard tasks, then move into
+multi-pair serial plan review and per-file action approval. This should land before Phase 9 so the
+GUI workflow is production-shaped before deep verification adds more long-running work.
 
 ## Session completion checklist
 

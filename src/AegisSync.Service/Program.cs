@@ -211,6 +211,7 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton(scanService);
     builder.Services.AddSingleton(preflightService);
     builder.Services.AddSingleton(options);
+    builder.Services.AddSingleton<WizardTaskManager>();
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(recoveryService);

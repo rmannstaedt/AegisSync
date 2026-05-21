@@ -26,6 +26,32 @@ public sealed class MasterEngineHttpContractTests
     }
 
     [Fact]
+    public async Task WizardTask_Scan_CanBeStartedAndPolledToResult()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var source = Path.Combine(host.JobsRoot, "..", "TaskSource");
+        Directory.CreateDirectory(source);
+        await File.WriteAllTextAsync(Path.Combine(source, "a.txt"), "alpha");
+
+        var started = await client.StartScanTaskAsync(new ScanRequestDto(source, Hash: true));
+        Assert.Equal("Scan", started.Kind);
+        Assert.Contains(started.Status, new[] { "Queued", "Running", "Succeeded" });
+
+        var completed = await WaitForWizardTaskAsync(client, started.TaskId);
+
+        Assert.Equal("Succeeded", completed.Status);
+        Assert.NotNull(completed.ScanResult);
+        Assert.True(File.Exists(completed.ScanResult!.ManifestPath));
+        Assert.Equal(1, completed.ScanResult.FileCount);
+        Assert.True(File.Exists(Path.Combine(host.ScratchFolder, "Tasks", started.TaskId, "task.json")));
+
+        var listed = await client.ListWizardTasksAsync();
+        Assert.Contains(listed, t => t.TaskId == started.TaskId && t.Status == "Succeeded");
+    }
+
+    [Fact]
     public async Task Scan_NonexistentFolder_Returns400()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();
@@ -151,5 +177,21 @@ public sealed class MasterEngineHttpContractTests
 
         await Assert.ThrowsAsync<HttpRequestException>(() =>
             client.SaveProfileAsync(new SaveProfileRequestDto("invalid-profile", dto)));
+    }
+
+    private static async Task<WizardTaskDto> WaitForWizardTaskAsync(
+        HttpMasterControlClient client,
+        string taskId)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (true)
+        {
+            timeout.Token.ThrowIfCancellationRequested();
+            var task = await client.GetWizardTaskAsync(taskId, timeout.Token);
+            Assert.NotNull(task);
+            if (task!.Status is "Succeeded" or "Failed" or "Cancelled")
+                return task;
+            await Task.Delay(100, timeout.Token);
+        }
     }
 }

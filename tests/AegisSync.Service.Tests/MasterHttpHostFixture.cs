@@ -95,6 +95,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             clock));
         builder.Services.AddSingleton(new PreflightService(new SystemFileSystem()));
         builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton<WizardTaskManager>();
 
         var app = builder.Build();
         MasterHttpEndpoints.MapAll(app);

@@ -159,6 +159,7 @@ public partial class PreflightStepViewModel : ObservableObject
 public partial class CompareStepViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
+    private string? _activeTaskId;
 
     [ObservableProperty]
     private bool _isRunning;
@@ -182,6 +183,23 @@ public partial class CompareStepViewModel : ObservableObject
 
     public bool HasResult => PlanResult is not null;
 
+    public bool CanCancel => IsRunning && !string.IsNullOrWhiteSpace(_activeTaskId);
+
+    partial void OnIsRunningChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanCancel));
+        CancelCommand.NotifyCanExecuteChanged();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCancel))]
+    public async Task CancelAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(_activeTaskId)) return;
+        var task = await _client.CancelWizardTaskAsync(_activeTaskId, ct);
+        StatusMessage = task.Progress.Stage ?? "Cancelling...";
+        CancelCommand.NotifyCanExecuteChanged();
+    }
+
     /// <summary>
     /// Runs scan-left, scan-right, plan in sequence and stores the resulting plan.
     /// </summary>
@@ -199,21 +217,31 @@ public partial class CompareStepViewModel : ObservableObject
             var hash = pair.CompareMode == CompareMode.Checksum;
 
             StatusMessage = "Scanning left side...";
-            LeftManifest = await _client.ScanAsync(new ScanRequestDto(pair.LeftPath, hash), ct);
+            var leftTask = await _client.StartScanTaskAsync(new ScanRequestDto(pair.LeftPath, hash), ct);
+            LeftManifest = (await WaitForTaskAsync(leftTask, "Scanning left side...", ct)).ScanResult
+                ?? throw new InvalidOperationException("Left scan completed without a result.");
 
             StatusMessage = "Scanning right side...";
-            RightManifest = await _client.ScanAsync(new ScanRequestDto(pair.RightPath, hash), ct);
+            var rightTask = await _client.StartScanTaskAsync(new ScanRequestDto(pair.RightPath, hash), ct);
+            RightManifest = (await WaitForTaskAsync(rightTask, "Scanning right side...", ct)).ScanResult
+                ?? throw new InvalidOperationException("Right scan completed without a result.");
 
             StatusMessage = "Building plan...";
-            PlanResult = await _client.PlanAsync(new PlanRequestDto(
+            var planTask = await _client.StartPlanTaskAsync(new PlanRequestDto(
                 LeftManifestPath: LeftManifest.ManifestPath,
                 RightManifestPath: RightManifest.ManifestPath,
                 SyncMode: pair.SyncMode.ToString(),
                 CompareMode: pair.CompareMode.ToString()), ct);
+            PlanResult = (await WaitForTaskAsync(planTask, "Building plan...", ct)).PlanResult
+                ?? throw new InvalidOperationException("Plan task completed without a result.");
 
             StatusMessage = $"Plan ready: {PlanResult.TotalActions} action(s).";
         }
-        catch (OperationCanceledException) { throw; }
+        catch (OperationCanceledException)
+        {
+            StatusMessage = "Cancelled.";
+            ErrorMessage = null;
+        }
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
@@ -222,7 +250,55 @@ public partial class CompareStepViewModel : ObservableObject
         finally
         {
             IsRunning = false;
+            _activeTaskId = null;
             OnPropertyChanged(nameof(HasResult));
+            OnPropertyChanged(nameof(CanCancel));
+            CancelCommand.NotifyCanExecuteChanged();
+        }
+    }
+
+    private async Task<WizardTaskDto> WaitForTaskAsync(
+        WizardTaskDto task,
+        string fallbackStage,
+        CancellationToken ct)
+    {
+        _activeTaskId = task.TaskId;
+        OnPropertyChanged(nameof(CanCancel));
+        CancelCommand.NotifyCanExecuteChanged();
+        UpdateFromTask(task, fallbackStage);
+
+        while (task.Status is "Queued" or "Running" or "Cancelling")
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(300), ct);
+            task = await _client.GetWizardTaskAsync(task.TaskId, ct)
+                ?? throw new InvalidOperationException($"Wizard task '{task.TaskId}' was not found.");
+            UpdateFromTask(task, fallbackStage);
+        }
+
+        _activeTaskId = null;
+        OnPropertyChanged(nameof(CanCancel));
+        CancelCommand.NotifyCanExecuteChanged();
+
+        return task.Status switch
+        {
+            "Succeeded" => task,
+            "Cancelled" => throw new OperationCanceledException($"Wizard task '{task.TaskId}' was cancelled."),
+            "Failed" => throw new InvalidOperationException(task.ErrorMessage ?? $"Wizard task '{task.TaskId}' failed."),
+            _ => throw new InvalidOperationException($"Wizard task '{task.TaskId}' ended in unexpected state '{task.Status}'.")
+        };
+    }
+
+    private void UpdateFromTask(WizardTaskDto task, string fallbackStage)
+    {
+        var progress = task.Progress;
+        var stage = string.IsNullOrWhiteSpace(progress.Stage) ? fallbackStage : progress.Stage;
+        if (progress.FilesProcessed > 0 || progress.BytesProcessed > 0 || progress.ErrorCount > 0)
+        {
+            StatusMessage = $"{stage} {progress.FilesProcessed:N0} file(s), {progress.BytesProcessed:N0} byte(s), {progress.ErrorCount:N0} error(s)";
+        }
+        else
+        {
+            StatusMessage = stage;
         }
     }
 

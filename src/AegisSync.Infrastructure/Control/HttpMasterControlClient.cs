@@ -91,23 +91,85 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
 
     public async Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("scan", request, JsonOptions, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<ScanResultDto>(JsonOptions, cancellationToken))!;
+        var task = await StartScanTaskAsync(request, cancellationToken);
+        task = await WaitForTaskAsync(task.TaskId, cancellationToken);
+        return task.ScanResult ?? throw new InvalidOperationException("Scan task completed without a scan result.");
     }
 
     public async Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("plan", request, JsonOptions, cancellationToken);
-        response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<PlanResultDto>(JsonOptions, cancellationToken))!;
+        var task = await StartPlanTaskAsync(request, cancellationToken);
+        task = await WaitForTaskAsync(task.TaskId, cancellationToken);
+        return task.PlanResult ?? throw new InvalidOperationException("Plan task completed without a plan result.");
     }
 
     public async Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("preflight", request, JsonOptions, cancellationToken);
+        var task = await StartPreflightTaskAsync(request, cancellationToken);
+        task = await WaitForTaskAsync(task.TaskId, cancellationToken);
+        return task.PreflightResult ?? throw new InvalidOperationException("Preflight task completed without a preflight result.");
+    }
+
+    public async Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("wizard/tasks/scan", request, JsonOptions, cancellationToken);
         response.EnsureSuccessStatusCode();
-        return (await response.Content.ReadFromJsonAsync<PreflightResultDto>(JsonOptions, cancellationToken))!;
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("wizard/tasks/plan", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("wizard/tasks/preflight", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync("wizard/tasks", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
+
+    public async Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}/cancel", content: null, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    private async Task<WizardTaskDto> WaitForTaskAsync(string taskId, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var task = await GetWizardTaskAsync(taskId, cancellationToken)
+                ?? throw new InvalidOperationException($"Wizard task '{taskId}' was not found.");
+
+            if (string.Equals(task.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+                return task;
+            if (string.Equals(task.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(task.ErrorMessage ?? $"Wizard task '{taskId}' failed.");
+            if (string.Equals(task.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+                throw new OperationCanceledException($"Wizard task '{taskId}' was cancelled.");
+
+            await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
+        }
     }
 
     public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)

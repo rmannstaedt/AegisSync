@@ -137,6 +137,11 @@
 
                 <StackPanel DataContext="{Binding CompareStep}">
                     <TextBlock Text="Step 3 — Scan &amp; build plan" FontWeight="Bold" Margin="0,0,0,8" />
+                    <Button Content="Cancel task"
+                            Command="{Binding CancelCommand}"
+                            Width="96"
+                            HorizontalAlignment="Left"
+                            Margin="0,0,0,8" />
                     <TextBlock Text="{Binding StatusMessage}" Margin="0,0,0,4" />
                     <TextBlock Foreground="DarkRed" Text="{Binding ErrorMessage}" />
                     <TextBlock Margin="0,8,0,0"

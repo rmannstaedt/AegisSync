@@ -103,6 +103,64 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
     }
 
+    public Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        ScanCalls.Add(request);
+        var result = ScanResultFactory?.Invoke(request) ?? new ScanResultDto(
+            ManifestPath: $"scratch/{Guid.NewGuid():N}.manifest.jsonl",
+            FileCount: 0, ErrorCount: 0, TotalBytes: 0);
+        return Task.FromResult(CompletedTask("Scan", scanResult: result));
+    }
+
+    public Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        PlanCalls.Add(request);
+        var result = PlanResultFactory?.Invoke(request) ?? new PlanResultDto(
+            PlanPath: $"scratch/{Guid.NewGuid():N}.plan.json",
+            LeftRoot: "L", RightRoot: "R",
+            SyncMode: request.SyncMode, CompareMode: request.CompareMode,
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 0, Actions: []);
+        return Task.FromResult(CompletedTask("Plan", planResult: result));
+    }
+
+    public Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
+    {
+        PreflightCalls.Add(request);
+        var result = PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]);
+        return Task.FromResult(CompletedTask("Preflight", preflightResult: result));
+    }
+
+    public Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<WizardTaskDto?>(null);
+
+    public Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<WizardTaskDto>>([]);
+
+    public Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new WizardTaskDto(
+            taskId, "Unknown", "Cancelled", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+            new WizardTaskProgressDto("Cancelled.", 0, 0, 0, null),
+            null, null, null, null));
+
+    private static WizardTaskDto CompletedTask(
+        string kind,
+        ScanResultDto? scanResult = null,
+        PlanResultDto? planResult = null,
+        PreflightResultDto? preflightResult = null) =>
+        new(
+            TaskId: $"wiz-{Guid.NewGuid():N}",
+            Kind: kind,
+            Status: "Succeeded",
+            CreatedAt: DateTimeOffset.UtcNow,
+            StartedAt: DateTimeOffset.UtcNow,
+            CompletedAt: DateTimeOffset.UtcNow,
+            Progress: new WizardTaskProgressDto($"{kind} complete.", 0, 0, 0, null),
+            ScanResult: scanResult,
+            PlanResult: planResult,
+            PreflightResult: preflightResult,
+            ErrorMessage: null);
+
     public Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<ProfileSummaryDto>>(Profiles.ToList());
 

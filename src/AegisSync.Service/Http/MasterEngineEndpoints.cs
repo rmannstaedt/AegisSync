@@ -22,6 +22,63 @@ public static class MasterEngineEndpoints
 {
     public static void MapAll(WebApplication app)
     {
+        app.MapPost("/wizard/tasks/scan", (
+            ScanRequestDto request,
+            WizardTaskManager tasks) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Folder))
+                return Results.BadRequest(new { error = "folder-required" });
+            if (!Directory.Exists(request.Folder))
+                return Results.BadRequest(new { error = "folder-not-found", folder = request.Folder });
+
+            return Results.Ok(tasks.StartScan(request));
+        });
+
+        app.MapPost("/wizard/tasks/plan", (
+            PlanRequestDto request,
+            WizardTaskManager tasks) =>
+        {
+            if (!File.Exists(request.LeftManifestPath))
+                return Results.BadRequest(new { error = "left-manifest-not-found", path = request.LeftManifestPath });
+            if (!File.Exists(request.RightManifestPath))
+                return Results.BadRequest(new { error = "right-manifest-not-found", path = request.RightManifestPath });
+
+            return Results.Ok(tasks.StartPlan(request));
+        });
+
+        app.MapPost("/wizard/tasks/preflight", (
+            PreflightRequestDto request,
+            WizardTaskManager tasks) =>
+        {
+            return Results.Ok(tasks.StartPreflight(request));
+        });
+
+        app.MapGet("/wizard/tasks", (
+            WizardTaskManager tasks) =>
+        {
+            return Results.Ok(tasks.List());
+        });
+
+        app.MapGet("/wizard/tasks/{taskId}", (
+            string taskId,
+            WizardTaskManager tasks) =>
+        {
+            var task = tasks.Get(taskId);
+            return task is null
+                ? Results.NotFound(new { error = "wizard-task-not-found", taskId })
+                : Results.Ok(task);
+        });
+
+        app.MapPost("/wizard/tasks/{taskId}/cancel", (
+            string taskId,
+            WizardTaskManager tasks) =>
+        {
+            var task = tasks.Cancel(taskId);
+            return task is null
+                ? Results.NotFound(new { error = "wizard-task-not-found", taskId })
+                : Results.Ok(task);
+        });
+
         app.MapPost("/scan", async (
             ScanRequestDto request,
             MasterServiceOptions options,

@@ -21,6 +21,12 @@ public interface IMasterControlClient
     Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
     Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default);
+    Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
 
     // Profile management (Phase 8.1).
     Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default);
@@ -70,6 +76,26 @@ public sealed record JobControlResult(string RunId, string Outcome, bool Paused,
 // ── Phase 8.1 DTOs ───────────────────────────────────────────────────────────
 
 public sealed record ScanRequestDto(string Folder, bool Hash);
+
+public sealed record WizardTaskDto(
+    string TaskId,
+    string Kind,
+    string Status,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? StartedAt,
+    DateTimeOffset? CompletedAt,
+    WizardTaskProgressDto Progress,
+    ScanResultDto? ScanResult,
+    PlanResultDto? PlanResult,
+    PreflightResultDto? PreflightResult,
+    string? ErrorMessage);
+
+public sealed record WizardTaskProgressDto(
+    string? Stage,
+    int FilesProcessed,
+    int ErrorCount,
+    long BytesProcessed,
+    string? CurrentPath);
 
 public sealed record ScanResultDto(
     string ManifestPath,

@@ -56,7 +56,8 @@ The UI controls and observes jobs. It must not perform long-running transfer, ha
 ## Current user-facing capabilities
 
 The current implemented solution is a post-Phase-8.1 command-line, console-service, and WPF
-control-surface system. Phase 7 job-level resume is wired for master and endpoint restart recovery.
+control-surface system with the first Phase 8.5 durable wizard-task foundation in place. Phase 7
+job-level resume is wired for master and endpoint restart recovery.
 
 You can currently:
 
@@ -71,6 +72,7 @@ You can currently:
 - Run separate console service-host processes for the master and endpoint roles.
 - Submit an approved plan to the master host through an inspectable file-based submit folder.
 - Use the WPF New-Job wizard to drive one-pair scan, preflight, plan creation, plan-summary review, and submit through the master HTTP channel.
+- Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records and task cancellation endpoints.
 - Create, edit, load, and save profiles through the WPF profile surface.
 - Observe jobs, per-action events, JSON report summaries, and pause/resume/cancel request state in the WPF Jobs page.
 - Inspect durable job status from the master job folder.
@@ -78,8 +80,8 @@ You can currently:
 
 Still not implemented:
 
-- Durable/reconnectable wizard tasks with real-time progress and mid-task cancellation.
 - Multi-pair serial plan review and persisted per-file action approval.
+- Full WPF reconnect UI for previously started wizard tasks.
 - Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
 - Two-way sync, right-to-left execution, deep verification orchestration, and quarantine/rename-incoming workflows.
