@@ -36,7 +36,7 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
     }
 
     public async Task<MasterHealth> GetHealthAsync(CancellationToken cancellationToken = default) =>
-        (await _http.GetFromJsonAsync<MasterHealth>("healthz", JsonOptions, cancellationToken))!;
+        (await _http.GetFromJsonAsync<MasterHealth>("health", JsonOptions, cancellationToken))!;
 
     public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default) =>
         (await _http.GetFromJsonAsync<JobSummaryDto[]>("jobs", JsonOptions, cancellationToken)) ?? [];
@@ -180,6 +180,22 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
     }
 
+    public async Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _http.DeleteAsync("wizard/tasks/completed", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<ClearWizardTasksResult>(JsonOptions, cancellationToken);
+        return result?.Deleted ?? 0;
+    }
+
+    public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _http.DeleteAsync("wizard/tasks", cancellationToken);
+        response.EnsureSuccessStatusCode();
+        var result = await response.Content.ReadFromJsonAsync<ClearWizardTasksResult>(JsonOptions, cancellationToken);
+        return result?.Deleted ?? 0;
+    }
+
     private async Task<WizardTaskDto> WaitForTaskAsync(string taskId, CancellationToken cancellationToken)
     {
         while (true)
@@ -189,11 +205,17 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
                 ?? throw new InvalidOperationException($"Wizard task '{taskId}' was not found.");
 
             if (string.Equals(task.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+            {
                 return task;
+            }
             if (string.Equals(task.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+            {
                 throw new InvalidOperationException(task.ErrorMessage ?? $"Wizard task '{taskId}' failed.");
+            }
             if (string.Equals(task.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
                 throw new OperationCanceledException($"Wizard task '{taskId}' was cancelled.");
+            }
 
             await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
         }
@@ -219,4 +241,6 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         var response = await _http.PostAsJsonAsync("profiles", request, JsonOptions, cancellationToken);
         response.EnsureSuccessStatusCode();
     }
+
+    private sealed record ClearWizardTasksResult(int Deleted);
 }

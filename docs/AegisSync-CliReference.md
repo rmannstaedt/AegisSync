@@ -1281,7 +1281,7 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 
 | Method | Path                          | Purpose                                                       |
 |--------|-------------------------------|---------------------------------------------------------------|
-| GET    | `/healthz`                    | Master alive, version, and ready-marker signing status.       |
+| GET    | `/health`                     | Master alive, version, ready-marker signing status, and configured endpoint jobs folder. |
 | GET    | `/jobs`                       | All jobs newest-first.                                        |
 | GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
 | GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |
@@ -1315,20 +1315,24 @@ so the GUI runs scan / compare / plan / preflight without dropping to the CLI.
 
 The synchronous `/scan`, `/plan`, and `/preflight` endpoints remain available for compatibility.
 The WPF client now prefers durable wizard tasks so long-running pre-execution work is owned by the
-master service and can continue if the UI process disconnects.
+master service and can be observed/cancelled while the UI is running. WPF does not resume unfinished
+job definitions across application restarts; startup cleanup clears existing preparation task records.
 
 | Method | Path                              | Purpose                                                                 |
 |--------|-----------------------------------|-------------------------------------------------------------------------|
 | POST   | `/wizard/tasks/scan`              | Starts a background scan task; returns a durable task record immediately. |
 | POST   | `/wizard/tasks/plan`              | Starts a background compare/plan task from two manifest paths.           |
 | POST   | `/wizard/tasks/preflight`         | Starts a background preflight task.                                      |
-| GET    | `/wizard/tasks`                   | Lists persisted wizard tasks newest-first for UI reconnect.             |
+| GET    | `/wizard/tasks`                   | Lists persisted wizard tasks newest-first for status/inspection.        |
 | GET    | `/wizard/tasks/{taskId}`          | Returns task status, progress, result, and error details.                |
 | POST   | `/wizard/tasks/{taskId}/cancel`   | Requests cancellation for a queued/running wizard task.                  |
+| DELETE | `/wizard/tasks/completed`         | Best-effort cleanup of terminal wizard task records.                     |
+| DELETE | `/wizard/tasks`                   | Best-effort startup cleanup of all wizard task records.                  |
 
 The wizard's scratch folder (`--scratch-folder`, defaults to `<jobs-root>/WizardScratch`) holds the
 manifests + plan files produced by `/scan` and `/plan`, plus task records under `Tasks/<taskId>/`.
-Files there persist until manually cleaned; disposing them is operator policy (Phase 14).
+Files there persist until manually cleaned or until WPF startup/new-definition cleanup removes task
+records. Longer-term scratch artifact retention remains operator policy (Phase 14).
 
 ### Endpoint role
 

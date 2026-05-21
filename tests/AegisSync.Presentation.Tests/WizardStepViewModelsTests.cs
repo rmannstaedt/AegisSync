@@ -100,10 +100,14 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(2, vm.FilteredActions.Count);
         Assert.Contains("CopyNew=1", vm.Summary);
         Assert.Contains("Overwrite=1", vm.Summary);
+        Assert.Equal(2, vm.AllCount);
+        Assert.Equal(1, vm.CopyNewCount);
+        Assert.Equal(1, vm.CopyOverwriteCount);
+        Assert.Contains("Showing 2", vm.Statistics);
     }
 
     [Fact]
-    public void PlanReviewStep_FiltersActionsByPathTypeAndApproval()
+    public void PlanReviewStep_FiltersActionsByPathTypeReasonAndApproval()
     {
         var vm = new PlanReviewStepViewModel();
         vm.Load(new PlanResultDto(
@@ -125,8 +129,34 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("act-0001", Assert.Single(vm.FilteredActions).ActionId);
 
         vm.TypeFilter = "All";
+        vm.ReasonFilter = "Different";
+        Assert.Equal("act-0002", Assert.Single(vm.FilteredActions).ActionId);
+
+        vm.ReasonFilter = "All";
         vm.ApprovalFilter = "Ignore";
         Assert.Equal("act-0002", Assert.Single(vm.FilteredActions).ActionId);
+    }
+
+    [Fact]
+    public void PlanReviewStep_SetTypeFilterCommand_UpdatesFilteredActions()
+    {
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalCopyBytes: 12345,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "photos/a.bin", "CopyNew", "OnlyInLeft", 100, "Process"),
+                new PlanActionDto("act-0002", "docs/b.bin", "CopyOverwrite", "Different", 12245, "Process")
+            ]));
+
+        vm.SetTypeFilterCommand.Execute("CopyOverwrite");
+
+        Assert.Equal("CopyOverwrite", vm.TypeFilter);
+        Assert.Equal("act-0002", Assert.Single(vm.FilteredActions).ActionId);
+        Assert.Contains("Showing 1", vm.Statistics);
     }
 
     [Fact]
@@ -159,5 +189,31 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(SyncMode.OneWayLeftToRight, vm.SyncMode);
         Assert.Equal(CompareMode.Checksum, vm.CompareMode);
         Assert.NotNull(vm.SelectedProfile);
+    }
+
+    [Fact]
+    public async Task FolderPairsStep_PickRightParent_UsesLeftFolderNameAsNewDestination()
+    {
+        var picker = new FakeFolderPicker(@"D:\Backups");
+        var vm = new FolderPairsStepViewModel(picker)
+        {
+            LeftPath = @"C:\Photos\Holiday 2026"
+        };
+
+        await vm.PickRightParentAsync();
+
+        Assert.Equal(@"D:\Backups\Holiday 2026", vm.RightPath);
+        Assert.Equal("Pick the parent folder where the RIGHT destination folder should be created", picker.LastTitle);
+    }
+
+    private sealed class FakeFolderPicker(string? pickedPath) : IFolderPicker
+    {
+        public string? LastTitle { get; private set; }
+
+        public Task<string?> PickFolderAsync(string? title = null, string? initialPath = null)
+        {
+            LastTitle = title;
+            return Task.FromResult(pickedPath);
+        }
     }
 }

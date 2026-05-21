@@ -142,6 +142,7 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Inspect current files before editing.
 - Keep changes scoped.
 - Prefer existing patterns over new abstractions.
+- If application development work is blocked or constrained by sandboxing, NuGet/network access, file permissions, process access, or similar restrictions, ask for the needed access when there is a valid project reason rather than silently skipping, weakening, or working around the task. The project owner will usually grant reasonable access requests.
 - Before adding or moving code, identify which layer owns the responsibility.
 - Before editing service/job logic, identify whether the responsibility belongs to the master service, endpoint service, Application workflow, or Infrastructure implementation.
 - After changing code, check for design drift: dependency direction, class responsibility, MVVM boundaries, service boundaries, and sync-policy ownership.

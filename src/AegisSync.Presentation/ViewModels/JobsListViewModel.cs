@@ -6,6 +6,7 @@ public partial class JobsListViewModel : ObservableObject
     private readonly IMasterControlClient _client;
 
     public JobDetailsViewModel? Details { get; }
+    public WizardTasksViewModel? WizardTasks { get; }
     public ObservableCollection<JobRowViewModel> Running { get; } = [];
     public ObservableCollection<JobRowViewModel> Recent { get; } = [];
 
@@ -18,10 +19,14 @@ public partial class JobsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public JobsListViewModel(IMasterControlClient client, JobDetailsViewModel? details = null)
+    public JobsListViewModel(
+        IMasterControlClient client,
+        JobDetailsViewModel? details = null,
+        WizardTasksViewModel? wizardTasks = null)
     {
         _client = client;
         Details = details;
+        WizardTasks = wizardTasks;
     }
 
     [RelayCommand]

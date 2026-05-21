@@ -30,7 +30,7 @@ All endpoints use `application/json` request/response bodies and `System.Text.Js
 
 | Method | Path                         | Body          | Response                          | Notes |
 |--------|------------------------------|---------------|-----------------------------------|-------|
-| GET    | `/healthz`                   | —             | `{ "status": "ok", "role": "master", "version": "..." }` | Cheap. |
+| GET    | `/health`                    | —             | `{ "status": "ok", "role": "master", "version": "..." }` | Cheap. |
 | GET    | `/jobs`                      | —             | `JobSummaryDto[]`                 | All jobs newest-first. |
 | GET    | `/jobs/{runId}`              | —             | `JobStatusDto`                    | Includes per-action state counts and overall status. |
 | GET    | `/jobs/{runId}/events`       | `?since=<idx>`| `ActionEventDto[]`                | Replays `action-events.jsonl`. `since` is the last event index seen. |

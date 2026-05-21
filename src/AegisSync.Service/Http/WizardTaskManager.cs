@@ -24,6 +24,7 @@ public sealed class WizardTaskManager
     private readonly IClock _clock;
     private readonly object _gate = new();
     private readonly Dictionary<string, CancellationTokenSource> _running = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _cleared = new(StringComparer.OrdinalIgnoreCase);
 
     public WizardTaskManager(
         MasterServiceOptions options,
@@ -96,6 +97,82 @@ public sealed class WizardTaskManager
             .ToArray();
     }
 
+    public int ClearTerminal()
+    {
+        if (!Directory.Exists(TasksRoot))
+            return 0;
+
+        var deleted = 0;
+        foreach (var directory in Directory.EnumerateDirectories(TasksRoot))
+        {
+            var taskId = Path.GetFileName(directory);
+            if (string.IsNullOrWhiteSpace(taskId))
+                continue;
+
+            lock (_gate)
+            {
+                if (_running.ContainsKey(taskId))
+                    continue;
+            }
+
+            var task = Read(taskId);
+            if (task is null || !IsTerminal(task.Status))
+                continue;
+
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+                deleted++;
+            }
+            catch
+            {
+                // Best effort cleanup; remaining records can be retried on the next pass.
+            }
+        }
+
+        return deleted;
+    }
+
+    public int ClearAll()
+    {
+        List<CancellationTokenSource> running;
+        lock (_gate)
+        {
+            running = _running.Values.ToList();
+            foreach (var taskId in _running.Keys)
+                _cleared.Add(taskId);
+            _running.Clear();
+        }
+
+        foreach (var cts in running)
+            cts.Cancel();
+
+        if (!Directory.Exists(TasksRoot))
+            return 0;
+
+        var deleted = 0;
+        foreach (var directory in Directory.EnumerateDirectories(TasksRoot))
+        {
+            var taskId = Path.GetFileName(directory);
+            if (!string.IsNullOrWhiteSpace(taskId))
+            {
+                lock (_gate) _cleared.Add(taskId);
+            }
+
+            try
+            {
+                Directory.Delete(directory, recursive: true);
+                deleted++;
+            }
+            catch
+            {
+                // Best effort cleanup; startup cleanup should never block service availability.
+            }
+        }
+
+        return deleted;
+    }
+
     public WizardTaskDto? Cancel(string taskId)
     {
         lock (_gate)
@@ -136,7 +213,11 @@ public sealed class WizardTaskManager
     private CancellationTokenSource RegisterRunning(string taskId)
     {
         var cts = new CancellationTokenSource();
-        lock (_gate) _running[taskId] = cts;
+        lock (_gate)
+        {
+            _cleared.Remove(taskId);
+            _running[taskId] = cts;
+        }
         return cts;
     }
 
@@ -147,7 +228,10 @@ public sealed class WizardTaskManager
     {
         try
         {
-            var current = Read(taskId)!;
+            var current = Read(taskId);
+            if (current is null)
+                return;
+
             Save(current with
             {
                 Status = "Running",
@@ -164,24 +248,30 @@ public sealed class WizardTaskManager
         }
         catch (OperationCanceledException)
         {
-            var current = Read(taskId)!;
-            Save(current with
+            var current = Read(taskId);
+            if (current is not null)
             {
-                Status = "Cancelled",
-                CompletedAt = _clock.UtcNow,
-                Progress = current.Progress with { Stage = "Cancelled." }
-            });
+                Save(current with
+                {
+                    Status = "Cancelled",
+                    CompletedAt = _clock.UtcNow,
+                    Progress = current.Progress with { Stage = "Cancelled." }
+                });
+            }
         }
         catch (Exception ex)
         {
-            var current = Read(taskId)!;
-            Save(current with
+            var current = Read(taskId);
+            if (current is not null)
             {
-                Status = "Failed",
-                CompletedAt = _clock.UtcNow,
-                ErrorMessage = ex.Message,
-                Progress = current.Progress with { Stage = "Failed." }
-            });
+                Save(current with
+                {
+                    Status = "Failed",
+                    CompletedAt = _clock.UtcNow,
+                    ErrorMessage = ex.Message,
+                    Progress = current.Progress with { Stage = "Failed." }
+                });
+            }
         }
         finally
         {
@@ -399,6 +489,9 @@ public sealed class WizardTaskManager
     {
         lock (_gate)
         {
+            if (_cleared.Contains(task.TaskId))
+                return;
+
             var path = TaskPath(task.TaskId);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             var temp = path + ".tmp";
@@ -417,6 +510,9 @@ public sealed class WizardTaskManager
             return JsonSerializer.Deserialize<WizardTaskDto>(File.ReadAllText(path), JsonOptions);
         }
     }
+
+    private static bool IsTerminal(string status) =>
+        status is "Succeeded" or "Failed" or "Cancelled";
 
     private static string MakeSafeFileSegment(string raw)
     {

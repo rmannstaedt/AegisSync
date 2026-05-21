@@ -63,6 +63,37 @@ public partial class FolderPairsStepViewModel : ObservableObject
         if (picked is not null) RightPath = picked;
     }
 
+    [RelayCommand]
+    public async Task PickRightParentAsync()
+    {
+        if (_folderPicker is null) return;
+        var picked = await _folderPicker.PickFolderAsync(
+            "Pick the parent folder where the RIGHT destination folder should be created",
+            GetRightParentInitialPath());
+        if (picked is not null) RightPath = Path.Combine(picked, GetLeftFolderName());
+    }
+
+    private string? GetRightParentInitialPath()
+    {
+        if (string.IsNullOrWhiteSpace(RightPath))
+            return null;
+
+        var trimmed = TrimTrailingSeparators(RightPath);
+        return Path.GetDirectoryName(trimmed) ?? trimmed;
+    }
+
+    private string GetLeftFolderName()
+    {
+        if (string.IsNullOrWhiteSpace(LeftPath))
+            return "NewFolder";
+
+        var folderName = Path.GetFileName(TrimTrailingSeparators(LeftPath));
+        return string.IsNullOrWhiteSpace(folderName) ? "NewFolder" : folderName;
+    }
+
+    private static string TrimTrailingSeparators(string path) =>
+        path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
     public bool IsReady => JobPairs.Count > 0 ||
         (!string.IsNullOrWhiteSpace(LeftPath) && !string.IsNullOrWhiteSpace(RightPath));
 
@@ -84,6 +115,19 @@ public partial class FolderPairsStepViewModel : ObservableObject
 
         var pair = ToPair();
         return pair is null ? [] : [pair];
+    }
+
+    public void Reset()
+    {
+        ProfileErrorMessage = null;
+        SelectedProfile = null;
+        SelectedFolderPair = null;
+        LeftPath = null;
+        RightPath = null;
+        SyncMode = SyncMode.OneWayLeftToRight;
+        CompareMode = CompareMode.Checksum;
+        JobPairs.Clear();
+        OnPropertyChanged(nameof(IsReady));
     }
 
     // Apply a profile's first folder pair to populate the form (Phase 8.1 first cut handles
@@ -400,25 +444,39 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private string? _approvalFilter;
 
+    [ObservableProperty]
+    private string? _reasonFilter;
+
     public IReadOnlyList<string> TypeFilters { get; } = ["All", "CopyNew", "CopyOverwrite", "Verify", "Report"];
     public IReadOnlyList<string> ApprovalFilters { get; } = ["All", "Process", "Ignore", "LeftToRight", "RightToLeft"];
+    public ObservableCollection<string> ReasonFilters { get; } = [];
 
     public void Load(PlanResultDto plan)
     {
         Plan = plan;
-        Actions.Clear();
-        foreach (var a in plan.Actions) Actions.Add(new PlanActionReviewViewModel(a));
+        ClearActions();
+        foreach (var a in plan.Actions)
+            AddAction(new PlanActionReviewViewModel(a));
+        ReloadReasonFilters();
+        FilterText = null;
+        TypeFilter = "All";
+        ApprovalFilter = "All";
+        ReasonFilter = "All";
         ApplyFilters();
+        NotifyPlanStatsChanged();
     }
 
     public void Reset()
     {
         Plan = null;
-        Actions.Clear();
+        ClearActions();
         FilteredActions.Clear();
         FilterText = null;
         TypeFilter = null;
         ApprovalFilter = null;
+        ReasonFilter = null;
+        ReasonFilters.Clear();
+        NotifyPlanStatsChanged();
     }
 
     public bool HasPlan => Plan is not null;
@@ -433,9 +491,59 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ? ""
         : $"{Plan.TotalActions} action(s)  ·  CopyNew={Plan.CopyNew}  ·  Overwrite={Plan.CopyOverwrite}  ·  Verify={Plan.Verify}  ·  Report={Plan.Report}  ·  bytes≈{Plan.TotalCopyBytes:N0}";
 
+    public int AllCount => Actions.Count;
+    public int CopyNewCount => CountType("CopyNew");
+    public int CopyOverwriteCount => CountType("CopyOverwrite");
+    public int VerifyCount => CountType("Verify");
+    public int ReportCount => CountType("Report");
+    public int FilteredCount => FilteredActions.Count;
+    public long FilteredBytes => FilteredActions.Sum(a => a.ExpectedSizeBytes ?? 0);
+    public int ProcessCount => FilteredActions.Count(a => string.Equals(a.Approval, "Process", StringComparison.OrdinalIgnoreCase));
+    public int IgnoreCount => FilteredActions.Count(a => string.Equals(a.Approval, "Ignore", StringComparison.OrdinalIgnoreCase));
+    public string Statistics => Plan is null
+        ? ""
+        : $"Showing {FilteredCount:N0} of {AllCount:N0} action(s)  ·  bytes≈{FilteredBytes:N0}  ·  process={ProcessCount:N0}  ·  ignore={IgnoreCount:N0}";
+
+    [RelayCommand]
+    public void SetTypeFilter(string? type) => TypeFilter = string.IsNullOrWhiteSpace(type) ? "All" : type;
+
     partial void OnFilterTextChanged(string? value) => ApplyFilters();
     partial void OnTypeFilterChanged(string? value) => ApplyFilters();
     partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
+    partial void OnReasonFilterChanged(string? value) => ApplyFilters();
+
+    private void AddAction(PlanActionReviewViewModel action)
+    {
+        action.PropertyChanged += OnActionPropertyChanged;
+        Actions.Add(action);
+    }
+
+    private void ClearActions()
+    {
+        foreach (var action in Actions)
+            action.PropertyChanged -= OnActionPropertyChanged;
+        Actions.Clear();
+    }
+
+    private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(PlanActionReviewViewModel.Approval))
+            ApplyFilters();
+    }
+
+    private void ReloadReasonFilters()
+    {
+        ReasonFilters.Clear();
+        ReasonFilters.Add("All");
+        foreach (var reason in Actions
+            .Select(a => a.Reason)
+            .Where(r => !string.IsNullOrWhiteSpace(r))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase))
+        {
+            ReasonFilters.Add(reason);
+        }
+    }
 
     private void ApplyFilters()
     {
@@ -452,10 +560,32 @@ public partial class PlanReviewStepViewModel : ObservableObject
             query = query.Where(a => string.Equals(a.Type, TypeFilter, StringComparison.OrdinalIgnoreCase));
         if (!string.IsNullOrWhiteSpace(ApprovalFilter) && ApprovalFilter != "All")
             query = query.Where(a => string.Equals(a.Approval, ApprovalFilter, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(ReasonFilter) && ReasonFilter != "All")
+            query = query.Where(a => string.Equals(a.Reason, ReasonFilter, StringComparison.OrdinalIgnoreCase));
 
         FilteredActions.Clear();
         foreach (var action in query)
             FilteredActions.Add(action);
+        NotifyPlanStatsChanged();
+    }
+
+    private int CountType(string type) =>
+        Actions.Count(a => string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
+
+    private void NotifyPlanStatsChanged()
+    {
+        OnPropertyChanged(nameof(HasPlan));
+        OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(AllCount));
+        OnPropertyChanged(nameof(CopyNewCount));
+        OnPropertyChanged(nameof(CopyOverwriteCount));
+        OnPropertyChanged(nameof(VerifyCount));
+        OnPropertyChanged(nameof(ReportCount));
+        OnPropertyChanged(nameof(FilteredCount));
+        OnPropertyChanged(nameof(FilteredBytes));
+        OnPropertyChanged(nameof(ProcessCount));
+        OnPropertyChanged(nameof(IgnoreCount));
+        OnPropertyChanged(nameof(Statistics));
     }
 }
 

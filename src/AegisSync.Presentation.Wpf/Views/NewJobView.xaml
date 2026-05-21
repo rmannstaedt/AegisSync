@@ -15,21 +15,28 @@
         </Style>
     </UserControl.Resources>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="4">
-            <TextBlock Text="New job" FontSize="20" FontWeight="Bold" Margin="0,0,0,8" />
+    <Grid Margin="4">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
 
-            <!-- Step indicator -->
-            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-                <TextBlock Text="Step:" FontWeight="Bold" />
-                <TextBlock Text="{Binding CurrentStep}" Margin="6,0,12,0" />
-                <TextBlock Text="{Binding CurrentPairLabel}" FontWeight="SemiBold" Margin="0,0,12,0" />
-                <TextBlock Foreground="Gray"
-                           Text="(Pairs → Preflight → Compare → PlanReview → Submit)" />
-            </StackPanel>
+        <TextBlock Grid.Row="0" Text="New job" FontSize="20" FontWeight="Bold" Margin="0,0,0,8" />
+
+        <!-- Step indicator -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,12">
+            <TextBlock Text="Step:" FontWeight="Bold" />
+            <TextBlock Text="{Binding CurrentStep}" Margin="6,0,12,0" />
+            <TextBlock Text="{Binding CurrentPairLabel}" FontWeight="SemiBold" Margin="0,0,12,0" />
+            <TextBlock Foreground="Gray"
+                       Text="(Pairs → Preflight → Compare → PlanReview → Submit)" />
+        </StackPanel>
 
             <!-- Step 1: Pairs -->
-            <Border>
+            <Border Grid.Row="2">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
                         <Style.Triggers>
@@ -77,6 +84,11 @@
                         <Button DockPanel.Dock="Right" Content="Browse…"
                                 AutomationProperties.AutomationId="NewJob.Pairs.PickRight"
                                 Command="{Binding PickRightCommand}" Margin="6,0,0,0" Padding="10,2" />
+                        <Button DockPanel.Dock="Right" Content="Create under…"
+                                AutomationProperties.AutomationId="NewJob.Pairs.PickRightParent"
+                                Command="{Binding PickRightParentCommand}"
+                                ToolTip="Pick an existing parent folder; AegisSync will use the left folder name as the new destination folder."
+                                Margin="6,0,0,0" Padding="10,2" />
                         <TextBox AutomationProperties.AutomationId="NewJob.Pairs.RightPath"
                                  Text="{Binding RightPath, UpdateSourceTrigger=PropertyChanged}" />
                     </DockPanel>
@@ -99,7 +111,7 @@
             </Border>
 
             <!-- Step 2: Preflight -->
-            <Border>
+            <Border Grid.Row="2">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
                         <Style.Triggers>
@@ -135,7 +147,7 @@
             </Border>
 
             <!-- Step 3: Compare -->
-            <Border>
+            <Border Grid.Row="2">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
                         <Style.Triggers>
@@ -163,7 +175,7 @@
             </Border>
 
             <!-- Step 4: Plan review -->
-            <Border>
+            <Border Grid.Row="2">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
                         <Style.Triggers>
@@ -174,23 +186,63 @@
                     </Style>
                 </Border.Style>
 
-                <StackPanel DataContext="{Binding PlanReviewStep}">
-                    <TextBlock Text="Step 4 — Plan review" FontWeight="Bold" Margin="0,0,0,8" />
-                    <TextBlock Text="{Binding Summary}" Margin="0,0,0,4" />
-                    <TextBlock Text="{Binding PlanPath, StringFormat='Plan path: {0}'}"
+                <Grid DataContext="{Binding PlanReviewStep}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="Step 4 — Plan review" FontWeight="Bold" Margin="0,0,0,8" />
+                    <TextBlock Grid.Row="1" Text="{Binding Summary}" Margin="0,0,0,4" />
+                    <TextBlock Grid.Row="2" Text="{Binding PlanPath, StringFormat='Plan path: {0}'}"
                                Foreground="Gray" Margin="0,0,0,8" />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+
+                    <WrapPanel Grid.Row="3" Margin="0,0,0,8">
+                        <TextBlock Text="Categories:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <Button Content="{Binding AllCount, StringFormat='All {0:N0}'}"
+                                Command="{Binding SetTypeFilterCommand}"
+                                CommandParameter="All"
+                                Margin="0,0,6,4" Padding="10,3" />
+                        <Button Content="{Binding CopyNewCount, StringFormat='Copy new {0:N0}'}"
+                                Command="{Binding SetTypeFilterCommand}"
+                                CommandParameter="CopyNew"
+                                Margin="0,0,6,4" Padding="10,3" />
+                        <Button Content="{Binding CopyOverwriteCount, StringFormat='Overwrite {0:N0}'}"
+                                Command="{Binding SetTypeFilterCommand}"
+                                CommandParameter="CopyOverwrite"
+                                Margin="0,0,6,4" Padding="10,3" />
+                        <Button Content="{Binding VerifyCount, StringFormat='Verify {0:N0}'}"
+                                Command="{Binding SetTypeFilterCommand}"
+                                CommandParameter="Verify"
+                                Margin="0,0,6,4" Padding="10,3" />
+                        <Button Content="{Binding ReportCount, StringFormat='Report {0:N0}'}"
+                                Command="{Binding SetTypeFilterCommand}"
+                                CommandParameter="Report"
+                                Margin="0,0,6,4" Padding="10,3" />
+                        <TextBlock Text="{Binding Statistics}" VerticalAlignment="Center" Margin="8,0,0,4" />
+                    </WrapPanel>
+
+                    <WrapPanel Grid.Row="4" Margin="0,0,0,8">
                         <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" Width="220" Margin="0,0,12,0" />
+                        <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}" Width="220" Margin="0,0,12,4" />
                         <TextBlock Text="Type:" VerticalAlignment="Center" Margin="0,0,4,0" />
                         <ComboBox ItemsSource="{Binding TypeFilters}" SelectedItem="{Binding TypeFilter, Mode=TwoWay}"
-                                  Width="130" Margin="0,0,12,0" />
+                                  Width="130" Margin="0,0,12,4" />
+                        <TextBlock Text="Reason:" VerticalAlignment="Center" Margin="0,0,4,0" />
+                        <ComboBox ItemsSource="{Binding ReasonFilters}" SelectedItem="{Binding ReasonFilter, Mode=TwoWay}"
+                                  Width="160" Margin="0,0,12,4" />
                         <TextBlock Text="Approval:" VerticalAlignment="Center" Margin="0,0,4,0" />
                         <ComboBox ItemsSource="{Binding ApprovalFilters}" SelectedItem="{Binding ApprovalFilter, Mode=TwoWay}"
-                                  Width="130" />
-                    </StackPanel>
-                    <DataGrid ItemsSource="{Binding FilteredActions}" AutoGenerateColumns="False"
-                              IsReadOnly="False" HeadersVisibility="Column" Height="280">
+                                  Width="130" Margin="0,0,0,4" />
+                    </WrapPanel>
+
+                    <DataGrid Grid.Row="5" ItemsSource="{Binding FilteredActions}" AutoGenerateColumns="False"
+                              IsReadOnly="False" HeadersVisibility="Column"
+                              MinHeight="220">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Action" Binding="{Binding ActionId}" Width="100" IsReadOnly="True" />
                             <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="120" IsReadOnly="True" />
@@ -207,11 +259,11 @@
                             <DataGridTextColumn Header="Path" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True" />
                         </DataGrid.Columns>
                     </DataGrid>
-                </StackPanel>
+                </Grid>
             </Border>
 
             <!-- Step 5: Submit -->
-            <Border>
+            <Border Grid.Row="2">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
                         <Style.Triggers>
@@ -240,7 +292,34 @@
             </Border>
 
             <!-- Navigation -->
-            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <Border Grid.Row="3"
+                    BorderBrush="#D0D7DE"
+                    BorderThickness="1"
+                    Padding="8"
+                    Margin="0,8,0,0">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasWizardStatus}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBox AutomationProperties.AutomationId="NewJob.WizardStatus"
+                         Text="{Binding WizardStatusText}"
+                         IsReadOnly="True"
+                         AcceptsReturn="True"
+                         TextWrapping="Wrap"
+                         BorderThickness="0"
+                         Background="Transparent"
+                         MinHeight="42"
+                         MaxHeight="110"
+                         VerticalScrollBarVisibility="Auto" />
+            </Border>
+
+            <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,12,0,0">
                 <Button AutomationProperties.AutomationId="NewJob.Back"
                         Content="Back" Command="{Binding BackCommand}"
                         Margin="0,0,8,0" Padding="14,4" />
@@ -251,6 +330,5 @@
                         Content="Submit" Command="{Binding SubmitCommand}"
                         Padding="14,4" />
             </StackPanel>
-        </StackPanel>
-    </ScrollViewer>
+    </Grid>
 </UserControl>

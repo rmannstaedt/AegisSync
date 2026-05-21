@@ -2,7 +2,15 @@ namespace AegisSync.Presentation.Tests;
 
 public sealed class FakeMasterControlClient : IMasterControlClient
 {
-    public MasterHealth Health { get; set; } = new("ok", "master", "8.0.0", true, "master", "endpoint", "default");
+    public MasterHealth Health { get; set; } = new(
+        "ok",
+        "master",
+        "8.0.0",
+        true,
+        "master",
+        "endpoint",
+        "default",
+        @"C:\Tmp\AegisSync\EndpointJobs");
     public bool ThrowOnHealth { get; set; }
 
     public List<JobSummaryDto> Jobs { get; } = [];
@@ -94,6 +102,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
     public List<WizardTaskDto> WizardTasks { get; } = [];
     public List<string> WizardTaskCancelCalls { get; } = [];
+    public int ClearWizardTaskCalls { get; private set; }
+    public int ClearCompletedWizardTaskCalls { get; private set; }
 
     public List<ProfileSummaryDto> Profiles { get; } = [];
     public Dictionary<string, ProfileDto> ProfilesByName { get; } = new(StringComparer.Ordinal);
@@ -212,6 +222,21 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         WizardTasks.RemoveAll(t => t.TaskId == taskId);
         WizardTasks.Insert(0, cancelled);
         return Task.FromResult(cancelled);
+    }
+
+    public Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        ClearCompletedWizardTaskCalls++;
+        var deleted = WizardTasks.RemoveAll(t => t.Status is "Succeeded" or "Failed" or "Cancelled");
+        return Task.FromResult(deleted);
+    }
+
+    public Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        ClearWizardTaskCalls++;
+        var deleted = WizardTasks.Count;
+        WizardTasks.Clear();
+        return Task.FromResult(deleted);
     }
 
     private static WizardTaskDto CompletedTask(

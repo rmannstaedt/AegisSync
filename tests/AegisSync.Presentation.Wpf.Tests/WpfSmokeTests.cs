@@ -80,7 +80,6 @@ public sealed class WpfSmokeTests
             await harness.WaitForJobAsync(submittedRunId, AegisSync.Domain.JobStatus.Completed);
 
             Click(window, "Nav.Jobs");
-            Click(window, "Jobs.Refresh");
             WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted job to appear in the jobs page");
         }
         finally

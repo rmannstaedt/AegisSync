@@ -69,9 +69,10 @@ The user must be able to review proposed actions before execution.
 The UI shows action counts, total bytes, conflicts, errors, target-only files, destructive action
 counts, suspicious-batch indicators, and other important summaries before execution.
 
-### UI-PLAN-003 — Plan actions can be filtered
+### UI-PLAN-003 — Plan actions can be filtered and counted
 
-The UI should allow filtering by folder pair, action type, status, conflict state, and error state.
+The UI should allow filtering by folder pair, action type, reason, approval/status, conflict state, and error state.
+The UI should show counts and byte totals for the current visible action set.
 
 ### UI-PLAN-004 — Safe action editing only
 
@@ -102,6 +103,21 @@ The UI thread must remain responsive during scan, compare, copy, hash, verificat
 ### UI-EXEC-004 — Pause/resume/cancel states are visible
 
 The UI shows whether pause, resume, cancel, and retry are available and what state the job is in.
+
+### UI-EXEC-005 — Wizard task records are temporary
+
+Wizard preflight, scan, and plan tasks are preparation records, not durable job history. They should
+be shown as an in-wizard multiline status/activity field while a new job is being defined, not as a
+separate top-level navigation page. The field is visible only when it has data and is empty when a
+fresh definition begins.
+
+Unfinished job definitions are not resumed across WPF application restarts. On startup, the UI
+requests cleanup of existing wizard task records and resets the local definition state. Within one
+running UI session, the left-navigation command says `Resume job definition` while an unfinished
+definition is in progress and `New job` when no definition is in progress.
+
+After a job is submitted, its retained preparation task records may still be inspected from a
+job-specific command in the Jobs details pane.
 
 ## Progress and status behaviour
 
@@ -179,3 +195,9 @@ These rules constrain behaviour, not exact layout, colors, screen structure, or 
 ### UI-SCOPE-003 — ViewModel tests should target behaviour
 
 Early UI tests should focus on ViewModel state and command behaviour rather than brittle visual automation.
+
+### UI-SCOPE-004 — Window and splitter layout is remembered
+
+The desktop UI should remember window size, window position, and user-adjusted splitters between sessions.
+If a saved window rectangle is wholly or partly outside the current virtual screen, the UI should fall back
+to a default centered size and then persist the corrected layout on exit.

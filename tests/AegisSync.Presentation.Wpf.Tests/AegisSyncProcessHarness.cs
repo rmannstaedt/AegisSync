@@ -151,7 +151,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         {
             try
             {
-                var response = await http.GetAsync("healthz", cancellationToken);
+                var response = await http.GetAsync("health", cancellationToken);
                 return response.StatusCode == HttpStatusCode.OK &&
                        (await response.Content.ReadFromJsonAsync<HealthDto>(cancellationToken: cancellationToken))
                        ?.Status == "ok";

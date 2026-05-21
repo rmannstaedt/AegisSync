@@ -31,6 +31,8 @@ public interface IMasterControlClient
     Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default);
     Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
+    Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default);
+    Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default);
 
     // Profile management (Phase 8.1).
     Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default);
@@ -45,7 +47,8 @@ public sealed record MasterHealth(
     bool ReadyMarkerSigningEnabled = false,
     string? MasterId = null,
     string? EndpointId = null,
-    string? KeyId = null);
+    string? KeyId = null,
+    string? EndpointJobsFolder = null);
 
 public sealed record JobSummaryDto(
     string RunId,

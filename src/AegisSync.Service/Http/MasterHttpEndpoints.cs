@@ -6,14 +6,7 @@ public static class MasterHttpEndpoints
 {
     public static void MapAll(WebApplication app)
     {
-        app.MapGet("/healthz", (MasterServiceOptions options) => Results.Ok(new MasterHealth(
-            Status: "ok",
-            Role: "master",
-            Version: typeof(MasterHttpEndpoints).Assembly.GetName().Version?.ToString() ?? "0.0.0",
-            ReadyMarkerSigningEnabled: options.ReadyMarkerSigningEnabled,
-            MasterId: options.MasterId,
-            EndpointId: options.EndpointId,
-            KeyId: options.KeyId)));
+        app.MapGet("/health", GetHealth);
 
         app.MapGet("/jobs", async (IJobStore jobStore, CancellationToken ct) =>
         {
@@ -309,6 +302,16 @@ public static class MasterHttpEndpoints
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
+
+    private static IResult GetHealth(MasterServiceOptions options) => Results.Ok(new MasterHealth(
+        Status: "ok",
+        Role: "master",
+        Version: typeof(MasterHttpEndpoints).Assembly.GetName().Version?.ToString() ?? "0.0.0",
+        ReadyMarkerSigningEnabled: options.ReadyMarkerSigningEnabled,
+        MasterId: options.MasterId,
+        EndpointId: options.EndpointId,
+        KeyId: options.KeyId,
+        EndpointJobsFolder: options.EndpointJobsFolder));
 
     private static async Task<JobGroupSummaryDto> ToGroupDtoAsync(
         JobGroupRecord group,

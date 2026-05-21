@@ -1155,7 +1155,7 @@ Durable wizard/session task model:
   - start preflight;
   - cancel a running wizard task.
 - Add polling endpoints for task status, progress, result artifacts, and task events.
-- Persist enough task state that closing/reopening the WPF app can reconnect to in-progress or completed wizard work.
+- Persist enough task state that the running WPF app can observe, cancel, and inspect pre-execution work through the master. Unfinished job definitions are intentionally not resumed across WPF restarts; startup cleanup clears existing wizard task records.
 - Treat scratch manifests/plans as owned artifacts with explicit lifecycle state rather than orphan files tied only to one HTTP request.
 - Ensure `ScanService` and related enumeration/hashing paths honor cancellation promptly between files and during hashing.
 
@@ -1163,7 +1163,9 @@ Progress and cancellation UX:
 
 - Show progress separately for each folder pair and each side being scanned: current stage, files processed, bytes processed, error count, and current path where practical.
 - Add a visible Cancel command for in-progress pre-execution tasks. Cancellation records a durable cancelled state and leaves partial artifacts clearly marked for review/cleanup.
-- UI closure must not imply job/task loss. Reopening the UI must reconnect through the master service and show current state.
+- UI closure cancels the in-memory job-definition workflow. On next startup, WPF clears unfinished wizard preparation state and begins with an empty New Job definition.
+- While a definition is active in the current UI session, the left-nav command says `Resume job definition`; otherwise it says `New job`.
+- Wizard task/progress details appear as a multiline status field below the New Job pages only when there is data. Submitted jobs expose retained preparation task details through a `Wizard tasks` command in the Jobs details pane.
 
 Multi-pair workflow:
 
@@ -1190,7 +1192,7 @@ Per-file action approval:
 ### User-testable deliverable
 
 The user can load a multi-pair profile, run durable scan/preflight/plan tasks with visible progress,
-cancel them, close/reopen WPF and reconnect, review each folder pair's proposed actions serially,
+cancel them, restart WPF and see a fresh empty New Job definition, review each folder pair's proposed actions serially,
 choose per-file actions, and submit only after all folder pairs in the job pass preflight and review.
 
 ### Manual test procedure
@@ -1199,14 +1201,14 @@ choose per-file actions, and submit only after all folder pairs in the job pass 
 2. Start a new WPF job from that profile.
 3. Observe independent scan/progress state per pair.
 4. Cancel a scan and confirm the master records a durable cancelled wizard task.
-5. Restart WPF and confirm the wizard/session can reconnect to the existing task state.
+5. Restart WPF and confirm the New Job definition is empty and old unfinished wizard task records are cleared.
 6. Rerun the task, review each folder pair serially, ignore at least one file action, approve the rest, and submit.
 7. Confirm the Jobs page shows grouped overall progress plus per-folder-pair progress.
 8. Confirm reports preserve the user's per-file choices.
 
 ### What this proves
 
-- Long-running GUI pre-execution work is master-owned, cancellable, observable, and reconnectable.
+- Long-running GUI pre-execution work is master-owned, cancellable, observable, and intentionally session-scoped from the user's job-definition point of view.
 - Multi-pair profiles do not silently collapse to the first pair.
 - The user remains in control of every planned file operation before execution.
 
@@ -1214,11 +1216,11 @@ choose per-file actions, and submit only after all folder pairs in the job pass 
 
 - Two-way conflict resolution still depends on later baseline/two-way phases, but the action-choice surface is designed to support it.
 - Parent-job/child-run internals begin with a minimal durable group artifact plus child run IDs; richer group-level pause/cancel/report aggregation can be expanded in later hardening.
-- Cleanup/retention policy for old wizard task artifacts remains Phase 14 unless it blocks correctness.
+- Cleanup/retention policy for old scratch artifacts remains Phase 14 unless it blocks correctness; WPF startup cleanup handles unfinished job-definition task records.
 
 ### Automated tests
 
-- Application tests for task state transitions, cancellation, reconnect/replay, and grouped folder-pair planning.
+- Application tests for task state transitions, cancellation, startup cleanup, and grouped folder-pair planning.
 - Presentation tests for multi-pair wizard navigation, serial plan review, per-file approval commands, and copy-job command behavior.
 - Service contract tests for async task start/status/cancel endpoints.
 - WPF automation tests for one small multi-pair run, including at least one ignored file action.
@@ -1548,19 +1550,40 @@ Modify both sides between two scans; produce a two-way plan; confirm conflicts a
 
 ### Purpose
 
-Production-grade behavior: throttling, low-priority IO, report history UX, conservative cleanup policy, progress UX polish, Windows-service installation, ACLs, and service-account configuration.
+Production-grade behavior: generated endpoint setup packages, deployment-time pairing,
+throttling, low-priority IO, report history UX, conservative cleanup policy, progress UX polish,
+Windows-service installation, ACLs, and service-account configuration.
 
 ### Engineering work
 
 - Throttling and low-priority mode (`QR-OPS-004`).
 - Conservative cleanup policy for `abandoned/` and old reports (`SR-STAGE-008`).
 - Report history view in WPF.
+- Master/UI installer that installs the local UI and master service, asks for the endpoint
+  machine, generates endpoint-specific bootstrap material, and writes master-side pairing config.
+- Static Endpoint-service Installation Wizard plus generated endpoint-specific pairing bundle that
+  can be placed locally or on a file share for the endpoint computer. The installer executable does
+  not need to be generated at runtime.
+- Endpoint installer bootstrap mode:
+  - inert until paired;
+  - no ready-marker processing, hashing, finalization, or job execution before pairing;
+  - accepts only the generated bootstrap material;
+  - may import a generated one-time bootstrap token from the endpoint-specific pairing bundle;
+  - must not rely on a universal bootstrap secret compiled into the generic installer;
+  - writes local endpoint config with the real pairing key and tight ACLs;
+  - disables bootstrap mode after successful pairing.
 - Windows-service installation tooling.
+- No AegisSync general remote-command channel. Optional future remote deployment convenience may
+  use generated setup packages plus explicit Windows administration tooling, not endpoint job
+  execution privileges.
 - Operational documentation.
 
 ### User-testable deliverable
 
-A deployable master and endpoint service pair installable as Windows services on FIREBIRD and AEGIS respectively, with throttling controls and a polished report history view.
+A deployable master and endpoint service pair installable as Windows services on FIREBIRD and AEGIS
+respectively. The master-side installer can generate an endpoint-specific pairing bundle to carry
+with the static endpoint installer; the endpoint remains inert until that bundle completes pairing.
+Throttling controls and a polished report history view are included.
 
 ### Manual test procedure
 
@@ -1570,6 +1593,8 @@ confirm UI responsiveness, report history navigation, and conservative cleanup.
 ### What this proves
 
 - AegisSync is operationally suitable for the target FIREBIRD/AEGIS workload, not only test-fixture sized data.
+- Pairing keys are generated during deployment and never compiled into binaries.
+- Endpoint setup cannot be hijacked into a general remote execution surface.
 
 ### What is still simulated / not implemented
 
@@ -1579,10 +1604,12 @@ confirm UI responsiveness, report history navigation, and conservative cleanup.
 
 - Throttling unit tests.
 - Cleanup policy unit tests (no automatic deletion of unverified data).
+- Installer/bootstrap state-machine tests proving an unpaired endpoint cannot process jobs.
 
 ### Exit criteria
 
-- A real multi-terabyte FIREBIRD → AEGIS run completes with throttling, reports, and conservative cleanup as designed.
+- A real multi-terabyte FIREBIRD → AEGIS run completes with generated deployment pairing,
+  throttling, reports, and conservative cleanup as designed.
 
 ---
 

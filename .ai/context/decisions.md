@@ -134,7 +134,7 @@ Manifests, diffs, and plans produced by the wizard land in a configured **scratc
 Scope guardrails (preserved):
 
 - The UI never reads or writes files directly. Every engine call goes through HTTP (UI-ROLE-001).
-- Scan/hash work happens **inside the master service process**, not inside the WPF executable. Phase 8.5 switches the WPF path to durable background wizard tasks with polling/cancel/reconnect semantics; the older synchronous endpoints remain for compatibility.
+- Scan/hash work happens **inside the master service process**, not inside the WPF executable. Phase 8.5 switches the WPF path to durable background wizard tasks with polling/cancel/status semantics; unfinished job definitions are intentionally not resumed across WPF restarts. The older synchronous endpoints remain for compatibility.
 - The endpoint role of the service is unchanged.
 
 ## ADR-018 — Multi-pair wizard work is serially reviewed, durable, and per-file approvable
@@ -143,7 +143,7 @@ Profiles can contain multiple folder pairs, but the user should not be forced in
 
 Decisions:
 
-- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, UI reconnect after close/reopen, serial multi-pair review, per-file action approval, and grouped multi-pair submission.
+- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, startup cleanup of unfinished job definitions, serial multi-pair review, per-file action approval, and grouped multi-pair submission.
 - A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc "run only this subset today" toggles.
 - To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. The UI needs a visible copy-job/copy-profile-for-new-job command.
 - For N folder pairs, the wizard produces N plan artifacts and reviews them serially: one folder pair at a time, with "pair X of N" context.
@@ -190,3 +190,20 @@ sync/copy policy produces explicit plan actions and the user or automation polic
 The current implementation blocks suspicious overwrite waves, excessive overwrite bytes, same-size
 overwrite waves, and suspicious new-extension waves. Delete-wave checks follow when plans can
 represent explicit delete actions.
+
+## ADR-020 — Generated endpoint setup packages for deployment
+
+Pairing keys are deployment artifacts, not compiled product secrets. The intended deployment model
+is that the Master/UI installer runs locally on the master machine, asks which endpoint machine will
+be installed, and generates endpoint-specific bootstrap material. The endpoint installer executable
+can be static; the generated deployment artifact is a small pairing bundle placed beside or imported
+by that installer. That bundle may contain a per-deployment one-time bootstrap token; the generic
+product installer must not contain a universal bootstrap secret. The endpoint setup wizard may be
+copied manually or placed on a share, but before pairing it is inert: it cannot process ready
+markers, hash payloads, finalize files, or execute jobs.
+
+The bootstrap package exists only to complete pairing and write the endpoint's local service
+configuration with tight ACLs. After pairing, bootstrap mode is disabled and normal endpoint trust
+uses the HMAC ready-marker signing model. AegisSync must not add a general-purpose remote command
+or remote deployment protocol; future convenience can orchestrate generated packages with explicit
+Windows administration tooling.

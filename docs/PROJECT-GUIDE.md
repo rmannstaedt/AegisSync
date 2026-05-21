@@ -71,8 +71,10 @@ You can currently:
 - Run separate console service-host processes for the master and endpoint roles.
 - Submit an approved plan to the master host through an inspectable file-based submit folder.
 - Use the WPF New-Job wizard to drive one-pair scan, preflight, plan creation, plan-summary review, and submit through the master HTTP channel.
-- Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, a WPF reconnect/status page, and task cancellation.
-- Load multi-pair profiles in the WPF New-Job wizard, review each folder pair serially, filter the per-file action list, and persist per-file `Process` / `Ignore` choices into the plan before submission.
+- Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
+- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, the left-nav button says `Resume job definition` only for an in-memory unfinished definition in the current session, and submitted jobs can expose retained preparation task details from the Jobs details pane.
+- Load multi-pair profiles in the WPF New-Job wizard, review each folder pair serially, filter the per-file action list by path/action/reason/approval, view action statistics, and persist per-file `Process` / `Ignore` choices into the plan before submission.
+- Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Submit reviewed multi-pair work as a grouped parent job artifact with child run IDs and per-folder-pair status streams on the Jobs page.
 - Copy an existing profile for a new job, then edit the copied folder-pair set instead of running an ad-hoc subset from the original profile.
 - Create, edit, load, and save profiles through the WPF profile surface.
@@ -423,6 +425,7 @@ For the full command-by-command reference, see `docs/AegisSync-CliReference.md`.
 - Do not put file-system implementation details in Domain.
 - Do not allow endpoint services to execute arbitrary commands.
 - Do not accept endpoint work from an untrusted or unpaired master.
+- Do not let an unpaired endpoint perform sync work. Deployment bootstrap mode is pairing-only.
 - Do not bypass optional restricted-path policy when restricted mode is enabled.
 - Do not perform silent destructive operations.
 - Do not let scheduled jobs bypass suspicious-batch safety checks.

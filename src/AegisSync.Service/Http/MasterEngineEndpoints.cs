@@ -79,6 +79,18 @@ public static class MasterEngineEndpoints
                 : Results.Ok(task);
         });
 
+        app.MapDelete("/wizard/tasks/completed", (
+            WizardTaskManager tasks) =>
+        {
+            return Results.Ok(new { deleted = tasks.ClearTerminal() });
+        });
+
+        app.MapDelete("/wizard/tasks", (
+            WizardTaskManager tasks) =>
+        {
+            return Results.Ok(new { deleted = tasks.ClearAll() });
+        });
+
         app.MapPost("/scan", async (
             ScanRequestDto request,
             MasterServiceOptions options,

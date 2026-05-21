@@ -63,7 +63,7 @@ Phases 0–8.1 of `docs/AegisSync-ImplementationPlan.md` are implemented and uni
   `--profiles-folder` and `--scratch-folder`.
 
 - Phase 8 wires the WPF control surface: master service binds an optional loopback HTTP control
-  channel (`--http-port`) with `GET /healthz|/jobs|/jobs/{id}|/jobs/{id}/events|/jobs/{id}/report`
+  channel (`--http-port`) with `GET /health|/jobs|/jobs/{id}|/jobs/{id}/events|/jobs/{id}/report`
   and `POST /jobs/submit|/jobs/{id}/cancel|pause|resume`. `IJobPauseController` provides
   in-process pause/cancel state honored by the executor between actions (soft pause; ADR-016).
   `JobStatus.Cancelled` is a new terminal status — recovery skips cancelled jobs. New
@@ -76,7 +76,7 @@ Phases 0–8.1 of `docs/AegisSync-ImplementationPlan.md` are implemented and uni
 
 Implemented through Phase 8.5:
 
-- Durable wizard scan/preflight/plan tasks with WPF reconnect/status/cancel.
+- Durable wizard scan/preflight/plan tasks with in-session WPF status/cancel, startup cleanup of unfinished job definitions, and job-details inspection of retained preparation records.
 - Serial multi-pair wizard review, copy-profile-for-new-job workflow, per-file `Process`/`Ignore`
   approval persistence in plan artifacts, executor skip behavior for ignored actions, and Reports v4
   approval fields.

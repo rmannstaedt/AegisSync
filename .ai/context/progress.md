@@ -47,7 +47,7 @@ Done (in `master`):
 
 - **Phase 8** — WPF control surface. Master service binds an optional loopback HTTP control
   channel (`Microsoft.NET.Sdk.Web` + Kestrel + minimal API) via `--http-port`. New endpoints:
-  `/healthz`, `/jobs`, `/jobs/{runId}`, `/jobs/{runId}/events`, `/jobs/{runId}/report`,
+  `/health`, `/jobs`, `/jobs/{runId}`, `/jobs/{runId}/events`, `/jobs/{runId}/report`,
   `/jobs/submit`, `/jobs/{runId}/cancel|pause|resume`. `IJobPauseController` provides in-process
   pause/cancel request state consulted by the executor between actions (ADR-016, soft pause);
   HTTP cancel does not mark the job terminal before execution has quiesced. `AegisSync.Presentation` (net10.0, no WPF) holds the
@@ -76,7 +76,7 @@ Done (in `master`):
 
 Implemented through Phase 8.5:
 
-- Durable wizard scan/preflight/plan tasks with WPF reconnect/status/cancel.
+- Durable wizard scan/preflight/plan tasks with in-session WPF status/cancel, startup cleanup of unfinished job definitions, and job-details inspection of retained preparation records.
 - Serial multi-pair wizard review, copy-profile-for-new-job workflow, per-file `Process`/`Ignore`
   approval persistence in plan artifacts, executor skip behavior for ignored actions, and Reports v4
   approval fields.

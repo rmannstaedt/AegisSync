@@ -20,6 +20,7 @@ public sealed class MasterHttpContractTests
         Assert.Equal("test-master", health.MasterId);
         Assert.Equal("test-endpoint", health.EndpointId);
         Assert.Equal("test-key", health.KeyId);
+        Assert.Equal(host.EndpointJobsFolder, health.EndpointJobsFolder);
     }
 
     [Fact]

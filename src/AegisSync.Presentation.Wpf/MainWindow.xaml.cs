@@ -1,21 +1,91 @@
 using System.Windows;
 using AegisSync.Presentation;
+using AegisSync.Presentation.Wpf.Services;
 
 namespace AegisSync.Presentation.Wpf;
 
 public partial class MainWindow : Window
 {
+    private const double DefaultWidth = 1100;
+    private const double DefaultHeight = 700;
+    private readonly UiLayoutStore _layoutStore;
+
     public MainWindow()
+        : this(UiLayoutStore.Shared)
     {
+    }
+
+    internal MainWindow(UiLayoutStore layoutStore)
+    {
+        _layoutStore = layoutStore;
         InitializeComponent();
+        ApplySavedWindowLayout();
         Loaded += async (_, _) =>
         {
             if (DataContext is MainWindowViewModel vm)
             {
                 await vm.ServiceStatus.RefreshAsync();
+                await vm.NewJob.InitializeFreshDefinitionAsync();
                 await vm.JobsList.RefreshAsync();
-                await vm.WizardTasks.RefreshAsync();
             }
         };
+        Closing += (_, _) => SaveWindowLayout();
+    }
+
+    private void ApplySavedWindowLayout()
+    {
+        var layout = _layoutStore.Load().Window;
+        if (IsSavedWindowLayoutUsable(layout))
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            Left = layout.Left!.Value;
+            Top = layout.Top!.Value;
+            Width = layout.Width!.Value;
+            Height = layout.Height!.Value;
+            if (layout.IsMaximized)
+                WindowState = WindowState.Maximized;
+            return;
+        }
+
+        Width = DefaultWidth;
+        Height = DefaultHeight;
+        WindowStartupLocation = WindowStartupLocation.CenterScreen;
+    }
+
+    private static bool IsSavedWindowLayoutUsable(WindowLayoutState layout)
+    {
+        if (layout.Left is null || layout.Top is null || layout.Width is null || layout.Height is null)
+            return false;
+        if (layout.Width < 800 || layout.Height < 500)
+            return false;
+
+        var left = layout.Left.Value;
+        var top = layout.Top.Value;
+        var right = left + layout.Width.Value;
+        var bottom = top + layout.Height.Value;
+
+        return left >= SystemParameters.VirtualScreenLeft &&
+               top >= SystemParameters.VirtualScreenTop &&
+               right <= SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth &&
+               bottom <= SystemParameters.VirtualScreenTop + SystemParameters.VirtualScreenHeight;
+    }
+
+    private void SaveWindowLayout()
+    {
+        var bounds = WindowState == WindowState.Normal
+            ? new Rect(Left, Top, Width, Height)
+            : RestoreBounds;
+
+        if (bounds.Width < 800 || bounds.Height < 500)
+            return;
+
+        _layoutStore.Update(state =>
+        {
+            state.Window.Left = bounds.Left;
+            state.Window.Top = bounds.Top;
+            state.Window.Width = bounds.Width;
+            state.Window.Height = bounds.Height;
+            state.Window.IsMaximized = WindowState == WindowState.Maximized;
+        });
     }
 }

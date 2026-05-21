@@ -62,7 +62,7 @@ The UI communicates with the local master service through a **loopback HTTP + JS
 (Phase 8, ADR-014). When the master is started with `--http-port <port>`, it binds Kestrel on
 `http://127.0.0.1:<port>` and exposes:
 
-- `GET /healthz`, `GET /jobs`, `GET /jobs/{runId}`, `GET /jobs/{runId}/events`, `GET /jobs/{runId}/report`.
+- `GET /health`, `GET /jobs`, `GET /jobs/{runId}`, `GET /jobs/{runId}/events`, `GET /jobs/{runId}/report`.
 - `POST /jobs/submit`, `POST /jobs/{runId}/cancel`, `POST /jobs/{runId}/pause`, `POST /jobs/{runId}/resume`.
 
 The Phase 6 file-based submit protocol is preserved: `POST /jobs/submit` writes the same
@@ -328,10 +328,37 @@ Optional restricted-path example:
 }
 ```
 
+## 15.1 Generated endpoint setup packages
+
+The intended deployment model is not to compile or ship a universal secret in the generic product
+installer. The endpoint installer executable itself can be static. The Master/UI installation flow
+should generate endpoint-specific bootstrap material for the named endpoint machine, typically as a
+small sidecar pairing bundle placed next to the static endpoint installer. That generated bundle may
+contain its own one-time bootstrap secret; because it is generated per deployment, this is not a
+shared product secret. The bundle contains bootstrap metadata, not normal job authority:
+
+- expected master identity and endpoint identity;
+- a generated one-time bootstrap token or equivalent proof;
+- pairing endpoint location and expiration/usage metadata;
+- enough configuration defaults to install the endpoint service.
+
+The static endpoint setup wizard is inert until pairing completes. Before pairing, it must not
+process ready markers, hash staged payloads, finalize files, or accept sync jobs. Its only bootstrap
+behavior is to read/import the generated pairing bundle and complete pairing with the master that
+can prove the generated bootstrap material. After pairing, it writes local service configuration
+with the real pairing key and tight file permissions, disables bootstrap mode, and starts the normal
+endpoint service.
+
+AegisSync must not implement a general remote command/deployment channel. Later one-machine
+deployment convenience may copy the static endpoint installer plus generated pairing bundle to a
+share, but service installation/startup on the endpoint is performed by the endpoint wizard or by
+explicit Windows administration tooling.
+
 ## 16. Security principles
 
 - Do not execute arbitrary remote commands.
 - Do not accept endpoint work from untrusted/unpaired masters.
+- Do not let an unpaired endpoint process jobs; bootstrap mode is pairing-only.
 - If optional restricted-mode roots are configured, do not allow endpoint jobs outside those roots.
 - Do not finalize staged files without checksum match.
 - Do not process staged payloads without ready markers.

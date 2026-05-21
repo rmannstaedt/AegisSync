@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AegisSync.Infrastructure;
 
 namespace AegisSync.Service.Tests;
@@ -71,6 +72,91 @@ public sealed class MasterEngineHttpContractTests
         var manifest = await new JsonlManifestReader().ReadAsync(completed.ScanResult.ManifestPath);
         Assert.Equal(missing, manifest.Header.RootPath);
         Assert.Empty(manifest.Entries);
+    }
+
+    [Fact]
+    public async Task WizardTask_ClearCompleted_RemovesTerminalRecordsOnly()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var source = Path.Combine(host.JobsRoot, "..", "ClearTaskSource");
+        Directory.CreateDirectory(source);
+        await File.WriteAllTextAsync(Path.Combine(source, "a.txt"), "alpha");
+
+        var completed = await client.StartScanTaskAsync(new ScanRequestDto(source, Hash: true));
+        completed = await WaitForWizardTaskAsync(client, completed.TaskId);
+        Assert.Equal("Succeeded", completed.Status);
+
+        var running = new WizardTaskDto(
+            "manual-running",
+            "Scan",
+            "Running",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            null,
+            new WizardTaskProgressDto("Scanning...", 0, 0, 0, null),
+            null,
+            null,
+            null,
+            null);
+        var runningFolder = Path.Combine(host.ScratchFolder, "Tasks", running.TaskId);
+        Directory.CreateDirectory(runningFolder);
+        await File.WriteAllTextAsync(
+            Path.Combine(runningFolder, "task.json"),
+            JsonSerializer.Serialize(running, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = true
+            }));
+
+        var deleted = await client.ClearCompletedWizardTasksAsync();
+
+        Assert.True(deleted >= 1);
+        Assert.Null(await client.GetWizardTaskAsync(completed.TaskId));
+        Assert.NotNull(await client.GetWizardTaskAsync(running.TaskId));
+    }
+
+    [Fact]
+    public async Task WizardTask_ClearAll_RemovesAllPreparationRecords()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var source = Path.Combine(host.JobsRoot, "..", "ClearAllTaskSource");
+        Directory.CreateDirectory(source);
+        await File.WriteAllTextAsync(Path.Combine(source, "a.txt"), "alpha");
+
+        var completed = await client.StartScanTaskAsync(new ScanRequestDto(source, Hash: true));
+        completed = await WaitForWizardTaskAsync(client, completed.TaskId);
+        Assert.Equal("Succeeded", completed.Status);
+
+        var manual = new WizardTaskDto(
+            "manual-running",
+            "Scan",
+            "Running",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            null,
+            new WizardTaskProgressDto("Scanning...", 0, 0, 0, null),
+            null,
+            null,
+            null,
+            null);
+        var runningFolder = Path.Combine(host.ScratchFolder, "Tasks", manual.TaskId);
+        Directory.CreateDirectory(runningFolder);
+        await File.WriteAllTextAsync(
+            Path.Combine(runningFolder, "task.json"),
+            JsonSerializer.Serialize(manual, new JsonSerializerOptions
+            {
+                PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+                WriteIndented = true
+            }));
+
+        var deleted = await client.ClearWizardTasksAsync();
+
+        Assert.True(deleted >= 2);
+        Assert.Empty(await client.ListWizardTasksAsync());
     }
 
     [Fact]

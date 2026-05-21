@@ -62,6 +62,8 @@ public sealed class NewJobWizardViewModelTests
         await vm.NextAsync();   // Pairs → Preflight
         Assert.Equal(WizardStep.Preflight, vm.CurrentStep);
         Assert.True(vm.CanGoNext);
+        Assert.True(vm.HasWizardStatus);
+        Assert.Contains("Preflight complete", vm.WizardStatusText);
 
         await vm.NextAsync();   // Preflight → Compare (which runs scan+plan)
         Assert.Equal(WizardStep.Compare, vm.CurrentStep);
@@ -69,6 +71,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Single(client.PlanCalls);
         Assert.Equal(@"C:\scratch\out.plan.json", vm.PlanPath);
         Assert.Equal(3, vm.PlanReviewStep.Actions.Count);
+        Assert.Contains("Plan ready", vm.WizardStatusText);
     }
 
     [Fact]
@@ -131,6 +134,75 @@ public sealed class NewJobWizardViewModelTests
         await vm.RefreshProfilesAsync();
 
         Assert.Equal(2, vm.PairsStep.AvailableProfiles.Count);
+        Assert.Equal(0, client.ClearCompletedWizardTaskCalls);
+    }
+
+    [Fact]
+    public async Task RefreshProfiles_LoadsEndpointJobsFolderFromMasterHealth()
+    {
+        var client = new FakeMasterControlClient
+        {
+            Health = new MasterHealth(
+                "ok",
+                "master",
+                "8.0.0",
+                EndpointJobsFolder: @"D:\AegisSync\EndpointJobs")
+        };
+
+        var vm = new NewJobWizardViewModel(client);
+        await vm.RefreshProfilesAsync();
+
+        Assert.Equal(@"D:\AegisSync\EndpointJobs", vm.EndpointJobsFolder);
+        Assert.True(vm.CanSubmit is false);
+    }
+
+    [Fact]
+    public async Task InitializeFreshDefinition_ClearsAllWizardTasksAndLocalDefinition()
+    {
+        var client = new FakeMasterControlClient();
+        client.WizardTasks.Add(new WizardTaskDto(
+            "old-completed", "Scan", "Succeeded",
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+            new WizardTaskProgressDto("Scan complete.", 1, 0, 1, null),
+            new ScanResultDto("manifest.jsonl", 1, 0, 1),
+            null, null, null));
+        client.WizardTasks.Add(new WizardTaskDto(
+            "still-running", "Scan", "Running",
+            DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, null,
+            new WizardTaskProgressDto("Scanning...", 0, 0, 0, null),
+            null, null, null, null));
+
+        var vm = new NewJobWizardViewModel(client);
+        vm.PairsStep.LeftPath = @"C:\Source";
+        vm.PairsStep.RightPath = @"H:\Dest";
+        Assert.True(vm.IsDefinitionInProgress);
+
+        await vm.InitializeFreshDefinitionAsync();
+
+        Assert.Equal(1, client.ClearWizardTaskCalls);
+        Assert.Empty(client.WizardTasks);
+        Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
+        Assert.Null(vm.PairsStep.LeftPath);
+        Assert.Null(vm.PairsStep.RightPath);
+        Assert.False(vm.IsDefinitionInProgress);
+        Assert.Equal("New job", vm.NavigationLabel);
+    }
+
+    [Fact]
+    public void DefinitionNavigationLabel_SwitchesBetweenNewAndResume()
+    {
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient());
+
+        Assert.Equal("New job", vm.NavigationLabel);
+        vm.PairsStep.LeftPath = @"C:\Source";
+
+        Assert.True(vm.IsDefinitionInProgress);
+        Assert.Equal("Resume job definition", vm.NavigationLabel);
+
+        vm.BeginFreshDefinition();
+
+        Assert.False(vm.IsDefinitionInProgress);
+        Assert.Equal("New job", vm.NavigationLabel);
     }
 
     [Fact]
