@@ -68,7 +68,7 @@ AEGIS
 
 - UI: profiles, folder pairs, compare, plan review, job approval, progress, reports.
 - FIREBIRD master service: approved job execution, durable job state, transfer, resume, coordination, logs, status.
-- AEGIS endpoint service: allowlist enforcement, local hashing, staged payload verification, receiver-side finalization, failed payload handling, endpoint results.
+- AEGIS endpoint service: trusted-master authorization, optional restricted-path enforcement, local hashing, staged payload verification, receiver-side finalization, failed payload handling, endpoint results.
 
 The UI must not perform long-running file transfer, hashing, verification, endpoint finalization, durable job execution, or resume logic.
 
@@ -80,7 +80,8 @@ The UI must not perform long-running file transfer, hashing, verification, endpo
 - No filesize-only compare mode.
 - Sync plans are generated and reviewed before execution.
 - One-way sync does not modify the authoritative side.
-- Deletion is never default behavior.
+- Deletion is never default behavior, and destructive operations must be explicit planned actions.
+- Suspicious mass-change plans must be blocked or escalated before execution, including scheduled jobs.
 - Two-way sync requires stored baseline state.
 - Jobs are resumable at job level.
 - Interrupted individual file transfers may be redone from the beginning.
@@ -88,7 +89,7 @@ The UI must not perform long-running file transfer, hashing, verification, endpo
 - Ready markers are written only after payload copy is complete and closed.
 - Endpoint services process ready markers, not raw in-progress payloads.
 - Receiver-side finalization requires successful destination-local checksum verification.
-- Endpoint jobs are constrained by path allowlists.
+- Endpoint jobs require trusted-master authorization. Optional restricted-path policy may further constrain local roots when enabled.
 - Endpoint services do not support arbitrary remote command execution.
 - Large payload staging should be on the final destination volume.
 - `.part` alone is not a safe state suffix.
@@ -164,7 +165,7 @@ For FIREBIRD-to-AEGIS transfer:
 7. Master service closes staged payload.
 8. Master service writes temporary ready marker and atomically renames it.
 9. Endpoint service claims ready marker.
-10. Endpoint service validates paths against allowlists.
+10. Endpoint service validates trusted-master authorization and optional restricted-path policy.
 11. Endpoint service hashes staged payload locally.
 12. Endpoint service finalizes only if hash matches.
 13. Endpoint service writes completed or failed result.
@@ -223,7 +224,7 @@ Focus tests first on non-UI logic:
 - Streaming hash calculation.
 - Staged copy naming.
 - Ready marker handling.
-- Endpoint allowlist enforcement.
+- Endpoint trust authorization and optional restricted-path enforcement.
 - Receiver-side verification/finalization.
 - Failed payload handling.
 - Job state persistence and resume.

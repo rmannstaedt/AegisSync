@@ -59,6 +59,8 @@ public sealed class WizardStepViewModelsTests
         Assert.True(client.ScanCalls[0].Hash);
         Assert.Equal(@"C:\L", client.ScanCalls[0].Folder);
         Assert.Equal(@"C:\R", client.ScanCalls[1].Folder);
+        Assert.False(client.ScanCalls[0].AllowMissingAsEmpty);
+        Assert.True(client.ScanCalls[1].AllowMissingAsEmpty);
         Assert.Single(client.PlanCalls);
         Assert.Equal("OneWayLeftToRight", client.PlanCalls[0].SyncMode);
         Assert.True(vm.HasResult);

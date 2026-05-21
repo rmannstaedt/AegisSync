@@ -52,6 +52,28 @@ public sealed class MasterEngineHttpContractTests
     }
 
     [Fact]
+    public async Task WizardTask_ScanMissingFolderAllowed_WritesEmptyManifest()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var missing = Path.Combine(host.JobsRoot, "..", "MissingDestination-" + Guid.NewGuid().ToString("N"));
+
+        var started = await client.StartScanTaskAsync(new ScanRequestDto(
+            missing, Hash: true, AllowMissingAsEmpty: true));
+        var completed = await WaitForWizardTaskAsync(client, started.TaskId);
+
+        Assert.Equal("Succeeded", completed.Status);
+        Assert.NotNull(completed.ScanResult);
+        Assert.True(File.Exists(completed.ScanResult!.ManifestPath));
+        Assert.Equal(0, completed.ScanResult.FileCount);
+        Assert.Equal(0, completed.ScanResult.ErrorCount);
+
+        var manifest = await new JsonlManifestReader().ReadAsync(completed.ScanResult.ManifestPath);
+        Assert.Equal(missing, manifest.Header.RootPath);
+        Assert.Empty(manifest.Entries);
+    }
+
+    [Fact]
     public async Task Scan_NonexistentFolder_Returns400()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

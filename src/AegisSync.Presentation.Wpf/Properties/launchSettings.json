@@ -1,0 +1,8 @@
+{
+  "profiles": {
+    "AegisSync.UI": {
+      "commandName": "Project",
+      "commandLineArgs": "--master-url http://127.0.0.1:9444"
+    }
+  }
+}

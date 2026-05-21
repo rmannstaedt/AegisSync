@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "AegisSync.Endpoint": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "commandLineArgs": "--role endpoint --console --jobs C:\\Tmp\\AegisSync\\EndpointJobs --allowlist C:\\Tmp\\AegisSync\\Right",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

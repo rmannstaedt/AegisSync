@@ -148,7 +148,7 @@ split by severity (`UI-PREFLIGHT-001`):
 
 (!) Error    H:\Backup\Photos -- path does not exist
 (!) Warning  D:\Photos is nested inside D:\        (UI-PREFLIGHT-002)
-(i) Info     Endpoint allowlist will be created
+(i) Info     Endpoint trust and destination policy will be checked
 ```
 
 `Next` is disabled while any Error is present. Warnings allow continuation but each must be

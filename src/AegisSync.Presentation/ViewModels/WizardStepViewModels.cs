@@ -291,7 +291,8 @@ public partial class CompareStepViewModel : ObservableObject
                 ?? throw new InvalidOperationException("Left scan completed without a result.");
 
             StatusMessage = "Scanning right side...";
-            var rightTask = await _client.StartScanTaskAsync(new ScanRequestDto(pair.RightPath, hash), ct);
+            var rightTask = await _client.StartScanTaskAsync(
+                new ScanRequestDto(pair.RightPath, hash, AllowMissingAsEmpty: true), ct);
             RightManifest = (await WaitForTaskAsync(rightTask, "Scanning right side...", ct)).ScanResult
                 ?? throw new InvalidOperationException("Right scan completed without a result.");
 

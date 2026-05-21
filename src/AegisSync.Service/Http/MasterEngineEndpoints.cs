@@ -28,7 +28,7 @@ public static class MasterEngineEndpoints
         {
             if (string.IsNullOrWhiteSpace(request.Folder))
                 return Results.BadRequest(new { error = "folder-required" });
-            if (!Directory.Exists(request.Folder))
+            if (!Directory.Exists(request.Folder) && !request.AllowMissingAsEmpty)
                 return Results.BadRequest(new { error = "folder-not-found", folder = request.Folder });
 
             return Results.Ok(tasks.StartScan(request));
@@ -88,7 +88,7 @@ public static class MasterEngineEndpoints
         {
             if (string.IsNullOrWhiteSpace(request.Folder))
                 return Results.BadRequest(new { error = "folder-required" });
-            if (!Directory.Exists(request.Folder))
+            if (!Directory.Exists(request.Folder) && !request.AllowMissingAsEmpty)
                 return Results.BadRequest(new { error = "folder-not-found", folder = request.Folder });
 
             var scratch = ResolveScratchFolder(options);
@@ -99,12 +99,19 @@ public static class MasterEngineEndpoints
             var safeName = MakeSafeFileSegment(request.Folder);
             var manifestPath = Path.Combine(scratch, $"{ts}-{safeName}.manifest.jsonl");
 
-            await scanService.ScanAsync(
-                new ScanRequest(
-                    RootPath: request.Folder,
-                    OutputPath: manifestPath,
-                    ComputeHash: request.Hash),
-                ct);
+            if (!Directory.Exists(request.Folder) && request.AllowMissingAsEmpty)
+            {
+                await WriteEmptyManifestAsync(manifestPath, request.Folder, clock, ct);
+            }
+            else
+            {
+                await scanService.ScanAsync(
+                    new ScanRequest(
+                        RootPath: request.Folder,
+                        OutputPath: manifestPath,
+                        ComputeHash: request.Hash),
+                    ct);
+            }
 
             // Read back counts + total size by parsing manifest footer/entries.
             var (fileCount, errorCount, totalBytes) = await SummariseManifestAsync(manifestPath, ct);
@@ -436,6 +443,28 @@ public static class MasterEngineEndpoints
             catch { /* skip malformed lines */ }
         }
         return (fileCount, errorCount, totalBytes);
+    }
+
+    private static async Task WriteEmptyManifestAsync(
+        string manifestPath,
+        string rootPath,
+        IClock clock,
+        CancellationToken ct)
+    {
+        await using var session = new JsonlManifestWriter().Open(manifestPath);
+        await session.WriteHeaderAsync(new ManifestHeader
+        {
+            RunId = Guid.NewGuid().ToString("N"),
+            FolderPairId = "pair-1",
+            RootPath = rootPath,
+            ScannedAt = clock.UtcNow
+        }, ct);
+        await session.WriteFooterAsync(new ManifestFooter
+        {
+            TotalFiles = 0,
+            TotalErrors = 0,
+            CompletedAt = clock.UtcNow
+        }, ct);
     }
 
     private static ProfileDto ProfileToDto(SyncProfile profile) => new(

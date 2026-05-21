@@ -160,8 +160,10 @@ AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onb
 
 ## Recommended next focus
 
-Phase 9 — deep verification (destination-side checksum verification of all files, not just
-modified + new), with plan/executor/report awareness.
+Phase 8.6 — trusted endpoint pairing, optional path restrictions, and the first ransomware
+propagation guard. Mandatory destination allowlists should be replaced before Phase 9 because the
+intended AEGIS receiver may span many drives. Master-side planning/submission should also block or
+escalate suspicious mass overwrite/delete/extension-change plans, including scheduled jobs.
 
 ## Known priority
 

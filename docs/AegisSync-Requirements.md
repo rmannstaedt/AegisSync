@@ -30,7 +30,9 @@ The application shall include:
 - **Sync Plan**: generated, reviewable list of proposed actions.
 - **Sync Job**: durable execution instance created from an approved sync plan.
 - **Master Service**: FIREBIRD-side service that owns job execution, file transfer, durable job state, resume behavior, and endpoint coordination.
-- **Endpoint Service**: endpoint machine service that processes controlled job files, enforces allowlists, hashes local files, verifies staged payloads, finalizes files, and writes result artifacts.
+- **Endpoint Service**: endpoint machine service that processes controlled job files from a trusted
+  master, optionally enforces restricted path roots, hashes local files, verifies staged payloads,
+  finalizes files, and writes result artifacts.
 - **Verification**: post-sync checksum calculation and comparison proving whether synchronized files match by content.
 
 ## 4. Functional requirements
@@ -87,9 +89,10 @@ The default shall be verify modified/new files only.
 
 ### FR-012 — Preflight stage
 
-Before compare or sync, AegisSync shall perform preflight validation including path accessibility, path existence or creatability,
-unsafe nested source/destination relationships, endpoint service availability, path allowlist compliance, report/staging/job folder writability,
-and estimated free space where calculable.
+Before compare or sync, AegisSync shall perform preflight validation including path accessibility,
+path existence or creatability, unsafe nested source/destination relationships, endpoint service
+availability, endpoint trust/pairing state, optional restricted-path compliance,
+report/staging/job folder writability, and estimated free space where calculable.
 
 ### FR-013 — Compare stage
 
@@ -153,7 +156,8 @@ to identify the original location.
 ### FR-025 — Delete safety
 
 AegisSync shall not delete files by default. Deletion of files that exist only on the non-authoritative side shall require explicit
-user configuration or action.
+user configuration or action. When deletion is enabled by a chosen sync/copy policy, each delete
+shall still be represented as a specific planned action and reviewed or accepted according to policy.
 
 ### FR-026 — Verification stage
 
@@ -202,9 +206,11 @@ AegisSync shall support an endpoint service that processes jobs from a job folde
 Initial endpoint operations should include scan tree, hash tree, hash specified files, verify staged file, finalize verified staged file,
 and return job status. The endpoint service shall not support arbitrary command execution.
 
-### FR-036 — Endpoint path allowlist
+### FR-036 — Endpoint trust and optional path restrictions
 
-Each endpoint service shall enforce an allowlist of permitted local root paths. Jobs requesting paths outside the allowlist shall fail.
+Each endpoint service shall accept work only from its configured trusted master/pairing mechanism.
+Optional restricted-path mode may additionally constrain permitted local roots. Jobs failing endpoint
+trust or optional restricted-path policy shall fail before destination I/O.
 
 ### FR-037 — Changed-during-read detection
 
@@ -269,6 +275,13 @@ The master service shall persist per-action state transitions so a job can be re
 For FIREBIRD-to-AEGIS transfers, AegisSync should support a permission model where FIREBIRD writes only to AEGIS staging and job/result shares,
 while the AEGIS endpoint service writes final destination files locally.
 
+### FR-050 — Ransomware propagation guard
+
+Before execution or submission, AegisSync shall detect suspicious mass-change patterns such as broad
+overwrite waves, delete waves, extension-change waves, or timestamp-change waves. Suspicious plans
+shall be blocked or escalated for explicit human/operator approval. Scheduled jobs shall obey the
+same guard.
+
 ## 5. GUI requirements
 
 ### GUI-001 — Profile management
@@ -309,7 +322,8 @@ The GUI shall allow the user to open the final report after a run.
 
 ### GUI-010 — Dangerous action warnings
 
-The GUI shall clearly warn before destructive or potentially destructive actions, including deletion and replacement without quarantine.
+The GUI shall clearly warn before destructive or potentially destructive actions, including deletion,
+replacement without quarantine, and suspicious mass-change batches.
 
 ### GUI-011 — Service status
 
@@ -335,7 +349,8 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 - **NFR-004 Progressive output**: long-running operations write progress/results incrementally where practical.
 - **NFR-005 Network efficiency**: avoid reading all destination file contents over the network when endpoint hashing is available.
 - **NFR-006 Safety**: do not modify the authoritative side in one-way sync.
-- **NFR-007 Safe defaults**: avoid deletion and verify modified/new files by checksum by default.
+- **NFR-007 Safe defaults**: avoid silent deletion, require destructive operations to be explicit
+  planned actions, and verify modified/new files by checksum by default.
 - **NFR-008 Testability**: core logic is testable without the GUI.
 - **NFR-009 Inspectable formats**: prefer JSON, JSON Lines, Markdown, and HTML.
 - **NFR-010 Windows compatibility**: target Windows desktop environments and Windows filesystems.
@@ -355,13 +370,14 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 ## 9. Safety requirements
 
 - **SR-001** — Endpoint service shall not execute arbitrary files or commands supplied by another machine.
-- **SR-002** — Endpoint service shall reject jobs outside configured allowed roots.
+- **SR-002** — Endpoint service shall reject work that is not authorized by the configured trusted master/pairing mechanism.
 - **SR-003** — Files shall not be deleted without explicit user configuration or user action.
 - **SR-004** — In one-way sync, the authoritative side shall not be modified.
 - **SR-005** — Conflicts shall be surfaced and not silently resolved in two-way mode.
 - **SR-006** — Files that change during scan, hash, or copy shall not be treated as verified.
 - **SR-007** — Endpoint services shall not verify or finalize staged payloads unless a valid ready marker exists.
 - **SR-008** — Endpoint services shall not finalize staged payloads unless destination-side checksum matches expected source checksum.
+- **SR-009** — Suspicious mass-change plans shall be blocked or escalated before execution, including scheduled jobs.
 
 See `docs/AegisSync-SafetyRequirements.md` for the expanded numbered safety catalog.
 

@@ -10,7 +10,9 @@ In one-way synchronization, the authoritative side must not be modified.
 
 ### SR-FILE-002 — No silent deletion
 
-Files must not be deleted without explicit user configuration or user action.
+Files must not be deleted without explicit user configuration or user action. A delete is valid only
+when the selected sync/copy policy produced a specific planned delete action and that plan was
+accepted.
 
 ### SR-FILE-003 — Source changes invalidate trust
 
@@ -23,6 +25,12 @@ AegisSync must not overwrite final destination files directly as the normal tran
 ### SR-FILE-005 — Per-file errors are recorded
 
 Per-file errors should be recorded without unnecessarily aborting the whole job.
+
+### SR-FILE-006 — Destructive operations are explicit
+
+Deletes, overwrites, replacements, and quarantine moves must be represented as explicit plan actions,
+visible in review, counted in summaries, and recorded in reports. They must not be inferred silently
+outside the selected synchronization policy.
 
 ## Verification safety
 
@@ -86,13 +94,15 @@ Cleanup of staging, failed, and abandoned payloads must be conservative and repo
 
 Endpoint services must not execute arbitrary commands or files supplied by another machine.
 
-### SR-ENDPOINT-002 — Path allowlist enforcement
+### SR-ENDPOINT-002 — Trusted endpoint authorization
 
-Endpoint services must reject jobs outside configured allowed roots before any local file operation.
+Endpoint services must reject work that is not authorized by the configured trusted master/pairing
+mechanism before any local endpoint operation.
 
 ### SR-ENDPOINT-003 — Endpoint does not decide sync policy
 
-Endpoint services verify, finalize, enforce allowlists, and write results. They do not independently choose sync actions.
+Endpoint services verify, finalize, enforce endpoint trust and optional restricted-path policy, and
+write results. They do not independently choose sync actions.
 
 ### SR-ENDPOINT-004 — Finalization revalidates destination preconditions
 
@@ -124,6 +134,13 @@ Interrupted individual file transfers may be redone from the beginning.
 
 Cancellation, interruption, retry, failure, and pending states should be explicit.
 
+### SR-JOB-006 — Ransomware propagation guard
+
+Before execution, AegisSync must detect suspicious batches such as unusually large overwrite waves,
+delete waves, extension-change waves, or broad timestamp-change waves. Suspicious batches must be
+blocked or escalated for explicit human/operator approval. Scheduled and automated jobs must obey
+the same guard and must not silently propagate mass damage.
+
 ## UI safety
 
 ### SR-UI-001 — UI does not execute long-running backend work
@@ -141,6 +158,11 @@ The UI must present the plan for review before execution.
 ### SR-UI-004 — Verification state is visible
 
 The UI must distinguish copied, verified, skipped, failed, pending, and mismatched states.
+
+### SR-UI-005 — Suspicious batch warnings are visible
+
+When the ransomware propagation guard blocks or escalates a plan, the UI must show the concrete
+reason and affected counts before the user can decide what to do next.
 
 ## Operational safety
 

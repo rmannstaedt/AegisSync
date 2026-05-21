@@ -46,7 +46,8 @@ AEGIS
 
 ### AEGIS endpoint service
 
-- Local path allowlist enforcement.
+- Trusted-master authorization.
+- Optional restricted-path enforcement.
 - Staged payload verification.
 - Local hashing.
 - Finalization into destination path.
@@ -301,9 +302,13 @@ H:\.AegisSyncStaging\failed\<runId>\<actionId>\
 `failure.json` should include run ID, action ID, relative path, failure stage, expected hash, actual hash if available, expected size,
 actual size if available, and error message.
 
-## 15. Path allowlists
+## 15. Endpoint trust and optional path restrictions
 
-Endpoint services must enforce local allowlists. A job requesting paths outside the allowlist must fail before any file operation.
+Endpoint services must accept work only from the configured trusted/paired master. For broad
+FIREBIRD-to-AEGIS backup scenarios, destination path allowlists are not mandatory because AEGIS may
+receive data across many drives. Optional restricted-mode path policies may be configured for
+deployments that need local root scoping, and those deployments must fail out-of-policy paths before
+destination I/O.
 
 Example:
 
@@ -321,8 +326,29 @@ Example:
 ## 16. Security principles
 
 - Do not execute arbitrary remote commands.
-- Do not allow endpoint jobs outside configured roots.
+- Do not accept endpoint work from untrusted/unpaired masters.
+- If optional restricted-mode roots are configured, do not allow endpoint jobs outside those roots.
 - Do not finalize staged files without checksum match.
 - Do not process staged payloads without ready markers.
 - Do not require FIREBIRD to have direct write access to final AEGIS backup folders where staging/finalization can avoid it.
-- Do not delete by default.
+- Do not perform silent destructive operations.
+- Do not let scheduled or automated jobs bypass suspicious-batch safety checks.
+
+## 17. Ransomware propagation guard
+
+AegisSync cannot reliably distinguish every malicious file change from a legitimate user change, and
+it does not try to survive a machine that is already fully compromised. It should, however, avoid
+helping ransomware spread from one machine or backup set to another.
+
+The master service owns this guard because it owns planning, approval, submission, and automation
+policy. Before execution, it should evaluate the approved plan for suspicious patterns:
+
+- unusually high modified-file percentage for a folder pair;
+- unusually high delete count or delete byte count;
+- unusually high overwrite count or overwrite byte count;
+- many files changing extension in one run;
+- broad timestamp waves across otherwise unrelated files.
+
+When triggered, the master blocks or escalates the run before transfer begins. The endpoint still
+verifies trust, hashes, and finalizes; it is not responsible for deciding whether a plan looks like
+ransomware. Scheduled jobs obey the same guard as interactive jobs.

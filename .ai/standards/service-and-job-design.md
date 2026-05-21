@@ -1,13 +1,14 @@
 # AegisSync Service and Job Design Standards
 
 Use this file for changes involving services, jobs, endpoint communication, staging, ready markers, verification, finalization,
-failed payloads, allowlists, or resumability.
+failed payloads, endpoint trust, optional restricted-path policy, suspicious-batch guards, or resumability.
 
 ## Service roles
 
 - UI controls and observes jobs.
 - FIREBIRD master service owns approved job execution, durable job state, transfer, coordination, resume, logs, and status.
-- AEGIS endpoint service owns local allowlist enforcement, local hashing, staged payload verification, finalization, failed payload handling, and result artifacts.
+- AEGIS endpoint service owns trusted-master authorization, optional restricted-path enforcement, local hashing, staged payload verification, finalization, failed payload handling, and result artifacts.
+- FIREBIRD master service owns suspicious-batch detection because planning, approval, submission, and automation policy are master-side responsibilities.
 
 ## Job model
 
@@ -46,13 +47,16 @@ Endpoint services must claim jobs before processing and write durable completed/
 - Destination preconditions must be revalidated before finalization.
 - Existing destination files are replaced/quarantined only according to approved plan policy.
 - Failures write durable failure metadata.
+- Deletes, overwrites, replacements, and quarantine moves must be explicit approved plan actions.
 
 ## Safety checklist
 
 Before accepting a service/job change, check:
 
 - Can the endpoint process an incomplete payload?
-- Are paths checked against allowlists before local endpoint operations?
+- Is endpoint work authorized by the trusted-master/pairing mechanism before local endpoint operations?
+- If optional restricted-path mode is enabled, are paths checked against that policy before local endpoint operations?
+- Are suspicious mass-change plans blocked or escalated before execution, including scheduled jobs?
 - Is finalization blocked when checksum verification fails?
 - Are failed payloads moved or recorded in a structured failed area?
 - Can a restart recover current job/action state?

@@ -36,7 +36,7 @@ Phases 0–8.1 of `docs/AegisSync-ImplementationPlan.md` are implemented and uni
   generation; profile validation; preflight; durable job state (`FileSystemJobStore` +
   `JsonlActionEventLog` + `CurrentStateReplay`); local verified copy with Markdown + JSON
   reports (`LocalSyncExecutor`); single-file staged transfer with `MasterStagingService` +
-  ready markers + `EndpointService` + allowlists + endpoint result artifacts; multi-file
+  ready markers + `EndpointService` + current allowlist implementation + endpoint result artifacts; multi-file
   staged transfer with `StagedTransferExecutor` driving the full per-action state machine
   and `EndpointRunner` providing a drain loop.
 - All exercised through `AegisSync.Cli` (`scan`, `inspect-file`, `compare`, `plan`,
@@ -116,15 +116,21 @@ Not yet implemented:
 - Modified/new files are checksum-verified by default.
 - Endpoint services verify staged payloads locally before finalization.
 - Ready markers are written only after payload copy is complete and closed.
-- Endpoint jobs are constrained by allowlists.
+- Endpoint work should move next to trusted-pair authorization. Mandatory destination allowlists are
+  being replaced by optional restricted-path policy because AEGIS may receive backups across many
+  drives.
+- Destructive operations are valid when explicitly planned and accepted, but suspicious mass
+  overwrite/delete/extension-change plans must be blocked or escalated before execution.
 - Endpoint services do not execute arbitrary remote commands.
-- Deletion is never default.
+- Deletion is never default and must never be silent.
 - Two-way sync requires baseline state.
 
 ## Current recommended next step
 
-Next recommended step: proceed to Phase 9 deep verification, unless the user wants a final UI/manual
-test polish pass over Phase 8.5 first.
+Next recommended step: Phase 8.6 trusted endpoint pairing, optional path restrictions, and the
+first ransomware propagation guard. This replaces mandatory endpoint allowlists before Phase 9 deep
+verification and adds the master-side safety gate that prevents scheduled or interactive jobs from
+blindly propagating suspicious mass damage.
 
 ## Session completion checklist
 

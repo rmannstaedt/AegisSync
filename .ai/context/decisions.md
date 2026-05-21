@@ -51,7 +51,8 @@ Consequences:
 
 - Remote coordination remains inspectable.
 - Job/result artifacts are ordinary files.
-- Endpoint allowlists and ready markers are mandatory safety controls.
+- Trusted-master authorization and ready markers are mandatory safety controls.
+- Optional restricted-path policy remains available when a deployment needs local root scoping.
 
 ## ADR-007 — Destination-volume staging
 
@@ -165,3 +166,19 @@ Consequences:
 - Time thresholds, "old enough to be stale" rules, and any similar heuristics are rejected as the basis for safety decisions.
 
 See `.ai/context/phase7-resume-design.md` for the detailed model.
+
+## ADR-019 — Trusted endpoint pairing plus ransomware propagation guard
+
+Mandatory destination allowlists are not the primary safety boundary for the intended
+FIREBIRD-to-AEGIS backup topology because AEGIS may receive data across many drives. The endpoint
+must instead accept work only from its configured trusted/paired master. Optional restricted-path
+mode remains available for deployments that want root scoping.
+
+AegisSync also needs a guard against becoming a ransomware propagation tool. It does not try to
+survive malware that already owns a machine or service account, but before execution the master must
+detect suspicious mass-change plans such as broad overwrite waves, delete waves, extension-change
+waves, or timestamp waves. Suspicious plans are blocked or escalated for explicit
+human/operator approval. Scheduled jobs obey the same guard.
+
+Destructive operations are not forbidden. Deletes and overwrites are allowed when the selected
+sync/copy policy produces explicit plan actions and the user or automation policy accepts that plan.

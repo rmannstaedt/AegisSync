@@ -47,7 +47,8 @@ Warn clearly for:
 - conflicts;
 - source-changed/unstable files;
 - verification mismatch;
-- endpoint unavailable or not allowlisted.
+- endpoint unavailable, unpaired/untrusted, or blocked by optional restricted-path policy;
+- suspicious mass-change batches.
 
 ## Testing posture
 

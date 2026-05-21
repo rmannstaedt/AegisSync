@@ -49,7 +49,7 @@ AEGIS
 
 - **UI**: control surface for profiles, folder pairs, compare runs, plan review, job approval, progress, and reports.
 - **FIREBIRD master service**: durable approved jobs, file transfer, source hash during transfer where practical, coordination, resume, logs, and status.
-- **AEGIS endpoint service**: allowlist enforcement, local hashing, staged payload verification, receiver-side finalization, failed payload handling, and endpoint results.
+- **AEGIS endpoint service**: trusted-pair endpoint authorization, optional restricted-path policy, local hashing, staged payload verification, receiver-side finalization, failed payload handling, and endpoint results.
 
 The UI controls and observes jobs. It must not perform long-running transfer, hashing, verification, endpoint finalization, durable job execution, or resume logic.
 
@@ -125,6 +125,7 @@ Presentation view models should depend on Application services and abstractions,
 - **Action**: per-file operation in a plan/job. Individual file transfers do not need partial resume initially.
 - **Ready Marker**: small JSON file written after a staged payload has been fully transferred and closed.
 - **Report**: human-readable and machine-readable record of what was compared, planned, executed, verified, skipped, failed, and mismatched.
+- **Suspicious batch**: a plan whose delete, overwrite, extension-change, timestamp-change, or changed-byte pattern is unusual enough that AegisSync should stop or escalate before execution.
 
 ## Synchronization modes
 
@@ -158,6 +159,8 @@ Copy completion alone is not proof of success.
 ## Transfer and staging rules
 
 - The FIREBIRD master service performs approved transfers.
+- The FIREBIRD master service evaluates plans for suspicious mass-change patterns before execution,
+  including scheduled jobs.
 - Payloads should be staged on the same destination volume as the final destination file.
 - FIREBIRD should not require direct write access to final AEGIS backup folders when receiver-side finalization is available.
 - Staged payloads use AegisSync-specific names and suffixes, not final user filenames.
@@ -165,6 +168,8 @@ Copy completion alone is not proof of success.
 - Endpoint services process ready markers only after payload copy has completed and the marker has been atomically written/renamed into place.
 - Receiver-side finalization occurs only after destination-local hash verification succeeds.
 - Same-volume moves/renames are cheap but can still fail; record finalization failures explicitly.
+- Deletes and overwrites are valid when the selected sync/copy policy planned them, but they must be
+  visible, counted, accepted, and reported.
 
 ## Job-level resumability
 
@@ -240,7 +245,7 @@ Automated tests should focus first on non-UI logic:
 - Streaming hash calculation.
 - Staged copy naming.
 - Ready marker handling.
-- Endpoint allowlist enforcement.
+- Endpoint trust authorization and optional restricted-path enforcement.
 - Receiver-side verification/finalization.
 - Failed payload handling.
 - Job state persistence and resume.
@@ -413,8 +418,10 @@ For the full command-by-command reference, see `docs/AegisSync-CliReference.md`.
 - Do not put sync-policy decisions in Infrastructure.
 - Do not put file-system implementation details in Domain.
 - Do not allow endpoint services to execute arbitrary commands.
-- Do not bypass path allowlists on endpoint jobs.
-- Do not delete files by default.
+- Do not accept endpoint work from an untrusted or unpaired master.
+- Do not bypass optional restricted-path policy when restricted mode is enabled.
+- Do not perform silent destructive operations.
+- Do not let scheduled jobs bypass suspicious-batch safety checks.
 - Do not treat copy completion as verification success.
 - Do not process staged payloads without ready markers.
 - Do not rely solely on `.part` as a state suffix.

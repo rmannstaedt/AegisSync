@@ -110,7 +110,7 @@ public sealed record JobControlResult(string RunId, string Outcome, bool Paused,
 
 // ── Phase 8.1 DTOs ───────────────────────────────────────────────────────────
 
-public sealed record ScanRequestDto(string Folder, bool Hash);
+public sealed record ScanRequestDto(string Folder, bool Hash, bool AllowMissingAsEmpty = false);
 
 public sealed record WizardTaskDto(
     string TaskId,

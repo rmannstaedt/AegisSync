@@ -66,7 +66,8 @@ The user must be able to review proposed actions before execution.
 
 ### UI-PLAN-002 — Plan summaries are visible
 
-The UI shows action counts, total bytes, conflicts, errors, target-only files, and other important summaries before execution.
+The UI shows action counts, total bytes, conflicts, errors, target-only files, destructive action
+counts, suspicious-batch indicators, and other important summaries before execution.
 
 ### UI-PLAN-003 — Plan actions can be filtered
 
@@ -145,6 +146,11 @@ Conflicts must remain visible until explicitly resolved or left unresolved.
 ### UI-WARN-005 — Source-changed actions are visible
 
 Files that changed during scan/hash/transfer must be shown as unstable or invalid rather than successful.
+
+### UI-WARN-006 — Suspicious batches require stop-and-review
+
+When a plan triggers the ransomware propagation guard, the UI must show the concrete reason and
+affected counts before the user can approve, change, or cancel the run.
 
 ## Report behaviour
 

@@ -1,0 +1,22 @@
+[
+  {
+    "Name": "AegisSync Local Full Stack",
+    "Projects": [
+      {
+        "Path": "src\\AegisSync.Service\\AegisSync.Service.csproj",
+        "Action": "Start",
+        "DebugTarget": "AegisSync.Master"
+      },
+      {
+        "Path": "src\\AegisSync.Service.Endpoint\\AegisSync.Service.Endpoint.csproj",
+        "Action": "Start",
+        "DebugTarget": "AegisSync.Endpoint"
+      },
+      {
+        "Path": "src\\AegisSync.Presentation.Wpf\\AegisSync.Presentation.Wpf.csproj",
+        "Action": "Start",
+        "DebugTarget": "AegisSync.UI"
+      }
+    ]
+  }
+]

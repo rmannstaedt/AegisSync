@@ -198,6 +198,18 @@ public sealed class WizardTaskManager
         var manifestPath = Path.Combine(scratch, $"{ts}-{MakeSafeFileSegment(request.Folder)}.manifest.jsonl");
 
         Save(Read(taskId)! with { Progress = new WizardTaskProgressDto("Scanning...", 0, 0, 0, null) });
+        if (!Directory.Exists(request.Folder) && request.AllowMissingAsEmpty)
+        {
+            await WriteEmptyManifestAsync(manifestPath, request.Folder, ct);
+            var emptyTask = Read(taskId)!;
+            return emptyTask with
+            {
+                Progress = new WizardTaskProgressDto(
+                    "Scan complete: folder missing, treated as empty.", 0, 0, 0, null),
+                ScanResult = new ScanResultDto(manifestPath, 0, 0, 0)
+            };
+        }
+
         var progress = new Progress<ScanProgress>(p =>
         {
             var current = Read(taskId);
@@ -228,6 +240,24 @@ public sealed class WizardTaskManager
             Progress = new WizardTaskProgressDto("Scan complete.", fileCount, errorCount, totalBytes, null),
             ScanResult = new ScanResultDto(manifestPath, fileCount, errorCount, totalBytes)
         };
+    }
+
+    private async Task WriteEmptyManifestAsync(string manifestPath, string rootPath, CancellationToken ct)
+    {
+        await using var session = new JsonlManifestWriter().Open(manifestPath);
+        await session.WriteHeaderAsync(new ManifestHeader
+        {
+            RunId = Guid.NewGuid().ToString("N"),
+            FolderPairId = "pair-1",
+            RootPath = rootPath,
+            ScannedAt = _clock.UtcNow
+        }, ct);
+        await session.WriteFooterAsync(new ManifestFooter
+        {
+            TotalFiles = 0,
+            TotalErrors = 0,
+            CompletedAt = _clock.UtcNow
+        }, ct);
     }
 
     private async Task<WizardTaskDto> RunPlanAsync(string taskId, PlanRequestDto request, CancellationToken ct)

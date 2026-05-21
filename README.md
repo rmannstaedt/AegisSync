@@ -36,13 +36,14 @@ AEGIS
 
 - **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports. It does not perform long-running file transfers.
 - **FIREBIRD master service** owns durable approved jobs, transfer, source-side hash calculation where practical, coordination with endpoint services, job-level resume, logs, and status.
-- **AEGIS endpoint service** owns path allowlist enforcement, local checksum calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
+- **AEGIS endpoint service** owns trusted-master authorization, optional restricted-path enforcement, local checksum calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
 
 ## Key safety principles
 
 - Sync plans are generated and reviewed before execution.
 - The authoritative side is not modified in one-way sync.
-- Deletion is never default behavior.
+- Deletion is never default behavior, and destructive operations must be explicit planned actions.
+- Suspicious mass changes must be blocked or escalated before AegisSync propagates them to another machine or backup set.
 - Fast compare means file size plus modified timestamp; there is no filesize-only compare mode.
 - Default verification is checksum verification of modified and new files.
 - Deep verification can checksum all files when needed.
@@ -227,5 +228,5 @@ AegisSync should be calm, explicit, and auditable.
 Prefer small classes with clear responsibilities, streaming file operations, inspectable JSON/JSONL/Markdown/HTML artifacts,
 conservative safety defaults, explicit state transitions, durable logs and reports, and simple service boundaries.
 
-Avoid hidden sync decisions, broad remote execution, loading large files into memory, UI-owned backend work, silent deletion,
+Avoid hidden sync decisions, broad remote execution, loading large files into memory, UI-owned backend work, silent destructive operations,
 premature two-way sync, and abstractions that add ceremony without clarifying ownership.

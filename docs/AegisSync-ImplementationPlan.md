@@ -53,7 +53,7 @@ The first stable release targets verified one-way synchronization. Two-way synch
 
 - **CLI control surface** — `AegisSync.Cli` acts as the user-facing control surface before the WPF UI exists. It is not the real UI.
 - **Master role / master service** — the FIREBIRD-side role that owns durable approved jobs, transfer execution, source hashing, ready-marker submission, and job-state coordination. Early phases may run this in-process as a class; later phases run it as a separate service-host process.
-- **Endpoint role / endpoint service** — the AEGIS-side role that watches job/staging folders, enforces path allowlists, hashes staged payloads locally, finalizes verified payloads, handles failed payloads, and writes result artifacts.
+- **Endpoint role / endpoint service** — the AEGIS-side role that watches job/staging folders, accepts work only from a trusted/paired master, hashes staged payloads locally, finalizes verified payloads, handles failed payloads, and writes result artifacts. Optional path restrictions may exist for restricted deployments, but broad trusted-pair backup scenarios must not require enumerating destination drives.
 - The term **SlaveService** is not used. The receiver-side role is always called the **endpoint role** or **endpoint service**.
 - **In-process** vs **hosted** — "in-process" means a plain class instantiated inside a single executable (CLI or test). "Hosted" means running inside the `AegisSync.Service` process via `Microsoft.Extensions.Hosting`.
 
@@ -69,13 +69,15 @@ The first stable release targets verified one-way synchronization. Two-way synch
 - The FIREBIRD master service owns durable jobs and performs transfer execution.
 - The AEGIS endpoint service verifies staged files locally and finalizes them into destination paths.
 - The endpoint service must not execute arbitrary commands.
-- The endpoint service must enforce path allowlists.
+- The endpoint service must authenticate/authorize its paired master before accepting work. Destination path restrictions are optional deployment policy, not a mandatory safety boundary for trusted-pair mode.
 - Job-level resume is required. Partial-file resume is not required initially; interrupted individual file transfers may be redone from the beginning.
 - The plan stays focused on verified one-way synchronization first. Two-way synchronization comes later and requires baseline state.
 
 ## 6. Safety principles preserved
 
-- No deletion by default.
+- No silent deletion.
+- Destructive operations are allowed only when the selected sync/copy policy produces explicit
+  planned actions and the user or automation policy accepts that plan.
 - No arbitrary remote execution.
 - Authoritative side is never modified in one-way sync.
 - Copy completion alone is not proof of success.
@@ -83,6 +85,8 @@ The first stable release targets verified one-way synchronization. Two-way synch
 - Destination files are staged first.
 - Endpoint finalization happens only after destination-local checksum verification.
 - Ready markers prevent hashing incomplete staged payloads.
+- Suspicious high-volume change batches must be blocked or escalated before execution so AegisSync
+  does not blindly propagate ransomware-style damage.
 - Every run leaves inspectable artifacts: manifests, plans, action event logs, result files, and reports.
 - File formats stay boring and inspectable: JSON, JSONL, Markdown, HTML where appropriate.
 
@@ -525,7 +529,7 @@ Local engine performs the full chain:
 scan → compare → plan → preflight → execute → verify → report
 ```
 
-with `SR-FILE-001..005` (preserve authoritative side, no silent deletion, source-change invalidation, no direct blind overwrite, per-file error capture)
+with `SR-FILE-001..006` (preserve authoritative side, no silent deletion, source-change invalidation, no direct blind overwrite, per-file error capture, explicit destructive operations)
 and `SR-VERIFY-001..002` (copy completion is not verification; default checksum verification) honored end-to-end.
 
 ### What is still simulated / not implemented
@@ -577,8 +581,11 @@ Application + Infrastructure:
 - Ready marker schema (run id, action id, operation, source/destination paths, expected source hash and size, finalization policy).
 - Ready marker writer: write `*.tmp`, then atomic rename to `*.ready.json` (`SR-STAGE-005`, `SR-STAGE-006`).
 - Ready marker reader and validator.
-- `IEndpointService` (Application): claim a marker, check the destination path against the allowlist, hash the staged payload locally, finalize on success, move to the failed area on mismatch, write a result file.
-- Path allowlist enforcement: rejected before any I/O (`SR-ENDPOINT-002`).
+- `IEndpointService` (Application): claim a marker, apply the endpoint's authorization/path policy,
+  hash the staged payload locally, finalize on success, move to the failed area on mismatch, write a
+  result file.
+- Current restricted-root path check: rejected before destination I/O. Phase 8.6 replaces mandatory
+  allowlists with trusted-pair authorization plus optional restricted-path policy (`SR-ENDPOINT-002`).
 - Failed area writer: `failed/<runId>/<actionId>/{payload.aegissync-failed, failure.json}` (`SR-STAGE-007`).
 - Completed result writer: `completed/<runId>/<actionId>/result.json`.
 - Master-side helper that, given a single source file and an endpoint job folder, writes the staged payload and the ready marker, computing the source hash while streaming bytes.
@@ -652,7 +659,7 @@ Allowlist violation case: pass `--allowlist H:\Other\Path` so the destination is
 
 - Ready markers are atomically published (`SR-STAGE-005`, `SR-STAGE-006`).
 - The endpoint role ignores staged payloads without a marker (`SR-STAGE-004`).
-- Allowlist enforcement happens before any I/O on the destination (`SR-ENDPOINT-002`).
+- Endpoint authorization/path policy happens before any I/O on the destination (`SR-ENDPOINT-002`).
 - Finalization requires destination-local checksum match (`SR-VERIFY-003`).
 - The endpoint role does not execute arbitrary commands (`SR-ENDPOINT-001`).
 - Failed payloads are preserved with metadata (`SR-STAGE-007`).
@@ -683,7 +690,8 @@ Allowlist violation case: pass `--allowlist H:\Other\Path` so the destination is
 
 ### Exit criteria
 
-- All three CLI commands exist and behave as described in the success, failure, and allowlist-violation cases.
+- All three CLI commands exist and behave as described in the success, failure, and endpoint-policy
+  rejection cases.
 - All `SR-STAGE-*` and `SR-ENDPOINT-001..005` paths exercised here are covered by tests.
 
 ---
@@ -750,9 +758,10 @@ Expected:
 - The endpoint window prints each marker it claims and the corresponding result.
 - The execute window prints per-action progress and exits with a summary.
 - `%ProgramData%\AegisSync\Jobs\<runId>\action-events.jsonl` shows the full state machine for each action (`Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized` or `… → Failed`).
-- The report lists successes, failures, allowlist rejections, and verification results.
+- The report lists successes, failures, endpoint-policy rejections, and verification results.
 
-Inject a failure by corrupting one staged payload after step 2 (or by including a destination outside the allowlist) to confirm structured failure reporting.
+Inject a failure by corrupting one staged payload after step 2 (or by including a destination that
+violates the configured endpoint policy) to confirm structured failure reporting.
 
 ### What this proves
 
@@ -771,7 +780,8 @@ Inject a failure by corrupting one staged payload after step 2 (or by including 
 
 - `AegisSync.Application.Tests`:
   - End-to-end staged execution against in-memory fakes: every action passes through the full state machine and lands in `Finalized`.
-  - Partial-failure scenarios: hash mismatch on one action does not affect others; allowlist rejection on one action is reported and the run continues.
+  - Partial-failure scenarios: hash mismatch on one action does not affect others; endpoint-policy
+    rejection on one action is reported and the run continues.
   - Event-log replay: from any partial `action-events.jsonl`, `current-state.json` is reconstructible and matches the live state.
 - `AegisSync.Infrastructure.Tests`:
   - Real-filesystem end-to-end test where the executor and endpoint operate on the same `TempDirectory`.
@@ -800,7 +810,7 @@ Service host (`AegisSync.Service`):
 - Role selection: `AegisSync.Service --role master --console` and `AegisSync.Service --role endpoint --console`.
 - Configuration loading from `%ProgramData%\AegisSync\Config`.
 - The master host owns the staged executor and a small queue of submitted plans.
-- The endpoint host owns the marker-watcher loop and allowlist enforcement.
+- The endpoint host owns the marker-watcher loop and endpoint authorization/path policy enforcement.
 - Both hosts use the same Application services as the Phase 5 CLI; the host is composition only.
 
 CLI:
@@ -851,7 +861,8 @@ Expected:
 
 - Master and endpoint can run as separate processes against shared folders, matching the FIREBIRD/AEGIS topology.
 - The Application layer is genuinely host-agnostic; the same services drive the CLI executor (Phase 5) and the hosted master (Phase 6).
-- The endpoint role enforces allowlists in a hosted process, not only in a one-shot CLI command.
+- The endpoint role enforces endpoint authorization/path policy in a hosted process, not only in a
+  one-shot CLI command.
 
 ### What is still simulated / not implemented
 
@@ -1221,6 +1232,106 @@ choose per-file actions, and submit only after all folder pairs in the job pass 
 
 Each phase below uses the same eight-section structure but is described more briefly because the foundation is now stable.
 
+## Phase 8.6 — Trusted endpoint pairing and optional path restrictions
+
+### Purpose
+
+Replace mandatory endpoint path allowlists with a trust model that fits the intended
+FIREBIRD-to-AEGIS deployment. AEGIS may receive backups across many drives; requiring the user to
+enumerate every permitted root is not acceptable. The endpoint must instead accept work only from
+its trusted/paired master, while keeping strict path normalization and no-arbitrary-command
+invariants.
+
+This phase also adds the first ransomware-propagation guard. AegisSync is not trying to survive
+malware that already owns the machine, but it must not make cross-machine damage easy by blindly
+executing a plan that suddenly overwrites, deletes, or renames a large portion of a backup set.
+
+### Engineering work
+
+- Add a trusted-pair endpoint authorization model for master-to-endpoint work:
+  - shared secret, certificate, or signed job/marker envelope;
+  - durable endpoint pairing/config artifact;
+  - verification before any endpoint claim, hash, or finalization work.
+- Make path restrictions optional restricted-mode policy rather than mandatory endpoint behavior.
+- Keep mandatory path sanity checks:
+  - reject relative paths;
+  - reject path traversal and malformed paths;
+  - reject Windows drive-relative paths such as `D:folder`;
+  - reject arbitrary command execution or executable payload instructions.
+- Update CLI/service options:
+  - endpoint trusted-pair mode does not require `--allowlist`;
+  - optional restricted mode may still accept one or more allowed roots.
+- Update WPF/preflight wording so destination authorization failures distinguish trust/pairing
+  failures from optional restricted-mode path failures.
+- Add a master-side destructive/suspicious-batch policy:
+  - deletes and overwrites are permitted when generated by the selected sync/copy policy, but must
+    be explicit plan actions;
+  - plan summaries must count deletes, overwrites, extension changes, and total changed bytes;
+  - suspicious batches such as unusually high modified-file percentage, large delete waves, broad
+    extension changes, or sudden timestamp waves are blocked or escalated before execution;
+  - scheduled/automation jobs obey the same guard and cannot silently bypass it.
+- Update safety requirements, system architecture, CLI reference, AGENTS/project standards, and
+  tests to replace mandatory allowlist language with trusted-pair endpoint authorization.
+
+### User-testable deliverable
+
+The user can run the local full-stack Visual Studio profile and a broad AEGIS-style endpoint
+configuration without listing destination drive roots. Endpoint work is still rejected if the
+trusted-pair credential/signature is missing or invalid.
+
+The user can also see when a proposed run is being stopped because it looks like a mass-damage
+propagation event rather than an ordinary synchronization.
+
+### Manual test procedure
+
+1. Start the master, endpoint, and WPF UI.
+2. Run a local one-way test to a destination outside the old `C:\Tmp\AegisSync\Right` sandbox.
+3. Confirm endpoint execution succeeds when the trusted-pair configuration is valid.
+4. Break/remove the trust configuration and confirm endpoint work is rejected before destination
+   I/O.
+5. Enable optional restricted mode with a narrow root and confirm out-of-policy destinations fail
+   with explicit restricted-mode wording.
+6. Create a test plan with a high percentage of changed files and confirm it is blocked or requires
+   explicit danger acknowledgement before submit.
+7. Create a test plan with normal small changes and confirm the guard does not interrupt the flow.
+
+### What this proves
+
+- Endpoint safety comes from trusted-pair authorization plus explicit reviewed plans, not from
+  manually listing every destination drive.
+- Optional path restriction remains available for deployments that genuinely need it.
+- The endpoint still cannot execute arbitrary remote commands or process malformed destination
+  paths.
+- AegisSync can perform real delete/overwrite work when the selected policy calls for it, while
+  still refusing to blindly propagate suspicious mass changes.
+
+### What is still simulated / not implemented
+
+- Full certificate lifecycle, rotation, and Windows service account hardening may remain Phase 14
+  operational hardening unless needed for correctness.
+
+### Automated tests
+
+- Application tests for endpoint authorization success/failure before claim/finalization.
+- Service/CLI tests proving `--allowlist` is not required in trusted-pair mode.
+- Restricted-mode tests proving optional roots still block out-of-policy destinations.
+- Regression tests for unsafe path rejection independent of allowlist/restricted mode.
+- Plan/submission tests for suspicious batch detection: high delete count, high overwrite count,
+  extension-change wave, and normal-change false-positive control.
+- Scheduled-job tests proving automation cannot bypass the suspicious-batch guard.
+
+### Exit criteria
+
+- Normal endpoint startup no longer requires an allowlist.
+- Endpoint work is rejected without valid trusted-pair authorization.
+- Destination paths outside the former dev allowlist can succeed in trusted-pair mode.
+- Deletes and overwrites remain available as explicit planned actions, but suspicious mass-change
+  plans are blocked or escalated before execution.
+- Scheduled jobs obey the same destructive/suspicious-batch policy as interactive jobs.
+- All docs and standards stop treating allowlists as a mandatory invariant.
+
+---
+
 ## Phase 9 — Deep verification
 
 ### Purpose
@@ -1497,7 +1608,10 @@ None of these change phase shape; each is a small spike inside its phase.
 ## 15. Risk register
 
 - **Two-way sync complexity** — delay two-way sync; require baseline state; surface conflicts explicitly.
-- **Accidental deletion** — no deletion by default; prefer report or quarantine; require explicit user action for deletion.
+- **Accidental deletion** — no silent deletion; destructive operations must be explicit planned
+  actions accepted by the user or automation policy.
+- **Ransomware propagation** — detect suspicious mass overwrites/deletes/extension changes before
+  execution; block or escalate instead of silently propagating damage to backup sets.
 - **Files changing during sync** — capture metadata before and after reads; revalidate before copy; mark unstable files (`SR-FILE-003`).
 - **Network verification bottleneck** — use endpoint hashing; transfer manifests and result files instead of destination content (`QR-NET-001`).
 - **Overbuilding** — focus first on verified one-way sync; defer service host, control channel, and WPF until the engine works.

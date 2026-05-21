@@ -55,7 +55,7 @@ report viewing, or UI state, also read:
 - the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`, and `docs/AegisSync-UIBehaviour.md`
 
 If the task touches services, jobs, endpoint communication, staging, ready markers, verification, finalization, failed payloads,
-allowlists, or resumability, also read:
+endpoint trust, optional restricted-path policy, suspicious-batch guards, or resumability, also read:
 
 - `.ai/standards/service-and-job-design.md`, if it exists
 - `docs/AegisSync-SystemArchitecture.md`
@@ -112,14 +112,14 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Do not put sync-policy decisions in Infrastructure.
 - Do not put transfer, hashing, verification, finalization, persistence, or sync-decision logic in `MainWindow.xaml.cs`.
 - Keep WPF code-behind limited to WPF-only view mechanics.
-- Keep endpoint services narrowly scoped. They verify, finalize, enforce allowlists, and write results; they do not decide sync policy independently.
+- Keep endpoint services narrowly scoped. They verify trusted-master authorization, optionally enforce restricted-path policy, verify/finalize staged payloads, and write results; they do not decide sync policy independently.
 
 ## Critical runtime invariants
 
 - The UI controls and observes jobs; it does not perform long-running transfers.
 - The FIREBIRD master service owns approved job execution and durable job state.
 - The AEGIS endpoint service verifies staged payloads locally and finalizes them into destination paths.
-- Endpoint jobs must be constrained by configured path allowlists.
+- Endpoint jobs must be authorized by the configured trusted-master/pairing mechanism. Optional restricted-path policy may further constrain local roots when enabled.
 - The endpoint service must not support arbitrary remote command execution.
 - Sync plans are first-class artifacts and must be generated/reviewed before execution.
 - Stage order is preflight, compare, plan review, sync execution, endpoint verification, report.
@@ -132,7 +132,8 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Staging for large payloads should be on the same volume as the final destination.
 - Do not rely solely on `.part` suffixes because real files may use `.part` extensions.
 - In one-way sync, the authoritative side must not be modified.
-- Deletion is never default behavior.
+- Deletion is never default behavior, and destructive operations must be explicit planned actions accepted by the user or automation policy.
+- Suspicious mass-change plans must be blocked or escalated before execution, including scheduled jobs.
 - Two-way sync requires stored baseline state.
 - Interrupted jobs may resume; interrupted individual file transfers may be redone from the beginning.
 
@@ -164,7 +165,9 @@ Before accepting changes that touch transfer, staging, endpoint jobs, verificati
 
 - Are ready markers written only after payload copy completion?
 - Can the endpoint accidentally process an incomplete payload?
-- Are paths checked against allowlists before local endpoint operations?
+- Is endpoint work authorized by the trusted-master/pairing mechanism before local endpoint operations?
+- If optional restricted-path mode is enabled, are paths checked against that policy before local endpoint operations?
+- Are suspicious mass-change plans blocked or escalated before execution?
 - Is finalization blocked when checksum verification fails?
 - Are failed payloads moved or recorded in a structured failed area?
 - Can a service restart recover current job/action state?

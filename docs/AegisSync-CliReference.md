@@ -1,8 +1,14 @@
 # AegisSync CLI Reference
 
 This is the user-facing reference for `aegissync` and the console-runnable `AegisSync.Service` host
-as they exist today (post-Phase 6).
+as they exist today (post-Phase 8.5, with some lower-level CLI surfaces still reflecting the earlier
+Phase 6 protocol).
 Every command, every option, every exit code, every artifact it produces — with examples.
+
+Implementation note: current endpoint CLI commands still use `--allowlist` because that is the
+implemented Phase 4–8 endpoint safety mechanism. Phase 8.6 changes the architecture to trusted
+endpoint pairing by default and makes root restrictions optional restricted-mode policy. Until that
+phase lands in code, the command examples remain accurate for the current executable.
 
 The CLI binary is `aegissync.exe` (Windows apphost) or `aegissync.dll` (run via `dotnet aegissync.dll`).
 Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identically.
@@ -57,7 +63,7 @@ All commands follow the same convention:
 | 0    | Success. Whatever the command intended to do, it did.                        |
 | 1    | Usage error (bad arguments, missing required option, unrecognised mode).     |
 | 2    | Action ran but produced failures / verification mismatches / actions failed. |
-| 3    | Allowlist rejection (endpoint-side command).                                 |
+| 3    | Endpoint policy rejection, currently allowlist rejection in the implemented CLI. |
 |------|------------------------------------------------------------------------------|
 
 PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
@@ -1275,6 +1281,10 @@ The endpoint drains ready markers from the endpoint jobs folder in the same way 
 `aegissync endpoint run`, enforcing the configured allowlist before destination I/O.
 Endpoint configuration uses the same file shape; the endpoint-specific keys are `role`, `jobs`,
 and `allowlist`.
+
+This is the current implemented restricted-root behavior. Phase 8.6 replaces mandatory
+`--allowlist` startup with trusted endpoint pairing and keeps root scoping as optional restricted
+mode.
 
 ---
 

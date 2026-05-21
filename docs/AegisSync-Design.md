@@ -43,7 +43,8 @@ AegisSync should provide:
 - Destination-side local hash verification before finalization.
 - Destination-volume staging to avoid unnecessary secondary copies.
 - Durable manifests, plans, logs, job state, endpoint results, and reports.
-- Safe defaults that avoid accidental deletion or source modification.
+- Safe defaults that avoid silent destructive operations or source modification.
+- Guardrails that avoid blindly propagating ransomware-style mass damage to backup sets.
 - A GUI for normal operation and a CLI for testing, automation, and troubleshooting.
 
 ## 3. Early non-goals
@@ -82,14 +83,14 @@ state, resumes after restart, and produces execution data for reports.
 
 ### 4.3 AEGIS endpoint service
 
-The endpoint service watches configured job/staging folders, enforces path allowlists, verifies
-staged payloads, finalizes verified payloads into destination paths, moves failed files into a
-structured failed area, hashes existing endpoint files when requested, and writes completed/failed
-result artifacts.
+The endpoint service watches configured job/staging folders, accepts work only from its trusted
+paired master, optionally enforces restricted local roots, verifies staged payloads, finalizes
+verified payloads into destination paths, moves failed files into a structured failed area, hashes
+existing endpoint files when requested, and writes completed/failed result artifacts.
 
-It must not execute arbitrary commands, access paths outside its allowlist, pull from FIREBIRD in
-the initial topology, independently decide sync policy, or delete files unless explicitly instructed
-by an approved safe plan and policy.
+It must not execute arbitrary commands, accept work from an untrusted master, bypass optional
+restricted-path policy when enabled, pull from FIREBIRD in the initial topology, independently
+decide sync policy, or delete files unless explicitly instructed by an approved safe plan and policy.
 
 ## 5. Core concepts
 
@@ -163,8 +164,8 @@ Verification mode is separate from compare mode:
 ### Stage 0 — Preflight
 
 Validate configuration before expensive work: path existence/accessibility, unsafe nesting, endpoint
-availability, allowlists, writable job/staging/report directories, and estimated free space where
-calculable.
+availability, endpoint trust/pairing state, optional restricted-path policy, writable
+job/staging/report directories, and estimated free space where calculable.
 
 ### Stage 1 — Compare
 
@@ -220,9 +221,9 @@ Ready marker sequence:
 5. AEGIS processes only ready marker files.
 ```
 
-The receiving endpoint then claims the marker, validates paths against allowlists, confirms staged
-payload existence and size, hashes locally, compares hash, writes a result, and finalizes only if
-verification succeeds.
+The receiving endpoint then claims the marker, verifies the trusted-master authorization, validates
+path syntax and optional restricted-path policy, confirms staged payload existence and size, hashes
+locally, compares hash, writes a result, and finalizes only if verification succeeds.
 
 Failed payloads should be moved into a structured failed area with metadata containing action ID,
 relative path, failure stage, expected/actual hash where available, expected/actual size, and error
@@ -251,7 +252,8 @@ AegisSyncJobs/
 The endpoint service supports a small safe operation set: scan tree, hash listed files, hash tree,
 verify staged file, finalize verified staged file, return job status, and cancel job where possible.
 
-Endpoint jobs must be constrained by local allowlists.
+Endpoint jobs must be authorized by the configured trusted master. Optional restricted-path mode may
+constrain local roots for deployments that need that additional boundary.
 
 ## 12. Job-level resumability
 
@@ -273,6 +275,11 @@ AegisSync does not delete files by default.
 
 For non-authoritative-side-only files in one-way sync, available policies should include report only,
 ignore, move to quarantine, and explicit advanced delete.
+
+When the selected sync/copy policy permits delete or overwrite work, those operations must appear as
+specific planned actions with reasons and counts. AegisSync should block or escalate suspicious
+mass-change plans, such as large overwrite waves, delete waves, or extension-change waves, before
+execution so it does not blindly propagate ransomware-style damage.
 
 The phrase “keep both” is ambiguous. Use explicit wording such as “Rename incoming file” or
 “Copy incoming as numbered duplicate.”
@@ -316,7 +323,7 @@ Large staged payloads should be stored on destination volumes, not in `%ProgramD
 ## 16. Design principles
 
 1. Source safety first.
-2. No deletion by default.
+2. No silent destructive operations.
 3. Plans before actions.
 4. The UI controls jobs; services execute jobs.
 5. Long-running work belongs in services, not the GUI.
@@ -331,3 +338,4 @@ Large staged payloads should be stored on destination volumes, not in `%ProgramD
 14. Two-way sync requires baseline state.
 15. Fail visibly, not silently.
 16. Prefer boring, inspectable file formats.
+17. Suspicious mass changes require an explicit stop-and-review point.
