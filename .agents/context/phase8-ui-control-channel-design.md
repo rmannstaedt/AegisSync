@@ -159,5 +159,5 @@ The Wpf executable wires DI: `IMasterControlClient` → `HttpMasterControlClient
 - `docs/AegisSync-ImplementationPlan.md` — Phase 8.
 - `docs/AegisSync-UIConcept.md` — visual model and screen flows.
 - `docs/AegisSync-UIBehaviour.md` — numbered UI rules.
-- `.ai/standards/ui-mechanics.md` — MVVM standards.
-- `.ai/context/decisions.md` — ADR-014, ADR-015, ADR-016.
+- `.agents/standards/ui-mechanics.md` — MVVM standards.
+- `.agents/context/decisions.md` — ADR-014, ADR-015, ADR-016.

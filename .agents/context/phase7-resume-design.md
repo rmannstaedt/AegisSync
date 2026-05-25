@@ -201,5 +201,5 @@ To resolve during 7a–7e, not blocking on this design note:
 - `docs/AegisSync-ImplementationPlan.md` — Phase 7 section.
 - `docs/AegisSync-SystemArchitecture.md` — §11 (per-action state model), §12 (job-level resume), §13 (failure scenarios), §14 (failed payload handling).
 - `docs/AegisSync-SafetyRequirements.md` — `SR-JOB-004`, `SR-STAGE-008`, `SR-ENDPOINT-002`.
-- `.ai/standards/service-and-job-design.md` — endpoint protocol and safety checklist.
-- `.ai/context/decisions.md` — ADR-009, ADR-013.
+- `.agents/standards/service-and-job-design.md` — endpoint protocol and safety checklist.
+- `.agents/context/decisions.md` — ADR-009, ADR-013.

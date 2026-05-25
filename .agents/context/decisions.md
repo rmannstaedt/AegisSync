@@ -165,7 +165,7 @@ Consequences:
 - The master applies the same model to its own FIREBIRD-side staging for consistency.
 - Time thresholds, "old enough to be stale" rules, and any similar heuristics are rejected as the basis for safety decisions.
 
-See `.ai/context/phase7-resume-design.md` for the detailed model.
+See `.agents/context/phase7-resume-design.md` for the detailed model.
 
 ## ADR-019 — Trusted endpoint pairing plus ransomware propagation guard
 
