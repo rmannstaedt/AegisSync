@@ -152,9 +152,16 @@
                     </Style>
                 </Border.Style>
 
-                <StackPanel DataContext="{Binding PreflightStep}">
-                    <TextBlock Text="Step 2 — Preflight" FontWeight="Bold" Margin="0,0,0,8" />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <Grid DataContext="{Binding PreflightStep}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+
+                    <TextBlock Grid.Row="0" Text="Step 2 — Preflight" FontWeight="Bold" Margin="0,0,0,8" />
+                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,0,0,8">
                         <TextBlock Text="{Binding IsRunning, StringFormat='Running: {0}'}" />
                         <TextBlock Text="{Binding ErrorCount, StringFormat='   Errors: {0}'}"
                                    Foreground="DarkRed" Margin="12,0,0,0" />
@@ -163,17 +170,21 @@
                         <TextBlock Text="{Binding InfoCount, StringFormat='   Info: {0}'}"
                                    Margin="12,0,0,0" />
                     </StackPanel>
-                    <DataGrid ItemsSource="{Binding Issues}" AutoGenerateColumns="False"
-                              IsReadOnly="True" HeadersVisibility="Column" Height="220">
+                    <DataGrid Grid.Row="2"
+                              ItemsSource="{Binding Issues}" AutoGenerateColumns="False"
+                              IsReadOnly="True" HeadersVisibility="Column"
+                              MinHeight="220"
+                              ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="80" />
-                            <DataGridTextColumn Header="Code" Binding="{Binding Code}" Width="220" />
-                            <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="200" />
-                            <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="*" />
+                            <DataGridTextColumn Header="Severity" Binding="{Binding Severity}" Width="90" />
+                            <DataGridTextColumn Header="Code" Binding="{Binding Code}" Width="2*" MinWidth="240" />
+                            <DataGridTextColumn Header="Subject" Binding="{Binding Subject}" Width="3*" MinWidth="320" />
+                            <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="3*" MinWidth="360" />
                         </DataGrid.Columns>
                     </DataGrid>
-                    <TextBlock Foreground="DarkRed" Margin="0,4,0,0" Text="{Binding ErrorMessage}" />
-                </StackPanel>
+                    <TextBlock Grid.Row="3" Foreground="DarkRed" Margin="0,4,0,0" Text="{Binding ErrorMessage}" />
+                </Grid>
             </Border>
 
             <!-- Step 3: Compare -->
