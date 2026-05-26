@@ -14,6 +14,7 @@ var localExecutor = new LocalSyncExecutor(fs, hashCalculator, clock);
 var reportBuilder = new ReportBuilder(clock);
 var mdReportWriter = new MarkdownReportWriter();
 var jsonReportWriter = new JsonReportWriter();
+var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard();
 
 var markerWriter = new JsonReadyMarkerWriter();
 var markerReader = new JsonReadyMarkerReader();
@@ -48,7 +49,8 @@ rootCommand.Add(ExecuteCommand.Build(
     },
     reportBuilder,
     mdReportWriter,
-    jsonReportWriter));
+    jsonReportWriter,
+    planSafetyGuard));
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter));
 rootCommand.Add(MasterCommand.Build(trust => new MasterStagingService(fs, markerWriter, clock, trust)));
 rootCommand.Add(EndpointCommand.Build(trust =>
@@ -57,7 +59,7 @@ rootCommand.Add(EndpointCommand.Build(trust =>
         fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, endpointRegistry, clock, trust);
     return (endpointService, new EndpointRunner(endpointService));
 }));
-rootCommand.Add(SubmitCommand.Build(planReader));
+rootCommand.Add(SubmitCommand.Build(planReader, planSafetyGuard));
 rootCommand.Add(StatusCommand.Build(clock));
 rootCommand.Add(AbandonedCommand.Build(abandonedReader));
 rootCommand.Add(PairingCommand.Build());

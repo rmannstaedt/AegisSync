@@ -53,7 +53,7 @@ public sealed class EndpointHostedService : BackgroundService
         Console.WriteLine("[endpoint] Running startup recovery ...");
         try
         {
-            var report = await _recoveryService.RecoverAsync(_options.JobsFolder, stoppingToken);
+            var report = await _recoveryService.RecoverAsync(_options.JobsFolder, pathPolicy, stoppingToken);
             if (report.Items.Count == 0)
             {
                 Console.WriteLine("[endpoint] Recovery: no abandoned items.");

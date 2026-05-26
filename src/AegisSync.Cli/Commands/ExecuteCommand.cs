@@ -9,7 +9,8 @@ public static class ExecuteCommand
         Func<IReadyMarkerTrustService, IStagedPlanExecutor> stagedExecutorFactory,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter mdWriter,
-        IJsonReportWriter jsonWriter)
+        IJsonReportWriter jsonWriter,
+        IPlanSafetyGuard planSafetyGuard)
     {
         var trustOptions = new ReadyMarkerTrustCommandOptions();
         var planOption = new Option<FileInfo>("--plan", [])
@@ -72,6 +73,15 @@ public static class ExecuteCommand
             }
 
             var plan = await planReader.ReadAsync(planFile.FullName, ct);
+            var safety = planSafetyGuard.Assess(plan);
+            if (safety.IsBlocked)
+            {
+                Console.Error.WriteLine("Plan blocked by suspicious-batch guard:");
+                foreach (var finding in safety.Findings)
+                    Console.Error.WriteLine($"  {finding.Code}: {finding.Message}");
+                return 2;
+            }
+
             var job = await jobStore.CreateJobAsync(plan, profileId: null, ct);
 
             Console.WriteLine($"Job folder: {job.JobFolder}");

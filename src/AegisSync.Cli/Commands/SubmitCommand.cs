@@ -2,7 +2,7 @@ namespace AegisSync.Cli.Commands;
 
 public static class SubmitCommand
 {
-    public static Command Build(ISyncPlanReader planReader)
+    public static Command Build(ISyncPlanReader planReader, IPlanSafetyGuard planSafetyGuard)
     {
         var planOption = new Option<FileInfo>("--plan", [])
         {
@@ -59,7 +59,7 @@ public static class SubmitCommand
                 ? Guid.NewGuid().ToString("N")
                 : plan.RunIdCandidate;
 
-            var safety = new SuspiciousBatchPlanSafetyGuard().Assess(plan);
+            var safety = planSafetyGuard.Assess(plan);
             if (safety.IsBlocked)
             {
                 Console.Error.WriteLine("Plan blocked by suspicious-batch guard:");

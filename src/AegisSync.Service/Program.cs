@@ -235,6 +235,10 @@ static async Task<int> RunMasterAsync(
         EndpointId = endpointId,
         KeyId = keyId
     };
+    var wizardWorkspace = new WizardWorkspaceOptions(
+        JobsRoot: jobsRoot,
+        ScratchFolder: scratchFolder,
+        EndpointJobsFolder: defaultEndpointJobs);
     var submitQueue = new FileSubmitQueue(submitFolder);
 
     var builder = WebApplication.CreateBuilder();
@@ -252,16 +256,21 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton<IClock>(clock);
     builder.Services.AddSingleton<IJobStore>(jobStore);
     builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
+    builder.Services.AddSingleton<IFileSystem>(fs);
     builder.Services.AddSingleton<ISyncPlanReader>(planReader);
     builder.Services.AddSingleton<ISyncPlanWriter>(planWriter);
     builder.Services.AddSingleton<IManifestReader>(manifestReader);
+    builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
     builder.Services.AddSingleton<IProfileRepository>(profileRepo);
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
     builder.Services.AddSingleton(scanService);
     builder.Services.AddSingleton(preflightService);
     builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
     builder.Services.AddSingleton(options);
-    builder.Services.AddSingleton<WizardTaskManager>();
+    builder.Services.AddSingleton(wizardWorkspace);
+    builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
+    builder.Services.AddSingleton<WizardEngineService>();
+    builder.Services.AddSingleton<WizardTaskService>();
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(recoveryService);
@@ -331,7 +340,8 @@ static async Task<int> RunEndpointAsync(
     var endpointService = new EndpointService(
         fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, registry, clock, markerTrust);
     var recoveryService = new EndpointRecoveryService(
-        fs, markerReader, claimEventLog, endpointResultWriter, hashCalculator, abandonedWriter, registry, clock);
+        fs, markerReader, claimEventLog, endpointResultWriter, hashCalculator, abandonedWriter, registry, clock,
+        markerTrust);
     var runner = new EndpointRunner(endpointService);
 
     var options = new EndpointServiceOptions

@@ -24,6 +24,7 @@ public sealed class EndpointRecoveryService
     private readonly IAbandonedRecordWriter _abandonedWriter;
     private readonly IEndpointOperationRegistry _registry;
     private readonly IClock _clock;
+    private readonly IReadyMarkerTrustService _trustService;
 
     public EndpointRecoveryService(
         IFileSystem fs,
@@ -33,7 +34,8 @@ public sealed class EndpointRecoveryService
         IHashCalculator hashCalculator,
         IAbandonedRecordWriter abandonedWriter,
         IEndpointOperationRegistry registry,
-        IClock clock)
+        IClock clock,
+        IReadyMarkerTrustService? trustService = null)
     {
         _fs = fs;
         _markerReader = markerReader;
@@ -43,10 +45,17 @@ public sealed class EndpointRecoveryService
         _abandonedWriter = abandonedWriter;
         _registry = registry;
         _clock = clock;
+        _trustService = trustService ?? UnpairedReadyMarkerTrustService.Instance;
     }
+
+    public Task<EndpointRecoveryReport> RecoverAsync(
+        string endpointJobsFolder,
+        CancellationToken cancellationToken = default) =>
+        RecoverAsync(endpointJobsFolder, UnrestrictedEndpointPathPolicy.Instance, cancellationToken);
 
     public async Task<EndpointRecoveryReport> RecoverAsync(
         string endpointJobsFolder,
+        IPathAllowlist pathPolicy,
         CancellationToken cancellationToken = default)
     {
         var incoming = EndpointJobLayout.Incoming(endpointJobsFolder);
@@ -55,16 +64,16 @@ public sealed class EndpointRecoveryService
         var entries = new List<RecoveredItem>();
 
         if (_fs.DirectoryExists(working))
-            await ProcessWorkingAsync(endpointJobsFolder, working, entries, cancellationToken);
+            await ProcessWorkingAsync(endpointJobsFolder, working, pathPolicy, entries, cancellationToken);
 
         if (_fs.DirectoryExists(incoming))
-            await ProcessIncomingAsync(endpointJobsFolder, incoming, entries, cancellationToken);
+            await ProcessIncomingAsync(endpointJobsFolder, incoming, pathPolicy, entries, cancellationToken);
 
         return new EndpointRecoveryReport(entries);
     }
 
     private async Task ProcessWorkingAsync(
-        string jobsRoot, string working, List<RecoveredItem> entries, CancellationToken ct)
+        string jobsRoot, string working, IPathAllowlist pathPolicy, List<RecoveredItem> entries, CancellationToken ct)
     {
         // Markers first: each marker drives one decision.
         foreach (var markerPath in _fs.EnumerateFiles(working, "*.ready.json").ToList())
@@ -102,6 +111,13 @@ public sealed class EndpointRecoveryService
             var workingLogPath = Path.Combine(working,
                 EndpointJobLayout.ClaimEventLogFileName(runId, actionId));
 
+            var rejection = ValidateMarkerForEndpointIo(marker, pathPolicy);
+            if (rejection is not null)
+            {
+                await RejectRecoveredMarkerAsync(jobsRoot, marker, markerPath, workingLogPath, rejection, ct);
+                continue;
+            }
+
             var payloadPath = marker.StagedPayloadPath;
             var payloadExists = !string.IsNullOrEmpty(payloadPath) && _fs.FileExists(payloadPath);
             if (!payloadExists &&
@@ -120,7 +136,7 @@ public sealed class EndpointRecoveryService
     }
 
     private async Task ProcessIncomingAsync(
-        string jobsRoot, string incoming, List<RecoveredItem> entries, CancellationToken ct)
+        string jobsRoot, string incoming, IPathAllowlist pathPolicy, List<RecoveredItem> entries, CancellationToken ct)
     {
         // Queued ready markers own their referenced payloads. Only payloads not referenced
         // by a valid incoming marker are stale enough to abandon.
@@ -156,6 +172,14 @@ public sealed class EndpointRecoveryService
 
             if (!string.IsNullOrWhiteSpace(marker.StagedPayloadPath))
                 referencedPayloads.Add(NormalizePathForComparison(marker.StagedPayloadPath));
+
+            var rejection = ValidateMarkerForEndpointIo(marker, pathPolicy);
+            if (rejection is not null)
+            {
+                var incomingLogPath = Path.Combine(incoming,
+                    EndpointJobLayout.ClaimEventLogFileName(marker.RunId, marker.ActionId));
+                await RejectRecoveredMarkerAsync(jobsRoot, marker, markerPath, incomingLogPath, rejection, ct);
+            }
         }
 
         // Orphan payloads: .aegissync-part files in incoming/ with no matching marker.
@@ -326,6 +350,83 @@ public sealed class EndpointRecoveryService
         catch { /* best-effort: the completed/abandoned record is the durable source */ }
     }
 
+    private EndpointRecoveryRejection? ValidateMarkerForEndpointIo(
+        ReadyMarker marker,
+        IPathAllowlist pathPolicy)
+    {
+        var trust = _trustService.Validate(marker);
+        if (!trust.IsAuthorized)
+        {
+            return new EndpointRecoveryRejection(
+                "EndpointAuthorizationFailed",
+                trust.Message ?? "Ready marker authorization failed.");
+        }
+
+        if (!pathPolicy.IsAllowed(marker.FinalDestinationPath))
+        {
+            var policyMessage = pathPolicy.RestrictedModeEnabled
+                ? $"Destination '{marker.FinalDestinationPath}' is outside the restricted path policy."
+                : $"Destination '{marker.FinalDestinationPath}' is not a safe absolute path.";
+            return new EndpointRecoveryRejection("EndpointPolicyRejected", policyMessage);
+        }
+
+        string stagingRoot;
+        try
+        {
+            stagingRoot = MasterStagingService.ResolveStagingRoot(marker.FinalDestinationPath);
+        }
+        catch (Exception ex)
+        {
+            return new EndpointRecoveryRejection("EndpointPolicyRejected", ex.Message);
+        }
+
+        var stagingAllowlist = new PathAllowlist([stagingRoot]);
+        if (!stagingAllowlist.IsAllowed(marker.StagedPayloadPath))
+        {
+            return new EndpointRecoveryRejection(
+                "EndpointPolicyRejected",
+                $"Staged payload '{marker.StagedPayloadPath}' is outside expected staging root '{stagingRoot}'.");
+        }
+
+        return null;
+    }
+
+    private async Task RejectRecoveredMarkerAsync(
+        string jobsRoot,
+        ReadyMarker marker,
+        string markerPath,
+        string claimLogPath,
+        EndpointRecoveryRejection rejection,
+        CancellationToken ct)
+    {
+        var failure = new EndpointFailure
+        {
+            RunId = marker.RunId,
+            ActionId = marker.ActionId,
+            FailureStage = rejection.FailureStage,
+            RecordedAt = _clock.UtcNow,
+            Message = rejection.Message,
+            FinalDestinationPath = marker.FinalDestinationPath,
+            ExpectedChecksum = marker.ExpectedChecksum,
+            ExpectedSizeBytes = marker.ExpectedSizeBytes
+        };
+
+        var failureDir = EndpointJobLayout.Failed(jobsRoot, marker.RunId, marker.ActionId);
+        _fs.EnsureDirectory(failureDir);
+        await _resultWriter.WriteFailureAsync(failure, Path.Combine(failureDir, "failure.json"), ct);
+
+        try
+        {
+            _fs.Move(markerPath, Path.Combine(failureDir, "marker.rejected.json"), overwrite: true);
+        }
+        catch
+        {
+            try { _fs.Delete(markerPath); } catch { /* best-effort */ }
+        }
+
+        MoveClaimLogIfPresent(claimLogPath, failureDir, marker.RunId, marker.ActionId);
+    }
+
     private async Task AbandonMalformedAsync(
         string jobsRoot, string runId, string actionId, string markerPath, CancellationToken ct)
     {
@@ -349,6 +450,8 @@ public sealed class EndpointRecoveryService
             Message = "Ready marker failed to parse or contained unsafe identifiers."
         }, Path.Combine(dir, "abandoned.json"), ct);
     }
+
+    private sealed record EndpointRecoveryRejection(string FailureStage, string Message);
 }
 
 public sealed record RecoveredItem(string RunId, string ActionId, AbandonReason Reason);
