@@ -86,7 +86,6 @@ docs/
   AegisSync-SafetyRequirements.md
   AegisSync-QualityRequirements.md
   AegisSync-UIBehaviour.md
-  Claude-Code-Operating-Reference.md
 
 .ai/
   context/
@@ -158,10 +157,10 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
 
 ## Use the current solution
 
-The current runnable surface is the CLI, the console-runnable service host, and the first-cut WPF
-control surface. The WPF app observes the master service through loopback HTTP, submits an existing
-plan artifact, and shows job status, events, reports, and pause/resume/cancel controls. Scan,
-compare, detailed profile editing, and full plan review still use the CLI in this phase.
+The current runnable surface is the CLI, the console-runnable service host, and the WPF control
+surface. The WPF app observes the master service through loopback HTTP, drives durable
+scan/preflight/plan wizard tasks, supports profile editing and multi-pair plan review, submits
+reviewed plan artifacts, and shows job status, events, reports, and pause/resume/cancel controls.
 
 For a local development run, generate manifests, a plan, execute it, and inspect the report:
 
@@ -199,15 +198,15 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 
 Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
 
-Current status as of the latest commit: the core engine, staged transfer protocol, endpoint
-verification, console-runnable master/endpoint service host, job-level resume, HTTP control channel,
-and first-cut WPF control surface (Phases 0–8 of `docs/AegisSync-ImplementationPlan.md`) are
-implemented. See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
+Current status: the core engine, staged transfer protocol, endpoint verification,
+console-runnable master/endpoint service host, job-level resume, HTTP control channel, WPF control
+surface, durable wizard tasks, grouped multi-pair review/submission, endpoint trust hardening, and
+suspicious-plan guards (Phases 0–8.6 of `docs/AegisSync-ImplementationPlan.md`) are implemented.
+See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation
 
 - `AGENTS.md` — required entry point for coding agents.
-- `CLAUDE.md` — Claude Code entry point.
 - `docs/PROJECT-GUIDE.md` — human-facing architecture and workflow guide.
 - `docs/AegisSync-Design.md` — product and design model.
 - `docs/AegisSync-Requirements.md` — functional, safety, GUI, CLI, data, and non-functional requirements.
@@ -219,7 +218,6 @@ implemented. See `.ai/context/progress.md` for the up-to-date breakdown and curr
 - `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.
 - `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability, and operational quality requirements.
 - `docs/AegisSync-UIBehaviour.md` — stable UI behaviour independent of exact screen layout.
-- `docs/Claude-Code-Operating-Reference.md` — extended Claude Code operating guidance.
 
 ## Development philosophy
 

@@ -19,8 +19,6 @@ long-running operations should live in services rather than the UI, and file-sys
 
 - `README.md`: short repository overview, structure, setup, and build/test commands.
 - `AGENTS.md`: concise entry point for coding agents.
-- `CLAUDE.md`: Claude Code entry point.
-- `docs/Claude-Code-Operating-Reference.md`: extended Claude Code operating reference.
 - `docs/PROJECT-GUIDE.md`: human-facing architecture and workflow guide.
 - `docs/AegisSync-Design.md`: product and design model.
 - `docs/AegisSync-Requirements.md`: functional, GUI, CLI, service, data, safety, and non-functional requirements.
@@ -55,7 +53,7 @@ The UI controls and observes jobs. It must not perform long-running transfer, ha
 
 ## Current user-facing capabilities
 
-The current implemented solution is a core Phase-8.5 command-line, console-service, and WPF
+The current implemented solution is a core Phase-8.6 command-line, console-service, and WPF
 control-surface system. Phase 7 job-level resume is wired for master and endpoint restart recovery.
 
 You can currently:
@@ -70,15 +68,17 @@ You can currently:
 - Run an endpoint marker-drain loop from the CLI.
 - Run separate console service-host processes for the master and endpoint roles.
 - Submit an approved plan to the master host through an inspectable file-based submit folder.
+- Reuse plan artifacts safely: new CLI, HTTP, and grouped submissions mint fresh execution run IDs;
+  existing run IDs are reserved for job recovery and resume paths.
 - Use the WPF New-Job wizard to drive one-pair scan, preflight, plan creation, plan-summary review, and submit through the master HTTP channel.
 - Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
-- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, the left-nav button says `Resume job definition` only for an in-memory unfinished definition in the current session, and submitted jobs can expose retained preparation task details from the Jobs details pane.
+- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, the left-nav button says `Resume job definition` only for an in-memory unfinished definition in the current session, and submitted jobs can expose retained preparation task details from the Jobs details pane.
 - Load multi-pair profiles in the WPF New-Job wizard, review each folder pair serially, filter the per-file action list by path/action/reason/approval, view action statistics, and persist per-file `Process` / `Ignore` choices into the plan before submission.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Submit reviewed multi-pair work as a grouped parent job artifact with child run IDs and per-folder-pair status streams on the Jobs page.
 - Copy an existing profile for a new job, then edit the copied folder-pair set instead of running an ad-hoc subset from the original profile.
 - Create, edit, load, and save profiles through the WPF profile surface.
-- Observe jobs, per-action events, JSON report summaries, and pause/resume/cancel request state in the WPF Jobs page.
+- Observe jobs, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
 

@@ -64,10 +64,18 @@ The UI communicates with the local master service through a **loopback HTTP + JS
 
 - `GET /health`, `GET /jobs`, `GET /jobs/{runId}`, `GET /jobs/{runId}/events`, `GET /jobs/{runId}/report`.
 - `POST /jobs/submit`, `POST /jobs/{runId}/cancel`, `POST /jobs/{runId}/pause`, `POST /jobs/{runId}/resume`.
+- `POST /scan`, `POST /plan`, `POST /preflight`, and profile endpoints for compatibility with the
+  first wizard integration.
+- Durable wizard task endpoints under `/wizard/tasks` for scan, plan, preflight, status, cancel,
+  and cleanup.
 
 The Phase 6 file-based submit protocol is preserved: `POST /jobs/submit` writes the same
 `*.submit.json` artifact the master watcher already claims. HTTP is added on top for interactive
 status, cancel, pause, and resume.
+
+Wizard scan/plan/preflight tasks are master-owned preparation work, not UI work. Their persisted
+task IDs are constrained to safe filesystem path segments, and active tasks are cancelled/drained
+through the master host lifetime during service shutdown.
 
 ### FIREBIRD master service to AEGIS endpoint service
 

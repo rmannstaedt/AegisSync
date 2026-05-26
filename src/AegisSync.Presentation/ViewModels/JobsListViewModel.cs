@@ -4,6 +4,8 @@ namespace AegisSync.Presentation;
 public partial class JobsListViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
+    private int _selectionLoadVersion;
+    private CancellationTokenSource? _selectionLoadCts;
 
     public JobDetailsViewModel? Details { get; }
     public WizardTasksViewModel? WizardTasks { get; }
@@ -68,27 +70,49 @@ public partial class JobsListViewModel : ObservableObject
 
     partial void OnSelectedJobChanged(JobRowViewModel? value)
     {
-        if (value is not null && Details is not null)
-            _ = LoadSelectedJobAsync(value.RunId);
+        var version = ++_selectionLoadVersion;
+        _selectionLoadCts?.Cancel();
+
+        if (value is null || Details is null)
+            return;
+
+        var cts = new CancellationTokenSource();
+        _selectionLoadCts = cts;
+        _ = LoadSelectedJobAsync(value, version, cts);
     }
 
-    private async Task LoadSelectedJobAsync(string runId)
+    private async Task LoadSelectedJobAsync(
+        JobRowViewModel selected,
+        int version,
+        CancellationTokenSource cts)
     {
         try
         {
-            if (SelectedJob?.IsGroup == true)
-                await Details!.LoadGroupAsync(runId);
+            if (selected.IsGroup)
+                await Details!.LoadGroupAsync(selected.RunId, cts.Token);
             else
-                await Details!.LoadAsync(runId);
+                await Details!.LoadAsync(selected.RunId, cts.Token);
 
-            Details.JobFolder = SelectedJob?.JobFolder;
+            if (IsCurrentSelection(selected, version) && !cts.IsCancellationRequested)
+                Details.JobFolder = selected.JobFolder;
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
+            if (IsCurrentSelection(selected, version))
+                ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            if (ReferenceEquals(_selectionLoadCts, cts))
+                _selectionLoadCts = null;
+            cts.Dispose();
         }
     }
+
+    private bool IsCurrentSelection(JobRowViewModel selected, int version) =>
+        version == _selectionLoadVersion &&
+        ReferenceEquals(SelectedJob, selected);
 
     private void AddRow(JobRowViewModel row)
     {

@@ -28,7 +28,8 @@ AEGIS
 
 ## Implementation status
 
-Phases 0–8.1 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested:
+Phases 0–8.6 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested, with
+follow-up hardening from the architecture/code review folded into the current workspace:
 
 - Solution skeleton; Domain primitives (`RelativeFilePath`, manifest records, plans, actions,
   jobs, endpoint domain types, reports); manifest scan/hash via `ScanService` and
@@ -84,6 +85,20 @@ Implemented through Phase 8.5:
   submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
   progress streams.
 
+Implemented through Phase 8.6 and follow-up hardening:
+
+- Service-host and staged CLI ready markers are signed with HMAC-SHA256 pairing keys; endpoint
+  restricted-path policy is optional; pairing status is visible in the UI health banner; and
+  submit/service paths block suspicious overwrite/new-extension waves before execution.
+- Fresh execution run IDs are minted by CLI execute, file-based submit, HTTP submit, and grouped
+  submissions. A plan's `runIdCandidate` is not reused for a new execution; existing run IDs are
+  recovery/resume-only.
+- Wizard task filesystem access rejects unsafe task IDs and verifies persisted IDs match their
+  folders. Running wizard scan/plan/preflight tasks are cancelled and drained through the
+  master-service lifetime.
+- The WPF Jobs page applies detail loads only when the originally selected job/group is still
+  current, preventing stale details after fast selection changes.
+
 Not yet implemented:
 
 - **Hardening phases** — Deep verification, quarantine/rename-incoming, right-to-left,
@@ -113,6 +128,8 @@ Not yet implemented:
 - Copy completion alone is not proof of success.
 - Sync plans are generated and reviewed before execution.
 - UI controls and observes; services execute long-running work.
+- Durable wizard preparation work is master-owned, filesystem-path safe, cancellable, and drained
+  on master-service shutdown.
 - Modified/new files are checksum-verified by default.
 - Endpoint services verify staged payloads locally before finalization.
 - Ready markers are written only after payload copy is complete and closed.

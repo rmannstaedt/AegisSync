@@ -1340,8 +1340,11 @@ job definitions across application restarts; startup cleanup clears existing pre
 
 The wizard's scratch folder (`--scratch-folder`, defaults to `<jobs-root>/WizardScratch`) holds the
 manifests + plan files produced by `/scan` and `/plan`, plus task records under `Tasks/<taskId>/`.
-Files there persist until manually cleaned or until WPF startup/new-definition cleanup removes task
-records. Longer-term scratch artifact retention remains operator policy (Phase 14).
+Task IDs are treated as filesystem-safe path segments before records are loaded, cancelled, or
+deleted. Running task work is linked to the master-service lifetime so shutdown cancels and drains
+active scan/plan/preflight operations before the host exits. Files there persist until manually
+cleaned or until WPF startup/new-definition cleanup removes task records. Longer-term scratch
+artifact retention remains operator policy (Phase 14).
 
 ### Endpoint role
 

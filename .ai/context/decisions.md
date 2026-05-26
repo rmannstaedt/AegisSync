@@ -38,6 +38,10 @@ The UI controls and observes. The master service executes. The endpoint service 
 Long-running transfer, hashing, verification, finalization, durable execution, and resume logic belong in services and Application workflows,
 not in WPF code-behind or UI ViewModels.
 
+Durable background preparation work follows the same rule: wizard scan/plan/preflight tasks are
+master-service owned, cancellable, and tied to host lifetime so shutdown can cancel and drain active
+work before the process exits.
+
 ## ADR-005 — Endpoint-local verification
 
 For networked folder pairs, destination-side verification should be performed locally by the endpoint service to avoid reading
@@ -144,6 +148,10 @@ Profiles can contain multiple folder pairs, but the user should not be forced in
 Decisions:
 
 - Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, startup cleanup of unfinished job definitions, serial multi-pair review, per-file action approval, and grouped multi-pair submission.
+- Wizard task IDs are service-generated filesystem-safe path segments. Any externally supplied task
+  ID must be validated before it is used for record lookup, cancellation, cleanup, or deletion.
+- Active wizard task work is linked to the master-service lifetime so host shutdown cancels and
+  drains scan/plan/preflight tasks.
 - A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc "run only this subset today" toggles.
 - To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. The UI needs a visible copy-job/copy-profile-for-new-job command.
 - For N folder pairs, the wizard produces N plan artifacts and reviews them serially: one folder pair at a time, with "pair X of N" context.
@@ -207,3 +215,16 @@ configuration with tight ACLs. After pairing, bootstrap mode is disabled and nor
 uses the HMAC ready-marker signing model. AegisSync must not add a general-purpose remote command
 or remote deployment protocol; future convenience can orchestrate generated packages with explicit
 Windows administration tooling.
+
+## ADR-021 — Execution IDs are per execution, not plan identity
+
+`runIdCandidate` in a plan is provenance for the reviewable plan artifact. It must not be reused as
+the durable job ID for every execution of that plan.
+
+Decisions:
+
+- CLI `execute`, CLI `submit`, HTTP submit, and grouped multi-pair submission mint fresh execution
+  run IDs for new work.
+- Existing run IDs are reserved for recovery/resume of already-created durable jobs and claims.
+- Submit/job stores reject duplicate durable execution artifacts rather than silently merging two
+  independent runs into one job folder.

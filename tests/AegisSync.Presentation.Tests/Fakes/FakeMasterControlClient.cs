@@ -18,6 +18,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Dictionary<string, JobStatusDto> JobStatuses { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, TaskCompletionSource> JobStatusDelayGates { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, TaskCompletionSource> JobStatusRequestedSignals { get; } = new(StringComparer.Ordinal);
+    public List<string> CancelledJobStatusRequests { get; } = [];
 
     public List<SubmitDto> Submissions { get; } = [];
     public List<SubmitGroupDto> GroupSubmissions { get; } = [];
@@ -34,8 +37,25 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<JobSummaryDto>>(Jobs.ToList());
 
-    public Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(JobStatuses.TryGetValue(runId, out var s) ? s : null);
+    public async Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        if (JobStatusRequestedSignals.TryGetValue(runId, out var requested))
+            requested.TrySetResult();
+        if (JobStatusDelayGates.TryGetValue(runId, out var gate))
+        {
+            try
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                CancelledJobStatusRequests.Add(runId);
+                throw;
+            }
+        }
+
+        return JobStatuses.TryGetValue(runId, out var s) ? s : null;
+    }
 
     public Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<JobGroupSummaryDto>>(JobGroups.ToList());

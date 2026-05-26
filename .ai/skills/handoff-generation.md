@@ -4,7 +4,6 @@ Use this skill to prepare continuation context for a future session.
 
 ## Read first
 
-- `CLAUDE.md`
 - `README.md`
 - `AGENTS.md`
 - `docs/PROJECT-GUIDE.md`

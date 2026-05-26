@@ -119,6 +119,11 @@ definition is in progress and `New job` when no definition is in progress.
 After a job is submitted, its retained preparation task records may still be inspected from a
 job-specific command in the Jobs details pane.
 
+### UI-EXEC-006 — Job details follow the current selection
+
+Background refreshes and detail loads must apply only to the job or group that is still selected
+when the data returns. Fast selection changes must not display stale details from a previous row.
+
 ## Progress and status behaviour
 
 ### UI-STATUS-001 — Progress distinguishes workflow stage

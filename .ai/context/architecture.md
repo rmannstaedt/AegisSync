@@ -23,7 +23,7 @@ AEGIS
 ```
 
 - UI controls and observes jobs.
-- FIREBIRD master service owns durable approved job execution, transfer, resume, coordination, logs, and status.
+- FIREBIRD master service owns durable approved job execution, durable wizard preparation tasks, transfer, resume, coordination, logs, and status.
 - AEGIS endpoint service owns trusted-master authorization, optional restricted-path enforcement, local hashing, staged payload verification, finalization, failed payload handling, and endpoint result artifacts.
 
 ## Layers
@@ -57,6 +57,8 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - No filesize-only compare mode.
 - Deletion is never default, and destructive operations must be explicit planned actions.
 - Suspicious mass-change plans are blocked or escalated before execution, including scheduled jobs.
+- New executions mint fresh run IDs; existing run IDs are reserved for recovery/resume of durable jobs.
+- Wizard task IDs must be filesystem-safe before task-record lookup, cancellation, cleanup, or deletion.
 - One-way sync does not modify the authoritative side.
 - Two-way sync requires baseline state.
 - Staged payloads are not trusted without ready markers.

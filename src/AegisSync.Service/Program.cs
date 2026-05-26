@@ -275,6 +275,7 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(recoveryService);
     builder.Services.AddHostedService<MasterHostedService>();
+    builder.Services.AddHostedService<WizardTaskHostedService>();
 
     var app = builder.Build();
     if (httpPort.HasValue)

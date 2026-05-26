@@ -2,7 +2,9 @@
 
 ## Current state
 
-AegisSync is post-Phase 8.1 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
+AegisSync is implemented through Phase 8.6 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`,
+with additional architecture/code-review hardening applied around execution IDs, wizard tasks, and
+job-detail refresh behaviour.
 The local verified one-way sync engine, the file-based staged transfer protocol, job-level resume,
 the HTTP control channel, the `AegisSync.Presentation` ViewModel layer, and the
 `AegisSync.Presentation.Wpf` desktop client are all implemented end-to-end. The CLI control
@@ -84,6 +86,21 @@ Implemented through Phase 8.5:
   submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
   progress streams.
 
+Implemented through Phase 8.6 and follow-up hardening:
+
+- Service-host and staged CLI ready markers use HMAC-SHA256 pairing-key signatures, endpoint
+  restricted-path policy is optional, the UI health banner surfaces pairing status, and
+  submit/service paths block suspicious overwrite/new-extension waves before execution.
+- Fresh execution run IDs are minted by `execute`, file-based `submit`, HTTP submit, and grouped
+  submissions. A plan's `runIdCandidate` remains plan identity/provenance; reusing an existing run
+  ID is reserved for recovery/resume paths.
+- Wizard task records reject unsafe task IDs before filesystem access, including cancel/delete
+  operations, and persisted task IDs must match their folder records.
+- Wizard scan/plan/preflight background work is tied to the master-service lifetime and drained on
+  shutdown through `WizardTaskHostedService`.
+- The WPF Jobs page cancels/version-checks detail loads so fast selection changes cannot apply
+  stale job or group details to the current row.
+
 Not yet implemented:
 
 - **Phases 9+** — Deep verification, quarantine/rename-incoming policies, right-to-left,
@@ -118,7 +135,7 @@ tests/
 
 ## CLI surface today
 
-User-facing CLI reference: `docs/AegisSync-CliReference.md`. Commands as of post-Phase 6:
+User-facing CLI reference: `docs/AegisSync-CliReference.md`. Current commands:
 
 - `scan`, `inspect-file`
 - `compare`, `plan`
@@ -136,7 +153,7 @@ Service host:
 
 ## Documentation structure
 
-Root files: `README.md`, `AGENTS.md`, `CLAUDE.md`.
+Root files: `README.md`, `AGENTS.md`.
 
 Main docs under `docs/`:
 
@@ -146,7 +163,6 @@ Main docs under `docs/`:
 - `AegisSync-ImplementationPlan.md`
 - `AegisSync-SystemArchitecture.md`
 - `AegisSync-CliReference.md` (user-facing CLI/service reference, post-Phase 6)
-- `Claude-Code-Operating-Reference.md`
 
 Numbered rule catalogs under `docs/`:
 

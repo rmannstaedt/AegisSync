@@ -8,7 +8,8 @@ public sealed class WizardTaskService
     private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
     private readonly object _gate = new();
-    private readonly Dictionary<string, CancellationTokenSource> _running = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CancellationTokenSource _serviceStopping = new();
+    private readonly Dictionary<string, RunningWizardTask> _running = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _cleared = new(StringComparer.OrdinalIgnoreCase);
 
     public WizardTaskService(
@@ -28,24 +29,21 @@ public sealed class WizardTaskService
     public WizardTaskDto StartScan(ScanRequestDto request)
     {
         var task = NewTask("Scan", "Queued scan.");
-        var cts = RegisterRunning(task.TaskId);
-        _ = Task.Run(() => RunAsync(task.TaskId, cts, ct => RunScanAsync(task.TaskId, request, ct)));
+        StartBackgroundTask(task.TaskId, ct => RunScanAsync(task.TaskId, request, ct));
         return task;
     }
 
     public WizardTaskDto StartPlan(PlanRequestDto request)
     {
         var task = NewTask("Plan", "Queued plan.");
-        var cts = RegisterRunning(task.TaskId);
-        _ = Task.Run(() => RunAsync(task.TaskId, cts, ct => RunPlanAsync(task.TaskId, request, ct)));
+        StartBackgroundTask(task.TaskId, ct => RunPlanAsync(task.TaskId, request, ct));
         return task;
     }
 
     public WizardTaskDto StartPreflight(PreflightRequestDto request)
     {
         var task = NewTask("Preflight", "Queued preflight.");
-        var cts = RegisterRunning(task.TaskId);
-        _ = Task.Run(() => RunAsync(task.TaskId, cts, ct => RunPreflightAsync(task.TaskId, request, ct)));
+        StartBackgroundTask(task.TaskId, ct => RunPreflightAsync(task.TaskId, request, ct));
         return task;
     }
 
@@ -79,7 +77,7 @@ public sealed class WizardTaskService
     {
         var persistedTaskIds = _store.List().Select(t => t.TaskId).ToArray();
 
-        List<CancellationTokenSource> running;
+        List<RunningWizardTask> running;
         lock (_gate)
         {
             running = _running.Values.ToList();
@@ -87,11 +85,10 @@ public sealed class WizardTaskService
                 _cleared.Add(taskId);
             foreach (var taskId in persistedTaskIds)
                 _cleared.Add(taskId);
-            _running.Clear();
         }
 
-        foreach (var cts in running)
-            cts.Cancel();
+        foreach (var task in running)
+            task.Cancel();
 
         return _store.DeleteAll();
     }
@@ -100,8 +97,8 @@ public sealed class WizardTaskService
     {
         lock (_gate)
         {
-            if (_running.TryGetValue(taskId, out var cts))
-                cts.Cancel();
+            if (_running.TryGetValue(taskId, out var running))
+                running.Cancel();
         }
 
         var task = _store.Read(taskId);
@@ -111,6 +108,24 @@ public sealed class WizardTaskService
         if (task.Status is "Queued" or "Running")
             Save(task with { Status = "Cancelling", Progress = task.Progress with { Stage = "Cancelling..." } });
         return _store.Read(taskId);
+    }
+
+    public async Task StopAsync(CancellationToken cancellationToken = default)
+    {
+        List<RunningWizardTask> running;
+        lock (_gate)
+        {
+            running = _running.Values.ToList();
+        }
+
+        if (running.Count == 0)
+            return;
+
+        await _serviceStopping.CancelAsync();
+        foreach (var task in running)
+            task.Cancel();
+
+        await Task.WhenAll(running.Select(t => t.Completion)).WaitAsync(cancellationToken);
     }
 
     private WizardTaskDto NewTask(string kind, string stage)
@@ -132,20 +147,31 @@ public sealed class WizardTaskService
         return task;
     }
 
-    private CancellationTokenSource RegisterRunning(string taskId)
+    private void StartBackgroundTask(
+        string taskId,
+        Func<CancellationToken, Task<WizardTaskDto>> run)
     {
-        var cts = new CancellationTokenSource();
+        var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(_serviceStopping.Token);
+        var running = new RunningWizardTask(cts);
+        running.Completion = Task.Run(async () =>
+        {
+            await startGate.Task.ConfigureAwait(false);
+            await RunAsync(taskId, running, run).ConfigureAwait(false);
+        });
+
         lock (_gate)
         {
             _cleared.Remove(taskId);
-            _running[taskId] = cts;
+            _running[taskId] = running;
         }
-        return cts;
+
+        startGate.SetResult();
     }
 
     private async Task RunAsync(
         string taskId,
-        CancellationTokenSource cts,
+        RunningWizardTask running,
         Func<CancellationToken, Task<WizardTaskDto>> run)
     {
         try
@@ -161,7 +187,7 @@ public sealed class WizardTaskService
                 Progress = current.Progress with { Stage = "Starting..." }
             });
 
-            var completed = await run(cts.Token);
+            var completed = await run(running.Token);
             Save(completed with
             {
                 Status = "Succeeded",
@@ -197,8 +223,16 @@ public sealed class WizardTaskService
         }
         finally
         {
-            lock (_gate) _running.Remove(taskId);
-            cts.Dispose();
+            lock (_gate)
+            {
+                if (_running.TryGetValue(taskId, out var current) &&
+                    ReferenceEquals(current, running))
+                {
+                    _running.Remove(taskId);
+                }
+            }
+
+            running.Dispose();
         }
     }
 
@@ -305,5 +339,19 @@ public sealed class WizardTaskService
     private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);
+    }
+
+    private sealed class RunningWizardTask(CancellationTokenSource cancellation) : IDisposable
+    {
+        public CancellationToken Token => cancellation.Token;
+        public Task Completion { get; set; } = Task.CompletedTask;
+
+        public void Cancel()
+        {
+            try { cancellation.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
+
+        public void Dispose() => cancellation.Dispose();
     }
 }

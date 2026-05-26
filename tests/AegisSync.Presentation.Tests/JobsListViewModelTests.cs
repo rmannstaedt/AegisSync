@@ -52,6 +52,33 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task FastSelectionChange_CancelsStaleDetailsLoad()
+    {
+        var client = new FakeMasterControlClient();
+        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1"));
+        client.Jobs.Add(new JobSummaryDto("run-2", Now.AddMinutes(-1), Now, JobStatus.Running, @"C:\Jobs\run-2"));
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
+        client.JobStatuses["run-2"] = new JobStatusDto(
+            "run-2", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
+        client.JobStatusDelayGates["run-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["run-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+        vm.SelectedJob = vm.Running.Single(j => j.RunId == "run-1");
+        await client.JobStatusRequestedSignals["run-1"].Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        vm.SelectedJob = vm.Running.Single(j => j.RunId == "run-2");
+
+        await WaitUntilAsync(() => details.RunId == "run-2" && details.Status?.RunId == "run-2");
+        Assert.Contains("run-1", client.CancelledJobStatusRequests);
+        Assert.Equal(@"C:\Jobs\run-2", details.JobFolder);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsGroupAndHidesGroupedChildRuns()
     {
         var client = new FakeMasterControlClient();

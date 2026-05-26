@@ -111,6 +111,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
         builder.Services.AddSingleton<WizardEngineService>();
         builder.Services.AddSingleton<WizardTaskService>();
+        builder.Services.AddHostedService<WizardTaskHostedService>();
 
         var app = builder.Build();
         MasterHttpEndpoints.MapAll(app);

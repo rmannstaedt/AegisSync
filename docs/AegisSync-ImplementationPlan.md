@@ -100,7 +100,6 @@ AegisSync/
   Directory.Build.props
   README.md
   AGENTS.md
-  CLAUDE.md
   docs/
   .ai/
 
@@ -1156,6 +1155,8 @@ Durable wizard/session task model:
   - cancel a running wizard task.
 - Add polling endpoints for task status, progress, result artifacts, and task events.
 - Persist enough task state that the running WPF app can observe, cancel, and inspect pre-execution work through the master. Unfinished job definitions are intentionally not resumed across WPF restarts; startup cleanup clears existing wizard task records.
+- Treat task IDs as service-generated, filesystem-safe path segments before loading, cancelling, or deleting task records.
+- Tie background wizard work to the master-service lifetime so host shutdown cancels and drains active scan/plan/preflight tasks.
 - Treat scratch manifests/plans as owned artifacts with explicit lifecycle state rather than orphan files tied only to one HTTP request.
 - Ensure `ScanService` and related enumeration/hashing paths honor cancellation promptly between files and during hashing.
 
