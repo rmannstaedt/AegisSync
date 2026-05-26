@@ -2,8 +2,8 @@
 
 Read this file before making changes.
 
-AegisSync uses repository documentation under `docs/` as the baseline source of truth. The `.agents/` directory, when present,
-provides additional context, standards, and handoff material for AI-assisted work.
+AegisSync uses repository documentation under `docs/` as the baseline source of truth. The `.ai/` directory, when present,
+provides additional context, standards, skills, and handoff material for AI-assisted work.
 
 ## Read first
 
@@ -24,8 +24,7 @@ For architecture, workflow, safety, persistence, service, endpoint, UI-boundary,
 - `docs/AegisSync-ImplementationPlan.md`
 - `docs/AegisSync-SystemArchitecture.md`
 
-For CLI-affecting changes (new commands, options, exit codes, artifact formats, or behaviour visible from `aegissync`), also read and
-keep in sync:
+For CLI-affecting changes (new commands, options, exit codes, artifact formats, or behaviour visible from `aegissync`), also read and keep in sync:
 
 - `docs/AegisSync-CliReference.md`
 
@@ -37,47 +36,42 @@ Also consider the numbered rule catalogs:
 - `docs/AegisSync-QualityRequirements.md`
 - `docs/AegisSync-UIBehaviour.md`
 
-If `.agents/` exists, read the relevant files there too. Especially consider:
+If `.ai/` exists, read the relevant files there too. Especially consider:
 
-- `.agents/context/architecture.md`
-- `.agents/context/decisions.md`
-- `.agents/context/progress.md`
-- `.agents/context/HANDOFF.md`
-- `.agents/standards/architecture-principles.md`
-- `.agents/standards/coding-standards.md`
-- `.agents/skills/*` when the task matches a skill
+- `.ai/context/architecture.md`
+- `.ai/context/decisions.md`
+- `.ai/context/progress.md`
+- `.ai/context/HANDOFF.md`
+- `.ai/standards/architecture-principles.md`
+- `.ai/standards/coding-standards.md`
+- `.ai/skills/*` when the task matches a skill
 
-If referenced `.agents/` files do not exist, do not block. Use the repository docs as the source of truth.
+If referenced `.ai/` files do not exist, do not block. Use the repository docs as the source of truth.
 
 If the task touches WPF profile editing, folder-pair editing, plan-review grids, filtering, action approval/skipping, progress display,
 report viewing, or UI state, also read:
 
-- `.agents/standards/ui-mechanics.md`, if it exists
+- `.ai/standards/ui-mechanics.md`, if it exists
 - the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`, and `docs/AegisSync-UIBehaviour.md`
 
 If the task touches services, jobs, endpoint communication, staging, ready markers, verification, finalization, failed payloads,
 endpoint trust, optional restricted-path policy, suspicious-batch guards, or resumability, also read:
 
-- `.agents/standards/service-and-job-design.md`, if it exists
+- `.ai/standards/service-and-job-design.md`, if it exists
 - `docs/AegisSync-SystemArchitecture.md`
 - the service/job sections of `docs/AegisSync-Design.md` and `docs/AegisSync-SafetyRequirements.md`
 
 ## Skills
 
-If a relevant skill is unavailable, follow this `AGENTS.md`, the repository documentation, applicable standards under `.agents/standards/`, and the user's request directly.
+Use skill files in `.ai/skills/` when the task matches and the files exist:
 
-When using a reusable skill, also apply AegisSync-specific guidance from this repository when relevant:
+- `.ai/skills/documentation-refresh.md` — update docs and context files.
+- `.ai/skills/architecture-review.md` — assess architecture, layering, ownership, topology, or drift.
+- `.ai/skills/code-review.md` — review changed code for bugs, regressions, safety issues, and verification gaps.
+- `.ai/skills/refactor-planning.md` — evaluate and plan a refactor before editing.
+- `.ai/skills/handoff-generation.md` — prepare continuation context for a later session.
 
-- `.agents/context/architecture.md`
-- `.agents/context/decisions.md`
-- `.agents/context/progress.md`
-- `.agents/standards/architecture-principles.md`
-- `.agents/standards/coding-standards.md`
-- `.agents/standards/persistence-and-artifacts.md`
-- `.agents/standards/service-and-job-design.md`
-- `.agents/standards/ui-mechanics.md`
-- `docs/PROJECT-GUIDE.md`
-- relevant AegisSync documents under `docs/`
+If the relevant skill file does not exist, follow the repository docs and the user's request directly.
 
 ## Guardrails
 
