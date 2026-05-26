@@ -12,17 +12,20 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
     private readonly string _tasksRoot;
     private readonly object _gate = new();
 
-    public FileSystemWizardTaskStore(string tasksRoot) => _tasksRoot = tasksRoot;
+    public FileSystemWizardTaskStore(string tasksRoot) => _tasksRoot = Path.GetFullPath(tasksRoot);
 
     public WizardTaskDto? Read(string taskId)
     {
         lock (_gate)
         {
-            var path = TaskPath(taskId);
+            if (!TryTaskPath(taskId, out var path))
+                return null;
+
             if (!File.Exists(path))
                 return null;
 
-            return JsonSerializer.Deserialize<WizardTaskDto>(File.ReadAllText(path), JsonOptions);
+            var task = JsonSerializer.Deserialize<WizardTaskDto>(File.ReadAllText(path), JsonOptions);
+            return task is not null && IsPersistedTaskSafe(task, taskId) ? task : null;
         }
     }
 
@@ -34,12 +37,20 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
                 return [];
 
             var tasks = new List<WizardTaskDto>();
-            foreach (var file in Directory.EnumerateFiles(_tasksRoot, "task.json", SearchOption.AllDirectories))
+            foreach (var directory in Directory.EnumerateDirectories(_tasksRoot))
             {
+                var taskId = Path.GetFileName(directory);
+                if (!EndpointJobLayout.IsSafeSegment(taskId))
+                    continue;
+
+                var file = Path.Combine(directory, "task.json");
+                if (!File.Exists(file))
+                    continue;
+
                 try
                 {
                     var task = JsonSerializer.Deserialize<WizardTaskDto>(File.ReadAllText(file), JsonOptions);
-                    if (task is not null)
+                    if (task is not null && IsPersistedTaskSafe(task, taskId))
                         tasks.Add(task);
                 }
                 catch
@@ -70,7 +81,9 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
     {
         lock (_gate)
         {
-            var directory = TaskDirectory(taskId);
+            if (!TryTaskDirectory(taskId, out var directory))
+                return false;
+
             if (!Directory.Exists(directory))
                 return false;
 
@@ -111,7 +124,55 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
         }
     }
 
-    private string TaskDirectory(string taskId) => Path.Combine(_tasksRoot, taskId);
+    private static bool IsPersistedTaskSafe(WizardTaskDto task, string expectedTaskId) =>
+        EndpointJobLayout.IsSafeSegment(task.TaskId) &&
+        string.Equals(task.TaskId, expectedTaskId, StringComparison.OrdinalIgnoreCase);
+
+    private bool TryTaskPath(string taskId, out string path)
+    {
+        if (TryTaskDirectory(taskId, out var directory))
+        {
+            path = Path.Combine(directory, "task.json");
+            return true;
+        }
+
+        path = "";
+        return false;
+    }
+
+    private bool TryTaskDirectory(string taskId, out string directory)
+    {
+        if (!EndpointJobLayout.IsSafeSegment(taskId))
+        {
+            directory = "";
+            return false;
+        }
+
+        directory = ResolveTaskDirectory(taskId);
+        return true;
+    }
+
+    private string TaskDirectory(string taskId) => ResolveTaskDirectory(EndpointJobLayout.EnsureSafeSegment(taskId));
 
     private string TaskPath(string taskId) => Path.Combine(TaskDirectory(taskId), "task.json");
+
+    private string ResolveTaskDirectory(string taskId)
+    {
+        var directory = Path.GetFullPath(Path.Combine(_tasksRoot, taskId));
+        if (!IsUnderTasksRoot(directory))
+            throw new InvalidDataException($"Wizard task id '{taskId}' resolves outside the task root.");
+        return directory;
+    }
+
+    private bool IsUnderTasksRoot(string directory)
+    {
+        var root = EnsureTrailingSeparator(_tasksRoot);
+        var candidate = EnsureTrailingSeparator(directory);
+        return candidate.StartsWith(root, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string EnsureTrailingSeparator(string path) =>
+        path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar)
+            ? path
+            : path + Path.DirectorySeparatorChar;
 }
