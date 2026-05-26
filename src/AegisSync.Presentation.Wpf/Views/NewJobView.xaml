@@ -529,16 +529,20 @@
                 </Border.Style>
 
                 <Grid DataContext="{Binding PlanReviewStep}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                    <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,16,0">
                         <TextBlock Text="Plan approval" FontWeight="Bold" />
                         <TextBlock Text="Approve the reviewed plan to enable Next."
                                    Foreground="Gray" />
                     </StackPanel>
-                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <StackPanel Grid.Row="0" Grid.Column="1" Orientation="Horizontal">
                         <CheckBox Content="Plan approved"
                                   IsChecked="{Binding IsApproved, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                   VerticalAlignment="Center"
@@ -552,6 +556,24 @@
                                    Foreground="#57606A"
                                    VerticalAlignment="Center" />
                     </StackPanel>
+                    <TextBlock Grid.Row="1"
+                               Grid.Column="0"
+                               Grid.ColumnSpan="2"
+                               Text="{Binding SafetyWarningText}"
+                               Foreground="#9A3412"
+                               TextWrapping="Wrap"
+                               Margin="0,8,0,0">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasSafetyWarning}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                 </Grid>
             </Border>
 

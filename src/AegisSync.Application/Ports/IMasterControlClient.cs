@@ -100,7 +100,10 @@ public sealed record ActionEventDto(
     ActionState ToState,
     string? Message);
 
-public sealed record SubmitDto(string PlanPath, string EndpointJobsFolder);
+public sealed record SubmitDto(
+    string PlanPath,
+    string EndpointJobsFolder,
+    bool SafetyOverrideApproved = false);
 
 public sealed record SubmitResultDto(string RunId, string SubmitFile);
 
@@ -110,7 +113,8 @@ public sealed record SubmitGroupPlanDto(
     string PlanPath,
     string EndpointJobsFolder,
     string? FolderPairId,
-    string? DisplayName);
+    string? DisplayName,
+    bool SafetyOverrideApproved = false);
 
 public sealed record SubmitGroupResultDto(
     string GroupId,

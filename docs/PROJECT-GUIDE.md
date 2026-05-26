@@ -76,9 +76,12 @@ You can currently:
 - Load multi-pair profiles in the WPF New-Job wizard, review each folder pair serially, filter the per-file action list by path/action/reason/approval, view action statistics, and persist per-file `Process` / `Ignore` choices into the plan before submission.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Submit reviewed multi-pair work as a grouped parent job artifact with child run IDs and per-folder-pair status streams on the Jobs page.
+- Carry the wizard's explicit `Plan approved` decision into HTTP submission as the operator escalation
+  for suspicious-batch findings, while leaving direct/manual submissions blocked unless they have an
+  explicit safety approval.
 - Copy an existing profile for a new job, then edit the copied folder-pair set instead of running an ad-hoc subset from the original profile.
 - Create, edit, load, and save profiles through the WPF profile surface.
-- Observe jobs, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
+- Observe jobs, live progress counts, latest activity, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
 - Run a deep verification audit from CLI or the WPF Profiles page; it hashes all files in enabled
@@ -165,7 +168,9 @@ Copy completion alone is not proof of success.
 
 - The FIREBIRD master service performs approved transfers.
 - The FIREBIRD master service evaluates plans for suspicious mass-change patterns before execution,
-  including scheduled jobs.
+  including scheduled jobs. Reviewed WPF wizard submissions may include an explicit safety approval
+  so legitimate first-sync or repair batches can proceed after the user has inspected the plan; direct
+  submissions without that approval remain blocked with concrete findings.
 - Payloads should be staged on the same destination volume as the final destination file.
 - FIREBIRD should not require direct write access to final AEGIS backup folders when receiver-side finalization is available.
 - Staged payloads use AegisSync-specific names and suffixes, not final user filenames.

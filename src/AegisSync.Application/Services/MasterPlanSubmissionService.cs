@@ -64,7 +64,7 @@ public sealed class MasterPlanSubmissionService
         plan = plan with { RunIdCandidate = request.RunId };
 
         var safety = _planSafetyGuard.Assess(plan);
-        if (safety.IsBlocked)
+        if (safety.IsBlocked && !request.SafetyOverrideApproved)
         {
             return MasterPlanSubmissionResult.Failure(
                 request.RunId,

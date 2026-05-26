@@ -163,6 +163,33 @@ public sealed class NewJobWizardViewModelTests
         var sent = Assert.Single(client.Submissions);
         Assert.Equal(@"C:\plan.json", sent.PlanPath);
         Assert.Equal(@"H:\AegisSyncJobs", sent.EndpointJobsFolder);
+        Assert.False(sent.SafetyOverrideApproved);
+    }
+
+    [Fact]
+    public async Task Submit_ReviewedPlan_SendsSafetyOverrideApproval()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new NewJobWizardViewModel(client)
+        {
+            CurrentStep = WizardStep.PlanReview,
+            EndpointJobsFolder = @"H:\AegisSyncJobs"
+        };
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: @"C:\scratch\reviewed.plan.json",
+            LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 10,
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
+        vm.PlanReviewStep.IsApproved = true;
+
+        await vm.NextAsync();
+        await vm.SubmitAsync();
+
+        var sent = Assert.Single(client.Submissions);
+        Assert.Equal(@"C:\scratch\reviewed.plan.json", sent.PlanPath);
+        Assert.True(sent.SafetyOverrideApproved);
     }
 
     [Fact]
@@ -451,6 +478,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(2, group.Plans.Count);
         Assert.Equal("photos", group.Plans[0].FolderPairId);
         Assert.Equal("Docs", group.Plans[1].DisplayName);
+        Assert.All(group.Plans, plan => Assert.True(plan.SafetyOverrideApproved));
         Assert.StartsWith("group-", vm.LastSubmittedRunId);
         Assert.Contains("Submitted job group", vm.SubmitMessage);
     }

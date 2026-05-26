@@ -46,6 +46,7 @@ public partial class JobDetailsViewModel : ObservableObject
         Events.Clear();
         LastEventIndex = 0;
         Report = null;
+        NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
 
@@ -56,6 +57,7 @@ public partial class JobDetailsViewModel : ObservableObject
         Events.Clear();
         LastEventIndex = 0;
         Report = null;
+        NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
 
@@ -90,6 +92,8 @@ public partial class JobDetailsViewModel : ObservableObject
             var newEvents = await _client.GetEventsAsync(RunId, since: LastEventIndex, ct);
             foreach (var ev in newEvents) Events.Add(ev);
             LastEventIndex += newEvents.Count;
+            if (newEvents.Count > 0)
+                NotifyStatusProjectionChanged();
 
             if (Status is not null && JobStatuses.IsTerminal(Status.Status))
             {
@@ -144,6 +148,41 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool CanCancel => !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status);
 
     public bool IsRunning => Status is { } s && !JobStatuses.IsTerminal(s.Status);
+    public bool HasProgress => Status is { TotalActions: > 0 };
+    public bool HasEvents => Events.Count > 0;
+    public int CompletedActions => Status is null
+        ? 0
+        : Status.Finalized + Status.Skipped + Status.Failed + Status.VerificationFailed;
+    public int ActiveActions => Status is null
+        ? 0
+        : Status.CopyingToStaging + Status.DestinationVerifying;
+    public int PendingActions => Status is null
+        ? 0
+        : Math.Max(0, Status.TotalActions - CompletedActions - ActiveActions);
+    public double ProgressPercent => Status is not { TotalActions: > 0 } status
+        ? 0
+        : Math.Clamp(CompletedActions / (double)status.TotalActions * 100.0, 0.0, 100.0);
+    public string StatusText => Status is null
+        ? "Status: no job selected"
+        : $"Status: {Status.Status}";
+    public string LastUpdatedText => Status?.LastUpdatedAt is { } updated
+        ? $"Updated: {updated.LocalDateTime:G}"
+        : "";
+    public string ProgressText => Status is null
+        ? ""
+        : IsGroup
+            ? $"{Status.Finalized:N0} of {Status.TotalActions:N0} folder-pair run(s) complete"
+            : $"{CompletedActions:N0} of {Status.TotalActions:N0} action(s) complete ({ProgressPercent:N0}%)";
+    public string PipelineText => Status is null
+        ? ""
+        : IsGroup
+            ? $"Running={Status.CopyingToStaging:N0}  Complete={Status.Finalized:N0}"
+            : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
+    public string LatestActivityText => Events.LastOrDefault() is { } latest
+        ? $"Latest: #{latest.Index:N0} {latest.ActionId} {latest.ToState} - {latest.Message}"
+        : IsGroup
+            ? "Latest: folder-pair status is shown below."
+            : "Latest: no action events yet.";
 
     [RelayCommand(CanExecute = nameof(HasJobFolder))]
     public void OpenJobFolder()
@@ -169,9 +208,15 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasJobFolder));
     }
 
+    partial void OnRunIdChanged(string? value)
+    {
+        RefreshCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(HasRunId));
+    }
+
     partial void OnStatusChanged(JobStatusDto? value)
     {
-        OnPropertyChanged(nameof(IsRunning));
+        NotifyStatusProjectionChanged();
     }
 
     partial void OnIsGroupChanged(bool value)
@@ -197,6 +242,22 @@ public partial class JobDetailsViewModel : ObservableObject
             VerificationFailed: 0,
             IsPaused: false,
             IsCancelRequested: false);
+
+    private void NotifyStatusProjectionChanged()
+    {
+        OnPropertyChanged(nameof(IsRunning));
+        OnPropertyChanged(nameof(HasProgress));
+        OnPropertyChanged(nameof(HasEvents));
+        OnPropertyChanged(nameof(CompletedActions));
+        OnPropertyChanged(nameof(ActiveActions));
+        OnPropertyChanged(nameof(PendingActions));
+        OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(LastUpdatedText));
+        OnPropertyChanged(nameof(ProgressText));
+        OnPropertyChanged(nameof(PipelineText));
+        OnPropertyChanged(nameof(LatestActivityText));
+    }
 }
 
 public sealed class JobGroupChildRowViewModel

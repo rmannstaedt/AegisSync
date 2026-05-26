@@ -6,4 +6,5 @@ public sealed record MasterPlanSubmissionRequest
     public required string PlanPath { get; init; }
     public string EndpointJobsFolder { get; init; } = string.Empty;
     public DateTimeOffset SubmittedAt { get; init; }
+    public bool SafetyOverrideApproved { get; init; }
 }

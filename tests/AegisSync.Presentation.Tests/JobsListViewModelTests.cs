@@ -79,6 +79,32 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_PreservesSelectedJobWhenItMovesBetweenRunningAndRecent()
+    {
+        var client = new FakeMasterControlClient();
+        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1"));
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+        vm.SelectedJob = vm.Running.Single();
+        await WaitUntilAsync(() => details.RunId == "run-1");
+
+        client.Jobs.Clear();
+        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now.AddMinutes(1), JobStatus.Completed, @"C:\Jobs\run-1"));
+
+        await vm.RefreshAsync();
+
+        Assert.Empty(vm.Running);
+        Assert.Single(vm.Recent);
+        Assert.Equal("run-1", vm.SelectedJob?.RunId);
+        Assert.Equal(JobStatus.Completed, vm.SelectedJob?.Status);
+        Assert.Equal("run-1", details.RunId);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsGroupAndHidesGroupedChildRuns()
     {
         var client = new FakeMasterControlClient();

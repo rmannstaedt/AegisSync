@@ -492,6 +492,8 @@ public partial class CompareStepViewModel : ObservableObject
 
 public partial class PlanReviewStepViewModel : ObservableObject
 {
+    private static readonly IPlanSafetyGuard SafetyGuard = new SuspiciousBatchPlanSafetyGuard();
+
     [ObservableProperty]
     private PlanResultDto? _plan;
 
@@ -512,6 +514,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isApproved;
+
+    [ObservableProperty]
+    private string? _safetyWarningText;
 
     public IReadOnlyList<string> TypeFilters { get; } = ["All", "CopyNew", "CopyOverwrite", "Verify", "Report"];
     public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } =
@@ -534,6 +539,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = "All";
         ReasonFilter = "All";
         IsApproved = false;
+        SafetyWarningText = BuildSafetyWarning(plan);
         ApplyFilters();
         NotifyPlanStatsChanged();
     }
@@ -548,11 +554,13 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = null;
         ReasonFilter = null;
         IsApproved = false;
+        SafetyWarningText = null;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
     }
 
     public bool HasPlan => Plan is not null;
+    public bool HasSafetyWarning => !string.IsNullOrWhiteSpace(SafetyWarningText);
     public string PlanPath => Plan?.PlanPath ?? "";
     public PlanApprovalRequestDto? ToApprovalRequest() => Plan is null
         ? null
@@ -597,6 +605,51 @@ public partial class PlanReviewStepViewModel : ObservableObject
     partial void OnTypeFilterChanged(string? value) => ApplyFilters();
     partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
     partial void OnReasonFilterChanged(string? value) => ApplyFilters();
+    partial void OnSafetyWarningTextChanged(string? value) => OnPropertyChanged(nameof(HasSafetyWarning));
+
+    private static string? BuildSafetyWarning(PlanResultDto plan)
+    {
+        SyncPlan syncPlan;
+        try
+        {
+            syncPlan = new SyncPlan
+            {
+                RunIdCandidate = Path.GetFileNameWithoutExtension(plan.PlanPath),
+                LeftRoot = plan.LeftRoot,
+                RightRoot = plan.RightRoot,
+                SyncMode = ParseOrDefault(plan.SyncMode, SyncMode.OneWayLeftToRight),
+                CompareMode = ParseOrDefault(plan.CompareMode, CompareMode.Checksum),
+                GeneratedAt = DateTimeOffset.UtcNow,
+                Actions = plan.Actions.Select(ToSyncAction).ToArray()
+            };
+        }
+        catch
+        {
+            return null;
+        }
+
+        var assessment = SafetyGuard.Assess(syncPlan);
+        if (!assessment.IsBlocked)
+            return null;
+
+        return "Safety review: " +
+            string.Join("; ", assessment.Findings.Select(f => $"{f.Code}: {f.Message}"));
+    }
+
+    private static SyncAction ToSyncAction(PlanActionDto action) => new()
+    {
+        ActionId = action.ActionId,
+        RelativePath = RelativeFilePath.Parse(action.RelativePath),
+        Type = ParseOrDefault(action.Type, SyncActionType.Report),
+        Reason = ParseOrDefault(action.Reason, ActionReason.Different),
+        ExpectedSizeBytes = action.ExpectedSizeBytes,
+        Approval = ParseOrDefault(action.Approval, PlanActionApproval.Process)
+    };
+
+    private static TEnum ParseOrDefault<TEnum>(string? value, TEnum fallback)
+        where TEnum : struct =>
+        Enum.TryParse<TEnum>(value, ignoreCase: true, out var parsed) ? parsed : fallback;
+
     private void AddAction(PlanActionReviewViewModel action)
     {
         action.PropertyChanged += OnActionPropertyChanged;
@@ -660,7 +713,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void NotifyPlanStatsChanged()
     {
         OnPropertyChanged(nameof(HasPlan));
+        OnPropertyChanged(nameof(HasSafetyWarning));
         OnPropertyChanged(nameof(IsApproved));
+        OnPropertyChanged(nameof(SafetyWarningText));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(AllCount));
         OnPropertyChanged(nameof(CopyNewCount));

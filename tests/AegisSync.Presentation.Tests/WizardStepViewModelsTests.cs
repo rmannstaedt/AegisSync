@@ -106,11 +106,35 @@ public sealed class WizardStepViewModelsTests
         Assert.Contains("Showing 2", vm.Statistics);
         Assert.Contains("include=2", vm.Statistics);
         Assert.Contains(vm.DecisionFilters, d => d.Value == "Process" && d.Label.Contains("Include"));
+        Assert.False(vm.HasSafetyWarning);
         Assert.False(vm.IsApproved);
 
         vm.IsApproved = true;
 
         Assert.True(vm.IsApproved);
+    }
+
+    [Fact]
+    public void PlanReviewStep_Load_SurfacesSuspiciousBatchWarning()
+    {
+        var vm = new PlanReviewStepViewModel();
+
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 5000,
+            Actions: Enumerable.Range(1, 50)
+                .Select(i => new PlanActionDto(
+                    $"act-{i:0000}",
+                    $"photos/photo-{i:0000}.jpg",
+                    "CopyNew",
+                    "OnlyInLeft",
+                    100))
+                .ToArray()));
+
+        Assert.True(vm.HasSafetyWarning);
+        Assert.Contains("SUSPICIOUS_NEW_EXTENSION_WAVE", vm.SafetyWarningText);
     }
 
     [Fact]

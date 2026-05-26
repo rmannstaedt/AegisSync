@@ -182,7 +182,7 @@ original phase ordering.
 | 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/profiles pages, pause/resume/cancel. | Production deployment polish remains Phase 14. |
 | 8.1 | Implemented | Wizard scan/plan/preflight/profile endpoints and WPF wizard/profile editing integration. | Older synchronous endpoints remain for compatibility. |
 | 8.5 | Implemented | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection. Follow-up hardening added safe task IDs and service-lifetime task draining. | Long-term scratch/report retention remains Phase 14. |
-| 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
+| 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -1275,7 +1275,8 @@ Each phase below uses the same eight-section structure but is described more bri
 Status: implemented. Service-host and low-level staged CLI paths use HMAC-SHA256 signed ready
 markers with a shared pairing key; endpoint path restrictions are optional restricted mode; and the
 master-side suspicious-batch guard blocks overwrite waves, excessive overwrite bytes, same-size
-overwrite waves, and suspicious new-extension waves before submit or service execution. Delete-wave
+overwrite waves, and suspicious new-extension waves before submit or service execution unless a
+wizard-reviewed HTTP submission carries explicit safety approval from the user. Delete-wave
 detection remains tied to future explicit delete actions.
 
 ### Purpose
@@ -1313,6 +1314,8 @@ executing a plan that suddenly overwrites, deletes, or renames a large portion o
   - plan summaries must count deletes, overwrites, extension changes, and total changed bytes;
   - suspicious overwrite waves, excessive overwrite bytes, same-size overwrite waves, and
     suspicious new-extension waves are blocked before execution in the current plan model;
+  - WPF wizard submissions may carry explicit plan approval as the human/operator escalation for
+    reviewed suspicious batches;
   - large delete waves are blocked or escalated once explicit delete actions exist;
   - scheduled/automation jobs obey the same guard and cannot silently bypass it.
 - Update safety requirements, system architecture, CLI reference, AGENTS/project standards, and
@@ -1376,7 +1379,7 @@ propagation event rather than an ordinary synchronization.
 - Destination paths outside the former dev allowlist can succeed in trusted-pair mode.
 - Overwrites remain available as explicit planned actions, but suspicious overwrite waves,
   excessive overwrite bytes, same-size overwrite waves, and suspicious new-extension waves are
-  blocked before execution.
+  blocked before execution unless the WPF wizard has carried an explicit reviewed safety approval.
 - HTTP and service-based submissions obey the same suspicious-batch policy as interactive submits.
 - All docs and standards stop treating allowlists as a mandatory invariant.
 

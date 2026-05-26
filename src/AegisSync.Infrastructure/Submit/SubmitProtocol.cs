@@ -11,6 +11,7 @@ public sealed record SubmitRequest
     public required string PlanPath { get; init; }
     public string EndpointJobsFolder { get; init; } = "";
     public DateTimeOffset SubmittedAt { get; init; }
+    public bool SafetyOverrideApproved { get; init; }
 }
 
 public static class SubmitProtocol
@@ -97,7 +98,9 @@ public static class SubmitProtocol
                 EndpointJobsFolder = root.TryGetProperty("endpointJobsFolder", out var ejf) && ejf.ValueKind == JsonValueKind.String
                     ? ejf.GetString() ?? "" : "",
                 SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
-                    ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue
+                    ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue,
+                SafetyOverrideApproved = root.TryGetProperty("safetyOverrideApproved", out var soa) &&
+                    soa.ValueKind == JsonValueKind.True
             };
         }
         catch (OperationCanceledException)

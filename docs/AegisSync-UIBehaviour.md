@@ -137,6 +137,9 @@ The UI shows whether work is scanning, comparing, awaiting approval, copying, aw
 ### UI-STATUS-002 — Per-action state is visible when useful
 
 For large jobs, users should be able to inspect per-action status.
+The Jobs details pane should also summarize live progress with completed/active/pending counts,
+latest activity, and last update time so users do not need to read console output to understand
+whether a job is moving.
 
 ### UI-STATUS-003 — Endpoint status is visible
 
@@ -175,7 +178,10 @@ Files that changed during scan/hash/transfer must be shown as unstable or invali
 ### UI-WARN-006 — Suspicious batches require stop-and-review
 
 When a plan triggers the ransomware propagation guard, the UI must show the concrete reason and
-affected counts before the user can approve, change, or cancel the run.
+affected counts before the user can approve, change, or cancel the run. A wizard-reviewed plan
+whose `Plan approved` checkbox is set may carry that explicit approval to the master as the
+human/operator escalation for the guard; unapproved or manual submissions remain blocked and must
+surface the concrete guard findings.
 
 ## Report behaviour
 

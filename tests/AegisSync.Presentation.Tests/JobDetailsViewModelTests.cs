@@ -45,6 +45,51 @@ public sealed class JobDetailsViewModelTests
 
         await vm.RefreshAsync();
         Assert.Equal(2, vm.Events.Count);
+        Assert.Contains("Finalized", vm.LatestActivityText);
+    }
+
+    [Fact]
+    public async Task Load_ProjectsLiveProgressSummary()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 205,
+            Approved: 134,
+            CopyingToStaging: 1,
+            DestinationVerifying: 2,
+            Finalized: 56,
+            Skipped: 3,
+            Failed: 4,
+            VerificationFailed: 5,
+            IsPaused: false,
+            IsCancelRequested: false);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(
+                150,
+                "act-0038",
+                Now,
+                ActionState.CopiedToStaging,
+                ActionState.DestinationVerifying,
+                "Awaiting endpoint result.")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal(68, vm.CompletedActions);
+        Assert.Equal(3, vm.ActiveActions);
+        Assert.Equal(134, vm.PendingActions);
+        Assert.InRange(vm.ProgressPercent, 33.0, 34.0);
+        Assert.Contains("68 of 205", vm.ProgressText);
+        Assert.Contains("Copying=1", vm.PipelineText);
+        Assert.Contains("act-0038", vm.LatestActivityText);
+        Assert.True(vm.HasProgress);
+        Assert.True(vm.HasEvents);
     }
 
     [Fact]

@@ -74,6 +74,41 @@ public sealed class MasterHttpContractTests
     }
 
     [Fact]
+    public async Task Submit_SuspiciousPlanWithoutOverride_ReturnsDetailedFailure()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var planPath = Path.Combine(host.JobsRoot, "suspicious.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(new SubmitDto(
+            PlanPath: planPath,
+            EndpointJobsFolder: host.EndpointJobsFolder)));
+
+        Assert.Contains("suspicious-plan", ex.Message);
+        Assert.Contains("SUSPICIOUS_NEW_EXTENSION_WAVE", ex.Message);
+        Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder, "*.submit.json"));
+    }
+
+    [Fact]
+    public async Task Submit_SuspiciousPlanWithOverride_WritesSubmitFileAndCarriesApproval()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var planPath = Path.Combine(host.JobsRoot, "reviewed-suspicious.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
+
+        var result = await client.SubmitAsync(new SubmitDto(
+            PlanPath: planPath,
+            EndpointJobsFolder: host.EndpointJobsFolder,
+            SafetyOverrideApproved: true));
+
+        var submit = await SubmitProtocol.TryReadAsync(result.SubmitFile);
+        Assert.NotNull(submit);
+        Assert.True(submit.SafetyOverrideApproved);
+    }
+
+    [Fact]
     public async Task SubmitGroup_WritesSubmitFilesAndReturnsAggregatedGroup()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();
@@ -242,4 +277,22 @@ public sealed class MasterHttpContractTests
             GeneratedAt = DateTimeOffset.UtcNow,
             Actions = []
         }, path);
+
+    private static SyncPlan SuspiciousNewExtensionPlan() => new()
+    {
+        RunIdCandidate = "run-suspicious",
+        LeftRoot = "L",
+        RightRoot = "R",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        GeneratedAt = DateTimeOffset.UtcNow,
+        Actions = Enumerable.Range(1, 50).Select(i => new SyncAction
+        {
+            ActionId = $"act-{i:0000}",
+            RelativePath = RelativeFilePath.Parse($"photo-{i:0000}.jpg"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.OnlyInLeft,
+            ExpectedSizeBytes = 100
+        }).ToArray()
+    };
 }

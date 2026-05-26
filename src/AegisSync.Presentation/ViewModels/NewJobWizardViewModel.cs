@@ -30,6 +30,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private readonly List<PlanResultDto> _reviewedPlans = [];
     private int _currentPairIndex;
     private string? _currentDraftId;
+    private bool _planReviewApprovedForSubmit;
 
     public FolderPairsStepViewModel PairsStep { get; }
     public PreflightStepViewModel PreflightStep { get; }
@@ -108,6 +109,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 // Advance and immediately run preflight.
                 _definitionSubmitted = false;
                 _currentDraftId = null;
+                _planReviewApprovedForSubmit = false;
                 DraftMessage = null;
                 PairsStep.NormalizePathInputs();
                 _jobPairs.Clear();
@@ -152,11 +154,13 @@ public partial class NewJobWizardViewModel : ObservableObject
                 return;
 
             case WizardStep.PlanReview:
+                _planReviewApprovedForSubmit = PlanReviewStep.IsApproved;
                 await SaveCurrentPlanApprovalsAsync(ct);
                 AppendWizardStatus($"Plan review saved for {CurrentPair.DisplayName}.");
                 if (_currentPairIndex + 1 < _jobPairs.Count)
                 {
                     _currentPairIndex++;
+                    _planReviewApprovedForSubmit = false;
                     PreflightStep.Reset();
                     CompareStep.Reset();
                     PlanReviewStep.Reset();
@@ -209,6 +213,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             case WizardStep.PlanReview:
                 CurrentStep = WizardStep.Compare; break;
             case WizardStep.Submit:
+                _planReviewApprovedForSubmit = false;
                 CurrentStep = WizardStep.PlanReview; break;
         }
         NotifyAllCanExecute();
@@ -229,10 +234,14 @@ public partial class NewJobWizardViewModel : ObservableObject
             var planPaths = _reviewedPlans.Count > 0
                 ? _reviewedPlans.Select(p => p.PlanPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
                 : [PlanPath!];
+            var safetyOverrideApproved = _reviewedPlans.Count > 0 && _planReviewApprovedForSubmit;
 
             if (planPaths.Length == 1)
             {
-                var result = await _client.SubmitAsync(new SubmitDto(planPaths[0], EndpointJobsFolder), ct);
+                var result = await _client.SubmitAsync(new SubmitDto(
+                    planPaths[0],
+                    EndpointJobsFolder,
+                    SafetyOverrideApproved: safetyOverrideApproved), ct);
                 LastSubmittedRunId = result.RunId;
                 SubmitMessage = $"Submitted runId={result.RunId}.";
                 AppendWizardStatus(SubmitMessage);
@@ -246,7 +255,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                         PlanPath: planPath,
                         EndpointJobsFolder: EndpointJobsFolder!,
                         FolderPairId: pair?.Id,
-                        DisplayName: pair?.DisplayName);
+                        DisplayName: pair?.DisplayName,
+                        SafetyOverrideApproved: safetyOverrideApproved);
                 }).ToArray();
 
                 var group = await _client.SubmitGroupAsync(new SubmitGroupDto(plans), ct);
@@ -427,6 +437,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         _definitionSubmitted = false;
         _currentDraftId = draft.DraftId;
+        _planReviewApprovedForSubmit = false;
         _jobPairs.Clear();
         _jobPairs.AddRange(draft.Pairs.Select(FromDraftPair));
         _reviewedPlans.Clear();
@@ -538,6 +549,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         _definitionSubmitted = false;
         _currentDraftId = null;
+        _planReviewApprovedForSubmit = false;
         _jobPairs.Clear();
         _reviewedPlans.Clear();
         _currentPairIndex = 0;

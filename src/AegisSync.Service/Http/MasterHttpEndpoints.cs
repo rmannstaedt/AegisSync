@@ -145,7 +145,7 @@ public static class MasterHttpEndpoints
 
             var runId = Guid.NewGuid().ToString("N");
             var safety = planSafetyGuard.Assess(plan);
-            if (safety.IsBlocked)
+            if (safety.IsBlocked && !request.SafetyOverrideApproved)
                 return Results.BadRequest(new
                 {
                     error = "suspicious-plan",
@@ -156,7 +156,8 @@ public static class MasterHttpEndpoints
                 RunId = runId,
                 PlanPath = request.PlanPath,
                 EndpointJobsFolder = request.EndpointJobsFolder ?? "",
-                SubmittedAt = clock.UtcNow
+                SubmittedAt = clock.UtcNow,
+                SafetyOverrideApproved = request.SafetyOverrideApproved
             };
             try
             {
@@ -202,7 +203,7 @@ public static class MasterHttpEndpoints
                     return Results.BadRequest(new { error = "plan-read-failed", planPath = item.PlanPath, detail = ex.Message });
                 }
                 var safety = planSafetyGuard.Assess(plan);
-                if (safety.IsBlocked)
+                if (safety.IsBlocked && !item.SafetyOverrideApproved)
                     return Results.BadRequest(new
                     {
                         error = "suspicious-plan",
@@ -219,7 +220,8 @@ public static class MasterHttpEndpoints
                     RunId = runId,
                     PlanPath = item.PlanPath,
                     EndpointJobsFolder = item.EndpointJobsFolder ?? "",
-                    SubmittedAt = clock.UtcNow
+                    SubmittedAt = clock.UtcNow,
+                    SafetyOverrideApproved = item.SafetyOverrideApproved
                 };
                 submitRequests.Add(submitRequest);
 

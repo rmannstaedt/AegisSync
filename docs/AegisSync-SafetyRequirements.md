@@ -144,7 +144,9 @@ the same guard and must not silently propagate mass damage.
 
 Current implementation note: Phase 8.6 covers overwrite waves, excessive overwrite bytes,
 same-size overwrite waves, and suspicious new-extension waves in the current non-delete plan model.
-Delete-wave checks are required when explicit delete actions become part of the plan model.
+Wizard-reviewed HTTP submissions may carry explicit safety approval as the human/operator
+escalation for a legitimate suspicious batch. Delete-wave checks are required when explicit delete
+actions become part of the plan model.
 
 ## UI safety
 

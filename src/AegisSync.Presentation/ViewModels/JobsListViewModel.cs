@@ -6,6 +6,7 @@ public partial class JobsListViewModel : ObservableObject
     private readonly IMasterControlClient _client;
     private int _selectionLoadVersion;
     private CancellationTokenSource? _selectionLoadCts;
+    private bool _isRefreshingRows;
 
     public JobDetailsViewModel? Details { get; }
     public WizardTasksViewModel? WizardTasks { get; }
@@ -38,23 +39,40 @@ public partial class JobsListViewModel : ObservableObject
         ErrorMessage = null;
         try
         {
+            var selectedRunId = SelectedJob?.RunId;
+            var selectedIsGroup = SelectedJob?.IsGroup;
             var jobs = await _client.ListJobsAsync(ct);
             var groups = await _client.ListJobGroupsAsync(ct);
             var groupedRunIds = groups
                 .SelectMany(g => g.Children.Select(c => c.RunId))
                 .ToHashSet(StringComparer.Ordinal);
 
-            Running.Clear();
-            Recent.Clear();
-            foreach (var g in groups.OrderByDescending(g => g.CreatedAt))
+            _isRefreshingRows = true;
+            try
             {
-                AddRow(new JobRowViewModel(g));
-            }
+                Running.Clear();
+                Recent.Clear();
+                foreach (var g in groups.OrderByDescending(g => g.CreatedAt))
+                {
+                    AddRow(new JobRowViewModel(g));
+                }
 
-            foreach (var j in jobs.OrderByDescending(j => j.CreatedAt))
+                foreach (var j in jobs.OrderByDescending(j => j.CreatedAt))
+                {
+                    if (!groupedRunIds.Contains(j.RunId))
+                        AddRow(new JobRowViewModel(j));
+                }
+
+                if (selectedRunId is not null && selectedIsGroup is not null)
+                {
+                    SelectedJob = Running.Concat(Recent).FirstOrDefault(row =>
+                        row.IsGroup == selectedIsGroup.Value &&
+                        string.Equals(row.RunId, selectedRunId, StringComparison.Ordinal));
+                }
+            }
+            finally
             {
-                if (!groupedRunIds.Contains(j.RunId))
-                    AddRow(new JobRowViewModel(j));
+                _isRefreshingRows = false;
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -70,6 +88,9 @@ public partial class JobsListViewModel : ObservableObject
 
     partial void OnSelectedJobChanged(JobRowViewModel? value)
     {
+        if (_isRefreshingRows)
+            return;
+
         var version = ++_selectionLoadVersion;
         _selectionLoadCts?.Cancel();
 
