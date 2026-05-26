@@ -96,7 +96,7 @@ Not yet implemented:
 
 - `README.md`
 - `AGENTS.md`
-- `docs/Codex-Operating-Reference.md`
+- `CLAUDE.md`
 - `docs/PROJECT-GUIDE.md`
 - `docs/AegisSync-Design.md`
 - `docs/AegisSync-Requirements.md`
@@ -104,9 +104,9 @@ Not yet implemented:
 - `docs/AegisSync-SystemArchitecture.md`
 - `docs/AegisSync-CliReference.md`
 - numbered rule catalogs under `docs/`
-- `.agents/context/architecture.md`
-- `.agents/context/decisions.md`
-- `.agents/context/progress.md`
+- `.ai/context/architecture.md`
+- `.ai/context/decisions.md`
+- `.ai/context/progress.md`
 
 ## Critical invariants
 

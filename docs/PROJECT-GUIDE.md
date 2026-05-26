@@ -19,7 +19,8 @@ long-running operations should live in services rather than the UI, and file-sys
 
 - `README.md`: short repository overview, structure, setup, and build/test commands.
 - `AGENTS.md`: concise entry point for coding agents.
-- `docs/Codex-Operating-Reference.md`: extended Codex operating reference.
+- `CLAUDE.md`: Claude Code entry point.
+- `docs/Claude-Code-Operating-Reference.md`: extended Claude Code operating reference.
 - `docs/PROJECT-GUIDE.md`: human-facing architecture and workflow guide.
 - `docs/AegisSync-Design.md`: product and design model.
 - `docs/AegisSync-Requirements.md`: functional, GUI, CLI, service, data, safety, and non-functional requirements.
@@ -31,9 +32,9 @@ long-running operations should live in services rather than the UI, and file-sys
 - `docs/AegisSync-SafetyRequirements.md`: safety requirements.
 - `docs/AegisSync-QualityRequirements.md`: quality requirements.
 - `docs/AegisSync-UIBehaviour.md`: stable UI behaviour rules.
-- `.agents/context/*`: current architecture, decisions, progress, and handoff context for AI-assisted work.
-- `.agents/standards/*`: project standards for architecture, coding, services, persistence, safety, and UI mechanics.
-- Global reusable Codex skills: task-specific workflows for documentation, review, refactoring, architecture review, and handoff generation.
+- `.ai/context/*`: current architecture, decisions, progress, and handoff context for AI-assisted work.
+- `.ai/standards/*`: project standards for architecture, coding, services, persistence, safety, and UI mechanics.
+- `.ai/skills/*`: task-specific workflows for documentation, review, refactoring, architecture review, and handoff generation.
 
 ## Runtime topology
 

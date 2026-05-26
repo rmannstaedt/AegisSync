@@ -58,7 +58,7 @@ Done (in `master`):
   grouped multi-pair submission.
   `tests/AegisSync.Presentation.Tests` covers VM state and command outcomes;
   `AegisSync.Service.Tests` adds HTTP contract tests. Design notes:
-  `.agents/context/phase8-ui-control-channel-design.md`, ADR-014, ADR-015, ADR-016.
+  `.ai/context/phase8-ui-control-channel-design.md`, ADR-014, ADR-015, ADR-016.
 
 - **Phase 7** — Job-level resume. `JobMetadata` carries an explicit `JobStatus`
   (Created/Running/Completed/Cancelled); `ResumableStagedExecutor` wraps `StagedTransferExecutor` and
@@ -71,7 +71,7 @@ Done (in `master`):
   startup and transitions everything not freshly resumed to `abandoned/<runId>/<actionId>/`
   with a structured `AbandonReason`. Reports v3 added an Abandoned section; current Reports v4
   also include per-action user approval. CLI gains `abandoned list` and `abandoned show`.
-  Design notes: `.agents/context/phase7-resume-design.md`,
+  Design notes: `.ai/context/phase7-resume-design.md`,
   ADR-013.
 
 Implemented through Phase 8.5:
@@ -136,7 +136,7 @@ Service host:
 
 ## Documentation structure
 
-Root files: `README.md`, `AGENTS.md`.
+Root files: `README.md`, `AGENTS.md`, `CLAUDE.md`.
 
 Main docs under `docs/`:
 
@@ -146,7 +146,7 @@ Main docs under `docs/`:
 - `AegisSync-ImplementationPlan.md`
 - `AegisSync-SystemArchitecture.md`
 - `AegisSync-CliReference.md` (user-facing CLI/service reference, post-Phase 6)
-- `Codex-Operating-Reference.md`
+- `Claude-Code-Operating-Reference.md`
 
 Numbered rule catalogs under `docs/`:
 
@@ -156,7 +156,7 @@ Numbered rule catalogs under `docs/`:
 - `AegisSync-QualityRequirements.md`
 - `AegisSync-UIBehaviour.md`
 
-AI support: `.agents/context/*`, `.agents/standards/*`, `.agents/prompts/onboarding.md`, plus reusable global Codex skills.
+AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onboarding.md`.
 
 ## Recommended next focus
 

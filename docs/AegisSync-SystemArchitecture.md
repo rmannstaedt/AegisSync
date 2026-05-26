@@ -267,7 +267,7 @@ Endpoint-host startup recovery (Phase 7):
 
 Interrupted individual file transfers are redone from the beginning. There is no time-based
 "stale" classification — every recovery decision is driven by explicit durable state
-(see ADR-013 and `.agents/context/phase7-resume-design.md`).
+(see ADR-013 and `.ai/context/phase7-resume-design.md`).
 
 ## 13. Failure scenarios
 

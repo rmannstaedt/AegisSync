@@ -100,8 +100,9 @@ AegisSync/
   Directory.Build.props
   README.md
   AGENTS.md
+  CLAUDE.md
   docs/
-  .agents/
+  .ai/
 
   src/
     AegisSync.Domain/                 net10.0

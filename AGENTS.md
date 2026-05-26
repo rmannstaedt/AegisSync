@@ -45,6 +45,7 @@ If `.agents/` exists, read the relevant files there too. Especially consider:
 - `.agents/context/HANDOFF.md`
 - `.agents/standards/architecture-principles.md`
 - `.agents/standards/coding-standards.md`
+- `.agents/skills/*` when the task matches a skill
 
 If referenced `.agents/` files do not exist, do not block. Use the repository docs as the source of truth.
 
@@ -63,7 +64,6 @@ endpoint trust, optional restricted-path policy, suspicious-batch guards, or res
 
 ## Skills
 
-Reusable skills live outside the repository in the user's global Codex skills repository. Use an available reusable skill when the task matches it.
 If a relevant skill is unavailable, follow this `AGENTS.md`, the repository documentation, applicable standards under `.agents/standards/`, and the user's request directly.
 
 When using a reusable skill, also apply AegisSync-specific guidance from this repository when relevant:

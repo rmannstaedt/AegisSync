@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path="AGENTS.md" />
+    <File Path="CLAUDE.md" />
     <File Path="Directory.Build.props" />
     <File Path="README.md" />
     <File Path="AegisSync.slnLaunch" />
@@ -19,29 +20,37 @@
     <File Path="docs/AegisSync-QualityRequirements.md" />
     <File Path="docs/AegisSync-UIBehaviour.md" />
     <File Path="docs/AegisSync-UIConcept.md" />
-    <File Path="docs/Codex-Operating-Reference.md" />
+    <File Path="docs/Claude-Code-Operating-Reference.md" />
   </Folder>
-  <Folder Name="/.agents/" />
+  <Folder Name="/.ai/" />
 
-  <Folder Name="/.agents/context/">
-    <File Path=".agents/context/architecture.md" />
-    <File Path=".agents/context/decisions.md" />
-    <File Path=".agents/context/HANDOFF.md" />
-    <File Path=".agents/context/phase7-resume-design.md" />
-    <File Path=".agents/context/phase8-ui-control-channel-design.md" />
-    <File Path=".agents/context/progress.md" />
-  </Folder>
-
-  <Folder Name="/.agents/prompts/">
-    <File Path=".agents/prompts/onboarding.md" />
+  <Folder Name="/.ai/context/">
+    <File Path=".ai/context/architecture.md" />
+    <File Path=".ai/context/decisions.md" />
+    <File Path=".ai/context/HANDOFF.md" />
+    <File Path=".ai/context/phase7-resume-design.md" />
+    <File Path=".ai/context/phase8-ui-control-channel-design.md" />
+    <File Path=".ai/context/progress.md" />
   </Folder>
 
-  <Folder Name="/.agents/standards/">
-    <File Path=".agents/standards/architecture-principles.md" />
-    <File Path=".agents/standards/coding-standards.md" />
-    <File Path=".agents/standards/persistence-and-artifacts.md" />
-    <File Path=".agents/standards/service-and-job-design.md" />
-    <File Path=".agents/standards/ui-mechanics.md" />
+  <Folder Name="/.ai/prompts/">
+    <File Path=".ai/prompts/onboarding.md" />
+  </Folder>
+
+  <Folder Name="/.ai/skills/">
+    <File Path=".ai/skills/architecture-review.md" />
+    <File Path=".ai/skills/code-review.md" />
+    <File Path=".ai/skills/documentation-refresh.md" />
+    <File Path=".ai/skills/handoff-generation.md" />
+    <File Path=".ai/skills/refactor-planning.md" />
+  </Folder>
+
+  <Folder Name="/.ai/standards/">
+    <File Path=".ai/standards/architecture-principles.md" />
+    <File Path=".ai/standards/coding-standards.md" />
+    <File Path=".ai/standards/persistence-and-artifacts.md" />
+    <File Path=".ai/standards/service-and-job-design.md" />
+    <File Path=".ai/standards/ui-mechanics.md" />
   </Folder>
   <Project Path="src/AegisSync.Application/AegisSync.Application.csproj" />
   <Project Path="src/AegisSync.Cli/AegisSync.Cli.csproj" />

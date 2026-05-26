@@ -1,6 +1,6 @@
-# Codex Operating Reference
+# Claude Code Operating Reference
 
-`AGENTS.md` is the required entry point. This document contains longer operational guidance for Codex
+`CLAUDE.md` is the short required entry point. This document contains longer operational guidance for Claude Code
 and other repo-aware agents working in AegisSync.
 
 ## 1. Project character
@@ -44,6 +44,7 @@ For most code tasks, read:
 
 - `README.md`
 - `AGENTS.md`
+- `CLAUDE.md`
 - `docs/PROJECT-GUIDE.md`
 - directly relevant source and test files
 
@@ -52,7 +53,7 @@ architecture, requirements, implementation-plan, and numbered-rule files.
 
 For CLI-affecting changes, also read and keep in sync `docs/AegisSync-CliReference.md`.
 
-If `.agents/` exists, read relevant context and standards. Use matching reusable global skills when available. If referenced `.agents/` files do not exist, use repository docs as source of truth.
+If `.ai/` exists, read relevant context, standards, and matching skills. If referenced `.ai/` files do not exist, use repository docs as source of truth.
 
 ## 4. Runtime topology reminder
 

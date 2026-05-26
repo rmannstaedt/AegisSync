@@ -86,11 +86,12 @@ docs/
   AegisSync-SafetyRequirements.md
   AegisSync-QualityRequirements.md
   AegisSync-UIBehaviour.md
-  Codex-Operating-Reference.md
+  Claude-Code-Operating-Reference.md
 
-.agents/
+.ai/
   context/
   standards/
+  skills/
   prompts/
 ```
 
@@ -201,11 +202,12 @@ Two-way synchronization should come later, after baseline state and conflict han
 Current status as of the latest commit: the core engine, staged transfer protocol, endpoint
 verification, console-runnable master/endpoint service host, job-level resume, HTTP control channel,
 and first-cut WPF control surface (Phases 0–8 of `docs/AegisSync-ImplementationPlan.md`) are
-implemented. See `.agents/context/progress.md` for the up-to-date breakdown and current limitations.
+implemented. See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation
 
 - `AGENTS.md` — required entry point for coding agents.
+- `CLAUDE.md` — Claude Code entry point.
 - `docs/PROJECT-GUIDE.md` — human-facing architecture and workflow guide.
 - `docs/AegisSync-Design.md` — product and design model.
 - `docs/AegisSync-Requirements.md` — functional, safety, GUI, CLI, data, and non-functional requirements.
@@ -217,7 +219,7 @@ implemented. See `.agents/context/progress.md` for the up-to-date breakdown and 
 - `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.
 - `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability, and operational quality requirements.
 - `docs/AegisSync-UIBehaviour.md` — stable UI behaviour independent of exact screen layout.
-- `docs/Codex-Operating-Reference.md` — extended Codex operating guidance.
+- `docs/Claude-Code-Operating-Reference.md` — extended Claude Code operating guidance.
 
 ## Development philosophy
 
