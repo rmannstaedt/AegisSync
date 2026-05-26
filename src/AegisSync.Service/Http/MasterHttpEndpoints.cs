@@ -143,17 +143,7 @@ public static class MasterHttpEndpoints
                 return Results.BadRequest(new { error = "plan-read-failed", detail = ex.Message });
             }
 
-            var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
-                ? Guid.NewGuid().ToString("N")
-                : plan.RunIdCandidate;
-            try
-            {
-                EndpointJobLayout.EnsureSafeSegment(runId);
-            }
-            catch (InvalidDataException ex)
-            {
-                return Results.BadRequest(new { error = "unsafe-run-id", detail = ex.Message });
-            }
+            var runId = Guid.NewGuid().ToString("N");
             var safety = planSafetyGuard.Assess(plan);
             if (safety.IsBlocked)
                 return Results.BadRequest(new
@@ -168,7 +158,14 @@ public static class MasterHttpEndpoints
                 EndpointJobsFolder = request.EndpointJobsFolder ?? "",
                 SubmittedAt = clock.UtcNow
             };
-            await SubmitProtocol.WriteAsync(submitRequest, options.SubmitFolder, ct);
+            try
+            {
+                await SubmitProtocol.WriteAsync(submitRequest, options.SubmitFolder, ct);
+            }
+            catch (IOException ex)
+            {
+                return Results.Conflict(new { error = "submit-run-id-collision", runId, detail = ex.Message });
+            }
             var submitFile = Path.Combine(options.SubmitFolder, SubmitProtocol.SubmitFileName(runId));
             return Results.Ok(new SubmitResultDto(runId, submitFile));
         });
@@ -213,17 +210,7 @@ public static class MasterHttpEndpoints
                         findings = safety.Findings
                     });
 
-                var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
-                    ? Guid.NewGuid().ToString("N")
-                    : plan.RunIdCandidate;
-                try
-                {
-                    EndpointJobLayout.EnsureSafeSegment(runId);
-                }
-                catch (InvalidDataException ex)
-                {
-                    return Results.BadRequest(new { error = "unsafe-run-id", detail = ex.Message });
-                }
+                var runId = Guid.NewGuid().ToString("N");
                 if (!runIds.Add(runId))
                     return Results.BadRequest(new { error = "duplicate-run-id", runId });
 
@@ -248,7 +235,14 @@ public static class MasterHttpEndpoints
             var submitResults = new List<SubmitResultDto>(submitRequests.Count);
             foreach (var submitRequest in submitRequests)
             {
-                await SubmitProtocol.WriteAsync(submitRequest, options.SubmitFolder, ct);
+                try
+                {
+                    await SubmitProtocol.WriteAsync(submitRequest, options.SubmitFolder, ct);
+                }
+                catch (IOException ex)
+                {
+                    return Results.Conflict(new { error = "submit-run-id-collision", runId = submitRequest.RunId, detail = ex.Message });
+                }
                 submitResults.Add(new SubmitResultDto(
                     submitRequest.RunId,
                     Path.Combine(options.SubmitFolder, SubmitProtocol.SubmitFileName(submitRequest.RunId))));

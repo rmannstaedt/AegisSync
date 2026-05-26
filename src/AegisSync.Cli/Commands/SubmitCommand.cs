@@ -55,9 +55,7 @@ public static class SubmitCommand
                 return 1;
             }
 
-            var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
-                ? Guid.NewGuid().ToString("N")
-                : plan.RunIdCandidate;
+            var runId = Guid.NewGuid().ToString("N");
 
             var safety = planSafetyGuard.Assess(plan);
             if (safety.IsBlocked)
@@ -76,7 +74,15 @@ public static class SubmitCommand
                 SubmittedAt = DateTimeOffset.UtcNow
             };
 
-            await SubmitProtocol.WriteAsync(request, masterFolder, ct);
+            try
+            {
+                await SubmitProtocol.WriteAsync(request, masterFolder, ct);
+            }
+            catch (IOException ex)
+            {
+                Console.Error.WriteLine($"Could not write submit request: {ex.Message}");
+                return 1;
+            }
 
             Console.WriteLine($"Submitted to:  {masterFolder}");
             Console.WriteLine($"Run id:        {runId}");

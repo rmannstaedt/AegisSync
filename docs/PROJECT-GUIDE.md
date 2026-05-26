@@ -382,7 +382,7 @@ aegissync submit --plan "C:\Tmp\AegisDemo\plan.json" `
 aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
 ```
 
-The submit command writes `<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes the processing file after successful completion or after an operator cancel request has stopped the current service run. Other processing failures leave the claim for inspection; a restart requeues claimed submissions that never created a job.
+The submit command mints a fresh execution run id for each submission, then writes `<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes the processing file after successful completion or after an operator cancel request has stopped the current service run. Other processing failures leave the claim for inspection; a restart requeues claimed submissions that never created a job. Reusing an existing run id is reserved for recovery/resume paths, not new submissions of a plan artifact.
 
 When using a custom `--jobs-root`, inspect the generated report files under that folder directly. The current `aegissync report --job <runId>` command reads the default `%ProgramData%\AegisSync\Jobs` root.
 

@@ -82,6 +82,7 @@ public static class ExecuteCommand
                 return 2;
             }
 
+            plan = plan with { RunIdCandidate = Guid.NewGuid().ToString("N") };
             var job = await jobStore.CreateJobAsync(plan, profileId: null, ct);
 
             Console.WriteLine($"Job folder: {job.JobFolder}");

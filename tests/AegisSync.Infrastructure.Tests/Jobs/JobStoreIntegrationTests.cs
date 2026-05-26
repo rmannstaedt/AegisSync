@@ -107,4 +107,27 @@ public sealed class JobStoreIntegrationTests : IDisposable
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             store.CreateJobAsync(MakePlan(@"..\escape")));
     }
+
+    [Fact]
+    public async Task CreateJob_ExistingRunId_ThrowsInsteadOfMergingArtifacts()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var original = await store.CreateJobAsync(MakePlan("same-run"));
+        await original.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2026, 5, 26, 12, 0, 0, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.Finalized,
+            Message = "old run"
+        });
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            store.CreateJobAsync(MakePlan("same-run")));
+
+        var events = new List<ActionEvent>();
+        await foreach (var ev in original.EventLog.ReadAllAsync()) events.Add(ev);
+        Assert.Single(events);
+        Assert.Equal("old run", events[0].Message);
+    }
 }

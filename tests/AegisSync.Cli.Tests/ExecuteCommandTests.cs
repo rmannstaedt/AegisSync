@@ -37,6 +37,41 @@ public sealed class ExecuteCommandTests
         }
     }
 
+    [Fact]
+    public async Task Execute_CreatesFreshRunIdForEachExecution()
+    {
+        var jobStore = new SuccessfulJobStore();
+        var command = ExecuteCommand.Build(
+            new FakePlanReader(EmptyPlan("plan-candidate")),
+            jobStore,
+            new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
+            _ => new ThrowingStagedExecutor(),
+            new ReportBuilder(new FakeClock()),
+            new NoOpMarkdownReportWriter(),
+            new NoOpJsonReportWriter(),
+            new SuspiciousBatchPlanSafetyGuard());
+
+        var originalOut = Console.Out;
+        using var output = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+
+            var exitCode = await command.Parse("--plan plan.json").InvokeAsync();
+
+            Assert.Equal(0, exitCode);
+            Assert.NotNull(jobStore.CreatedPlan);
+            Assert.NotEqual("plan-candidate", jobStore.CreatedPlan!.RunIdCandidate);
+            Assert.Matches("^[a-f0-9]{32}$", jobStore.CreatedPlan.RunIdCandidate);
+            Assert.Equal(jobStore.CreatedPlan.RunIdCandidate, jobStore.CreatedRunId);
+            Assert.Contains($"Run id:    {jobStore.CreatedRunId}", output.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+        }
+    }
+
     private static SyncPlan SuspiciousOverwritePlan() => new()
     {
         RunIdCandidate = "run-suspicious",
@@ -54,6 +89,16 @@ public sealed class ExecuteCommandTests
                 ExpectedSizeBytes = 100
             })
             .ToArray()
+    };
+
+    private static SyncPlan EmptyPlan(string runIdCandidate) => new()
+    {
+        RunIdCandidate = runIdCandidate,
+        LeftRoot = @"C:\Left",
+        RightRoot = @"D:\Right",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        Actions = []
     };
 
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
@@ -101,6 +146,83 @@ public sealed class ExecuteCommandTests
             throw new NotSupportedException();
     }
 
+    private sealed class SuccessfulJobStore : IJobStore
+    {
+        private readonly InMemoryActionEventLog _eventLog = new();
+
+        public SyncPlan? CreatedPlan { get; private set; }
+        public string? CreatedRunId { get; private set; }
+
+        public Task<JobHandle> CreateJobAsync(
+            SyncPlan plan,
+            string? profileId = null,
+            CancellationToken cancellationToken = default)
+        {
+            CreatedPlan = plan;
+            CreatedRunId = plan.RunIdCandidate;
+            return Task.FromResult(new JobHandle
+            {
+                RunId = plan.RunIdCandidate,
+                JobFolder = @"C:\AegisSyncTests\Jobs\" + plan.RunIdCandidate,
+                Metadata = new JobMetadata
+                {
+                    RunId = plan.RunIdCandidate,
+                    CreatedAt = Now,
+                    Status = JobStatus.Created
+                },
+                Plan = plan,
+                EventLog = _eventLog
+            });
+        }
+
+        public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task WriteCurrentStateAsync(
+            JobHandle job,
+            IReadOnlyList<ActionCurrentState> states,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task WriteReportAsync(
+            JobHandle job,
+            string reportFileName,
+            string content,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+    }
+
+    private sealed class InMemoryActionEventLog : IActionEventLog
+    {
+        private readonly List<ActionEvent> _events = [];
+
+        public Task AppendAsync(ActionEvent ev, CancellationToken cancellationToken = default)
+        {
+            _events.Add(ev);
+            return Task.CompletedTask;
+        }
+
+        public async IAsyncEnumerable<ActionEvent> ReadAllAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            foreach (var ev in _events)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return ev;
+                await Task.Yield();
+            }
+        }
+    }
+
     private sealed class FakeClock : IClock
     {
         public DateTimeOffset UtcNow => Now;
@@ -123,6 +245,16 @@ public sealed class ExecuteCommandTests
     private sealed class ThrowingJsonReportWriter : IJsonReportWriter
     {
         public string Render(RunReport report) => throw new NotSupportedException();
+    }
+
+    private sealed class NoOpMarkdownReportWriter : IMarkdownReportWriter
+    {
+        public string Render(RunReport report) => "report";
+    }
+
+    private sealed class NoOpJsonReportWriter : IJsonReportWriter
+    {
+        public string Render(RunReport report) => "{}";
     }
 
     private sealed class ThrowingHashCalculator : IHashCalculator

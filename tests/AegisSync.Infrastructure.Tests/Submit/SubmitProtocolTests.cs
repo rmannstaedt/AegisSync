@@ -49,6 +49,51 @@ public sealed class SubmitProtocolTests : IDisposable
     }
 
     [Fact]
+    public async Task WriteAsync_ExistingSubmitFile_ThrowsInsteadOfOverwriting()
+    {
+        var request = new SubmitRequest
+        {
+            RunId = "run-1",
+            PlanPath = @"C:\tmp\plan.json",
+            SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
+        };
+        await SubmitProtocol.WriteAsync(request, _dir.Root);
+
+        var replacement = request with { PlanPath = @"C:\tmp\other-plan.json" };
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            SubmitProtocol.WriteAsync(replacement, _dir.Root));
+
+        var path = Path.Combine(_dir.Root, SubmitProtocol.SubmitFileName(request.RunId));
+        var read = await SubmitProtocol.TryReadAsync(path);
+        Assert.NotNull(read);
+        Assert.Equal(request.PlanPath, read.PlanPath);
+        Assert.Empty(Directory.GetFiles(_dir.Root, "*.tmp"));
+    }
+
+    [Fact]
+    public async Task WriteAsync_ExistingProcessingFile_ThrowsInsteadOfCreatingDuplicatePendingSubmit()
+    {
+        var request = new SubmitRequest
+        {
+            RunId = "run-1",
+            PlanPath = @"C:\tmp\plan.json",
+            SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
+        };
+        await SubmitProtocol.WriteAsync(request, _dir.Root);
+        var queue = new FileSubmitQueue(_dir.Root);
+        var claim = await queue.TryClaimAsync(Assert.Single(queue.ListPendingSubmitFiles()));
+        Assert.NotNull(claim);
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            SubmitProtocol.WriteAsync(request, _dir.Root));
+
+        Assert.Empty(queue.ListPendingSubmitFiles());
+        Assert.True(File.Exists(claim!.ProcessingPath));
+        Assert.Empty(Directory.GetFiles(_dir.Root, "*.tmp"));
+    }
+
+    [Fact]
     public async Task FileSubmitQueue_TryClaim_RenamesAndReadsSubmitFile()
     {
         var request = new SubmitRequest

@@ -1,0 +1,62 @@
+using AegisSync.Infrastructure;
+
+namespace AegisSync.Cli.Tests;
+
+public sealed class SubmitCommandTests : IDisposable
+{
+    private readonly TempDirectory _dir = new();
+
+    public void Dispose() => _dir.Dispose();
+
+    [Fact]
+    public async Task Submit_CreatesFreshRunIdForEachSubmission()
+    {
+        var command = SubmitCommand.Build(
+            new FakePlanReader(EmptyPlan("plan-candidate")),
+            new SuspiciousBatchPlanSafetyGuard());
+
+        var exitCode = await command
+            .Parse($"--plan plan.json --submit-folder \"{_dir.Root}\"")
+            .InvokeAsync();
+
+        Assert.Equal(0, exitCode);
+        var submitPath = Assert.Single(Directory.GetFiles(_dir.Root, "*.submit.json"));
+        var submit = await SubmitProtocol.TryReadAsync(submitPath);
+
+        Assert.NotNull(submit);
+        Assert.NotEqual("plan-candidate", submit!.RunId);
+        Assert.Matches("^[a-f0-9]{32}$", submit.RunId);
+    }
+
+    private static SyncPlan EmptyPlan(string runIdCandidate) => new()
+    {
+        RunIdCandidate = runIdCandidate,
+        LeftRoot = @"C:\Left",
+        RightRoot = @"D:\Right",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        Actions = []
+    };
+
+    private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
+    {
+        public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
+            Task.FromResult(plan);
+    }
+
+    private sealed class TempDirectory : IDisposable
+    {
+        public string Root { get; } = Path.Combine(
+            Path.GetTempPath(),
+            "AegisSyncCliTests",
+            Path.GetRandomFileName());
+
+        public TempDirectory() => Directory.CreateDirectory(Root);
+
+        public void Dispose()
+        {
+            if (Directory.Exists(Root))
+                Directory.Delete(Root, recursive: true);
+        }
+    }
+}

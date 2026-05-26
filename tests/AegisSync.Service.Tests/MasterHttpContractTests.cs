@@ -64,8 +64,13 @@ public sealed class MasterHttpContractTests
             PlanPath: planPath,
             EndpointJobsFolder: host.EndpointJobsFolder));
 
-        Assert.Equal("run-from-plan", result.RunId);
+        Assert.NotEqual("run-from-plan", result.RunId);
+        Assert.Matches("^[a-f0-9]{32}$", result.RunId);
         Assert.True(File.Exists(result.SubmitFile));
+
+        var submit = await SubmitProtocol.TryReadAsync(result.SubmitFile);
+        Assert.NotNull(submit);
+        Assert.Equal(result.RunId, submit.RunId);
     }
 
     [Fact]
@@ -87,6 +92,8 @@ public sealed class MasterHttpContractTests
         Assert.StartsWith("group-", result.GroupId);
         Assert.Equal(2, result.Children.Count);
         Assert.All(result.Children, child => Assert.True(File.Exists(child.SubmitFile)));
+        Assert.DoesNotContain(result.Children, child => child.RunId is "run-pair-1" or "run-pair-2");
+        Assert.Equal(2, result.Children.Select(child => child.RunId).Distinct(StringComparer.Ordinal).Count());
 
         var groups = await client.ListJobGroupsAsync();
         var group = Assert.Single(groups);

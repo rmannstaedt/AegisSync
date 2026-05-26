@@ -42,16 +42,28 @@ public static class SubmitProtocol
         EndpointJobLayout.EnsureSafeSegment(request.RunId);
         Directory.CreateDirectory(submitFolder);
         var finalPath = Path.Combine(submitFolder, SubmitFileName(request.RunId));
-        var tmpPath = finalPath + ".tmp";
+        var processingPath = Path.Combine(submitFolder, $"{request.RunId}.processing.json");
+        if (File.Exists(finalPath) || File.Exists(processingPath))
+            throw new IOException($"A submit request already exists for run id '{request.RunId}'.");
 
-        await using (var stream = new FileStream(
-            tmpPath, FileMode.Create, FileAccess.Write, FileShare.None,
-            bufferSize: 4096, useAsync: true))
+        var tmpPath = finalPath + $".{Guid.NewGuid():N}.tmp";
+
+        try
         {
-            await JsonSerializer.SerializeAsync(stream, request, WriteOptions, cancellationToken);
-        }
+            await using (var stream = new FileStream(
+                tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 4096, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(stream, request, WriteOptions, cancellationToken);
+            }
 
-        File.Move(tmpPath, finalPath, overwrite: true);
+            File.Move(tmpPath, finalPath, overwrite: false);
+        }
+        catch
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { /* best-effort cleanup */ }
+            throw;
+        }
     }
 
     /// <summary>Read a submit request file; returns null if unreadable or malformed.</summary>

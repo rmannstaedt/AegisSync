@@ -698,8 +698,10 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
    contains a suspicious overwrite or new-extension wave, execution is blocked and no job folder is
    created.
 
-3. Create a durable job folder at `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`,
-   an empty `action-events.jsonl`, and `logs/`/`reports/` subfolders.
+3. Mint a fresh execution run id and create a durable job folder at
+   `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`, an empty
+   `action-events.jsonl`, and `logs/`/`reports/` subfolders. Reusing an existing run id is a
+   recovery/resume concern, not a new execution concern.
 
 4. For each action:
    - **`local` mode**: pre-validate source (skip on drift), stream-copy to `<dest>.aegissync-part` while hashing,
@@ -1097,10 +1099,13 @@ aegissync submit --plan <plan.json> [--submit-folder <folder>] [--endpoint-jobs 
 
 #### Behaviour
 
-1. Read the plan to obtain its run id candidate.
-2. Write `<runId>.submit.json.tmp` in the submit folder.
-3. Atomically rename it to `<runId>.submit.json`.
-4. The master service claims it by renaming it to `<runId>.processing.json`.
+1. Read the plan and evaluate it with the suspicious-batch guard.
+2. Mint a fresh execution run id for this submission. The plan's `runIdCandidate` remains part of
+   the reusable plan artifact, but new submissions do not silently reuse it.
+3. Write a unique temporary file in the submit folder.
+4. Atomically rename it to `<runId>.submit.json`; the write fails if a pending or processing
+   submit artifact already exists for that run id.
+5. The master service claims it by renaming it to `<runId>.processing.json`.
 
 #### Exit codes
 
@@ -1290,10 +1295,10 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 | GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
 | GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |
 | GET    | `/jobs/{runId}/report`        | Returns Reports v4 JSON when written, else 404.               |
-| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → validates the plan, chooses the run id, and writes a `*.submit.json` file the master watcher then claims. |
+| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → validates the plan, mints a fresh execution run id, and writes a `*.submit.json` file the master watcher then claims. |
 | GET    | `/job-groups`                 | Lists grouped multi-pair submissions with aggregated parent status and child run streams. |
 | GET    | `/job-groups/{groupId}`       | Returns one grouped multi-pair submission.                    |
-| POST   | `/job-groups/submit`          | `{ plans: [...] }` → writes one durable group artifact plus one `*.submit.json` child run per reviewed folder pair. |
+| POST   | `/job-groups/submit`          | `{ plans: [...] }` → writes one durable group artifact plus one fresh `*.submit.json` child run per reviewed folder pair. |
 | POST   | `/jobs/{runId}/cancel`        | Sets the in-process cancel flag without marking the job terminal. |
 | POST   | `/jobs/{runId}/pause`         | Soft pause (executor stops between actions).                  |
 | POST   | `/jobs/{runId}/resume`        | Release the pause gate.                                       |

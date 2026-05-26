@@ -35,6 +35,9 @@ public sealed class FileSystemJobStore : IJobStore
         EndpointJobLayout.EnsureSafeSegment(runId);
 
         var jobFolder = Path.Combine(_root, runId);
+        if (Directory.Exists(jobFolder))
+            throw new IOException($"Job folder already exists for run id '{runId}'. Use recovery/resume instead of creating a new job with the same run id.");
+
         Directory.CreateDirectory(jobFolder);
         Directory.CreateDirectory(Path.Combine(jobFolder, "logs"));
         Directory.CreateDirectory(Path.Combine(jobFolder, "reports"));
