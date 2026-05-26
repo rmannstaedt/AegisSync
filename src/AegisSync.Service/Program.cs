@@ -216,6 +216,8 @@ static async Task<int> RunMasterAsync(
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();
     var jsonWriter = new JsonReportWriter();
+    var deepVerificationService = new DeepVerificationService(fileSystemReader, hashCalculator, clock);
+    var deepVerificationReportStore = new FileSystemDeepVerificationReportStore();
     var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard();
     var processor = new MasterPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter, planSafetyGuard);
@@ -238,7 +240,12 @@ static async Task<int> RunMasterAsync(
     var wizardWorkspace = new WizardWorkspaceOptions(
         JobsRoot: jobsRoot,
         ScratchFolder: scratchFolder,
-        EndpointJobsFolder: defaultEndpointJobs);
+        EndpointJobsFolder: defaultEndpointJobs,
+        ProfilesFolder: profilesFolder,
+        DeepVerificationRoot: Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "AegisSync",
+            "DeepVerification"));
     var submitQueue = new FileSubmitQueue(submitFolder);
 
     var builder = WebApplication.CreateBuilder();
@@ -265,6 +272,10 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
     builder.Services.AddSingleton(scanService);
     builder.Services.AddSingleton(preflightService);
+    builder.Services.AddSingleton(deepVerificationService);
+    builder.Services.AddSingleton<IDeepVerificationMarkdownReportWriter>(mdWriter);
+    builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
+    builder.Services.AddSingleton<IDeepVerificationReportStore>(deepVerificationReportStore);
     builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(wizardWorkspace);

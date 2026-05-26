@@ -21,6 +21,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
     public string EndpointJobsFolder { get; }
     public string ProfilesFolder { get; }
     public string ScratchFolder { get; }
+    public string DeepVerificationRoot { get; }
     public InMemoryJobPauseController PauseController { get; }
     public FileSystemJobStore JobStore { get; }
 
@@ -33,6 +34,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         string endpointJobsFolder,
         string profilesFolder,
         string scratchFolder,
+        string deepVerificationRoot,
         InMemoryJobPauseController pauseController,
         FileSystemJobStore jobStore)
     {
@@ -44,6 +46,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         EndpointJobsFolder = endpointJobsFolder;
         ProfilesFolder = profilesFolder;
         ScratchFolder = scratchFolder;
+        DeepVerificationRoot = deepVerificationRoot;
         PauseController = pauseController;
         JobStore = jobStore;
     }
@@ -56,11 +59,13 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var endpointJobs = Path.Combine(tmp.Root, "endpoint-jobs");
         var profilesFolder = Path.Combine(tmp.Root, "profiles");
         var scratchFolder = Path.Combine(tmp.Root, "scratch");
+        var deepVerificationRoot = Path.Combine(tmp.Root, "deep-verification");
         Directory.CreateDirectory(submitFolder);
         Directory.CreateDirectory(jobsRoot);
         Directory.CreateDirectory(endpointJobs);
         Directory.CreateDirectory(profilesFolder);
         Directory.CreateDirectory(scratchFolder);
+        Directory.CreateDirectory(deepVerificationRoot);
 
         var clock = new SystemClock();
         var jobStore = new FileSystemJobStore(jobsRoot, clock);
@@ -80,7 +85,12 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             EndpointId = "test-endpoint",
             KeyId = "test-key"
         };
-        var wizardWorkspace = new WizardWorkspaceOptions(jobsRoot, scratchFolder, endpointJobs);
+        var wizardWorkspace = new WizardWorkspaceOptions(
+            jobsRoot,
+            scratchFolder,
+            endpointJobs,
+            profilesFolder,
+            deepVerificationRoot);
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.ConfigureKestrel(o =>
@@ -106,6 +116,15 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             manifestWriter,
             clock));
         builder.Services.AddSingleton(new PreflightService(fs));
+        builder.Services.AddSingleton(new DeepVerificationService(
+            new FileSystemReader(),
+            new StreamingSha256HashCalculator(),
+            clock));
+        var mdWriter = new MarkdownReportWriter();
+        var jsonWriter = new JsonReportWriter();
+        builder.Services.AddSingleton<IDeepVerificationMarkdownReportWriter>(mdWriter);
+        builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
+        builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(wizardWorkspace);
         builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
@@ -125,7 +144,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
 
         return new MasterHttpHostFixture(
             app, tmp, address, submitFolder, jobsRoot, endpointJobs,
-            profilesFolder, scratchFolder, pauseController, jobStore);
+            profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore);
     }
 
     public async ValueTask DisposeAsync()

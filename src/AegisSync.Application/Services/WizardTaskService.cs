@@ -7,6 +7,11 @@ public sealed class WizardTaskService
     private readonly WizardWorkspaceOptions _workspace;
     private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
+    private readonly IProfileRepository _profiles;
+    private readonly DeepVerificationService _deepVerification;
+    private readonly IDeepVerificationMarkdownReportWriter _deepMarkdownWriter;
+    private readonly IDeepVerificationJsonReportWriter _deepJsonWriter;
+    private readonly IDeepVerificationReportStore _deepReportStore;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _serviceStopping = new();
     private readonly Dictionary<string, RunningWizardTask> _running = new(StringComparer.OrdinalIgnoreCase);
@@ -17,13 +22,23 @@ public sealed class WizardTaskService
         IWizardTaskStore store,
         WizardWorkspaceOptions workspace,
         IFileSystem fileSystem,
-        IClock clock)
+        IClock clock,
+        IProfileRepository profiles,
+        DeepVerificationService deepVerification,
+        IDeepVerificationMarkdownReportWriter deepMarkdownWriter,
+        IDeepVerificationJsonReportWriter deepJsonWriter,
+        IDeepVerificationReportStore deepReportStore)
     {
         _engine = engine;
         _store = store;
         _workspace = workspace;
         _fileSystem = fileSystem;
         _clock = clock;
+        _profiles = profiles;
+        _deepVerification = deepVerification;
+        _deepMarkdownWriter = deepMarkdownWriter;
+        _deepJsonWriter = deepJsonWriter;
+        _deepReportStore = deepReportStore;
     }
 
     public WizardTaskDto StartScan(ScanRequestDto request)
@@ -44,6 +59,13 @@ public sealed class WizardTaskService
     {
         var task = NewTask("Preflight", "Queued preflight.");
         StartBackgroundTask(task.TaskId, ct => RunPreflightAsync(task.TaskId, request, ct));
+        return task;
+    }
+
+    public WizardTaskDto StartDeepVerification(DeepVerificationRequestDto request)
+    {
+        var task = NewTask("DeepVerification", "Queued deep verification.");
+        StartBackgroundTask(task.TaskId, ct => RunDeepVerificationAsync(task.TaskId, request, ct));
         return task;
     }
 
@@ -319,6 +341,81 @@ public sealed class WizardTaskService
         };
     }
 
+    private async Task<WizardTaskDto> RunDeepVerificationAsync(
+        string taskId,
+        DeepVerificationRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        Save(RequireTask(taskId) with
+        {
+            Progress = new WizardTaskProgressDto("Preparing deep verification...", 0, 0, 0, null)
+        });
+
+        var profilePath = ResolveProfilePath(request.ProfileName);
+        var profile = await _profiles.ReadAsync(profilePath, cancellationToken);
+        var errors = ProfileValidator.Validate(profile)
+            .Where(i => i.Severity == PreflightSeverity.Error)
+            .ToArray();
+        if (errors.Length > 0)
+        {
+            throw new InvalidDataException(
+                "Profile validation failed: " + string.Join("; ", errors.Select(e => $"{e.Code}: {e.Message}")));
+        }
+
+        var progress = new ActionProgress<DeepVerificationProgress>(p =>
+        {
+            var current = _store.Read(taskId);
+            if (current is null)
+                return;
+
+            Save(current with
+            {
+                Progress = new WizardTaskProgressDto(
+                    $"Deep verifying {p.PairId} {p.Side.ToString().ToLowerInvariant()} side...",
+                    p.FilesProcessed,
+                    p.Errors,
+                    p.BytesProcessed,
+                    p.CurrentPath)
+            });
+        });
+
+        var report = await _deepVerification.VerifyAsync(
+            profile,
+            taskId,
+            cancellationToken,
+            progress);
+
+        var outputFolder = Path.Combine(_workspace.ResolveDeepVerificationRoot(), taskId);
+        var artifacts = await _deepReportStore.WriteAsync(
+            outputFolder,
+            _deepMarkdownWriter.Render(report),
+            _deepJsonWriter.Render(report),
+            cancellationToken);
+
+        var currentProgress = RequireTask(taskId).Progress;
+        return RequireTask(taskId) with
+        {
+            Progress = new WizardTaskProgressDto(
+                report.Summary.Problems == 0
+                    ? "Deep verification complete: no problems."
+                    : $"Deep verification complete: {report.Summary.Problems} problem(s).",
+                report.Summary.TotalEntries,
+                report.Summary.Errors,
+                currentProgress.BytesProcessed,
+                artifacts.MarkdownReportPath),
+            DeepVerificationResult = ToDeepVerificationResult(report, artifacts)
+        };
+    }
+
+    private string ResolveProfilePath(string profileName)
+    {
+        EndpointJobLayout.EnsureSafeSegment(profileName);
+        if (string.IsNullOrWhiteSpace(_workspace.ProfilesFolder))
+            throw new InvalidOperationException("Profiles folder is not configured.");
+
+        return Path.Combine(_workspace.ProfilesFolder, profileName + ".profile.json");
+    }
+
     private WizardTaskDto RequireTask(string taskId) =>
         _store.Read(taskId) ?? throw new OperationCanceledException();
 
@@ -335,6 +432,24 @@ public sealed class WizardTaskService
 
     private static bool IsTerminal(string status) =>
         status is "Succeeded" or "Failed" or "Cancelled";
+
+    private static DeepVerificationResultDto ToDeepVerificationResult(
+        DeepVerificationReport report,
+        DeepVerificationReportArtifacts artifacts) =>
+        new(
+            report.RunId,
+            artifacts.OutputFolder,
+            artifacts.MarkdownReportPath,
+            artifacts.JsonReportPath,
+            report.Summary.PairCount,
+            report.Summary.TotalEntries,
+            report.Summary.Matched,
+            report.Summary.Mismatched,
+            report.Summary.OnlyInLeft,
+            report.Summary.OnlyInRight,
+            report.Summary.Unstable,
+            report.Summary.Errors,
+            report.Summary.Problems);
 
     private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
     {

@@ -2,9 +2,10 @@
 
 ## Current state
 
-AegisSync is implemented through Phase 8.6 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`,
-with additional architecture/code-review hardening applied around execution IDs, wizard tasks, and
-job-detail refresh behaviour.
+AegisSync is implemented through Phase 9 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
+Additional
+architecture/code-review hardening is applied around execution IDs, wizard tasks, and job-detail
+refresh behaviour.
 The local verified one-way sync engine, the file-based staged transfer protocol, job-level resume,
 the HTTP control channel, the `AegisSync.Presentation` ViewModel layer, and the
 `AegisSync.Presentation.Wpf` desktop client are all implemented end-to-end. The CLI control
@@ -101,9 +102,23 @@ Implemented through Phase 8.6 and follow-up hardening:
 - The WPF Jobs page cancels/version-checks detail loads so fast selection changes cannot apply
   stale job or group details to the current row.
 
+Implemented from Phase 9:
+
+- `DeepVerificationService` hashes all files in enabled profile folder pairs without modifying
+  either side, classifies matched/mismatched/missing-side/unstable/error entries, and produces a
+  deep verification report model.
+- CLI `verify --profile <profile.json> --mode deep-all [--out <folder>]` writes
+  `deep-verification.md` and `deep-verification.json`. Exit code `2` means the audit completed
+  with verification problems.
+- WPF can queue deep verification from the Profiles page. The master service runs it as a durable
+  `DeepVerification` wizard task, writes the same Markdown/JSON reports, and exposes report paths
+  on the Tasks view.
+- Representative large-sample performance-posture coverage exists behind
+  `AEGISSYNC_RUN_PERF_TESTS=1` so the default test suite remains quick.
+
 Not yet implemented:
 
-- **Phases 9+** — Deep verification, quarantine/rename-incoming policies, right-to-left,
+- **Remaining hardening phases** — quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
 
 Deferred from Phase 7:
@@ -140,6 +155,7 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`. Current commands:
 - `scan`, `inspect-file`
 - `compare`, `plan`
 - `profile new|show|validate`, `preflight`
+- `verify` (`--mode deep-all`)
 - `execute` (`--mode local` default, `--mode staged` for the staged path), `report`
 - `master stage-file`, `master read-result`
 - `endpoint process-once`, `endpoint run`
@@ -162,7 +178,7 @@ Main docs under `docs/`:
 - `AegisSync-Requirements.md`
 - `AegisSync-ImplementationPlan.md`
 - `AegisSync-SystemArchitecture.md`
-- `AegisSync-CliReference.md` (user-facing CLI/service reference, post-Phase 6)
+- `AegisSync-CliReference.md` (user-facing CLI/service reference, post-Phase 9)
 
 Numbered rule catalogs under `docs/`:
 
@@ -182,8 +198,8 @@ allowlists, the UI health banner surfaces pairing status, and submit/service pat
 overwrite waves, excessive overwrite bytes, same-size overwrite waves, and suspicious
 new-extension waves before execution.
 
-Next focus: Phase 9 deep verification. Delete-wave safety checks remain tied to future explicit
-delete actions.
+Next focus: move to the next planned hardening slice, likely Phase 10 quarantine and
+rename-incoming policies. Delete-wave safety checks remain tied to future explicit delete actions.
 
 ## Known priority
 

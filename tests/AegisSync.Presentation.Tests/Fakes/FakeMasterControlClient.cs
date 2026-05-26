@@ -119,6 +119,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Func<PlanRequestDto, PlanResultDto>? PlanResultFactory { get; set; }
     public List<PreflightRequestDto> PreflightCalls { get; } = [];
     public Func<PreflightRequestDto, PreflightResultDto>? PreflightResultFactory { get; set; }
+    public List<DeepVerificationRequestDto> DeepVerificationCalls { get; } = [];
+    public Func<DeepVerificationRequestDto, DeepVerificationResultDto>? DeepVerificationResultFactory { get; set; }
     public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
     public List<WizardTaskDto> WizardTasks { get; } = [];
     public List<string> WizardTaskCancelCalls { get; } = [];
@@ -217,6 +219,30 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(task);
     }
 
+    public Task<WizardTaskDto> StartDeepVerificationTaskAsync(
+        DeepVerificationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        DeepVerificationCalls.Add(request);
+        var result = DeepVerificationResultFactory?.Invoke(request) ?? new DeepVerificationResultDto(
+            RunId: $"wiz-{Guid.NewGuid():N}",
+            OutputFolder: @"C:\verify",
+            MarkdownReportPath: @"C:\verify\deep-verification.md",
+            JsonReportPath: @"C:\verify\deep-verification.json",
+            PairCount: 1,
+            TotalEntries: 0,
+            Matched: 0,
+            Mismatched: 0,
+            OnlyInLeft: 0,
+            OnlyInRight: 0,
+            Unstable: 0,
+            Errors: 0,
+            Problems: 0);
+        var task = CompletedTask("DeepVerification", deepVerificationResult: result);
+        WizardTasks.Insert(0, task);
+        return Task.FromResult(task);
+    }
+
     public Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
         Task.FromResult(WizardTasks.FirstOrDefault(t => t.TaskId == taskId));
 
@@ -263,7 +289,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         string kind,
         ScanResultDto? scanResult = null,
         PlanResultDto? planResult = null,
-        PreflightResultDto? preflightResult = null) =>
+        PreflightResultDto? preflightResult = null,
+        DeepVerificationResultDto? deepVerificationResult = null) =>
         new(
             TaskId: $"wiz-{Guid.NewGuid():N}",
             Kind: kind,
@@ -275,7 +302,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             ScanResult: scanResult,
             PlanResult: planResult,
             PreflightResult: preflightResult,
-            ErrorMessage: null);
+            ErrorMessage: null,
+            DeepVerificationResult: deepVerificationResult);
 
     public Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<ProfileSummaryDto>>(Profiles.ToList());

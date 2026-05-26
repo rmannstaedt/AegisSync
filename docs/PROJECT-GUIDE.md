@@ -81,12 +81,14 @@ You can currently:
 - Observe jobs, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
+- Run a deep verification audit from CLI or the WPF Profiles page; it hashes all files in enabled
+  profile folder pairs and writes Markdown/JSON audit reports.
 
 Still not implemented:
 
 - Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
-- Two-way sync, right-to-left execution, deep verification orchestration, and quarantine/rename-incoming workflows.
+- Two-way sync, right-to-left execution, and quarantine/rename-incoming workflows.
 
 ## Projects
 

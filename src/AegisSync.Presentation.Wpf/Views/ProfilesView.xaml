@@ -16,6 +16,7 @@
             <Button Content="Refresh" Margin="20,0,0,0"
                     AutomationProperties.AutomationId="Profiles.Refresh"
                     Command="{Binding RefreshCommand}" />
+            <TextBlock Foreground="DarkGreen" Margin="20,0,0,0" Text="{Binding StatusMessage}" />
             <TextBlock Foreground="DarkRed" Margin="20,0,0,0" Text="{Binding ErrorMessage}" />
         </StackPanel>
 
@@ -28,6 +29,9 @@
                             Command="{Binding LoadSelectedIntoEditorCommand}" />
                     <Button Content="Copy for new job" Margin="4,0,0,0" Padding="10,2"
                             Command="{Binding CopySelectedForNewJobCommand}" />
+                    <Button Content="Deep verify all" Margin="4,0,0,0" Padding="10,2"
+                            AutomationProperties.AutomationId="Profiles.DeepVerify"
+                            Command="{Binding StartDeepVerificationCommand}" />
                 </StackPanel>
                 <DataGrid ItemsSource="{Binding Profiles}" AutoGenerateColumns="False"
                           IsReadOnly="True"

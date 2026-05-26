@@ -1,8 +1,8 @@
 # AegisSync CLI Reference
 
 This is the user-facing reference for `aegissync` and the console-runnable `AegisSync.Service` host
-as they exist today (post-Phase 8.6, with trusted endpoint pairing and optional restricted-path
-policy).
+as they exist today (post-Phase 9 deep verification, with trusted endpoint pairing and
+optional restricted-path policy).
 Every command, every option, every exit code, every artifact it produces — with examples.
 
 Implementation note: all staged master/endpoint paths require a shared pairing key. `--allowlist`
@@ -24,16 +24,17 @@ Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identicall
    - 3.4 [`plan`](#34-plan)
    - 3.5 [`profile new` / `show` / `validate`](#35-profile)
    - 3.6 [`preflight`](#36-preflight)
-   - 3.7 [`execute`](#37-execute)
-   - 3.8 [`report`](#38-report)
-   - 3.9 [`master stage-file`](#39-master-stage-file)
-   - 3.10 [`master read-result`](#310-master-read-result)
-   - 3.11 [`endpoint process-once`](#311-endpoint-process-once)
-   - 3.12 [`endpoint run`](#312-endpoint-run)
-   - 3.13 [`submit`](#313-submit)
-   - 3.14 [`status`](#314-status)
-   - 3.15 [`pairing generate-key`](#315-pairing)
-   - 3.16 [`abandoned list` / `abandoned show`](#316-abandoned)
+   - 3.7 [`verify`](#37-verify)
+   - 3.8 [`execute`](#38-execute)
+   - 3.9 [`report`](#39-report)
+   - 3.10 [`master stage-file`](#310-master-stage-file)
+   - 3.11 [`master read-result`](#311-master-read-result)
+   - 3.12 [`endpoint process-once`](#312-endpoint-process-once)
+   - 3.13 [`endpoint run`](#313-endpoint-run)
+   - 3.14 [`submit`](#314-submit)
+   - 3.15 [`status`](#315-status)
+   - 3.16 [`pairing generate-key`](#316-pairing)
+   - 3.17 [`abandoned list` / `abandoned show`](#317-abandoned)
 4. [Service host](#4-service-host)
 5. [Artifact locations](#5-artifact-locations)
 6. [File formats](#6-file-formats)
@@ -92,6 +93,8 @@ PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
   `submit --submit-folder/--master-folder`, `submit --endpoint-jobs`, `status --jobs-root`,
   `AegisSync.Service --submit-folder/--endpoint-jobs/--jobs-root/--jobs`, and every entry in
   `--allowlist`.
+- Deep verification writes reports under `%ProgramData%\AegisSync\DeepVerification\<runId>\` when
+  `--out` is omitted.
 
 ---
 
@@ -105,6 +108,12 @@ scan → compare → plan → preflight → execute → report
 
 Each stage produces a durable JSON/JSONL/Markdown artifact that the next stage reads.
 You can stop and inspect between any two stages.
+
+Deep verification is an explicit audit path that can run independently of sync execution:
+
+```
+verify → deep-verification.md/.json
+```
 
 ```
               ┌──────────┐
@@ -489,20 +498,19 @@ The Phase 8 WPF Profiles page also reads profile files for display in the ViewMo
 
 This is the part that often surprises people coming from other sync tools:
 
-- **You do not `execute` a profile.** The execution input is a **`plan.json`**, not a profile.
-  The mental gap between "I have a profile" and "I have a job running" is currently filled by
-  the user typing `scan` → `plan` → `submit` for each pair manually.
+- **You do not `execute` a profile from the CLI.** The execution input is a **`plan.json`**, not
+  a profile. The WPF New-Job wizard can load a profile, scan/plan selected pairs, review them,
+  and submit the resulting plans through the master service.
 - **There is no `aegissync sync --profile X.json`** that loops over the profile's pairs, scans
   each side, generates a plan, and submits. That bridge command doesn't exist.
 - **A profile is decoupled from the runtime artifacts.** Manifests carry their own `rootPath`
   and plans carry their own `leftRoot`/`rightRoot`; neither references the profile that
   conceptually spawned them. You can throw the profile away after planning and execution still
   works fine.
-- **Several profile fields are forward-looking placeholders.** `isEnabled`, `deletePolicy`,
-  `conflictPolicy`, `verificationMode`, `leftEndpointId`/`rightEndpointId` exist on the
-  `FolderPair` record but aren't yet honored by the planner or the executor. They're declared
-  so the schema doesn't have to change later when Phases 9–13 (deep verify, quarantine/rename,
-  two-way + baseline) wire them up.
+- **Several profile fields are still forward-looking placeholders.** `deletePolicy`,
+  `conflictPolicy`, `verificationMode`, and `leftEndpointId`/`rightEndpointId` exist on the
+  `FolderPair` record but are not fully honored by the planner or executor yet. `isEnabled` is
+  honored by profile-driven WPF planning and deep verification.
 
 ## Why the profile/plan split exists
 
@@ -517,25 +525,23 @@ The two-document split is intentional and worth understanding:
 
 Profiles encode policy; plans encode pending work. The reviewable-plan safety model needs a fresh
 plan per execution; profiles let the user not re-declare the policy every time. The current CLI
-just hasn't grown the glue that would `scan-and-plan-all-pairs-from-a-profile` for you.
+still has no `scan-and-plan-all-pairs-from-a-profile` command; the WPF wizard is the profile-driven
+control surface today.
 
 ## What the WPF Phase 8 surface does with profiles
 
-The `Profiles` page lists profile files; the `New-Job wizard` is designed to start from a
-profile's pair list and walk the user through scan → compare → plan review → submit per the
-selected pairs. As noted in the Phase 8 summary I gave you, the wizard's middle steps (the actual
-scan/compare/plan invocations) are stubbed in the first cut — for now the wizard's "Submit" still
-needs a pre-built `plan.json` path. Wiring the wizard to drive scan→plan from a profile is the
-natural next chunk after Phase 8.
+The `Profiles` page lists profile files and can queue a Phase 9 deep-verification audit for the
+selected profile. The `New-Job wizard` can start from a profile's pair list and walk the user
+through scan → compare → plan review → submit for the selected pairs. Long-running scan, plan,
+preflight, and deep-verification work is owned by the master service as durable wizard tasks.
 
 ## TL;DR
 
-A profile is a **persistent, hand-edited (or wizard-generated) JSON document that declares a set
-of folder pairs and the policies you want applied to each**. The CLI currently uses it only for
-validation and preflight; the WPF Phase 8 UI uses it as the starting point of the New-Job wizard.
-It is **not** an execution input — runs still flow through `plan.json`. Closing that gap (a
-"run-this-profile-end-to-end" command/orchestrator) is a missing piece that would be a natural
-follow-on.
+A profile is a **persistent, hand-edited or WPF-generated JSON document that declares a set of
+folder pairs and the policies you want applied to each**. The CLI uses it for validation,
+preflight, and deep verification; the WPF UI uses it as the starting point of the New-Job wizard
+and the deep-verification profile action. It is **not** a direct execution input — sync runs still
+flow through generated `plan.json` artifacts.
 
 Three subcommands for sync profile files.
 
@@ -666,7 +672,70 @@ Info    PREFLIGHT_JOB_ROOT_WILL_BE_CREATED [C:\ProgramData\AegisSync\Jobs]: Job 
 
 ---
 
-### 3.7 `execute`
+### 3.7 `verify`
+
+Run an explicit verification audit without modifying either side. The CLI command and WPF profile
+action use the same deep verification engine and write Markdown/JSON audit reports.
+
+#### Synopsis
+
+```
+aegissync verify --profile <p.json> --mode deep-all [--out <folder>]
+```
+
+#### Options
+
+| Option      | Required | Type   | Default                                                   | Description                                                                 |
+|-------------|----------|--------|-----------------------------------------------------------|-----------------------------------------------------------------------------|
+| `--profile` | yes      | file   | -                                                         | Profile JSON containing the folder pairs to audit.                          |
+| `--mode`    | yes      | enum   | -                                                         | Currently `deep-all` only. Hashes all files in enabled folder pairs.        |
+| `--out`     | no       | folder | `%ProgramData%\AegisSync\DeepVerification\<runId>`        | Output folder for `deep-verification.md` and `deep-verification.json`.      |
+|-------------|----------|--------|-----------------------------------------------------------|-----------------------------------------------------------------------------|
+
+#### Behaviour
+
+1. Load and structurally validate the profile.
+2. Enumerate each enabled folder pair.
+3. Hash every readable file on both sides with SHA-256.
+4. Compare matching relative paths by checksum and size.
+5. Record matched files, mismatches, left-only files, right-only files, unstable files, and
+   read/hash errors.
+6. Write both Markdown and JSON reports under the output folder.
+
+Deep verification is intentionally slower than normal execution verification. It is for deliberate
+audits, not the default run path.
+
+#### Exit codes
+
+| Code | Meaning                                                        |
+|------|----------------------------------------------------------------|
+| 0    | Audit completed with no mismatches, missing files, or errors.  |
+| 1    | Usage/profile validation error.                                |
+| 2    | Audit completed and found one or more verification problems.   |
+|------|----------------------------------------------------------------|
+
+#### Examples
+
+```powershell
+aegissync verify --profile .\demo.profile.json --mode deep-all
+aegissync verify --profile .\demo.profile.json --mode deep-all --out C:\Tmp\AegisVerify
+```
+
+#### Output
+
+```
+Deep verification is explicit and may be slow: hashing all files in enabled folder pairs.
+Run id:     f2c3a5e7…
+Pairs:      1
+Matched:    124
+Problems:   2
+Report MD:  C:\Tmp\AegisVerify\deep-verification.md
+Report JSON: C:\Tmp\AegisVerify\deep-verification.json
+```
+
+---
+
+### 3.8 `execute`
 
 Run an approved plan. Two modes: local (Phase 3) or staged (Phase 5).
 
@@ -758,7 +827,7 @@ Verif.fail:0
 
 ---
 
-### 3.8 `report`
+### 3.9 `report`
 
 Re-render the report for an existing job to stdout.
 
@@ -808,7 +877,7 @@ aegissync report --job f2c3a5e7… --format json
 
 ---
 
-### 3.9 `master stage-file`
+### 3.10 `master stage-file`
 
 Master role. Stage a single source file to the destination volume and write its ready marker.
 Use this to drive the staged protocol manually (one file at a time).
@@ -892,7 +961,7 @@ SHA-256:     a1b2c3d4…
 
 ---
 
-### 3.10 `master read-result`
+### 3.11 `master read-result`
 
 Master role. Look up the endpoint's outcome for a specific (run-id, action-id).
 
@@ -953,7 +1022,7 @@ succeeded
 
 ---
 
-### 3.11 `endpoint process-once`
+### 3.12 `endpoint process-once`
 
 Endpoint role. Process exactly one waiting ready marker, then exit.
 
@@ -1023,7 +1092,7 @@ Message:   Finalized.
 
 ---
 
-### 3.12 `endpoint run`
+### 3.13 `endpoint run`
 
 Endpoint role. Drain ready markers in a loop until cancelled (Ctrl+C).
 
@@ -1037,7 +1106,7 @@ aegissync endpoint run --jobs <folder> --pairing-key <key>
 
 #### Options
 
-Same as [`endpoint process-once`](#311-endpoint-process-once).
+Same as [`endpoint process-once`](#312-endpoint-process-once).
 
 #### Behaviour
 
@@ -1076,7 +1145,7 @@ Press Ctrl+C to stop.
 
 ---
 
-### 3.13 `submit`
+### 3.14 `submit`
 
 Submit an approved plan to a running Phase 6 master service through the file-based submit folder.
 
@@ -1125,7 +1194,7 @@ aegissync submit --plan "C:\tmp\plan.json" `
 
 ---
 
-### 3.14 `status`
+### 3.15 `status`
 
 Print a structured snapshot of master job folders.
 
@@ -1163,7 +1232,7 @@ of querying the master process; a richer control channel is deferred to the WPF/
 
 ---
 
-### 3.15 `pairing`
+### 3.16 `pairing`
 
 Trusted endpoint pairing helper commands.
 
@@ -1193,7 +1262,7 @@ Exit codes:
 
 ---
 
-### 3.16 `abandoned`
+### 3.17 `abandoned`
 
 Inspect the endpoint's `abandoned/` folder produced by Phase 7 startup recovery. The endpoint moves
 unsafe restart residue (claimed-but-orphaned markers, orphan payloads, malformed markers) into
@@ -1320,10 +1389,10 @@ so the GUI runs scan / compare / plan / preflight without dropping to the CLI.
 | GET    | `/profiles/{name}`         | Loads one profile.                                                                                |
 | POST   | `/profiles`                | `{ name, profile }` → writes/updates a profile file under `--profiles-folder`.                    |
 
-#### Phase 8.5 durable wizard task endpoints
+#### Durable wizard task endpoints
 
 The synchronous `/scan`, `/plan`, and `/preflight` endpoints remain available for compatibility.
-The WPF client now prefers durable wizard tasks so long-running pre-execution work is owned by the
+The WPF client now prefers durable wizard tasks so long-running pre-execution and verification work is owned by the
 master service and can be observed/cancelled while the UI is running. WPF does not resume unfinished
 job definitions across application restarts; startup cleanup clears existing preparation task records.
 
@@ -1332,6 +1401,7 @@ job definitions across application restarts; startup cleanup clears existing pre
 | POST   | `/wizard/tasks/scan`              | Starts a background scan task; returns a durable task record immediately. |
 | POST   | `/wizard/tasks/plan`              | Starts a background compare/plan task from two manifest paths.           |
 | POST   | `/wizard/tasks/preflight`         | Starts a background preflight task.                                      |
+| POST   | `/wizard/tasks/deep-verification` | Starts a background deep verification task for a saved profile name.     |
 | GET    | `/wizard/tasks`                   | Lists persisted wizard tasks newest-first for status/inspection.        |
 | GET    | `/wizard/tasks/{taskId}`          | Returns task status, progress, result, and error details.                |
 | POST   | `/wizard/tasks/{taskId}/cancel`   | Requests cancellation for a queued/running wizard task.                  |
@@ -1344,7 +1414,8 @@ Task IDs are treated as filesystem-safe path segments before records are loaded,
 deleted. Running task work is linked to the master-service lifetime so shutdown cancels and drains
 active scan/plan/preflight operations before the host exits. Files there persist until manually
 cleaned or until WPF startup/new-definition cleanup removes task records. Longer-term scratch
-artifact retention remains operator policy (Phase 14).
+artifact retention remains operator policy (Phase 14). Deep verification reports are written under
+the service deep-verification report root and surfaced through each completed task's result paths.
 
 ### Endpoint role
 
@@ -1432,6 +1503,16 @@ Successful processing removes the `.processing.json` file. Operator-cancelled pr
 the claim after the current service run stops; the durable job remains recoverable. Other processing
 failures leave the claim behind for operator inspection.
 
+### Deep verification report folder
+
+```
+%ProgramData%\AegisSync\DeepVerification\<runId>\
+├── deep-verification.md      # human audit report
+└── deep-verification.json    # structured audit report
+```
+
+Use `aegissync verify --out <folder>` to choose a different location.
+
 ---
 
 ## 6. File formats
@@ -1449,6 +1530,13 @@ Indented JSON. See [`plan`](#34-plan) output.
 ### Diff (`--out` of `compare`)
 
 Indented JSON. See [`compare`](#33-compare) output.
+
+### Deep verification report (`deep-verification.json`)
+
+Indented JSON with `schemaVersion`, run/profile metadata, aggregate summary counts, and one entry
+per audited path. Entry statuses are `Matched`, `Mismatched`, `OnlyInLeft`, `OnlyInRight`,
+`Unstable`, or `Error`. The Markdown report contains the same information in a human-readable
+table.
 
 ### Ready marker (`<runId>.<actionId>.ready.json` in `incoming/`)
 
@@ -1745,3 +1833,13 @@ aegissync plan --left .\left.jsonl --right .\right.jsonl `
 aegissync execute --plan .\verify.json
 # Every action is a Report; nothing is written.
 ```
+
+### 7.8 Deep verify every file in a profile
+
+```powershell
+aegissync verify --profile .\demo.profile.json --mode deep-all --out C:\Tmp\AegisVerify
+```
+
+This hashes every readable file in each enabled folder pair and writes
+`deep-verification.md` plus `deep-verification.json`. Exit code `2` means the audit completed and
+found at least one mismatch, missing-side file, unstable file, or read/hash error.

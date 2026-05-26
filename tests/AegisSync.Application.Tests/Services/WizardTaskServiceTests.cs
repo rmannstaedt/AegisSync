@@ -50,7 +50,12 @@ public sealed class WizardTaskServiceTests
             store,
             new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", @"C:\EndpointJobs"),
             fs,
-            clock);
+            clock,
+            new StubProfileRepository(),
+            new DeepVerificationService(reader, new FakeHashCalculator(), clock),
+            new StubDeepMarkdownReportWriter(),
+            new StubDeepJsonReportWriter(),
+            new StubDeepVerificationReportStore());
     }
 
     private sealed class BlockingFileSystemReader : IFileSystemReader
@@ -133,5 +138,28 @@ public sealed class WizardTaskServiceTests
             string outputPath,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+    }
+
+    private sealed class StubDeepMarkdownReportWriter : IDeepVerificationMarkdownReportWriter
+    {
+        public string Render(DeepVerificationReport report) => "";
+    }
+
+    private sealed class StubDeepJsonReportWriter : IDeepVerificationJsonReportWriter
+    {
+        public string Render(DeepVerificationReport report) => "{}";
+    }
+
+    private sealed class StubDeepVerificationReportStore : IDeepVerificationReportStore
+    {
+        public Task<DeepVerificationReportArtifacts> WriteAsync(
+            string outputFolder,
+            string markdown,
+            string json,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new DeepVerificationReportArtifacts(
+                outputFolder,
+                Path.Combine(outputFolder, "deep-verification.md"),
+                Path.Combine(outputFolder, "deep-verification.json")));
     }
 }

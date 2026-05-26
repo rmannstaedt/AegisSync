@@ -107,6 +107,10 @@ public sealed class WizardTaskRowViewModel
     public long BytesProcessed => Task.Progress.BytesProcessed;
     public string CurrentPath => Task.Progress.CurrentPath ?? "";
     public string? ErrorMessage => Task.ErrorMessage;
-    public string? ResultPath => Task.ScanResult?.ManifestPath ?? Task.PlanResult?.PlanPath;
+    public string? ResultPath =>
+        Task.DeepVerificationResult?.MarkdownReportPath ??
+        Task.ScanResult?.ManifestPath ??
+        Task.PlanResult?.PlanPath;
+    public int? DeepVerificationProblems => Task.DeepVerificationResult?.Problems;
     public bool CanCancel => Status is "Queued" or "Running" or "Cancelling";
 }

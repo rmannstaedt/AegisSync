@@ -174,13 +174,14 @@ aegissync plan --left "C:\Tmp\left.manifest.jsonl" `
                --out "C:\Tmp\plan.json"
 aegissync execute --plan "C:\Tmp\plan.json"
 aegissync report --job <runId>
+aegissync verify --profile "C:\Tmp\profile.json" --mode deep-all --out "C:\Tmp\AegisVerify"
 ```
 
 For the current service-host topology, run endpoint and master hosts in separate consoles, then submit a plan:
 
 ```powershell
 AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\Jobs" --pairing-key "local-dev-pairing-key"
-AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs" --http-port 9444 --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs" --profiles-folder "C:\Tmp\AegisDemo\Profiles" --http-port 9444 --pairing-key "local-dev-pairing-key"
 aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
 aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
 AegisSync.Presentation.Wpf --master-url "http://127.0.0.1:9444"
@@ -200,8 +201,9 @@ Two-way synchronization should come later, after baseline state and conflict han
 
 Current status: the core engine, staged transfer protocol, endpoint verification,
 console-runnable master/endpoint service host, job-level resume, HTTP control channel, WPF control
-surface, durable wizard tasks, grouped multi-pair review/submission, endpoint trust hardening, and
-suspicious-plan guards (Phases 0–8.6 of `docs/AegisSync-ImplementationPlan.md`) are implemented.
+surface, durable wizard tasks, grouped multi-pair review/submission, endpoint trust hardening,
+suspicious-plan guards, and deep verification from CLI/WPF (Phases 0–9 in
+`docs/AegisSync-ImplementationPlan.md`) are implemented.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation

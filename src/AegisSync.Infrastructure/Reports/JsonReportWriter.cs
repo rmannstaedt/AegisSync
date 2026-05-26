@@ -1,6 +1,6 @@
 namespace AegisSync.Infrastructure;
 
-public sealed class JsonReportWriter : IJsonReportWriter
+public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonReportWriter
 {
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -46,4 +46,53 @@ public sealed class JsonReportWriter : IJsonReportWriter
         };
         return JsonSerializer.Serialize(dto, Options);
     }
+
+    public string Render(DeepVerificationReport report)
+    {
+        var dto = new
+        {
+            schemaVersion = report.SchemaVersion,
+            runId = report.RunId,
+            generatedAt = report.GeneratedAt,
+            profileId = report.ProfileId,
+            profileName = report.ProfileName,
+            summary = Summary(report.Summary),
+            pairs = report.Pairs.Select(p => new
+            {
+                pairId = p.PairId,
+                displayName = p.DisplayName,
+                leftRoot = p.LeftRoot,
+                rightRoot = p.RightRoot,
+                summary = Summary(p.Summary),
+                entries = p.Entries.Select(e => new
+                {
+                    relativePath = e.RelativePath,
+                    status = e.Status.ToString(),
+                    side = e.Side?.ToString(),
+                    leftSizeBytes = e.LeftSizeBytes,
+                    rightSizeBytes = e.RightSizeBytes,
+                    leftLastModifiedUtc = e.LeftLastModifiedUtc,
+                    rightLastModifiedUtc = e.RightLastModifiedUtc,
+                    leftChecksum = e.LeftChecksum,
+                    rightChecksum = e.RightChecksum,
+                    checksumAlgorithm = e.ChecksumAlgorithm,
+                    message = e.Message
+                }).ToArray()
+            }).ToArray()
+        };
+        return JsonSerializer.Serialize(dto, Options);
+    }
+
+    private static object Summary(DeepVerificationSummary summary) => new
+    {
+        pairCount = summary.PairCount,
+        matched = summary.Matched,
+        mismatched = summary.Mismatched,
+        onlyInLeft = summary.OnlyInLeft,
+        onlyInRight = summary.OnlyInRight,
+        unstable = summary.Unstable,
+        errors = summary.Errors,
+        totalEntries = summary.TotalEntries,
+        problems = summary.Problems
+    };
 }

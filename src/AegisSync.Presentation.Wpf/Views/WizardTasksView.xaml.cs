@@ -15,8 +15,24 @@ public partial class WizardTasksView : UserControl
         InitializeComponent();
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _timer.Tick += OnTimerTick;
-        Loaded += (_, _) => _timer.Start();
+        Loaded += OnLoaded;
         Unloaded += (_, _) => _timer.Stop();
+    }
+
+    private async void OnLoaded(object sender, System.Windows.RoutedEventArgs e)
+    {
+        _timer.Start();
+        if (DataContext is not WizardTasksViewModel vm)
+            return;
+
+        try
+        {
+            await vm.RefreshAsync();
+        }
+        catch
+        {
+            // Refresh errors are exposed through the ViewModel.
+        }
     }
 
     private async void OnTimerTick(object? sender, EventArgs e)

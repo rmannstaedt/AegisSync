@@ -33,6 +33,7 @@
                 <DataGridTextColumn Header="Stage" Binding="{Binding Stage}" Width="180" />
                 <DataGridTextColumn Header="Files" Binding="{Binding FilesProcessed}" Width="80" />
                 <DataGridTextColumn Header="Errors" Binding="{Binding ErrorCount}" Width="80" />
+                <DataGridTextColumn Header="Problems" Binding="{Binding DeepVerificationProblems}" Width="90" />
                 <DataGridTextColumn Header="Bytes" Binding="{Binding BytesProcessed}" Width="110" />
                 <DataGridTextColumn Header="Current path" Binding="{Binding CurrentPath}" Width="*" />
             </DataGrid.Columns>

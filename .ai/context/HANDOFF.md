@@ -28,7 +28,7 @@ AEGIS
 
 ## Implementation status
 
-Phases 0–8.6 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested, with
+Phases 0–9 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested, with
 follow-up hardening from the architecture/code review folded into the current workspace:
 
 - Solution skeleton; Domain primitives (`RelativeFilePath`, manifest records, plans, actions,
@@ -41,7 +41,7 @@ follow-up hardening from the architecture/code review folded into the current wo
   staged transfer with `StagedTransferExecutor` driving the full per-action state machine
   and `EndpointRunner` providing a drain loop.
 - All exercised through `AegisSync.Cli` (`scan`, `inspect-file`, `compare`, `plan`,
-  `profile new|show|validate`, `preflight`, `execute --mode local|staged`, `report`,
+  `profile new|show|validate`, `preflight`, `verify --mode deep-all`, `execute --mode local|staged`, `report`,
   `master stage-file`, `master read-result`, `endpoint process-once`, `endpoint run`,
   `submit`, `status`).
 - `AegisSync.Service` is a console-runnable host with `--role master --console` and
@@ -99,10 +99,21 @@ Implemented through Phase 8.6 and follow-up hardening:
 - The WPF Jobs page applies detail loads only when the originally selected job/group is still
   current, preventing stale details after fast selection changes.
 
+Implemented from Phase 9:
+
+- Deep verification is available through `aegissync verify --profile <profile.json> --mode
+  deep-all [--out <folder>]` and from the WPF Profiles page. It hashes all files in enabled
+  folder pairs, reports matched/mismatched/missing-side/unstable/error entries, writes
+  `deep-verification.md` and `deep-verification.json`, and returns CLI exit code `2` when
+  verification problems are found.
+- WPF deep verification is master-service owned: the UI queues a durable `DeepVerification`
+  wizard task, and the Tasks view exposes progress, problem counts, and report paths.
+- Large-sample performance-posture coverage exists behind `AEGISSYNC_RUN_PERF_TESTS=1`.
+
 Not yet implemented:
 
-- **Hardening phases** — Deep verification, quarantine/rename-incoming, right-to-left,
-  two-way baseline + execution, operational hardening.
+- **Hardening phases** — quarantine/rename-incoming, right-to-left, two-way baseline + execution,
+  operational hardening.
 - **Master-side stale-payload reaper** — deferred to Phase 11 (AEGIS→FIREBIRD direction).
   In the current FIREBIRD→AEGIS direction the endpoint owns every staging volume and reaps
   all stale-payload cases.
@@ -111,7 +122,6 @@ Not yet implemented:
 
 - `README.md`
 - `AGENTS.md`
-- `CLAUDE.md`
 - `docs/PROJECT-GUIDE.md`
 - `docs/AegisSync-Design.md`
 - `docs/AegisSync-Requirements.md`
@@ -144,10 +154,11 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Next recommended step: Phase 9 deep verification. Phase 8.6 now has HMAC-SHA256 ready-marker
-signatures for service-host and staged CLI flows, optional restricted-path policy, UI-visible
-pairing status, and suspicious-batch guards for overwrite waves, excessive overwrite bytes,
-same-size overwrite waves, and suspicious new-extension waves.
+Next recommended step: proceed to the next planned hardening slice, likely Phase 10 quarantine and
+rename-incoming policies. Phase 8.6 has HMAC-SHA256 ready-marker signatures for service-host and
+staged CLI flows, optional restricted-path policy, UI-visible pairing status, and suspicious-batch
+guards for overwrite waves, excessive overwrite bytes, same-size overwrite waves, and suspicious
+new-extension waves. Phase 9 deep verification is now available from CLI and WPF.
 
 ## Session completion checklist
 

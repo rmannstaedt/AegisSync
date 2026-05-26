@@ -109,6 +109,7 @@ AegisSync/
     AegisSync.Infrastructure/         net10.0
     AegisSync.Cli/                    net10.0           (console executable, early control surface)
     AegisSync.Service/                net10.0           (console-runnable service host; master + endpoint roles)
+    AegisSync.Service.Endpoint/       net10.0           (Visual Studio endpoint launch convenience)
     AegisSync.Presentation/           net10.0           (ViewModels, presentation state, no WPF deps)
     AegisSync.Presentation.Wpf/       net10.0-windows   (WPF executable and composition root)
 
@@ -117,8 +118,9 @@ AegisSync/
     AegisSync.Application.Tests/      xUnit
     AegisSync.Infrastructure.Tests/   xUnit
     AegisSync.Presentation.Tests/     xUnit   (added in M8)
+    AegisSync.Presentation.Wpf.Tests/ xUnit   (WPF smoke automation, opt-in)
     AegisSync.Service.Tests/          xUnit   (added when master/endpoint hosting behavior becomes non-trivial, around M7)
-    AegisSync.Cli.Tests/              xUnit   (added only if CLI parsing or process-level behavior becomes non-trivial)
+    AegisSync.Cli.Tests/              xUnit
 ```
 
 ## 8. Deliverable roadmap at a glance
@@ -161,13 +163,41 @@ AegisSync/
 |       |                             | operational hardening                                |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
 
+### Current implementation status snapshot
+
+Verified on 2026-05-26 by scanning the current source, test projects, CLI/service surfaces, and
+project context documents. This table is a status overlay on the staged plan; it does not change the
+original phase ordering.
+
+| Phase | Status | Verified implemented | Still outstanding |
+|-------|--------|----------------------|-------------------|
+| 0 | Implemented | Solution skeleton, `Directory.Build.props`, `AegisSync.slnx`, Domain test bootstrap. | None for this phase. |
+| 1 | Implemented | `scan`, `inspect-file`, JSONL manifests, streaming SHA-256 hashing, scan progress/error records. | None for this phase. |
+| 2 | Implemented | Fast/checksum compare, one-way left-to-right plan generation, immutable JSON plans, no filesize-only mode. | None for this phase. |
+| 3 | Implemented | Profiles, preflight, durable job store/event log, local verified execution, Markdown/JSON reports. | None for this phase. |
+| 4 | Implemented | Single-file staged payloads, ready markers, endpoint processing, endpoint result artifacts. Later hardening added signed ready markers and optional restricted-path policy. | None for this phase. |
+| 5 | Implemented | Whole-plan staged execution, endpoint drain loop, per-action events, verification/failure report fields. | None for this phase. |
+| 6 | Implemented | `AegisSync.Service` master/endpoint roles, file-based submit queue, `submit`, `status`, console-host smoke coverage. | Windows-service installation remains Phase 14. |
+| 7 | Implemented | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Master-side stale staged payload reaper is deferred until the reverse-direction staging model in Phase 11. |
+| 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/profiles pages, pause/resume/cancel. | Production deployment polish remains Phase 14. |
+| 8.1 | Implemented | Wizard scan/plan/preflight/profile endpoints and WPF wizard/profile editing integration. | Older synchronous endpoints remain for compatibility. |
+| 8.5 | Implemented | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, grouped submission, retained task inspection. Follow-up hardening added safe task IDs and service-lifetime task draining. | Long-term scratch/report retention remains Phase 14. |
+| 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
+| 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
+| 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
+| 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
+| 12 | Outstanding | No durable baseline implementation found. | Baseline schema/store, init/show/update flows, CLI/WPF surface, and tests. |
+| 13 | Outstanding | `SyncMode.TwoWay`, `ConflictPolicy`, and approval-direction values exist as forward-compatible schema hooks. | Two-way planner/executor, conflict records/resolution UI, baseline use, reports, and tests. |
+| 14 | Outstanding with partial prerequisites | Console service host, pairing-key helpers, launch profiles, WPF report list/open commands, and some cleanup primitives exist. | Windows-service installation, generated endpoint setup/pairing bundles, ACL/service-account hardening, throttling/low-priority IO, retention policy, report-history polish, installer/bootstrap tests. |
+
 ## 9. Three large milestones (mapped to phases)
 
 1. **Local verified one-way sync** — Phases 0–3. No services, no WPF, no network. Driven by tests and the CLI.
 2. **Staged transfer with master and endpoint roles** — Phases 4–7. In-process first; then split across two service-host processes; then resumable.
-3. **WPF on top of a working engine** — Phase 8. Control channel, ViewModels, WPF executable, end-to-end UI run.
+3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, and 8.6. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, and suspicious-plan guards.
 
-Phases 9+ are advanced features and hardening.
+Phases 9+ are still outstanding advanced features and hardening, with a few forward-compatible
+schema hooks already present.
 
 ---
 
@@ -997,7 +1027,8 @@ WPF executable (`AegisSync.Presentation.Wpf`):
 - Minimal Views for service status, job monitoring/control, submit-existing-plan workflow, profile listing, and report summaries.
 - Show master service connection status.
 - Code-behind reserved for WPF-specific view mechanics only; no sync logic.
-- No `AegisSync.Presentation.Wpf.Tests`: keep most UI logic in `AegisSync.Presentation` and avoid early UI automation.
+- WPF smoke automation now lives in `AegisSync.Presentation.Wpf.Tests`, while most UI logic
+  remains in `AegisSync.Presentation` for fast ViewModel testing.
 
 Architectural notes:
 
@@ -1334,7 +1365,8 @@ propagation event rather than an ordinary synchronization.
 - Plan/submission tests for suspicious batch detection: high overwrite count, overwrite bytes,
   same-size overwrite waves, suspicious new-extension waves, and normal-change false-positive
   control in the current model.
-- Scheduled-job tests proving automation cannot bypass the suspicious-batch guard.
+- Once scheduled jobs exist, scheduled-job tests must prove automation cannot bypass the
+  suspicious-batch guard.
 
 ### Exit criteria
 
@@ -1347,9 +1379,23 @@ propagation event rather than an ordinary synchronization.
 - HTTP and service-based submissions obey the same suspicious-batch policy as interactive submits.
 - All docs and standards stop treating allowlists as a mandatory invariant.
 
+### Deferred Phase 8.6 follow-up item
+
+Track this as a Phase 8.6 completion follow-up once the prerequisite product surfaces exist:
+
+- Add suspicious delete-wave detection when plans can represent explicit delete actions.
+- Add scheduled-job/automation coverage proving scheduled execution cannot bypass the same
+  suspicious-batch guard used by CLI submit, CLI execute, HTTP submit, and service submission.
+- Update the safety requirements, CLI/service documentation, and tests at the same time so
+  delete-wave and scheduled-job guard behavior are described consistently.
+
 ---
 
 ## Phase 9 — Deep verification
+
+Status: implemented. `DeepVerificationService`, `aegissync verify --profile ... --mode deep-all`,
+Markdown/JSON deep-audit reports, WPF profile action, durable master-service wizard task
+orchestration, and opt-in large-sample performance-posture coverage are in place.
 
 ### Purpose
 
@@ -1382,6 +1428,10 @@ Run deep verify against a known-good and a known-bad fixture; observe explicit s
 
 - Application: deep-verify finds mismatches on a corrupted fixture.
 - Infrastructure: report includes per-file expected/actual hash for mismatches.
+- Service/Presentation: WPF-requested deep verification is queued as a durable wizard task and
+  writes inspectable report paths.
+- Performance posture: representative large-sample test is available behind
+  `AEGISSYNC_RUN_PERF_TESTS=1` so the default suite remains fast (`QR-TEST-004`).
 
 ### Exit criteria
 
@@ -1390,6 +1440,9 @@ Run deep verify against a known-good and a known-bad fixture; observe explicit s
 ---
 
 ## Phase 10 — Quarantine and rename-incoming policies
+
+Status: outstanding. The domain contains preparatory policy values, but quarantine and
+rename-incoming are not yet executable plan actions or user-facing CLI/WPF workflows.
 
 ### Purpose
 
@@ -1432,6 +1485,9 @@ Run a plan where an incoming file would overwrite a different existing file, wit
 
 ## Phase 11 — One-way right-to-left
 
+Status: outstanding. `SyncMode.OneWayRightToLeft` exists as a forward-compatible schema value, but
+the current planner rejects it and only one-way left-to-right execution is implemented.
+
 ### Purpose
 
 Mirror of one-way left-to-right with direction reversed.
@@ -1468,6 +1524,8 @@ Reverse-direction equivalent of the Phase 5 manual procedure.
 ---
 
 ## Phase 12 — Baseline state for two-way sync
+
+Status: outstanding. No durable baseline schema/store or CLI/WPF baseline workflow is implemented.
 
 ### Purpose
 
@@ -1510,6 +1568,9 @@ Initialize a baseline on a small folder pair; verify the baseline file contents;
 
 ## Phase 13 — Two-way plan generation and execution
 
+Status: outstanding. `SyncMode.TwoWay`, conflict policy, and directional approval values exist as
+schema hooks, but two-way planning, conflict resolution, execution, and reports are not implemented.
+
 ### Purpose
 
 Add two-way synchronization with explicit conflict records.
@@ -1548,6 +1609,11 @@ Modify both sides between two scans; produce a two-way plan; confirm conflicts a
 ---
 
 ## Phase 14 — Operational hardening
+
+Status: outstanding with partial prerequisites. The console service host, pairing helpers, launch
+profiles, WPF reports surface, and safety primitives exist, but production installation,
+deployment-time pairing bundles, service-account/ACL hardening, throttling, retention policy, and
+installer/bootstrap tests are not implemented.
 
 ### Purpose
 

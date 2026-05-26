@@ -75,6 +75,51 @@ public sealed class MasterEngineHttpContractTests
     }
 
     [Fact]
+    public async Task WizardTask_DeepVerification_WritesReportsAndResultPaths()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var left = Path.Combine(host.JobsRoot, "..", "VerifyLeft");
+        var right = Path.Combine(host.JobsRoot, "..", "VerifyRight");
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        await File.WriteAllTextAsync(Path.Combine(left, "same.txt"), "same");
+        await File.WriteAllTextAsync(Path.Combine(right, "same.txt"), "same");
+        await File.WriteAllTextAsync(Path.Combine(left, "different.txt"), "left");
+        await File.WriteAllTextAsync(Path.Combine(right, "different.txt"), "right");
+
+        await client.SaveProfileAsync(new SaveProfileRequestDto(
+            "verify-profile",
+            new ProfileDto(
+                SchemaVersion: "1",
+                Id: "verify-profile",
+                Name: "Verify Profile",
+                FolderPairs:
+                [
+                    new FolderPairDto(
+                        "pair-1", "Pair 1", true,
+                        left, right,
+                        null, null,
+                        "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                        "ReportOnly", "LeaveUnresolved")
+                ],
+                Endpoints: [])));
+
+        var started = await client.StartDeepVerificationTaskAsync(new DeepVerificationRequestDto("verify-profile"));
+        Assert.Equal("DeepVerification", started.Kind);
+
+        var completed = await WaitForWizardTaskAsync(client, started.TaskId);
+
+        Assert.Equal("Succeeded", completed.Status);
+        Assert.NotNull(completed.DeepVerificationResult);
+        Assert.Equal(1, completed.DeepVerificationResult!.Problems);
+        Assert.True(File.Exists(completed.DeepVerificationResult.MarkdownReportPath));
+        Assert.True(File.Exists(completed.DeepVerificationResult.JsonReportPath));
+        Assert.StartsWith(host.DeepVerificationRoot, completed.DeepVerificationResult.OutputFolder, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task WizardTask_ClearCompleted_RemovesTerminalRecordsOnly()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

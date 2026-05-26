@@ -38,6 +38,23 @@ public static class MasterEngineEndpoints
             return Results.Ok(tasks.StartPreflight(request));
         });
 
+        app.MapPost("/wizard/tasks/deep-verification", (
+            DeepVerificationRequestDto request,
+            MasterServiceOptions options,
+            WizardTaskService tasks) =>
+        {
+            if (string.IsNullOrWhiteSpace(options.ProfilesFolder))
+                return Results.BadRequest(new { error = "profiles-folder-not-configured" });
+            if (!IsSafeProfileName(request.ProfileName))
+                return Results.BadRequest(new { error = "unsafe-profile-name", name = request.ProfileName });
+
+            var path = Path.Combine(options.ProfilesFolder, request.ProfileName + ".profile.json");
+            if (!File.Exists(path))
+                return Results.NotFound(new { error = "profile-not-found", name = request.ProfileName });
+
+            return Results.Ok(tasks.StartDeepVerification(request));
+        });
+
         app.MapGet("/wizard/tasks", (
             WizardTaskService tasks) =>
         {

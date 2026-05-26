@@ -46,6 +46,9 @@
                     <Button AutomationProperties.AutomationId="Nav.Profiles"
                             Content="Profiles" Margin="8" Padding="8,6"
                             Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Profiles}" />
+                    <Button AutomationProperties.AutomationId="Nav.Tasks"
+                            Content="Tasks" Margin="8" Padding="8,6"
+                            Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.WizardTasks}" />
                     <Button AutomationProperties.AutomationId="Nav.Reports"
                             Content="Reports" Margin="8" Padding="8,6"
                             Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Reports}" />
@@ -73,6 +76,9 @@
                             </DataTrigger>
                             <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Profiles}">
                                 <Setter Property="Content" Value="{Binding Profiles}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.WizardTasks}">
+                                <Setter Property="Content" Value="{Binding WizardTasks}" />
                             </DataTrigger>
                             <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Reports}">
                                 <Setter Property="Content" Value="{Binding Reports}" />

@@ -101,4 +101,85 @@ public class ReportWriterTests
         Assert.Contains("MarkerReferencesMissingPayload", md);
         Assert.Contains("| Abandoned | 2 |", md);
     }
+
+    [Fact]
+    public void Markdown_DeepVerification_IncludesProblemSummary()
+    {
+        var md = new MarkdownReportWriter().Render(SampleDeepVerificationReport());
+
+        Assert.Contains("deep verification report", md);
+        Assert.Contains("| Matched | 1 |", md);
+        Assert.Contains("| Problems | 1 |", md);
+        Assert.Contains("`different.txt`", md);
+    }
+
+    [Fact]
+    public void Json_DeepVerification_IsValidAndIncludesEntries()
+    {
+        var json = new JsonReportWriter().Render(SampleDeepVerificationReport());
+
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        Assert.Equal("1", doc.RootElement.GetProperty("schemaVersion").GetString());
+        Assert.Equal(1, doc.RootElement.GetProperty("summary").GetProperty("problems").GetInt32());
+        Assert.Contains("\"status\": \"Mismatched\"", json);
+    }
+
+    private static DeepVerificationReport SampleDeepVerificationReport() => new()
+    {
+        RunId = "verify-1",
+        GeneratedAt = new DateTimeOffset(2026, 5, 26, 12, 0, 0, TimeSpan.Zero),
+        ProfileId = "profile-1",
+        ProfileName = "Profile 1",
+        Summary = new DeepVerificationSummary
+        {
+            PairCount = 1,
+            Matched = 1,
+            Mismatched = 1,
+            OnlyInLeft = 0,
+            OnlyInRight = 0,
+            Unstable = 0,
+            Errors = 0
+        },
+        Pairs =
+        [
+            new DeepVerificationPairReport
+            {
+                PairId = "pair-1",
+                DisplayName = "Pair 1",
+                LeftRoot = @"C:\Left",
+                RightRoot = @"D:\Right",
+                Summary = new DeepVerificationSummary
+                {
+                    PairCount = 1,
+                    Matched = 1,
+                    Mismatched = 1,
+                    OnlyInLeft = 0,
+                    OnlyInRight = 0,
+                    Unstable = 0,
+                    Errors = 0
+                },
+                Entries =
+                [
+                    new DeepVerificationEntry
+                    {
+                        RelativePath = "same.txt",
+                        Status = DeepVerificationStatus.Matched,
+                        Side = DeepVerificationSide.Both,
+                        LeftChecksum = "aaa",
+                        RightChecksum = "aaa",
+                        Message = "Checksums match."
+                    },
+                    new DeepVerificationEntry
+                    {
+                        RelativePath = "different.txt",
+                        Status = DeepVerificationStatus.Mismatched,
+                        Side = DeepVerificationSide.Both,
+                        LeftChecksum = "aaa",
+                        RightChecksum = "bbb",
+                        Message = "Checksums differ."
+                    }
+                ]
+            }
+        ]
+    };
 }

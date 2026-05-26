@@ -158,6 +158,15 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
     }
 
+    public async Task<WizardTaskDto> StartDeepVerificationTaskAsync(
+        DeepVerificationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("wizard/tasks/deep-verification", request, JsonOptions, cancellationToken);
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
     public async Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
     {
         var response = await _http.GetAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}", cancellationToken);

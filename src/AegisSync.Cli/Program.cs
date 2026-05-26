@@ -8,6 +8,10 @@ var planWriter = new JsonSyncPlanWriter();
 var profileRepo = new JsonProfileRepository();
 var fs = new SystemFileSystem();
 var preflightService = new PreflightService(fs);
+var deepVerificationService = new DeepVerificationService(
+    new FileSystemReader(),
+    hashCalculator,
+    clock);
 var jobRoot = FileSystemJobStore.DefaultRoot;
 var jobStore = new FileSystemJobStore(jobRoot, clock);
 var localExecutor = new LocalSyncExecutor(fs, hashCalculator, clock);
@@ -37,6 +41,7 @@ rootCommand.Add(CompareCommand.Build(manifestReader));
 rootCommand.Add(PlanCommand.Build(manifestReader, planWriter, clock));
 rootCommand.Add(ProfileCommand.Build(profileRepo));
 rootCommand.Add(PreflightCommand.Build(profileRepo, planReader, preflightService, jobRoot));
+rootCommand.Add(VerifyCommand.Build(profileRepo, deepVerificationService, mdReportWriter, jsonReportWriter));
 rootCommand.Add(ExecuteCommand.Build(
     planReader,
     jobStore,

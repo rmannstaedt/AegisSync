@@ -28,6 +28,7 @@ public interface IMasterControlClient
     Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartDeepVerificationTaskAsync(DeepVerificationRequestDto request, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default);
     Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
@@ -133,7 +134,8 @@ public sealed record WizardTaskDto(
     ScanResultDto? ScanResult,
     PlanResultDto? PlanResult,
     PreflightResultDto? PreflightResult,
-    string? ErrorMessage);
+    string? ErrorMessage,
+    DeepVerificationResultDto? DeepVerificationResult = null);
 
 public sealed record WizardTaskProgressDto(
     string? Stage,
@@ -198,6 +200,23 @@ public sealed record PreflightIssueDto(
     string Code,
     string Message,
     string? Subject);
+
+public sealed record DeepVerificationRequestDto(string ProfileName);
+
+public sealed record DeepVerificationResultDto(
+    string RunId,
+    string OutputFolder,
+    string MarkdownReportPath,
+    string JsonReportPath,
+    int PairCount,
+    int TotalEntries,
+    int Matched,
+    int Mismatched,
+    int OnlyInLeft,
+    int OnlyInRight,
+    int Unstable,
+    int Errors,
+    int Problems);
 
 public sealed record ProfileSummaryDto(
     string Name,        // filename without .profile.json

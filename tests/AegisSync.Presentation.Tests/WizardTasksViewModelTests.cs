@@ -36,6 +36,45 @@ public sealed class WizardTasksViewModelTests
         Assert.False(vm.SelectedTask.CanCancel);
     }
 
+    [Fact]
+    public async Task Refresh_DeepVerificationTask_ExposesReportPathAndProblemCount()
+    {
+        var client = new FakeMasterControlClient();
+        client.WizardTasks.Add(new WizardTaskDto(
+            "task-deep",
+            "DeepVerification",
+            "Succeeded",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            new WizardTaskProgressDto("Deep verification complete.", 2, 0, 0, null),
+            ScanResult: null,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            DeepVerificationResult: new DeepVerificationResultDto(
+                "task-deep",
+                @"C:\verify\task-deep",
+                @"C:\verify\task-deep\deep-verification.md",
+                @"C:\verify\task-deep\deep-verification.json",
+                1,
+                2,
+                1,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1)));
+        var vm = new WizardTasksViewModel(client);
+
+        await vm.RefreshAsync();
+
+        var row = Assert.Single(vm.Tasks);
+        Assert.Equal(@"C:\verify\task-deep\deep-verification.md", row.ResultPath);
+        Assert.Equal(1, row.DeepVerificationProblems);
+    }
+
     private static WizardTaskDto Task(
         string id,
         string kind,

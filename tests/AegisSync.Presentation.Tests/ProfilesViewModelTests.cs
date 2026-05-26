@@ -33,4 +33,25 @@ public sealed class ProfilesViewModelTests
         Assert.Equal("Nightly Copy", saved.Profile.Name);
         Assert.Equal("nightly-copy", editor.ProfileName);
     }
+
+    [Fact]
+    public async Task StartDeepVerification_QueuesSelectedProfileTask()
+    {
+        var client = new FakeMasterControlClient();
+        client.Profiles.Add(new ProfileSummaryDto("nightly", @"C:\profiles\nightly.profile.json", "profile-1", "Nightly", 1));
+        var editor = new ProfileEditorViewModel(client);
+        var tasks = new WizardTasksViewModel(client);
+        var vm = new ProfilesViewModel(client, editor, tasks);
+
+        await vm.RefreshAsync();
+        vm.SelectedProfile = vm.Profiles.Single();
+
+        await vm.StartDeepVerificationAsync();
+
+        var request = Assert.Single(client.DeepVerificationCalls);
+        Assert.Equal("nightly", request.ProfileName);
+        Assert.Contains("Deep verification queued", vm.StatusMessage);
+        Assert.Single(tasks.Tasks);
+        Assert.Equal("DeepVerification", tasks.Tasks[0].Kind);
+    }
 }
