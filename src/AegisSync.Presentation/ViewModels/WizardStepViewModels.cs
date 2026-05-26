@@ -176,6 +176,23 @@ public partial class FolderPairsStepViewModel : ObservableObject
         OnPropertyChanged(nameof(IsReady));
     }
 
+    public void LoadDraftPairs(IReadOnlyList<WizardPair> pairs)
+    {
+        Reset();
+        if (pairs.Count == 0)
+            return;
+
+        var first = pairs[0];
+        LeftPath = first.LeftPath;
+        RightPath = first.RightPath;
+        SyncMode = first.SyncMode;
+        CompareMode = first.CompareMode;
+        foreach (var pair in pairs)
+            JobPairs.Add(pair);
+
+        OnPropertyChanged(nameof(IsReady));
+    }
+
     // Apply a profile's first folder pair to populate the form (Phase 8.1 first cut handles
     // one-pair profiles; multi-pair selection is a follow-up).
     public void ApplyProfilePair(ProfileSummaryDto summary, FolderPairDto pair)
@@ -493,8 +510,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private string? _reasonFilter;
 
+    [ObservableProperty]
+    private bool _isApproved;
+
     public IReadOnlyList<string> TypeFilters { get; } = ["All", "CopyNew", "CopyOverwrite", "Verify", "Report"];
-    public IReadOnlyList<string> ApprovalFilters { get; } = ["All", "Process", "Ignore", "LeftToRight", "RightToLeft"];
+    public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } =
+    [
+        new("All", "All decisions"),
+        new("Process", "Include (process)"),
+        new("Ignore", "Skip (ignore)")
+    ];
     public ObservableCollection<string> ReasonFilters { get; } = [];
 
     public void Load(PlanResultDto plan)
@@ -508,6 +533,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         TypeFilter = "All";
         ApprovalFilter = "All";
         ReasonFilter = "All";
+        IsApproved = false;
         ApplyFilters();
         NotifyPlanStatsChanged();
     }
@@ -521,6 +547,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         TypeFilter = null;
         ApprovalFilter = null;
         ReasonFilter = null;
+        IsApproved = false;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
     }
@@ -532,6 +559,19 @@ public partial class PlanReviewStepViewModel : ObservableObject
         : new PlanApprovalRequestDto(
             Plan.PlanPath,
             Actions.Select(a => new PlanActionApprovalDto(a.ActionId, a.Approval)).ToArray());
+
+    public PlanResultDto? ToPlanResult() => Plan is null
+        ? null
+        : Plan with
+        {
+            Actions = Actions.Select(a => new PlanActionDto(
+                a.ActionId,
+                a.RelativePath,
+                a.Type,
+                a.Reason,
+                a.ExpectedSizeBytes,
+                a.Approval)).ToArray()
+        };
 
     public string Summary => Plan is null
         ? ""
@@ -548,7 +588,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public int IgnoreCount => FilteredActions.Count(a => string.Equals(a.Approval, "Ignore", StringComparison.OrdinalIgnoreCase));
     public string Statistics => Plan is null
         ? ""
-        : $"Showing {FilteredCount:N0} of {AllCount:N0} action(s)  ·  bytes≈{FilteredBytes:N0}  ·  process={ProcessCount:N0}  ·  ignore={IgnoreCount:N0}";
+        : $"Showing {FilteredCount:N0} of {AllCount:N0} action(s)  ·  bytes≈{FilteredBytes:N0}  ·  include={ProcessCount:N0}  ·  skip={IgnoreCount:N0}";
 
     [RelayCommand]
     public void SetTypeFilter(string? type) => TypeFilter = string.IsNullOrWhiteSpace(type) ? "All" : type;
@@ -557,7 +597,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
     partial void OnTypeFilterChanged(string? value) => ApplyFilters();
     partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
     partial void OnReasonFilterChanged(string? value) => ApplyFilters();
-
     private void AddAction(PlanActionReviewViewModel action)
     {
         action.PropertyChanged += OnActionPropertyChanged;
@@ -621,6 +660,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void NotifyPlanStatsChanged()
     {
         OnPropertyChanged(nameof(HasPlan));
+        OnPropertyChanged(nameof(IsApproved));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(AllCount));
         OnPropertyChanged(nameof(CopyNewCount));
@@ -637,6 +677,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
 public partial class PlanActionReviewViewModel : ObservableObject
 {
+    private readonly string _fileName;
+    private readonly string _parentPath;
+
     public PlanActionReviewViewModel(PlanActionDto action)
     {
         ActionId = action.ActionId;
@@ -644,6 +687,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
         Type = action.Type;
         Reason = action.Reason;
         ExpectedSizeBytes = action.ExpectedSizeBytes;
+        _fileName = GetFileName(action.RelativePath);
+        _parentPath = GetParentPath(action.RelativePath);
         Approval = string.IsNullOrWhiteSpace(action.Approval) ? "Process" : action.Approval;
     }
 
@@ -652,8 +697,88 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string Type { get; }
     public string Reason { get; }
     public long? ExpectedSizeBytes { get; }
-    public IReadOnlyList<string> AvailableApprovals { get; } = ["Process", "Ignore"];
+    public string FileKindLabel => GetFileKindLabel(_fileName);
+    public bool LeftFileExists => !string.Equals(Reason, "OnlyInRight", StringComparison.OrdinalIgnoreCase);
+    public bool RightFileExists => !string.Equals(Reason, "OnlyInLeft", StringComparison.OrdinalIgnoreCase);
+    public string LeftFileName => LeftFileExists ? _fileName : "";
+    public string RightFileName => RightFileExists ? _fileName : "";
+    public string LeftDetail => LeftFileExists ? _parentPath : "<not present>";
+    public string RightDetail => RightFileExists ? _parentPath : "<not present>";
+    public string OperationGlyph => Type switch
+    {
+        "CopyNew" => "→+",
+        "CopyOverwrite" => "→",
+        "Verify" => "✓",
+        _ => "!"
+    };
+    public string OperationLabel => Type switch
+    {
+        "CopyNew" => "Create on right",
+        "CopyOverwrite" => "Overwrite right",
+        "Verify" => "Verify",
+        _ => "Report only"
+    };
+    public string OperationToolTip =>
+        $"{OperationLabel}. Include keeps this planned action in the submitted job; skip leaves it out.";
+
+    public bool IsIncluded
+    {
+        get => string.Equals(Approval, "Process", StringComparison.OrdinalIgnoreCase);
+        set
+        {
+            if (value && !IsIncluded)
+                Approval = "Process";
+        }
+    }
+
+    public bool IsSkipped
+    {
+        get => string.Equals(Approval, "Ignore", StringComparison.OrdinalIgnoreCase);
+        set
+        {
+            if (value && !IsSkipped)
+                Approval = "Ignore";
+        }
+    }
 
     [ObservableProperty]
     private string _approval = "Process";
+
+    partial void OnApprovalChanged(string value)
+    {
+        OnPropertyChanged(nameof(IsIncluded));
+        OnPropertyChanged(nameof(IsSkipped));
+    }
+
+    private static string GetFileName(string relativePath)
+    {
+        var normalized = NormalizePathForDisplay(relativePath);
+        var fileName = Path.GetFileName(normalized);
+        return string.IsNullOrWhiteSpace(fileName) ? relativePath : fileName;
+    }
+
+    private static string GetParentPath(string relativePath)
+    {
+        var normalized = NormalizePathForDisplay(relativePath);
+        var parent = Path.GetDirectoryName(normalized);
+        if (string.IsNullOrWhiteSpace(parent))
+            return "";
+
+        return parent.Replace(Path.DirectorySeparatorChar, '/');
+    }
+
+    private static string GetFileKindLabel(string fileName)
+    {
+        var extension = Path.GetExtension(fileName);
+        if (string.IsNullOrWhiteSpace(extension))
+            return "FILE";
+
+        var label = extension.TrimStart('.').ToUpperInvariant();
+        return label.Length <= 4 ? label : label[..4];
+    }
+
+    private static string NormalizePathForDisplay(string relativePath) =>
+        relativePath.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
 }
+
+public sealed record PlanActionDecisionOption(string Value, string Label);

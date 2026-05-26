@@ -97,6 +97,26 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public void CanGoNext_FromPlanReview_RequiresExplicitPlanApproval()
+    {
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
+        {
+            CurrentStep = WizardStep.PlanReview
+        };
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 10,
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
+
+        Assert.False(vm.CanGoNext);
+
+        vm.PlanReviewStep.IsApproved = true;
+        Assert.True(vm.CanGoNext);
+    }
+
+    [Fact]
     public void Back_FromCompare_ClearsPlanPath_AndResetsCompareStep()
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
@@ -231,7 +251,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public void DefinitionNavigationLabel_SwitchesBetweenNewAndResume()
+    public void DefinitionNavigationLabel_SwitchesBetweenNewAndCurrentDefinition()
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient());
 
@@ -239,12 +259,79 @@ public sealed class NewJobWizardViewModelTests
         vm.PairsStep.LeftPath = @"C:\Source";
 
         Assert.True(vm.IsDefinitionInProgress);
-        Assert.Equal("Resume job definition", vm.NavigationLabel);
+        Assert.Equal("Job definition", vm.NavigationLabel);
 
         vm.BeginFreshDefinition();
 
         Assert.False(vm.IsDefinitionInProgress);
         Assert.Equal("New job", vm.NavigationLabel);
+    }
+
+    [Fact]
+    public async Task SaveDraft_PersistsCurrentPlanReviewChoices()
+    {
+        var drafts = new MemoryJobDraftStore();
+        var vm = new NewJobWizardViewModel(
+            new FakeMasterControlClient(),
+            draftStore: drafts,
+            clock: new FixedClock(new DateTimeOffset(2026, 5, 26, 8, 0, 0, TimeSpan.Zero)));
+        vm.PairsStep.LeftPath = @"D:\Photos";
+        vm.PairsStep.RightPath = @"H:\Photos";
+        vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: @"C:\scratch\plan.json",
+            LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 100,
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 100)]));
+        vm.PlanReviewStep.Actions.Single().IsSkipped = true;
+
+        await vm.SaveDraftAsync();
+
+        var draft = Assert.Single(drafts.Saved.Values);
+        Assert.Equal(@"H:\AegisSyncJobs", draft.EndpointJobsFolder);
+        Assert.Equal("Ignore", Assert.Single(Assert.Single(draft.Plans).Actions).Approval);
+        Assert.Contains("Saved draft", vm.DraftMessage);
+    }
+
+    [Fact]
+    public async Task LoadDraft_RestoresPlanReviewDefinition()
+    {
+        var drafts = new MemoryJobDraftStore();
+        var draft = new JobDraftDto(
+            "draft-1",
+            "Photos draft",
+            DateTimeOffset.UtcNow,
+            @"H:\AegisSyncJobs",
+            CurrentPairIndex: 0,
+            Pairs:
+            [
+                new WizardPairDraftDto(
+                    "photos", "Photos",
+                    @"D:\Photos", @"H:\Photos",
+                    "OneWayLeftToRight", "Checksum", null)
+            ],
+            Plans:
+            [
+                new PlanResultDto(
+                    PlanPath: @"C:\scratch\plan.json",
+                    LeftRoot: "L", RightRoot: "R",
+                    SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalCopyBytes: 100,
+                    Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 100, "Ignore")])
+            ]);
+        await drafts.SaveAsync(draft);
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient(), draftStore: drafts);
+
+        await vm.LoadDraftAsync("draft-1");
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal(@"H:\AegisSyncJobs", vm.EndpointJobsFolder);
+        Assert.Equal("Pair 1 of 1: Photos", vm.CurrentPairLabel);
+        Assert.Equal("Ignore", Assert.Single(vm.PlanReviewStep.Actions).Approval);
+        Assert.False(vm.PlanReviewStep.IsApproved);
     }
 
     [Fact]
@@ -341,6 +428,7 @@ public sealed class NewJobWizardViewModelTests
         await vm.NextAsync(); // pair 1 compare
         await vm.NextAsync(); // pair 1 review
         vm.PlanReviewStep.Actions.Single().Approval = "Ignore";
+        vm.PlanReviewStep.IsApproved = true;
         await vm.NextAsync(); // save pair 1, pair 2 preflight
 
         Assert.Equal(WizardStep.Preflight, vm.CurrentStep);
@@ -348,6 +436,7 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync(); // pair 2 compare
         await vm.NextAsync(); // pair 2 review
+        vm.PlanReviewStep.IsApproved = true;
         await vm.NextAsync(); // submit step
 
         Assert.Equal(WizardStep.Submit, vm.CurrentStep);
@@ -373,4 +462,40 @@ public sealed class NewJobWizardViewModelTests
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
             "ReportOnly", "LeaveUnresolved");
+
+    private sealed class MemoryJobDraftStore : IJobDraftStore
+    {
+        public Dictionary<string, JobDraftDto> Saved { get; } = new(StringComparer.Ordinal);
+
+        public Task SaveAsync(JobDraftDto draft, CancellationToken cancellationToken = default)
+        {
+            Saved[draft.DraftId] = draft;
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<JobDraftSummaryDto>> ListAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JobDraftSummaryDto>>(Saved.Values
+                .Select(d => new JobDraftSummaryDto(
+                    d.DraftId,
+                    d.DisplayName,
+                    d.SavedAt,
+                    d.Plans.Count,
+                    d.Plans.Sum(p => p.TotalActions),
+                    d.EndpointJobsFolder))
+                .ToArray());
+
+        public Task<JobDraftDto?> LoadAsync(string draftId, CancellationToken cancellationToken = default) =>
+            Task.FromResult(Saved.GetValueOrDefault(draftId));
+
+        public Task DeleteAsync(string draftId, CancellationToken cancellationToken = default)
+        {
+            Saved.Remove(draftId);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : IClock
+    {
+        public DateTimeOffset UtcNow => now;
+    }
 }

@@ -22,6 +22,7 @@
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <TextBlock Grid.Row="0" Text="New job" FontSize="20" FontWeight="Bold" Margin="0,0,0,8" />
@@ -232,26 +233,36 @@
                                Foreground="Gray" Margin="0,0,0,8" />
 
                     <WrapPanel Grid.Row="3" Margin="0,0,0,8">
-                        <TextBlock Text="Categories:" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <Button Content="{Binding AllCount, StringFormat='All {0:N0}'}"
+                        <TextBlock Text="Action types:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <Button Content="{Binding AllCount}"
+                                ContentStringFormat="All {0:N0}"
                                 Command="{Binding SetTypeFilterCommand}"
                                 CommandParameter="All"
+                                ToolTip="Show every planned action."
                                 Margin="0,0,6,4" Padding="10,3" />
-                        <Button Content="{Binding CopyNewCount, StringFormat='Copy new {0:N0}'}"
+                        <Button Content="{Binding CopyNewCount}"
+                                ContentStringFormat="Copy new {0:N0}"
                                 Command="{Binding SetTypeFilterCommand}"
                                 CommandParameter="CopyNew"
+                                ToolTip="Show files that exist on the left side and will be copied to the right side."
                                 Margin="0,0,6,4" Padding="10,3" />
-                        <Button Content="{Binding CopyOverwriteCount, StringFormat='Overwrite {0:N0}'}"
+                        <Button Content="{Binding CopyOverwriteCount}"
+                                ContentStringFormat="Overwrite {0:N0}"
                                 Command="{Binding SetTypeFilterCommand}"
                                 CommandParameter="CopyOverwrite"
+                                ToolTip="Show files where the destination will be overwritten by the approved source version."
                                 Margin="0,0,6,4" Padding="10,3" />
-                        <Button Content="{Binding VerifyCount, StringFormat='Verify {0:N0}'}"
+                        <Button Content="{Binding VerifyCount}"
+                                ContentStringFormat="Verify {0:N0}"
                                 Command="{Binding SetTypeFilterCommand}"
                                 CommandParameter="Verify"
+                                ToolTip="Show actions that verify file state without copying."
                                 Margin="0,0,6,4" Padding="10,3" />
-                        <Button Content="{Binding ReportCount, StringFormat='Report {0:N0}'}"
+                        <Button Content="{Binding ReportCount}"
+                                ContentStringFormat="Report {0:N0}"
                                 Command="{Binding SetTypeFilterCommand}"
                                 CommandParameter="Report"
+                                ToolTip="Show report-only actions that will not copy data."
                                 Margin="0,0,6,4" Padding="10,3" />
                         <TextBlock Text="{Binding Statistics}" VerticalAlignment="Center" Margin="8,0,0,4" />
                     </WrapPanel>
@@ -265,28 +276,180 @@
                         <TextBlock Text="Reason:" VerticalAlignment="Center" Margin="0,0,4,0" />
                         <ComboBox ItemsSource="{Binding ReasonFilters}" SelectedItem="{Binding ReasonFilter, Mode=TwoWay}"
                                   Width="160" Margin="0,0,12,4" />
-                        <TextBlock Text="Approval:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <ComboBox ItemsSource="{Binding ApprovalFilters}" SelectedItem="{Binding ApprovalFilter, Mode=TwoWay}"
-                                  Width="130" Margin="0,0,0,4" />
+                        <TextBlock Text="Decision:" VerticalAlignment="Center" Margin="0,0,4,0">
+                            <TextBlock.ToolTip>
+                                <TextBlock TextWrapping="Wrap" MaxWidth="360"
+                                           Text="Filter by what AegisSync will do with each planned action. Include keeps the action in the submitted job; Skip leaves it out." />
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <ComboBox ItemsSource="{Binding DecisionFilters}"
+                                  SelectedValue="{Binding ApprovalFilter, Mode=TwoWay}"
+                                  SelectedValuePath="Value"
+                                  DisplayMemberPath="Label"
+                                  Width="160" Margin="0,0,0,4">
+                            <ComboBox.ToolTip>
+                                <TextBlock TextWrapping="Wrap" MaxWidth="360"
+                                           Text="Include keeps matching actions in the submitted job. Skip shows actions marked to be ignored." />
+                            </ComboBox.ToolTip>
+                        </ComboBox>
                     </WrapPanel>
 
                     <DataGrid Grid.Row="5" ItemsSource="{Binding FilteredActions}" AutoGenerateColumns="False"
                               IsReadOnly="False" HeadersVisibility="Column"
-                              MinHeight="220">
+                              MinHeight="220"
+                              RowHeight="38"
+                              ScrollViewer.HorizontalScrollBarVisibility="Auto">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Action" Binding="{Binding ActionId}" Width="100" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Type" Binding="{Binding Type}" Width="120" IsReadOnly="True" />
-                            <DataGridTemplateColumn Header="Approval" Width="110">
+                            <DataGridTemplateColumn Header="Left" Width="2*">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <ComboBox ItemsSource="{Binding AvailableApprovals}"
-                                                  SelectedItem="{Binding Approval, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                        <Grid Margin="2,1" ToolTip="{Binding RelativePath}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="34" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="28" Height="20" CornerRadius="2" BorderThickness="1"
+                                                    HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#E7F5FF" />
+                                                        <Setter Property="BorderBrush" Value="#74B9E7" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding LeftFileExists}" Value="False">
+                                                                <Setter Property="Background" Value="#EEF0F2" />
+                                                                <Setter Property="BorderBrush" Value="#C9D1D9" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding FileKindLabel}" FontSize="9" FontWeight="Bold"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           Foreground="#57606A" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding LeftFileName}" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#24292F" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding LeftFileExists}" Value="False">
+                                                                    <Setter Property="Foreground" Value="#8C959F" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <TextBlock Text="{Binding LeftDetail}" FontSize="11"
+                                                           Foreground="#6E7781"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="140" IsReadOnly="True" />
+                            <DataGridTemplateColumn Header="Operation" Width="116">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
+                                                    ToolTip="{Binding OperationToolTip}">
+                                            <ToggleButton Content="{Binding OperationGlyph}"
+                                                          IsChecked="{Binding IsIncluded, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                          Width="48" Height="24"
+                                                          FontWeight="Bold"
+                                                          ToolTip="{Binding OperationToolTip}">
+                                                <ToggleButton.Style>
+                                                    <Style TargetType="ToggleButton">
+                                                        <Setter Property="Foreground" Value="#1A7F37" />
+                                                        <Setter Property="Background" Value="#F6F8FA" />
+                                                        <Setter Property="BorderBrush" Value="#D0D7DE" />
+                                                        <Setter Property="BorderThickness" Value="1" />
+                                                        <Setter Property="Padding" Value="4,1" />
+                                                        <Style.Triggers>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter Property="Background" Value="#BFF3CA" />
+                                                                <Setter Property="BorderBrush" Value="#2DA44E" />
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ToggleButton.Style>
+                                            </ToggleButton>
+                                            <ToggleButton Content="—"
+                                                          IsChecked="{Binding IsSkipped, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                          Width="36" Height="24"
+                                                          FontWeight="Bold"
+                                                          Margin="4,0,0,0"
+                                                          ToolTip="Skip this planned action; leave it out of the submitted job.">
+                                                <ToggleButton.Style>
+                                                    <Style TargetType="ToggleButton">
+                                                        <Setter Property="Foreground" Value="#57606A" />
+                                                        <Setter Property="Background" Value="#F6F8FA" />
+                                                        <Setter Property="BorderBrush" Value="#D0D7DE" />
+                                                        <Setter Property="BorderThickness" Value="1" />
+                                                        <Setter Property="Padding" Value="4,1" />
+                                                        <Style.Triggers>
+                                                            <Trigger Property="IsChecked" Value="True">
+                                                                <Setter Property="Background" Value="#D8DEE4" />
+                                                                <Setter Property="BorderBrush" Value="#8C959F" />
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </ToggleButton.Style>
+                                            </ToggleButton>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTemplateColumn Header="Right" Width="2*">
+                                <DataGridTemplateColumn.CellTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="2,1" ToolTip="{Binding RelativePath}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="34" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Width="28" Height="20" CornerRadius="2" BorderThickness="1"
+                                                    HorizontalAlignment="Left" VerticalAlignment="Center">
+                                                <Border.Style>
+                                                    <Style TargetType="Border">
+                                                        <Setter Property="Background" Value="#E7F5FF" />
+                                                        <Setter Property="BorderBrush" Value="#74B9E7" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding RightFileExists}" Value="False">
+                                                                <Setter Property="Background" Value="#EEF0F2" />
+                                                                <Setter Property="BorderBrush" Value="#C9D1D9" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </Border.Style>
+                                                <TextBlock Text="{Binding FileKindLabel}" FontSize="9" FontWeight="Bold"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                           Foreground="#57606A" />
+                                            </Border>
+                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding RightFileName}" FontWeight="SemiBold"
+                                                           TextTrimming="CharacterEllipsis">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#24292F" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding RightFileExists}" Value="False">
+                                                                    <Setter Property="Foreground" Value="#8C959F" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <TextBlock Text="{Binding RightDetail}" FontSize="11"
+                                                           Foreground="#6E7781"
+                                                           TextTrimming="CharacterEllipsis" />
+                                            </StackPanel>
+                                        </Grid>
+                                    </DataTemplate>
+                                </DataGridTemplateColumn.CellTemplate>
+                            </DataGridTemplateColumn>
+                            <DataGridTextColumn Header="Reason" Binding="{Binding Reason}" Width="115" IsReadOnly="True" />
                             <DataGridTextColumn Header="Size (bytes)" Binding="{Binding ExpectedSizeBytes}" Width="120" IsReadOnly="True" />
-                            <DataGridTextColumn Header="Path" Binding="{Binding RelativePath}" Width="*" IsReadOnly="True" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </Grid>
@@ -349,7 +512,50 @@
                          VerticalScrollBarVisibility="Auto" />
             </Border>
 
-            <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="0,12,0,0">
+            <Border Grid.Row="4"
+                    BorderBrush="#D0D7DE"
+                    BorderThickness="1"
+                    Padding="8"
+                    Margin="0,8,0,0">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <Grid DataContext="{Binding PlanReviewStep}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Margin="0,0,16,0">
+                        <TextBlock Text="Plan approval" FontWeight="Bold" />
+                        <TextBlock Text="Approve the reviewed plan to enable Next."
+                                   Foreground="Gray" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal">
+                        <CheckBox Content="Plan approved"
+                                  IsChecked="{Binding IsApproved, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,16,0"
+                                  Padding="6,3" />
+                        <Button Content="Save as draft"
+                                Command="{Binding DataContext.SaveDraftCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                Padding="10,3"
+                                Margin="0,0,12,0" />
+                        <TextBlock Text="{Binding DataContext.DraftMessage, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                   Foreground="#57606A"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <StackPanel Grid.Row="5" Orientation="Horizontal" Margin="0,12,0,0">
                 <Button AutomationProperties.AutomationId="NewJob.Back"
                         Content="Back" Command="{Binding BackCommand}"
                         Margin="0,0,8,0" Padding="14,4" />

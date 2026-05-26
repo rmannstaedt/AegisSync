@@ -113,8 +113,12 @@ fresh definition begins.
 
 Unfinished job definitions are not resumed across WPF application restarts. On startup, the UI
 requests cleanup of existing wizard task records and resets the local definition state. Within one
-running UI session, the left-navigation command says `Resume job definition` while an unfinished
+running UI session, the left-navigation command says `Job definition` while an unfinished
 definition is in progress and `New job` when no definition is in progress.
+
+The user can save an in-progress reviewed plan definition as a draft and load it later from the
+Drafts page. Drafts preserve the reviewed plan data and per-action include/skip choices, but they
+do not create or start a durable execution job.
 
 After a job is submitted, its retained preparation task records may still be inspected from a
 job-specific command in the Jobs details pane.

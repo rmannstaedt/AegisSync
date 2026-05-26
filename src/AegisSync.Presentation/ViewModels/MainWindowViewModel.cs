@@ -10,6 +10,7 @@ public partial class MainWindowViewModel : ObservableObject
     public JobsListViewModel JobsList { get; }
     public JobDetailsViewModel JobDetails { get; }
     public NewJobWizardViewModel NewJob { get; }
+    public DraftsViewModel Drafts { get; }
     public WizardTasksViewModel WizardTasks { get; }
     public ProfilesViewModel Profiles { get; }
     public ReportsListViewModel Reports { get; }
@@ -19,6 +20,7 @@ public partial class MainWindowViewModel : ObservableObject
         JobsListViewModel jobsList,
         JobDetailsViewModel jobDetails,
         NewJobWizardViewModel newJob,
+        DraftsViewModel drafts,
         WizardTasksViewModel wizardTasks,
         ProfilesViewModel profiles,
         ReportsListViewModel reports)
@@ -27,9 +29,11 @@ public partial class MainWindowViewModel : ObservableObject
         JobsList = jobsList;
         JobDetails = jobDetails;
         NewJob = newJob;
+        Drafts = drafts;
         WizardTasks = wizardTasks;
         Profiles = profiles;
         Reports = reports;
+        Drafts.DraftLoaded += (_, _) => CurrentPage = AppPage.NewJob;
     }
 
     [RelayCommand]

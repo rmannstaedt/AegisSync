@@ -11,6 +11,9 @@
             <DataTemplate DataType="{x:Type p:NewJobWizardViewModel}">
                 <views:NewJobView />
             </DataTemplate>
+            <DataTemplate DataType="{x:Type p:DraftsViewModel}">
+                <views:DraftsView />
+            </DataTemplate>
             <DataTemplate DataType="{x:Type p:WizardTasksViewModel}">
                 <views:WizardTasksView />
             </DataTemplate>

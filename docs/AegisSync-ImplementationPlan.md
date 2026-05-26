@@ -181,7 +181,7 @@ original phase ordering.
 | 7 | Implemented | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Master-side stale staged payload reaper is deferred until the reverse-direction staging model in Phase 11. |
 | 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/profiles pages, pause/resume/cancel. | Production deployment polish remains Phase 14. |
 | 8.1 | Implemented | Wizard scan/plan/preflight/profile endpoints and WPF wizard/profile editing integration. | Older synchronous endpoints remain for compatibility. |
-| 8.5 | Implemented | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, grouped submission, retained task inspection. Follow-up hardening added safe task IDs and service-lifetime task draining. | Long-term scratch/report retention remains Phase 14. |
+| 8.5 | Implemented | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection. Follow-up hardening added safe task IDs and service-lifetime task draining. | Long-term scratch/report retention remains Phase 14. |
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
@@ -1196,7 +1196,8 @@ Progress and cancellation UX:
 - Show progress separately for each folder pair and each side being scanned: current stage, files processed, bytes processed, error count, and current path where practical.
 - Add a visible Cancel command for in-progress pre-execution tasks. Cancellation records a durable cancelled state and leaves partial artifacts clearly marked for review/cleanup.
 - UI closure cancels the in-memory job-definition workflow. On next startup, WPF clears unfinished wizard preparation state and begins with an empty New Job definition.
-- While a definition is active in the current UI session, the left-nav command says `Resume job definition`; otherwise it says `New job`.
+- While a definition is active in the current UI session, the left-nav command says `Job definition`; otherwise it says `New job`.
+- Reviewed plan definitions can be saved as drafts and loaded later from the Drafts page without creating or starting an execution job.
 - Wizard task/progress details appear as a multiline status field below the New Job pages only when there is data. Submitted jobs expose retained preparation task details through a `Wizard tasks` command in the Jobs details pane.
 
 Multi-pair workflow:

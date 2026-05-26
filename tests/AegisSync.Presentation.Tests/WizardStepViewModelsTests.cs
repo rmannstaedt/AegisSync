@@ -104,6 +104,61 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(1, vm.CopyNewCount);
         Assert.Equal(1, vm.CopyOverwriteCount);
         Assert.Contains("Showing 2", vm.Statistics);
+        Assert.Contains("include=2", vm.Statistics);
+        Assert.Contains(vm.DecisionFilters, d => d.Value == "Process" && d.Label.Contains("Include"));
+        Assert.False(vm.IsApproved);
+
+        vm.IsApproved = true;
+
+        Assert.True(vm.IsApproved);
+    }
+
+    [Fact]
+    public void PlanActionReview_OperationButtons_UpdatePersistedApproval()
+    {
+        var row = new PlanActionReviewViewModel(
+            new PlanActionDto("act-0001", "photos/a.bin", "CopyNew", "OnlyInLeft", 100));
+
+        Assert.True(row.IsIncluded);
+        Assert.False(row.IsSkipped);
+        Assert.Equal("Process", row.Approval);
+        Assert.True(row.LeftFileExists);
+        Assert.False(row.RightFileExists);
+        Assert.Equal("a.bin", row.LeftFileName);
+        Assert.Equal("", row.RightFileName);
+        Assert.Equal("photos", row.LeftDetail);
+        Assert.Equal("<not present>", row.RightDetail);
+        Assert.Equal("BIN", row.FileKindLabel);
+        Assert.Equal("→+", row.OperationGlyph);
+
+        row.IsSkipped = true;
+
+        Assert.False(row.IsIncluded);
+        Assert.True(row.IsSkipped);
+        Assert.Equal("Ignore", row.Approval);
+
+        row.IsIncluded = true;
+
+        Assert.True(row.IsIncluded);
+        Assert.False(row.IsSkipped);
+        Assert.Equal("Process", row.Approval);
+    }
+
+    [Fact]
+    public void PlanActionReview_RightOnlyReport_ShowsMissingLeftSide()
+    {
+        var row = new PlanActionReviewViewModel(
+            new PlanActionDto("act-0001", "orphan.txt", "Report", "OnlyInRight", 100));
+
+        Assert.False(row.LeftFileExists);
+        Assert.True(row.RightFileExists);
+        Assert.Equal("", row.LeftFileName);
+        Assert.Equal("orphan.txt", row.RightFileName);
+        Assert.Equal("<not present>", row.LeftDetail);
+        Assert.Equal("", row.RightDetail);
+        Assert.Equal("TXT", row.FileKindLabel);
+        Assert.Equal("!", row.OperationGlyph);
+        Assert.Equal("Report only", row.OperationLabel);
     }
 
     [Fact]
