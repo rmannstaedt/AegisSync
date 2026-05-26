@@ -1,30 +1,15 @@
-using AegisSync.Application;
-using AegisSync.Domain;
-using AegisSync.Infrastructure;
-using AegisSync.Service.Roles;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Http;
-
 namespace AegisSync.Service.Http;
 
 // Phase 8.1 (ADR-017): engine-driving HTTP endpoints layered on top of ADR-014.
-// Each handler is a thin adapter around an Application service:
-//   POST /scan       → ScanService
-//   POST /plan       → ChecksumComparer/FastComparer + OneWayLeftToRightPlanGenerator
-//   POST /preflight  → PreflightService
-//   GET  /profiles   → JsonProfileRepository (lists *.profile.json from MasterServiceOptions.ProfilesFolder)
-//   GET  /profiles/{name}
-//   POST /profiles
-//
-// Manifests, diffs, and plans land in MasterServiceOptions.ScratchFolder; the wizard refers
-// to them by path through subsequent calls. Disk artefacts persist until manually cleaned.
+// Handlers validate the HTTP contract and delegate scan/plan/preflight workflow to
+// Application services. Profile endpoints remain host-local profile management adapters.
 public static class MasterEngineEndpoints
 {
     public static void MapAll(WebApplication app)
     {
         app.MapPost("/wizard/tasks/scan", (
             ScanRequestDto request,
-            WizardTaskManager tasks) =>
+            WizardTaskService tasks) =>
         {
             if (string.IsNullOrWhiteSpace(request.Folder))
                 return Results.BadRequest(new { error = "folder-required" });
@@ -36,7 +21,7 @@ public static class MasterEngineEndpoints
 
         app.MapPost("/wizard/tasks/plan", (
             PlanRequestDto request,
-            WizardTaskManager tasks) =>
+            WizardTaskService tasks) =>
         {
             if (!File.Exists(request.LeftManifestPath))
                 return Results.BadRequest(new { error = "left-manifest-not-found", path = request.LeftManifestPath });
@@ -48,20 +33,20 @@ public static class MasterEngineEndpoints
 
         app.MapPost("/wizard/tasks/preflight", (
             PreflightRequestDto request,
-            WizardTaskManager tasks) =>
+            WizardTaskService tasks) =>
         {
             return Results.Ok(tasks.StartPreflight(request));
         });
 
         app.MapGet("/wizard/tasks", (
-            WizardTaskManager tasks) =>
+            WizardTaskService tasks) =>
         {
             return Results.Ok(tasks.List());
         });
 
         app.MapGet("/wizard/tasks/{taskId}", (
             string taskId,
-            WizardTaskManager tasks) =>
+            WizardTaskService tasks) =>
         {
             var task = tasks.Get(taskId);
             return task is null
@@ -71,7 +56,7 @@ public static class MasterEngineEndpoints
 
         app.MapPost("/wizard/tasks/{taskId}/cancel", (
             string taskId,
-            WizardTaskManager tasks) =>
+            WizardTaskService tasks) =>
         {
             var task = tasks.Cancel(taskId);
             return task is null
@@ -80,22 +65,21 @@ public static class MasterEngineEndpoints
         });
 
         app.MapDelete("/wizard/tasks/completed", (
-            WizardTaskManager tasks) =>
+            WizardTaskService tasks) =>
         {
             return Results.Ok(new { deleted = tasks.ClearTerminal() });
         });
 
         app.MapDelete("/wizard/tasks", (
-            WizardTaskManager tasks) =>
+            WizardTaskService tasks) =>
         {
             return Results.Ok(new { deleted = tasks.ClearAll() });
         });
 
         app.MapPost("/scan", async (
             ScanRequestDto request,
-            MasterServiceOptions options,
-            ScanService scanService,
-            IClock clock,
+            WizardWorkspaceOptions workspace,
+            WizardEngineService engine,
             CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Folder))
@@ -103,39 +87,20 @@ public static class MasterEngineEndpoints
             if (!Directory.Exists(request.Folder) && !request.AllowMissingAsEmpty)
                 return Results.BadRequest(new { error = "folder-not-found", folder = request.Folder });
 
-            var scratch = ResolveScratchFolder(options);
-            Directory.CreateDirectory(scratch);
-
-            // Manifest filename: <utc-timestamp>-<safe-folder-name>.manifest.jsonl
-            var ts = clock.UtcNow.ToString("yyyyMMddTHHmmssfff");
-            var safeName = MakeSafeFileSegment(request.Folder);
-            var manifestPath = Path.Combine(scratch, $"{ts}-{safeName}.manifest.jsonl");
-
-            if (!Directory.Exists(request.Folder) && request.AllowMissingAsEmpty)
+            try
             {
-                await WriteEmptyManifestAsync(manifestPath, request.Folder, clock, ct);
+                return Results.Ok(await engine.ScanAsync(request, workspace, ct));
             }
-            else
+            catch (WizardEngineValidationException ex) when (ex.ErrorCode == "folder-not-found")
             {
-                await scanService.ScanAsync(
-                    new ScanRequest(
-                        RootPath: request.Folder,
-                        OutputPath: manifestPath,
-                        ComputeHash: request.Hash),
-                    ct);
+                return Results.BadRequest(new { error = ex.ErrorCode, folder = ex.Value });
             }
-
-            // Read back counts + total size by parsing manifest footer/entries.
-            var (fileCount, errorCount, totalBytes) = await SummariseManifestAsync(manifestPath, ct);
-            return Results.Ok(new ScanResultDto(manifestPath, fileCount, errorCount, totalBytes));
         });
 
         app.MapPost("/plan", async (
             PlanRequestDto request,
-            MasterServiceOptions options,
-            IManifestReader manifestReader,
-            ISyncPlanWriter planWriter,
-            IClock clock,
+            WizardWorkspaceOptions workspace,
+            WizardEngineService engine,
             CancellationToken ct) =>
         {
             if (!File.Exists(request.LeftManifestPath))
@@ -146,63 +111,26 @@ public static class MasterEngineEndpoints
                 return Results.BadRequest(new { error = "unknown-sync-mode", value = request.SyncMode });
             if (syncMode is not (SyncMode.OneWayLeftToRight or SyncMode.VerifyOnly))
                 return Results.BadRequest(new { error = "sync-mode-not-implemented", value = syncMode.ToString() });
-            if (!Enum.TryParse<CompareMode>(request.CompareMode, ignoreCase: true, out var compareMode))
+            if (!Enum.TryParse<CompareMode>(request.CompareMode, ignoreCase: true, out _))
                 return Results.BadRequest(new { error = "unknown-compare-mode", value = request.CompareMode });
 
-            var leftDoc = await manifestReader.ReadAsync(request.LeftManifestPath, ct);
-            var rightDoc = await manifestReader.ReadAsync(request.RightManifestPath, ct);
-
-            DiffResult diff;
             try
             {
-                diff = compareMode == CompareMode.Fast
-                    ? new FastComparer().Compare(leftDoc.Entries, rightDoc.Entries)
-                    : new ChecksumComparer().Compare(leftDoc.Entries, rightDoc.Entries);
+                return Results.Ok(await engine.PlanAsync(request, workspace, ct));
+            }
+            catch (WizardEngineValidationException ex)
+            {
+                return Results.BadRequest(new { error = ex.ErrorCode, value = ex.Value });
             }
             catch (InvalidOperationException ex)
             {
                 return Results.BadRequest(new { error = "compare-failed", detail = ex.Message });
             }
-
-            var plan = new OneWayLeftToRightPlanGenerator(clock).Generate(
-                diff, syncMode, leftDoc.Header.RootPath, rightDoc.Header.RootPath);
-
-            var scratch = ResolveScratchFolder(options);
-            Directory.CreateDirectory(scratch);
-            var ts = clock.UtcNow.ToString("yyyyMMddTHHmmssfff");
-            var planPath = Path.Combine(scratch, $"{ts}-{plan.RunIdCandidate}.plan.json");
-            await planWriter.WriteAsync(plan, planPath, ct);
-
-            var byType = plan.Actions.GroupBy(a => a.Type).ToDictionary(g => g.Key, g => g.Count());
-            var totalCopyBytes = plan.Actions
-                .Where(a => a.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
-                .Sum(a => a.ExpectedSizeBytes ?? 0L);
-
-            return Results.Ok(new PlanResultDto(
-                PlanPath: planPath,
-                LeftRoot: plan.LeftRoot,
-                RightRoot: plan.RightRoot,
-                SyncMode: plan.SyncMode.ToString(),
-                CompareMode: plan.CompareMode.ToString(),
-                TotalActions: plan.Actions.Count,
-                CopyNew: byType.GetValueOrDefault(SyncActionType.CopyNew),
-                CopyOverwrite: byType.GetValueOrDefault(SyncActionType.CopyOverwrite),
-                Verify: byType.GetValueOrDefault(SyncActionType.Verify),
-                Report: byType.GetValueOrDefault(SyncActionType.Report),
-                TotalCopyBytes: totalCopyBytes,
-                Actions: plan.Actions.Select(a => new PlanActionDto(
-                    ActionId: a.ActionId,
-                    RelativePath: a.RelativePath.Value,
-                    Type: a.Type.ToString(),
-                    Reason: a.Reason.ToString(),
-                    ExpectedSizeBytes: a.ExpectedSizeBytes,
-                    Approval: a.Approval.ToString())).ToArray()));
         });
 
         app.MapPost("/plan/approvals", async (
             PlanApprovalRequestDto request,
-            ISyncPlanReader planReader,
-            ISyncPlanWriter planWriter,
+            WizardEngineService engine,
             CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.PlanPath))
@@ -210,100 +138,56 @@ public static class MasterEngineEndpoints
             if (!File.Exists(request.PlanPath))
                 return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
 
-            var approvals = new Dictionary<string, PlanActionApproval>(StringComparer.Ordinal);
             foreach (var item in request.Actions)
             {
                 if (string.IsNullOrWhiteSpace(item.ActionId))
                     return Results.BadRequest(new { error = "action-id-required" });
-                if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out var approval))
+                if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out _))
                     return Results.BadRequest(new { error = "unknown-approval", actionId = item.ActionId, value = item.Approval });
-                approvals[item.ActionId] = approval;
             }
 
-            var plan = await planReader.ReadAsync(request.PlanPath, ct);
-            var updated = plan with
+            try
             {
-                Actions = plan.Actions.Select(a => approvals.TryGetValue(a.ActionId, out var approval)
-                    ? a with { Approval = approval }
-                    : a).ToArray()
-            };
-
-            await planWriter.WriteAsync(updated, request.PlanPath, ct);
-            return Results.Ok(PlanToDto(updated, request.PlanPath));
+                return Results.Ok(await engine.SavePlanApprovalsAsync(request, ct));
+            }
+            catch (WizardEngineValidationException ex)
+            {
+                return Results.BadRequest(new { error = ex.ErrorCode, value = ex.Value });
+            }
         });
 
         app.MapPost("/preflight", async (
             PreflightRequestDto request,
-            MasterServiceOptions options,
-            IProfileRepository profileRepo,
-            ISyncPlanReader planReader,
-            PreflightService preflight,
+            WizardWorkspaceOptions workspace,
+            WizardEngineService engine,
             CancellationToken ct) =>
         {
-            SyncProfile profile;
-            if (!string.IsNullOrWhiteSpace(request.ProfilePath))
+            if (!string.IsNullOrWhiteSpace(request.ProfilePath) && !File.Exists(request.ProfilePath))
+                return Results.BadRequest(new { error = "profile-not-found", path = request.ProfilePath });
+            if (string.IsNullOrWhiteSpace(request.ProfilePath) &&
+                (string.IsNullOrWhiteSpace(request.LeftPath) || string.IsNullOrWhiteSpace(request.RightPath)))
             {
-                if (!File.Exists(request.ProfilePath))
-                    return Results.BadRequest(new { error = "profile-not-found", path = request.ProfilePath });
-                profile = await profileRepo.ReadAsync(request.ProfilePath, ct);
-                if (!string.IsNullOrWhiteSpace(request.FolderPairId))
+                return Results.BadRequest(new
                 {
-                    var pair = profile.FolderPairs.FirstOrDefault(p =>
-                        string.Equals(p.Id, request.FolderPairId, StringComparison.Ordinal));
-                    if (pair is null)
-                        return Results.BadRequest(new { error = "folder-pair-not-found", folderPairId = request.FolderPairId });
-                    profile = new SyncProfile
-                    {
-                        SchemaVersion = profile.SchemaVersion,
-                        Id = profile.Id,
-                        Name = profile.Name,
-                        FolderPairs = [pair],
-                        Endpoints = profile.Endpoints
-                    };
-                }
+                    error = "missing-input",
+                    detail = "Provide profilePath OR both leftPath and rightPath."
+                });
             }
-            else if (!string.IsNullOrWhiteSpace(request.LeftPath) && !string.IsNullOrWhiteSpace(request.RightPath))
-            {
-                // Synthesize a one-pair ephemeral profile for ad-hoc wizard runs.
-                profile = new SyncProfile
-                {
-                    Id = "wizard-adhoc",
-                    Name = "Wizard ad-hoc",
-                    FolderPairs =
-                    [
-                        new FolderPair
-                        {
-                            Id = "pair-1",
-                            DisplayName = "Pair 1",
-                            IsEnabled = true,
-                            LeftPath = request.LeftPath,
-                            RightPath = request.RightPath,
-                            SyncMode = SyncMode.OneWayLeftToRight,
-                            CompareMode = CompareMode.Checksum
-                        }
-                    ]
-                };
-            }
-            else
-            {
-                return Results.BadRequest(new { error = "missing-input", detail = "Provide profilePath OR both leftPath and rightPath." });
-            }
+            if (!string.IsNullOrWhiteSpace(request.PlanPath) && !File.Exists(request.PlanPath))
+                return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
 
-            SyncPlan? plan = null;
-            if (!string.IsNullOrWhiteSpace(request.PlanPath))
+            try
             {
-                if (!File.Exists(request.PlanPath))
-                    return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
-                plan = await planReader.ReadAsync(request.PlanPath, ct);
+                return Results.Ok(await engine.PreflightAsync(request, workspace, ct));
             }
-
-            var results = preflight.Run(profile, options.JobsRoot, plan, options.EndpointJobsFolder);
-            return Results.Ok(new PreflightResultDto(
-                results.Select(r => new PreflightIssueDto(
-                    Severity: r.Severity.ToString(),
-                    Code: r.Code,
-                    Message: r.Message,
-                    Subject: r.Subject)).ToArray()));
+            catch (WizardEngineValidationException ex) when (ex.ErrorCode == "folder-pair-not-found")
+            {
+                return Results.BadRequest(new { error = ex.ErrorCode, folderPairId = ex.Value });
+            }
+            catch (WizardEngineValidationException ex) when (ex.ErrorCode == "missing-input")
+            {
+                return Results.BadRequest(new { error = ex.ErrorCode, detail = ex.Message });
+            }
         });
 
         app.MapGet("/profiles", async (
@@ -396,24 +280,6 @@ public static class MasterEngineEndpoints
         });
     }
 
-    // ── helpers ──────────────────────────────────────────────────────────────
-
-    private static string ResolveScratchFolder(MasterServiceOptions options) =>
-        string.IsNullOrWhiteSpace(options.ScratchFolder)
-            ? Path.Combine(options.JobsRoot, "WizardScratch")
-            : options.ScratchFolder;
-
-    private static string MakeSafeFileSegment(string raw)
-    {
-        var stem = Path.GetFileName(raw.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        if (string.IsNullOrWhiteSpace(stem))
-            stem = raw.Replace(':', '_').Replace('\\', '_').Replace('/', '_');
-        foreach (var ch in Path.GetInvalidFileNameChars())
-            stem = stem.Replace(ch, '_');
-        if (stem.Length > 32) stem = stem[..32];
-        return stem;
-    }
-
     private static bool IsSafeProfileName(string? name)
     {
         if (string.IsNullOrWhiteSpace(name)) return false;
@@ -421,62 +287,6 @@ public static class MasterEngineEndpoints
         if (name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return false;
         return !name.Contains(Path.DirectorySeparatorChar)
             && !name.Contains(Path.AltDirectorySeparatorChar);
-    }
-
-    private static async Task<(int FileCount, int ErrorCount, long TotalBytes)> SummariseManifestAsync(
-        string manifestPath, CancellationToken ct)
-    {
-        var fileCount = 0;
-        var errorCount = 0;
-        var totalBytes = 0L;
-
-        using var reader = new StreamReader(manifestPath);
-        string? line;
-        while ((line = await reader.ReadLineAsync(ct)) is not null)
-        {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            try
-            {
-                using var doc = JsonDocument.Parse(line);
-                var root = doc.RootElement;
-                if (!root.TryGetProperty("type", out var typeEl)) continue;
-                var typeName = typeEl.GetString();
-                if (typeName == "file")
-                {
-                    fileCount++;
-                    if (root.TryGetProperty("sizeBytes", out var sz) && sz.ValueKind == JsonValueKind.Number)
-                        totalBytes += sz.GetInt64();
-                }
-                else if (typeName == "error")
-                {
-                    errorCount++;
-                }
-            }
-            catch { /* skip malformed lines */ }
-        }
-        return (fileCount, errorCount, totalBytes);
-    }
-
-    private static async Task WriteEmptyManifestAsync(
-        string manifestPath,
-        string rootPath,
-        IClock clock,
-        CancellationToken ct)
-    {
-        await using var session = new JsonlManifestWriter().Open(manifestPath);
-        await session.WriteHeaderAsync(new ManifestHeader
-        {
-            RunId = Guid.NewGuid().ToString("N"),
-            FolderPairId = "pair-1",
-            RootPath = rootPath,
-            ScannedAt = clock.UtcNow
-        }, ct);
-        await session.WriteFooterAsync(new ManifestFooter
-        {
-            TotalFiles = 0,
-            TotalErrors = 0,
-            CompletedAt = clock.UtcNow
-        }, ct);
     }
 
     private static ProfileDto ProfileToDto(SyncProfile profile) => new(
@@ -520,32 +330,4 @@ public static class MasterEngineEndpoints
         }).ToArray(),
         Endpoints = dto.Endpoints.Select(e => new EndpointDefinition { Id = e.Id, MachineName = e.MachineName }).ToArray()
     };
-
-    private static PlanResultDto PlanToDto(SyncPlan plan, string planPath)
-    {
-        var byType = plan.Actions.GroupBy(a => a.Type).ToDictionary(g => g.Key, g => g.Count());
-        var totalCopyBytes = plan.Actions
-            .Where(a => a.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
-            .Sum(a => a.ExpectedSizeBytes ?? 0L);
-
-        return new PlanResultDto(
-            PlanPath: planPath,
-            LeftRoot: plan.LeftRoot,
-            RightRoot: plan.RightRoot,
-            SyncMode: plan.SyncMode.ToString(),
-            CompareMode: plan.CompareMode.ToString(),
-            TotalActions: plan.Actions.Count,
-            CopyNew: byType.GetValueOrDefault(SyncActionType.CopyNew),
-            CopyOverwrite: byType.GetValueOrDefault(SyncActionType.CopyOverwrite),
-            Verify: byType.GetValueOrDefault(SyncActionType.Verify),
-            Report: byType.GetValueOrDefault(SyncActionType.Report),
-            TotalCopyBytes: totalCopyBytes,
-            Actions: plan.Actions.Select(a => new PlanActionDto(
-                ActionId: a.ActionId,
-                RelativePath: a.RelativePath.Value,
-                Type: a.Type.ToString(),
-                Reason: a.Reason.ToString(),
-                ExpectedSizeBytes: a.ExpectedSizeBytes,
-                Approval: a.Approval.ToString())).ToArray());
-    }
 }

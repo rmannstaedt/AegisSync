@@ -262,7 +262,10 @@ Endpoint-host startup recovery (Phase 7):
 
 1. Walk `incoming/` and `working/` artifacts.
 2. Classify each against the endpoint's durable state (operation registry + per-claim event log).
-3. Transition anything that does not match a freshly resumed in-process operation to
+3. Validate any marker-referenced endpoint I/O against the same trusted-master authorization,
+   optional restricted-path policy, and destination-volume staging-root policy used by normal
+   marker processing.
+4. Transition anything that does not match a freshly resumed in-process operation to
    `abandoned/<runId>/<actionId>/` with a structured `AbandonReason`. Never delete.
 
 Interrupted individual file transfers are redone from the beginning. There is no time-based
@@ -313,7 +316,8 @@ destination I/O.
 In the current service-host implementation, the master signs each ready marker with HMAC-SHA256
 using the configured pairing key and identifiers (`masterId`, `endpointId`, `keyId`). The endpoint
 validates that signature before it claims the marker, hashes a staged payload, or touches the final
-destination. Missing or invalid authorization is recorded as `EndpointAuthorizationFailed`.
+destination, including during endpoint startup recovery. Missing or invalid authorization is
+recorded as `EndpointAuthorizationFailed`.
 
 Optional restricted-path example:
 

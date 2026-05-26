@@ -19,7 +19,7 @@ public sealed class ScanService
         _clock = clock;
     }
 
-    public async Task ScanAsync(
+    public async Task<ScanSummary> ScanAsync(
         ScanRequest request,
         CancellationToken cancellationToken = default,
         IProgress<ScanProgress>? progress = null)
@@ -108,5 +108,7 @@ public sealed class ScanService
             TotalErrors = errorCount,
             CompletedAt = _clock.UtcNow
         }, cancellationToken);
+
+        return new ScanSummary(fileCount, errorCount, totalBytes);
     }
 }

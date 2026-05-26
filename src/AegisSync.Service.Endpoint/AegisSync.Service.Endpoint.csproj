@@ -6,6 +6,12 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
 
+  <!--
+    Visual Studio full-stack launch convenience only.
+    This project links the shared AegisSync.Service host sources so the .slnLaunch profile can start
+    a second service process with the endpoint launch profile while the main service project runs
+    the master profile. It is not a separate production endpoint architecture.
+  -->
   <ItemGroup>
     <Compile Include="..\AegisSync.Service\GlobalUsings.cs" Link="GlobalUsings.cs" />
     <Compile Include="..\AegisSync.Service\Program.cs" Link="Program.cs" />

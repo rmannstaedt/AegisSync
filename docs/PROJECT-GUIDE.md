@@ -96,6 +96,7 @@ Suggested projects:
 - `AegisSync.Application`: use-case services, orchestration, abstractions, validation, plan generation, workflow coordination, and application DTOs.
 - `AegisSync.Infrastructure`: file-system scanning/copying, hashing, JSON/JSONL persistence, report writing, service/job-folder implementations, OS abstractions, and external implementation details.
 - `AegisSync.Service`: Windows service host for master and endpoint roles; also runnable as a console host during development.
+- `AegisSync.Service.Endpoint`: Visual Studio launch helper used by `AegisSync.slnLaunch` to start a second service process with endpoint arguments while `AegisSync.Service` starts the master role. It links the shared service-host sources and is not a separate production endpoint architecture.
 - `AegisSync.Cli`: command-line access for development, diagnostics, automation, and isolated engine workflows.
 - `AegisSync.Presentation`: WPF view models, commands, UI state, profile editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency.
 - `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.

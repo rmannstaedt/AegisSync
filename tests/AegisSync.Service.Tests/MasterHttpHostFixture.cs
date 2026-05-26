@@ -66,6 +66,8 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var jobStore = new FileSystemJobStore(jobsRoot, clock);
         var jobGroupStore = new FileSystemJobGroupStore(jobsRoot, clock);
         var pauseController = new InMemoryJobPauseController();
+        var fs = new SystemFileSystem();
+        var manifestWriter = new JsonlManifestWriter();
         var options = new MasterServiceOptions
         {
             SubmitFolder = submitFolder,
@@ -78,6 +80,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             EndpointId = "test-endpoint",
             KeyId = "test-key"
         };
+        var wizardWorkspace = new WizardWorkspaceOptions(jobsRoot, scratchFolder, endpointJobs);
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.ConfigureKestrel(o =>
@@ -89,20 +92,25 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IClock>(clock);
         builder.Services.AddSingleton<IJobStore>(jobStore);
         builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
+        builder.Services.AddSingleton<IFileSystem>(fs);
         builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());
         builder.Services.AddSingleton<ISyncPlanWriter>(new JsonSyncPlanWriter());
         builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
+        builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
         builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
         builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard());
         builder.Services.AddSingleton(new ScanService(
             new FileSystemReader(),
             new StreamingSha256HashCalculator(),
-            new JsonlManifestWriter(),
+            manifestWriter,
             clock));
-        builder.Services.AddSingleton(new PreflightService(new SystemFileSystem()));
+        builder.Services.AddSingleton(new PreflightService(fs));
         builder.Services.AddSingleton(options);
-        builder.Services.AddSingleton<WizardTaskManager>();
+        builder.Services.AddSingleton(wizardWorkspace);
+        builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
+        builder.Services.AddSingleton<WizardEngineService>();
+        builder.Services.AddSingleton<WizardTaskService>();
 
         var app = builder.Build();
         MasterHttpEndpoints.MapAll(app);

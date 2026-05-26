@@ -30,6 +30,9 @@ incoming -> working -> failed
 ```
 
 Endpoint services must claim jobs before processing and write durable completed/failed results.
+Endpoint startup recovery uses the same trusted-master authorization, optional restricted-path
+policy, and expected staging-root checks before any marker-referenced payload or final-destination
+I/O.
 
 ## Staging and ready markers
 

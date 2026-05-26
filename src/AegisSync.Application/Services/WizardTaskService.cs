@@ -1,0 +1,309 @@
+namespace AegisSync.Application;
+
+public sealed class WizardTaskService
+{
+    private readonly WizardEngineService _engine;
+    private readonly IWizardTaskStore _store;
+    private readonly WizardWorkspaceOptions _workspace;
+    private readonly IFileSystem _fileSystem;
+    private readonly IClock _clock;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, CancellationTokenSource> _running = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _cleared = new(StringComparer.OrdinalIgnoreCase);
+
+    public WizardTaskService(
+        WizardEngineService engine,
+        IWizardTaskStore store,
+        WizardWorkspaceOptions workspace,
+        IFileSystem fileSystem,
+        IClock clock)
+    {
+        _engine = engine;
+        _store = store;
+        _workspace = workspace;
+        _fileSystem = fileSystem;
+        _clock = clock;
+    }
+
+    public WizardTaskDto StartScan(ScanRequestDto request)
+    {
+        var task = NewTask("Scan", "Queued scan.");
+        var cts = RegisterRunning(task.TaskId);
+        _ = Task.Run(() => RunAsync(task.TaskId, cts, ct => RunScanAsync(task.TaskId, request, ct)));
+        return task;
+    }
+
+    public WizardTaskDto StartPlan(PlanRequestDto request)
+    {
+        var task = NewTask("Plan", "Queued plan.");
+        var cts = RegisterRunning(task.TaskId);
+        _ = Task.Run(() => RunAsync(task.TaskId, cts, ct => RunPlanAsync(task.TaskId, request, ct)));
+        return task;
+    }
+
+    public WizardTaskDto StartPreflight(PreflightRequestDto request)
+    {
+        var task = NewTask("Preflight", "Queued preflight.");
+        var cts = RegisterRunning(task.TaskId);
+        _ = Task.Run(() => RunAsync(task.TaskId, cts, ct => RunPreflightAsync(task.TaskId, request, ct)));
+        return task;
+    }
+
+    public WizardTaskDto? Get(string taskId) => _store.Read(taskId);
+
+    public IReadOnlyList<WizardTaskDto> List() => _store.List();
+
+    public int ClearTerminal()
+    {
+        var deleted = 0;
+        foreach (var task in _store.List())
+        {
+            if (!IsTerminal(task.Status))
+                continue;
+
+            lock (_gate)
+            {
+                if (_running.ContainsKey(task.TaskId))
+                    continue;
+                _cleared.Add(task.TaskId);
+            }
+
+            if (_store.Delete(task.TaskId))
+                deleted++;
+        }
+
+        return deleted;
+    }
+
+    public int ClearAll()
+    {
+        var persistedTaskIds = _store.List().Select(t => t.TaskId).ToArray();
+
+        List<CancellationTokenSource> running;
+        lock (_gate)
+        {
+            running = _running.Values.ToList();
+            foreach (var taskId in _running.Keys)
+                _cleared.Add(taskId);
+            foreach (var taskId in persistedTaskIds)
+                _cleared.Add(taskId);
+            _running.Clear();
+        }
+
+        foreach (var cts in running)
+            cts.Cancel();
+
+        return _store.DeleteAll();
+    }
+
+    public WizardTaskDto? Cancel(string taskId)
+    {
+        lock (_gate)
+        {
+            if (_running.TryGetValue(taskId, out var cts))
+                cts.Cancel();
+        }
+
+        var task = _store.Read(taskId);
+        if (task is null)
+            return null;
+
+        if (task.Status is "Queued" or "Running")
+            Save(task with { Status = "Cancelling", Progress = task.Progress with { Stage = "Cancelling..." } });
+        return _store.Read(taskId);
+    }
+
+    private WizardTaskDto NewTask(string kind, string stage)
+    {
+        var now = _clock.UtcNow;
+        var task = new WizardTaskDto(
+            TaskId: $"wiz-{now:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}"[..37],
+            Kind: kind,
+            Status: "Queued",
+            CreatedAt: now,
+            StartedAt: null,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(stage, 0, 0, 0, null),
+            ScanResult: null,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+        Save(task);
+        return task;
+    }
+
+    private CancellationTokenSource RegisterRunning(string taskId)
+    {
+        var cts = new CancellationTokenSource();
+        lock (_gate)
+        {
+            _cleared.Remove(taskId);
+            _running[taskId] = cts;
+        }
+        return cts;
+    }
+
+    private async Task RunAsync(
+        string taskId,
+        CancellationTokenSource cts,
+        Func<CancellationToken, Task<WizardTaskDto>> run)
+    {
+        try
+        {
+            var current = _store.Read(taskId);
+            if (current is null)
+                return;
+
+            Save(current with
+            {
+                Status = "Running",
+                StartedAt = _clock.UtcNow,
+                Progress = current.Progress with { Stage = "Starting..." }
+            });
+
+            var completed = await run(cts.Token);
+            Save(completed with
+            {
+                Status = "Succeeded",
+                CompletedAt = _clock.UtcNow
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            var current = _store.Read(taskId);
+            if (current is not null)
+            {
+                Save(current with
+                {
+                    Status = "Cancelled",
+                    CompletedAt = _clock.UtcNow,
+                    Progress = current.Progress with { Stage = "Cancelled." }
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            var current = _store.Read(taskId);
+            if (current is not null)
+            {
+                Save(current with
+                {
+                    Status = "Failed",
+                    CompletedAt = _clock.UtcNow,
+                    ErrorMessage = ex.Message,
+                    Progress = current.Progress with { Stage = "Failed." }
+                });
+            }
+        }
+        finally
+        {
+            lock (_gate) _running.Remove(taskId);
+            cts.Dispose();
+        }
+    }
+
+    private async Task<WizardTaskDto> RunScanAsync(
+        string taskId,
+        ScanRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        Save(RequireTask(taskId) with
+        {
+            Progress = new WizardTaskProgressDto("Scanning...", 0, 0, 0, null)
+        });
+
+        var progress = new ActionProgress<ScanProgress>(p =>
+        {
+            var current = _store.Read(taskId);
+            if (current is null)
+                return;
+
+            Save(current with
+            {
+                Progress = new WizardTaskProgressDto(
+                    "Scanning...",
+                    p.FilesProcessed,
+                    p.ErrorCount,
+                    p.BytesProcessed,
+                    p.CurrentPath)
+            });
+        });
+
+        var missingAsEmpty = !_fileSystem.DirectoryExists(request.Folder) && request.AllowMissingAsEmpty;
+        var result = await _engine.ScanAsync(request, _workspace, cancellationToken, progress);
+        return RequireTask(taskId) with
+        {
+            Progress = new WizardTaskProgressDto(
+                missingAsEmpty
+                    ? "Scan complete: folder missing, treated as empty."
+                    : "Scan complete.",
+                result.FileCount,
+                result.ErrorCount,
+                result.TotalBytes,
+                null),
+            ScanResult = result
+        };
+    }
+
+    private async Task<WizardTaskDto> RunPlanAsync(
+        string taskId,
+        PlanRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        var stageProgress = new ActionProgress<string>(stage =>
+        {
+            var current = _store.Read(taskId);
+            if (current is null)
+                return;
+
+            Save(current with { Progress = current.Progress with { Stage = stage } });
+        });
+
+        var result = await _engine.PlanAsync(request, _workspace, cancellationToken, stageProgress);
+        return RequireTask(taskId) with
+        {
+            Progress = new WizardTaskProgressDto("Plan complete.", 0, 0, result.TotalCopyBytes, null),
+            PlanResult = result
+        };
+    }
+
+    private async Task<WizardTaskDto> RunPreflightAsync(
+        string taskId,
+        PreflightRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        Save(RequireTask(taskId) with
+        {
+            Progress = new WizardTaskProgressDto("Running preflight...", 0, 0, 0, null)
+        });
+
+        var result = await _engine.PreflightAsync(request, _workspace, cancellationToken);
+        return RequireTask(taskId) with
+        {
+            Progress = new WizardTaskProgressDto("Preflight complete.", 0, 0, 0, null),
+            PreflightResult = result
+        };
+    }
+
+    private WizardTaskDto RequireTask(string taskId) =>
+        _store.Read(taskId) ?? throw new OperationCanceledException();
+
+    private void Save(WizardTaskDto task)
+    {
+        lock (_gate)
+        {
+            if (_cleared.Contains(task.TaskId))
+                return;
+        }
+
+        _store.Save(task);
+    }
+
+    private static bool IsTerminal(string status) =>
+        status is "Succeeded" or "Failed" or "Cancelled";
+
+    private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
+}

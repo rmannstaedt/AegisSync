@@ -694,23 +694,27 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 
 1. Read the plan.
 
-2. Create a durable job folder at `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`,
+2. Evaluate the approved plan with the suspicious-batch guard before creating a job. If the plan
+   contains a suspicious overwrite or new-extension wave, execution is blocked and no job folder is
+   created.
+
+3. Create a durable job folder at `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`,
    an empty `action-events.jsonl`, and `logs/`/`reports/` subfolders.
 
-3. For each action:
+4. For each action:
    - **`local` mode**: pre-validate source (skip on drift), stream-copy to `<dest>.aegissync-part` while hashing,
      compare against `expectedChecksum`, atomic-move on match, delete staging on mismatch.
    - **`staged` mode**: stream-copy to `<destination-volume>\.AegisSyncStaging\incoming\` while hashing,
      write a ready marker, then poll the endpoint jobs folder for `completed/<runId>/<actionId>/result.json` or `failed/<runId>/<actionId>/failure.json`.
 
-4. Emit per-action events to `action-events.jsonl`. The state machine for each copy is:
+5. Emit per-action events to `action-events.jsonl`. The state machine for each copy is:
    ```
    Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized
                                                                         → DestinationVerificationFailed
                                                                         → Failed
                                                                         → Skipped
    ```
-5. Write `current-state.json` and both `reports/report.md` and `reports/report.json`.
+6. Write `current-state.json` and both `reports/report.md` and `reports/report.json`.
 
 The left (source) side is never written to. There is no delete action.
 
@@ -720,7 +724,7 @@ The left (source) side is never written to. There is no delete action.
 |------|---------------------------------------------------------------------------|
 | 0    | All actions ended in `Finalized`, `Reported`, or `Skipped`.               |
 | 1    | Usage error.                                                              |
-| 2    | At least one action ended in `Failed` or `DestinationVerificationFailed`. |
+| 2    | Plan was blocked by the suspicious-batch guard, or at least one action ended in `Failed` or `DestinationVerificationFailed`. |
 |------|---------------------------------------------------------------------------|
 
 #### Examples
