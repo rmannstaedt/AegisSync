@@ -288,6 +288,66 @@ public partial class PreflightStepViewModel : ObservableObject
     /// <summary>Forward navigation is gated when preflight has produced any Error.</summary>
     public bool CanAdvance => HasRun && ErrorCount == 0;
 
+    public bool HasIssues => Issues.Count > 0;
+
+    public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
+
+    public string PreflightStatusText
+    {
+        get
+        {
+            if (IsRunning)
+                return "Checking whether this run can be prepared...";
+
+            if (!string.IsNullOrWhiteSpace(ErrorMessage))
+                return "Sorry, AegisSync could not complete the preflight checks.";
+
+            if (!HasRun)
+                return "Preflight checks are waiting to start.";
+
+            if (ErrorCount > 0)
+                return ErrorCount == 1
+                    ? "Sorry, there is an error to fix before we can continue."
+                    : $"Sorry, there are {ErrorCount:N0} errors to fix before we can continue.";
+
+            if (WarningCount > 0)
+                return WarningCount == 1
+                    ? "OK to proceed, with one warning to review."
+                    : $"OK to proceed, with {WarningCount:N0} warnings to review.";
+
+            return "OK to proceed.";
+        }
+    }
+
+    public string PreflightGuidanceText
+    {
+        get
+        {
+            if (IsRunning)
+                return "AegisSync is checking paths and safety rules for this folder pair.";
+
+            if (!string.IsNullOrWhiteSpace(ErrorMessage))
+                return "Please try again. If the problem repeats, check that the master service is running and reachable.";
+
+            if (!HasRun)
+                return "Checks will run automatically when you start a run.";
+
+            if (ErrorCount > 0)
+                return "Fix the item below, then run the preparation again.";
+
+            if (WarningCount > 0)
+                return "You can continue, but review the warning below before approving the plan.";
+
+            return "No blocking problems were found.";
+        }
+    }
+
+    public string IssueListHeader => ErrorCount > 0
+        ? "What needs attention:"
+        : WarningCount > 0
+            ? "Things to notice:"
+            : "Notes:";
+
     public async Task RunAsync(WizardPair pair, CancellationToken ct = default)
     {
         IsRunning = true;
@@ -316,6 +376,7 @@ public partial class PreflightStepViewModel : ObservableObject
             OnPropertyChanged(nameof(WarningCount));
             OnPropertyChanged(nameof(InfoCount));
             OnPropertyChanged(nameof(CanAdvance));
+            NotifyPreflightSummaryChanged();
         }
     }
 
@@ -328,6 +389,20 @@ public partial class PreflightStepViewModel : ObservableObject
         OnPropertyChanged(nameof(WarningCount));
         OnPropertyChanged(nameof(InfoCount));
         OnPropertyChanged(nameof(CanAdvance));
+        NotifyPreflightSummaryChanged();
+    }
+
+    partial void OnIsRunningChanged(bool value) => NotifyPreflightSummaryChanged();
+    partial void OnErrorMessageChanged(string? value) => NotifyPreflightSummaryChanged();
+    partial void OnHasRunChanged(bool value) => NotifyPreflightSummaryChanged();
+
+    private void NotifyPreflightSummaryChanged()
+    {
+        OnPropertyChanged(nameof(HasIssues));
+        OnPropertyChanged(nameof(HasErrorMessage));
+        OnPropertyChanged(nameof(PreflightStatusText));
+        OnPropertyChanged(nameof(PreflightGuidanceText));
+        OnPropertyChanged(nameof(IssueListHeader));
     }
 }
 
@@ -357,6 +432,18 @@ public partial class CompareStepViewModel : ObservableObject
     public CompareStepViewModel(IMasterControlClient client) => _client = client;
 
     public bool HasResult => PlanResult is not null;
+    public bool HasNoActions => PlanResult is not null && PlanResult.TotalActions == 0;
+    public bool HasPlannedActions => PlanResult is not null && PlanResult.TotalActions > 0;
+    public string PlanStatusText => PlanResult is null
+        ? ""
+        : HasNoActions
+            ? "No changes found."
+            : $"Plan ready: {PlanResult.TotalActions:N0} action(s).";
+    public string PlanGuidanceText => PlanResult is null
+        ? ""
+        : HasNoActions
+            ? "This folder pair is already up to date. There is no plan review needed for this pair."
+            : "Review the planned actions on the next screen before submitting.";
 
     public bool CanCancel => IsRunning && !string.IsNullOrWhiteSpace(_activeTaskId);
 
@@ -428,6 +515,10 @@ public partial class CompareStepViewModel : ObservableObject
             IsRunning = false;
             _activeTaskId = null;
             OnPropertyChanged(nameof(HasResult));
+            OnPropertyChanged(nameof(HasNoActions));
+            OnPropertyChanged(nameof(HasPlannedActions));
+            OnPropertyChanged(nameof(PlanStatusText));
+            OnPropertyChanged(nameof(PlanGuidanceText));
             OnPropertyChanged(nameof(CanCancel));
             CancelCommand.NotifyCanExecuteChanged();
         }
@@ -486,6 +577,10 @@ public partial class CompareStepViewModel : ObservableObject
         StatusMessage = null;
         ErrorMessage = null;
         OnPropertyChanged(nameof(HasResult));
+        OnPropertyChanged(nameof(HasNoActions));
+        OnPropertyChanged(nameof(HasPlannedActions));
+        OnPropertyChanged(nameof(PlanStatusText));
+        OnPropertyChanged(nameof(PlanGuidanceText));
     }
 }
 
@@ -524,7 +619,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         new("Process", "Include (process)"),
         new("Ignore", "Skip (ignore)")
     ];
-    public ObservableCollection<string> ReasonFilters { get; } = [];
+    public ObservableCollection<PlanActionReasonFilterOption> ReasonFilters { get; } = [];
 
     public void Load(PlanResultDto plan)
     {
@@ -559,8 +654,34 @@ public partial class PlanReviewStepViewModel : ObservableObject
     }
 
     public bool HasPlan => Plan is not null;
+    public bool HasActions => Actions.Count > 0;
+    public bool HasNoActions => HasPlan && Actions.Count == 0;
+    public bool CanAdvance => HasNoActions || IsApproved;
     public bool HasSafetyWarning => !string.IsNullOrWhiteSpace(SafetyWarningText);
     public string PlanPath => Plan?.PlanPath ?? "";
+    public string ReviewStatusText => Plan is null
+        ? ""
+        : HasNoActions
+            ? "No changes found."
+            : "Review the planned actions before continuing.";
+    public string ReviewGuidanceText => Plan is null
+        ? ""
+        : HasNoActions
+            ? "This folder pair is already up to date. There is nothing to approve or submit for this pair."
+            : "Choose which actions to include, then approve the reviewed plan to enable Next.";
+    public string ApprovalHeading => HasNoActions ? "No approval needed" : "Plan approval";
+    public string ApprovalHelpText => HasNoActions
+        ? "There are no planned actions for this folder pair. Use Next to continue."
+        : "Approve the reviewed plan to enable Next.";
+    public string RunDirectionText => Plan?.SyncMode switch
+    {
+        "OneWayLeftToRight" => "This is a one-way run: approved actions copy from left to right. It is not a two-way synchronisation.",
+        "VerifyOnly" => "This is a verification run: AegisSync reports differences without copying files.",
+        "OneWayRightToLeft" => "This is a one-way run: approved actions copy from right to left. It is not a two-way synchronisation.",
+        "TwoWay" => "This is a two-way synchronisation run. Review every planned action carefully before approving.",
+        null => "",
+        _ => $"Sync mode: {Plan.SyncMode}."
+    };
     public PlanApprovalRequestDto? ToApprovalRequest() => Plan is null
         ? null
         : new PlanApprovalRequestDto(
@@ -577,12 +698,15 @@ public partial class PlanReviewStepViewModel : ObservableObject
                 a.Type,
                 a.Reason,
                 a.ExpectedSizeBytes,
-                a.Approval)).ToArray()
+                a.Approval,
+                a.ExpectedDestinationSizeBytes)).ToArray()
         };
 
     public string Summary => Plan is null
         ? ""
-        : $"{Plan.TotalActions} action(s)  ·  CopyNew={Plan.CopyNew}  ·  Overwrite={Plan.CopyOverwrite}  ·  Verify={Plan.Verify}  ·  Report={Plan.Report}  ·  bytes≈{Plan.TotalCopyBytes:N0}";
+        : HasNoActions
+            ? "0 actions · no changes found"
+        : $"{Plan.TotalActions:N0} action(s)  ·  Copy new={Plan.CopyNew:N0}  ·  Overwrite={Plan.CopyOverwrite:N0}  ·  Verify={Plan.Verify:N0}  ·  Report={Plan.Report:N0}  ·  data≈{FormatDisplayBytes(Plan.TotalCopyBytes)}";
 
     public int AllCount => Actions.Count;
     public int CopyNewCount => CountType("CopyNew");
@@ -595,7 +719,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public int IgnoreCount => FilteredActions.Count(a => string.Equals(a.Approval, "Ignore", StringComparison.OrdinalIgnoreCase));
     public string Statistics => Plan is null
         ? ""
-        : $"Showing {FilteredCount:N0} of {AllCount:N0} action(s)  ·  bytes≈{FilteredBytes:N0}  ·  include={ProcessCount:N0}  ·  skip={IgnoreCount:N0}";
+        : $"Showing {FilteredCount:N0} of {AllCount:N0} action(s)  ·  data≈{FormatDisplayBytes(FilteredBytes)}  ·  include={ProcessCount:N0}  ·  skip={IgnoreCount:N0}";
 
     [RelayCommand]
     public void SetTypeFilter(string? type) => TypeFilter = string.IsNullOrWhiteSpace(type) ? "All" : type;
@@ -604,6 +728,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     partial void OnTypeFilterChanged(string? value) => ApplyFilters();
     partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
     partial void OnReasonFilterChanged(string? value) => ApplyFilters();
+    partial void OnIsApprovedChanged(bool value) => OnPropertyChanged(nameof(CanAdvance));
     partial void OnSafetyWarningTextChanged(string? value) => OnPropertyChanged(nameof(HasSafetyWarning));
 
     private static string? BuildSafetyWarning(PlanResultDto plan)
@@ -642,6 +767,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         Type = ParseOrDefault(action.Type, SyncActionType.Report),
         Reason = ParseOrDefault(action.Reason, ActionReason.Different),
         ExpectedSizeBytes = action.ExpectedSizeBytes,
+        ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes,
         Approval = ParseOrDefault(action.Approval, PlanActionApproval.Process)
     };
 
@@ -671,14 +797,14 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void ReloadReasonFilters()
     {
         ReasonFilters.Clear();
-        ReasonFilters.Add("All");
+        ReasonFilters.Add(new("All", "All reasons"));
         foreach (var reason in Actions
             .Select(a => a.Reason)
             .Where(r => !string.IsNullOrWhiteSpace(r))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase))
         {
-            ReasonFilters.Add(reason);
+            ReasonFilters.Add(new(reason, PlanActionReviewViewModel.ToReasonLabel(reason)));
         }
     }
 
@@ -709,12 +835,32 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private int CountType(string type) =>
         Actions.Count(a => string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
 
+    private static string FormatDisplayBytes(long bytes)
+    {
+        const long KB = 1024;
+        const long MB = 1024 * KB;
+        const long GB = 1024 * MB;
+
+        if (bytes >= GB) return $"{bytes / (double)GB:0.##} GB";
+        if (bytes >= MB) return $"{bytes / (double)MB:0.##} MB";
+        if (bytes >= KB) return $"{bytes / (double)KB:0.##} KB";
+        return bytes == 0 ? "0 KB" : "<1 KB";
+    }
+
     private void NotifyPlanStatsChanged()
     {
         OnPropertyChanged(nameof(HasPlan));
+        OnPropertyChanged(nameof(HasActions));
+        OnPropertyChanged(nameof(HasNoActions));
+        OnPropertyChanged(nameof(CanAdvance));
         OnPropertyChanged(nameof(HasSafetyWarning));
         OnPropertyChanged(nameof(IsApproved));
         OnPropertyChanged(nameof(SafetyWarningText));
+        OnPropertyChanged(nameof(ReviewStatusText));
+        OnPropertyChanged(nameof(ReviewGuidanceText));
+        OnPropertyChanged(nameof(RunDirectionText));
+        OnPropertyChanged(nameof(ApprovalHeading));
+        OnPropertyChanged(nameof(ApprovalHelpText));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(AllCount));
         OnPropertyChanged(nameof(CopyNewCount));
@@ -741,6 +887,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
         Type = action.Type;
         Reason = action.Reason;
         ExpectedSizeBytes = action.ExpectedSizeBytes;
+        ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes;
         _fileName = GetFileName(action.RelativePath);
         _parentPath = GetParentPath(action.RelativePath);
         Approval = string.IsNullOrWhiteSpace(action.Approval) ? "Process" : action.Approval;
@@ -751,6 +898,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string Type { get; }
     public string Reason { get; }
     public long? ExpectedSizeBytes { get; }
+    public long? ExpectedDestinationSizeBytes { get; }
     public string FileKindLabel => GetFileKindLabel(_fileName);
     public bool LeftFileExists => !string.Equals(Reason, "OnlyInRight", StringComparison.OrdinalIgnoreCase);
     public bool RightFileExists => !string.Equals(Reason, "OnlyInLeft", StringComparison.OrdinalIgnoreCase);
@@ -758,17 +906,26 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string RightFileName => RightFileExists ? _fileName : "";
     public string LeftDetail => LeftFileExists ? _parentPath : "<not present>";
     public string RightDetail => RightFileExists ? _parentPath : "<not present>";
+    public long? LeftSizeBytes => LeftFileExists ? ExpectedSizeBytes : null;
+    public long? RightSizeBytes => !RightFileExists
+        ? null
+        : !LeftFileExists
+            ? ExpectedSizeBytes
+            : ExpectedDestinationSizeBytes;
+    public string LeftSubtext => BuildSideSubtext(LeftDetail, LeftSizeBytes);
+    public string RightSubtext => BuildSideSubtext(RightDetail, RightSizeBytes);
+    public string ReasonLabel => ToReasonLabel(Reason);
     public string OperationGlyph => Type switch
     {
-        "CopyNew" => "→+",
-        "CopyOverwrite" => "→",
-        "Verify" => "✓",
+        "CopyNew" => "->",
+        "CopyOverwrite" => "->",
+        "Verify" => "OK",
         _ => "!"
     };
     public string OperationLabel => Type switch
     {
-        "CopyNew" => "Create on right",
-        "CopyOverwrite" => "Overwrite right",
+        "CopyNew" => "Copy left to right",
+        "CopyOverwrite" => "Overwrite right from left",
         "Verify" => "Verify",
         _ => "Report only"
     };
@@ -821,6 +978,63 @@ public partial class PlanActionReviewViewModel : ObservableObject
         return parent.Replace(Path.DirectorySeparatorChar, '/');
     }
 
+    private static string BuildSideSubtext(string detail, long? sizeBytes)
+    {
+        var hasDetail = !string.IsNullOrWhiteSpace(detail);
+        var sizeText = FormatDisplayBytes(sizeBytes);
+
+        return (hasDetail, string.IsNullOrWhiteSpace(sizeText)) switch
+        {
+            (true, false) => $"{detail} - {sizeText}",
+            (true, true) => detail,
+            (false, false) => sizeText,
+            _ => ""
+        };
+    }
+
+    private static string FormatDisplayBytes(long? bytes)
+    {
+        if (bytes is null)
+            return "";
+
+        const long KB = 1024;
+        const long MB = 1024 * KB;
+        const long GB = 1024 * MB;
+        var value = bytes.Value;
+
+        if (value >= GB) return $"{value / (double)GB:0.##} GB";
+        if (value >= MB) return $"{value / (double)MB:0.##} MB";
+        if (value >= KB) return $"{value / (double)KB:0.##} KB";
+        return value == 0 ? "0 KB" : "<1 KB";
+    }
+
+    public static string ToReasonLabel(string value) => value switch
+    {
+        "OnlyInLeft" => "Only on left",
+        "OnlyInRight" => "Only on right",
+        "Different" => "Files differ",
+        "Unstable" => "Changed during scan",
+        "Same" => "Same file",
+        _ => SplitIdentifier(value)
+    };
+
+    private static string SplitIdentifier(string value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "";
+
+        var chars = new List<char>(value.Length + 4);
+        for (var i = 0; i < value.Length; i++)
+        {
+            var ch = value[i];
+            if (i > 0 && char.IsUpper(ch) && !char.IsWhiteSpace(value[i - 1]))
+                chars.Add(' ');
+            chars.Add(ch);
+        }
+
+        return new string(chars.ToArray());
+    }
+
     private static string GetFileKindLabel(string fileName)
     {
         var extension = Path.GetExtension(fileName);
@@ -836,3 +1050,5 @@ public partial class PlanActionReviewViewModel : ObservableObject
 }
 
 public sealed record PlanActionDecisionOption(string Value, string Label);
+
+public sealed record PlanActionReasonFilterOption(string Value, string Label);

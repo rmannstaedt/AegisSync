@@ -35,7 +35,10 @@ public sealed class NewJobWizardViewModelTests
         await vm.NextAsync();
 
         Assert.Equal(WizardStep.Preflight, vm.CurrentStep);
+        Assert.Equal("Prepare", vm.CurrentStepLabel);
         Assert.Single(client.PreflightCalls);
+        Assert.Empty(client.ScanCalls);
+        Assert.Empty(client.PlanCalls);
         Assert.False(vm.CanGoNext);   // gated by Error
         Assert.Equal(1, vm.PreflightStep.ErrorCount);
     }
@@ -89,7 +92,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task NextAsync_FromPreflight_RunsCompare_AndAdvancesPlanPath()
+    public async Task NextAsync_FromPairs_RunsPreflightThenCompare_AndAdvancesPlanPath()
     {
         var client = new FakeMasterControlClient
         {
@@ -112,14 +115,12 @@ public sealed class NewJobWizardViewModelTests
         vm.PairsStep.LeftPath = @"C:\Source";
         vm.PairsStep.RightPath = @"H:\Dest";
 
-        await vm.NextAsync();   // Pairs → Preflight
-        Assert.Equal(WizardStep.Preflight, vm.CurrentStep);
+        await vm.NextAsync();   // legacy internal entry → prepare run: preflight, then compare
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Equal("Prepare", vm.CurrentStepLabel);
         Assert.True(vm.CanGoNext);
         Assert.True(vm.HasWizardStatus);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
-
-        await vm.NextAsync();   // Preflight → Compare (which runs scan+plan)
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         Assert.Equal(2, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Equal(@"C:\scratch\out.plan.json", vm.PlanPath);
@@ -148,6 +149,76 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public void CanGoNext_FromPlanReview_AllowsZeroActionPlanWithoutApproval()
+    {
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
+        {
+            CurrentStep = WizardStep.PlanReview
+        };
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 0,
+            Actions: []));
+
+        Assert.False(vm.PlanReviewStep.IsApproved);
+        Assert.True(vm.CanGoNext);
+    }
+
+    [Fact]
+    public async Task NextAsync_FromCompare_ZeroActionPlan_SkipsPlanReviewForPair()
+    {
+        var client = new FakeMasterControlClient
+        {
+            PreflightResultFactory = _ => new PreflightResultDto([])
+        };
+        client.PlanResultFactory = _ =>
+        {
+            var index = client.PlanCalls.Count;
+            return index == 1
+                ? new PlanResultDto(
+                    PlanPath: @"C:\scratch\pair-1.plan.json",
+                    LeftRoot: "L", RightRoot: "R",
+                    SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+                    TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalCopyBytes: 0,
+                    Actions: [])
+                : new PlanResultDto(
+                    PlanPath: @"C:\scratch\pair-2.plan.json",
+                    LeftRoot: "L", RightRoot: "R",
+                    SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalCopyBytes: 10,
+                    Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]);
+        };
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                Pair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
+                Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")
+            ],
+            Endpoints: []);
+
+        var vm = new NewJobWizardViewModel(client);
+        await vm.ApplyProfileAsync(summary);
+
+        await vm.NextAsync(); // pair 1 prepare: zero-action plan
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.True(vm.PlanReviewStep.HasNoActions);
+
+        await vm.NextAsync(); // skip pair 1 review, prepare pair 2
+
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Contains("Pair 2 of 2", vm.CurrentPairLabel);
+        Assert.Contains("plan review skipped", vm.WizardStatusText);
+        Assert.Equal(@"C:\scratch\pair-2.plan.json", vm.PlanPath);
+        Assert.Single(vm.PlanReviewStep.Actions);
+    }
+
+    [Fact]
     public void Back_FromCompare_ClearsPlanPath_AndResetsCompareStep()
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
@@ -156,9 +227,28 @@ public sealed class NewJobWizardViewModelTests
             PlanPath = @"C:\scratch\out.plan.json"
         };
         vm.Back();
-        Assert.Equal(WizardStep.Preflight, vm.CurrentStep);
+        Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
         Assert.Null(vm.PlanPath);
         Assert.False(vm.CompareStep.HasResult);
+    }
+
+    [Fact]
+    public void ShouldConfirmBackFromRunningPreparation_IsTrueOnlyWhileCompareIsRunning()
+    {
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
+        {
+            CurrentStep = WizardStep.Compare
+        };
+
+        Assert.False(vm.ShouldConfirmBackFromRunningPreparation);
+
+        vm.CompareStep.IsRunning = true;
+
+        Assert.True(vm.ShouldConfirmBackFromRunningPreparation);
+
+        vm.CurrentStep = WizardStep.PlanReview;
+
+        Assert.False(vm.ShouldConfirmBackFromRunningPreparation);
     }
 
     [Fact]
@@ -316,7 +406,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Null(vm.PairsStep.LeftPath);
         Assert.Null(vm.PairsStep.RightPath);
         Assert.False(vm.IsDefinitionInProgress);
-        Assert.Equal("New job", vm.NavigationLabel);
+        Assert.Equal("Run job", vm.NavigationLabel);
     }
 
     [Fact]
@@ -324,17 +414,17 @@ public sealed class NewJobWizardViewModelTests
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient());
 
-        Assert.Equal("New job", vm.NavigationLabel);
+        Assert.Equal("Run job", vm.NavigationLabel);
         vm.PairsStep.LeftPath = @"C:\Source";
         vm.JobName = "Photos";
 
         Assert.True(vm.IsDefinitionInProgress);
-        Assert.Equal("Job definition", vm.NavigationLabel);
+        Assert.Equal("Run", vm.NavigationLabel);
 
         vm.BeginFreshDefinition();
 
         Assert.False(vm.IsDefinitionInProgress);
-        Assert.Equal("New job", vm.NavigationLabel);
+        Assert.Equal("Run job", vm.NavigationLabel);
     }
 
     [Fact]
@@ -396,6 +486,8 @@ public sealed class NewJobWizardViewModelTests
             ]);
         await drafts.SaveAsync(draft);
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient(), draftStore: drafts);
+        var returnedFromRun = false;
+        vm.ReturnToJobsRequested += (_, _) => returnedFromRun = true;
 
         await vm.LoadDraftAsync("draft-1");
 
@@ -405,6 +497,11 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Pair 1 of 1: Photos", vm.CurrentPairLabel);
         Assert.Equal("Ignore", Assert.Single(vm.PlanReviewStep.Actions).Approval);
         Assert.False(vm.PlanReviewStep.IsApproved);
+
+        vm.Back();
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        vm.Back();
+        Assert.True(returnedFromRun);
     }
 
     [Fact]
@@ -433,6 +530,70 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(CompareMode.Checksum, vm.PairsStep.CompareMode);
         Assert.Equal("Backup", vm.JobName);
         Assert.True(vm.CanGoNext);
+    }
+
+    [Fact]
+    public async Task StartRunFromProfile_PreparesRunWithoutSavingDuplicateDefinition()
+    {
+        var client = new FakeMasterControlClient();
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
+        client.Profiles.Add(summary);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "First", true,
+                    @"D:\Photos", @"H:\Backup\Photos",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+
+        var vm = new NewJobWizardViewModel(client);
+        await vm.StartRunFromProfileAsync(summary);
+
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Single(client.PreflightCalls);
+        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.Single(client.PlanCalls);
+        Assert.Empty(client.SaveProfileCalls);
+        Assert.Equal("Backup", vm.JobName);
+        Assert.Equal("Run: Backup", vm.PageTitle);
+        Assert.Contains("Preflight complete", vm.WizardStatusText);
+        Assert.Contains("Plan ready", vm.WizardStatusText);
+    }
+
+    [Fact]
+    public async Task BackFromProfileRunPrepare_ReturnsToJobsInsteadOfPairsForm()
+    {
+        var client = new FakeMasterControlClient();
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
+        client.Profiles.Add(summary);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "First", true,
+                    @"D:\Photos", @"H:\Backup\Photos",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+        var returnedToJobs = false;
+        var vm = new NewJobWizardViewModel(client);
+        vm.ReturnToJobsRequested += (_, _) => returnedToJobs = true;
+        await vm.StartRunFromProfileAsync(summary);
+
+        vm.Back();
+
+        Assert.True(returnedToJobs);
+        Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
+        Assert.Null(vm.JobName);
+        Assert.Null(vm.WizardStatusText);
     }
 
     [Fact]
@@ -498,17 +659,15 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(2, vm.PairsStep.JobPairs.Count);
 
-        await vm.NextAsync(); // pair 1 preflight
-        await vm.NextAsync(); // pair 1 compare
+        await vm.NextAsync(); // pair 1 prepare: preflight and compare
         await vm.NextAsync(); // pair 1 review
         vm.PlanReviewStep.Actions.Single().Approval = "Ignore";
         vm.PlanReviewStep.IsApproved = true;
-        await vm.NextAsync(); // save pair 1, pair 2 preflight
+        await vm.NextAsync(); // save pair 1, pair 2 prepare
 
-        Assert.Equal(WizardStep.Preflight, vm.CurrentStep);
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         Assert.Contains("Pair 2 of 2", vm.CurrentPairLabel);
 
-        await vm.NextAsync(); // pair 2 compare
         await vm.NextAsync(); // pair 2 review
         vm.PlanReviewStep.IsApproved = true;
         await vm.NextAsync(); // submit step
@@ -533,7 +692,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task LoadJobDefinition_LoadsPreviousRunIntoPairsStep()
+    public async Task LoadJobDefinition_PreparesPreviousRunWithoutShowingPairsForm()
     {
         var client = new FakeMasterControlClient();
         client.JobDefinitions["run-1"] = new JobRunDefinitionDto(
@@ -548,11 +707,14 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.LoadJobDefinitionAsync("run-1");
 
-        Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         Assert.Equal("Photos", vm.JobName);
         Assert.Single(vm.PairsStep.JobPairs);
-        Assert.True(vm.CanGoNext);
+        Assert.Single(client.PreflightCalls);
+        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.Single(client.PlanCalls);
         Assert.Contains("Loaded job 'Photos'", vm.WizardStatusText);
+        Assert.Contains("Plan ready", vm.WizardStatusText);
     }
 
     private static FolderPairDto Pair(string id, string display, string left, string right) =>

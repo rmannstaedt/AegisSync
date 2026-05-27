@@ -1103,7 +1103,7 @@ Tests stay contract-oriented: assertions target observable ViewModel state and c
 
 ### Purpose
 
-Close the immediate GUI gap left by the Phase 8 first cut: the New-Job wizard should be able to
+Close the immediate GUI gap left by the Phase 8 first cut: the WPF run-preparation flow should be able to
 drive scan, preflight, compare/plan, plan review, and submit through the master service without
 requiring the user to drop to the CLI for the middle of the workflow.
 
@@ -1119,7 +1119,7 @@ Master HTTP engine endpoints:
 
 Presentation and WPF:
 
-- Add per-step wizard ViewModels for folder-pair entry/profile loading, preflight, compare/plan, plan review, and submit.
+- Add per-step ViewModels for named-job loading, preflight, compare/plan, plan review, and submit.
 - Add a profile editor ViewModel and WPF profile editor surface.
 - Add WPF abstractions/implementations for folder picking and opening job/report artifacts.
 - Add auto-refresh on running Jobs/Job Details.
@@ -1132,7 +1132,7 @@ and plan through the master, show the produced plan summary, submit the plan, an
 ### Manual test procedure
 
 Run endpoint and master hosts with HTTP enabled and scratch/profile folders configured. Launch WPF,
-create or load a one-pair profile, step through Preflight -> Compare -> Plan review -> Submit, then
+create or load a one-pair profile, step through Prepare -> Plan review -> Submit, then
 confirm the job appears in Jobs and produces a report.
 
 ### What this proves
@@ -1196,7 +1196,8 @@ Progress and cancellation UX:
 - Show progress separately for each folder pair and each side being scanned: current stage, files processed, bytes processed, error count, and current path where practical.
 - Add a visible Cancel command for in-progress pre-execution tasks. Cancellation records a durable cancelled state and leaves partial artifacts clearly marked for review/cleanup.
 - UI closure cancels the in-memory job-definition workflow. On next startup, WPF clears unfinished wizard preparation state and begins with an empty New Job definition.
-- While a definition is active in the current UI session, the left-nav command says `Job definition`; otherwise it says `New job`.
+- The left-nav action says `Add job`. It opens an empty named-job editor when no job is selected,
+  or an unsaved copy of the selected job when one is selected.
 - Reviewed plan definitions can be saved as drafts and loaded later from the Drafts page without creating or starting an execution job.
 - Wizard task/progress details appear as a multiline status field below the New Job pages only when there is data. Submitted jobs expose retained preparation task details through a `Wizard tasks` command in the Jobs details pane.
 
@@ -1205,7 +1206,9 @@ Multi-pair workflow:
 - A new WPF job requires a human-readable name. That name becomes the saved reusable job definition and may have zero or more execution runs.
 - The WPF UI does not expose a separate primary "create profile" workflow; profile JSON remains the storage/CLI artifact behind named job definitions.
 - A new job created from a saved definition uses the job's enabled folder pairs as a coherent set; the wizard does not offer ad-hoc "run only these pairs today" toggles.
-- To run previous work again, the user selects a run or job group on the Jobs page and chooses `Run again`; the wizard loads the prior definition and submits a fresh run ID after review.
+- To run saved work again, the user selects a named job on the Jobs page and chooses `Run`; the wizard
+  begins a fresh preflight/plan-review/submission sequence without reusing an old run ID. Previous
+  run/job-group rerun paths still load the prior definition for review and fresh submission.
 - For a saved definition with N folder pairs, produce N plan artifacts and review them serially in the wizard.
 - The review UI shows "folder pair X of N", pair name/id, left/right roots, compare mode, sync mode, counts, warnings, and plan artifact path.
 - If any folder pair fails preflight or cannot produce a valid plan, no pair in the current job is submitted for execution until the user resolves the issue and all selected job pairs pass preflight.

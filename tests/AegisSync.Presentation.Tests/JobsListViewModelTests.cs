@@ -299,18 +299,50 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task NewRun_RaisesSelectedDefinition()
+    public async Task Run_RaisesSelectedDefinition()
     {
         var client = new FakeMasterControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
         ProfileSummaryDto? requested = null;
-        vm.NewRunRequested += (_, definition) => requested = definition;
+        vm.RunRequested += (_, definition) => requested = definition;
 
         await vm.RefreshAsync();
-        vm.NewRun();
+        vm.Run();
 
         Assert.Equal("photos", requested?.Name);
+    }
+
+    [Fact]
+    public async Task PrepareNewDefinitionForEditing_WithoutSelection_StartsEmptyEditor()
+    {
+        var client = new FakeMasterControlClient();
+        var editor = new ProfileEditorViewModel(client);
+        var vm = new JobsListViewModel(client, definitionEditor: editor);
+
+        var prepared = await vm.PrepareNewDefinitionForEditingAsync();
+
+        Assert.True(prepared);
+        Assert.Null(editor.ProfileDisplayName);
+        Assert.Empty(editor.FolderPairs);
+        Assert.False(editor.CanSave);
+    }
+
+    [Fact]
+    public async Task PrepareNewDefinitionForEditing_WithSelection_LoadsUnsavedCopy()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var editor = new ProfileEditorViewModel(client);
+        var vm = new JobsListViewModel(client, definitionEditor: editor);
+
+        await vm.RefreshAsync();
+        var prepared = await vm.PrepareNewDefinitionForEditingAsync();
+
+        Assert.True(prepared);
+        Assert.Equal("Photos backup copy", editor.ProfileDisplayName);
+        Assert.Single(editor.FolderPairs);
+        Assert.Empty(client.SaveProfileCalls);
     }
 
     [Fact]

@@ -23,8 +23,11 @@ public class PreflightServiceTests
         });
 
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
-        Assert.Contains(results, r => r.Code == "PREFLIGHT_LEFT_MISSING"
-            && r.Severity == PreflightSeverity.Error);
+        var issue = Assert.Single(results, r => r.Code == "PREFLIGHT_LEFT_MISSING");
+        Assert.Equal(PreflightSeverity.Error, issue.Severity);
+        Assert.Equal("Source folder does not exist.", issue.Message);
+        Assert.Equal(@"C:\Left", issue.Subject);
+        Assert.DoesNotContain("Pair", issue.Message);
     }
 
     [Fact]
@@ -41,8 +44,11 @@ public class PreflightServiceTests
         });
 
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
-        Assert.Contains(results, r => r.Code == "PREFLIGHT_RIGHT_MISSING"
-            && r.Severity == PreflightSeverity.Warning);
+        var issue = Assert.Single(results, r => r.Code == "PREFLIGHT_RIGHT_MISSING");
+        Assert.Equal(PreflightSeverity.Warning, issue.Severity);
+        Assert.Equal("Destination folder does not exist. AegisSync will create it when the run starts.", issue.Message);
+        Assert.Equal(@"C:\Right", issue.Subject);
+        Assert.DoesNotContain("Pair", issue.Message);
     }
 
     [Fact]

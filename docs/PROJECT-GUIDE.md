@@ -70,10 +70,10 @@ You can currently:
 - Submit an approved plan to the master host through an inspectable file-based submit folder.
 - Reuse plan artifacts safely: new CLI, HTTP, and grouped submissions mint fresh execution run IDs;
   existing run IDs are reserved for job recovery and resume paths.
-- Use the WPF New-Job wizard to drive one-pair scan, preflight, plan creation, plan-summary review, and submit through the master HTTP channel.
+- Use the WPF Run flow to drive scan, preflight, plan creation, plan-summary review, and submit through the master HTTP channel for a selected named job.
 - Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
-- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, the left-nav button says `Job definition` only for an in-memory unfinished definition in the current session, saved drafts can be loaded from the Drafts page, previous jobs can seed a new reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
-- Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can be loaded into the New-Job wizard, review each folder pair serially, filter the per-file action list by path/action/reason/approval, view action statistics, and persist per-file `Process` / `Ignore` choices into the plan before submission.
+- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, saved drafts can be loaded from the Drafts page, saved jobs can seed a new reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
+- Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can start a Run flow, review each folder pair serially, filter the per-file action list by path/action/reason/approval, view action statistics, and persist per-file `Process` / `Ignore` choices into the plan before submission.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Submit reviewed multi-pair work as a grouped parent job artifact with child run IDs and per-folder-pair status streams on the Jobs page.
 - Carry the wizard's explicit `Plan approved` decision into HTTP submission as the operator escalation
@@ -81,7 +81,8 @@ You can currently:
   explicit safety approval.
 - Use the WPF Jobs page as the named-job hub: saved definitions are listed with kind, folder-pair count,
   latest run, current/latest status, total runs, selected-definition folder pairs, and selected-run history.
-- Select a saved named job in the WPF Jobs page and choose `New run` to load its definition into the New-Job wizard with a fresh execution run ID.
+- Select a saved named job in the WPF Jobs page and choose `Run` to begin the prepare/plan-review/submission flow for a fresh execution run.
+- Choose `Add job` to create an empty named job, or to clone the currently selected named job into the editor for copy-and-edit workflows.
 - Edit saved named job definitions from the WPF Jobs page. Profile JSON remains the storage/CLI artifact, not the primary WPF creation flow.
 - Observe jobs, live progress counts, latest activity, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
 - Inspect durable job status from the master job folder.

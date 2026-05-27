@@ -41,11 +41,11 @@ A common user description is "Create a job, then watch its status." AegisSync in
 plan-review step:
 
 ```text
-Create job  ->  Preflight  ->  Compare  ->  Plan review  ->  Submit  ->  Status
+Create job  ->  Prepare run  ->  Plan review  ->  Submit  ->  Status
 ```
 
-In the UI this is folded into a single **New-Job wizard** whose last step is plan approval. "Submit"
-is the action that produces the running job the user then watches on the Jobs page.
+In the UI, saved named jobs start a **Run** flow whose last step is plan approval. "Submit" is the
+action that produces the running job the user then watches on the Jobs page.
 
 ### 3.2 "Mirror"
 
@@ -70,7 +70,7 @@ content area fills the rest.
 +----------+-----------------------------------------------------------------+
 |          |                                                                 |
 | Jobs     |                                                                 |
-| New job  |                                                                 |
+| Add job  |                                                                 |
 | Profiles |                       MAIN CONTENT AREA                         |
 | Reports  |                                                                 |
 |          |                                                                 |
@@ -80,7 +80,7 @@ content area fills the rest.
 Nav destinations:
 
 - **Jobs** — default landing. Running jobs + recent jobs.
-- **New job** — wizard to create and submit a new job.
+- **Add job** — editor to create a new named job, optionally copied from the selected job.
 - **Profiles** — saved folder-pair sets.
 - **Reports** — full history of reports, independent of any single job's details page.
 
@@ -88,59 +88,30 @@ The service-status banner satisfies `UI-STATUS-003`. It is always visible. Click
 popover with master and endpoint host names, last successful heartbeat times, and a manual
 reconnect action.
 
-## 5. Flow 1 — New Job wizard
+## 5. Flow 1 — Run preparation
 
 ### 5.1 Stage indicator
 
-The top of the New-Job page shows a five-step stage indicator. The user can step backward at any
-time. Forward navigation is gated by the safety rules.
+The top of the Run page shows the active execution-preparation stage. The user can step backward
+inside the review flow. Forward navigation is gated by the safety rules.
 
 ```text
-[ Pairs ] -> [ Preflight ] -> [ Compare ] -> [ Plan review ] -> [ Submit ]
+[ Prepare run ] -> [ Plan review ] -> [ Submit ]
 ```
 
-### 5.2 Step 1 — Pairs
+### 5.2 Named job selection
 
-A list of folder pairs. Each row shows enable/disable, name, Left path, Right path, mode, compare
-mode, and verification mode (`UI-FOLDERPAIR-001`, `UI-FOLDERPAIR-002`).
+The run flow starts from a saved named job selected on the Jobs page. Creating or editing the job
+name and folder pairs belongs in the `Add job` / edit-job-definition window, not in the run flow.
+Back from the first Prepare-run screen returns to Jobs instead of showing the older ad-hoc
+folder-pair entry form.
 
-```text
-+----------------------------------------------------------------------+
-| [x]  Name: "Photos archive"                                     [edit]|
-|      Left  : D:\Photos                                          [...]|
-|      Right : H:\Backup\Photos                                   [...]|
-|      Mode  : [ Copy 1 -> 2 (add & update)             v ]  (i)       |
-|      Compare    : [ Fast    v ]   Verification: [ Modified & new v ] |
-+----------------------------------------------------------------------+
-[ + Add folder pair ]    [ Load profile... ]    [ Save as profile... ]
-```
+### 5.3 Step 2 — Prepare run
 
-#### Mode dropdown
+The UI presents preflight and compare as one coherent preparation screen. Preflight still runs first;
+scan and plan generation only start when there are no blocking preflight errors.
 
-The mode picker is the central piece of "create a job":
-
-| Label in UI                         | Plain meaning                             | Maps to                      | Available in plan             |
-|-------------------------------------|--------------------------------------------------------------------------|-------------------------------|
-| **Mirror 1 → 2**                    | Right-side is changed to match left-side. | `SyncMode.MirrorLeftToRight` | Phase 8                       |
-|  (add, update, rename, delete)      | Left-side is never modified.              |                              | (engine exists post-Phase 5)  |
-|-------------------------------------|--------------------------------------------------------------------------|-------------------------------|
-| **Mirror 1 ← 2**                    | Left-side is changed to match right-side. | `SyncMode.MirrorRightToLeft` | Phase 8                       |
-|  (add, update, rename, delete)      | Right-side is never modified.             |                              | (engine exists post-Phase 5)  |
-|-------------------------------------|--------------------------------------------------------------------------|-------------------------------|
-| **Synchronize (two-way)**           | Bidirectional. Conflicts are surfaced     | `TwoWay` + baseline          | Phase 12–13. Disabled until   |
-| — *requires baseline***             | explicitly in plan review.                | `TwoWay` + baseline          | baseline exists for the pair. |
-|-------------------------------------|--------------------------------------------------------------------------|-------------------------------|
-
-When the user picks an option that is not yet supported by the running engine, the row shows an
-inline notice ("Available in a later release; see roadmap") rather than silently disabling the
-option. This keeps the roadmap visible.
-
-Direction is always explicit (`UI-FOLDERPAIR-003`); the mode label names which side is
-authoritative. There is no "mirror" label and no "keep both" label.
-
-### 5.3 Step 2 — Preflight
-
-The wizard runs preflight automatically when the user advances from Pairs. The results panel is
+The run flow starts preflight automatically for the selected named job. The results panel is
 split by severity (`UI-PREFLIGHT-001`):
 
 ```text
@@ -151,17 +122,13 @@ split by severity (`UI-PREFLIGHT-001`):
 (i) Info     Endpoint trust and destination policy will be checked
 ```
 
-`Next` is disabled while any Error is present. Warnings allow continuation but each must be
-acknowledged with a single click. Acknowledgements are recorded in the job submission so the
-report can show what the user explicitly accepted.
+`Next` is disabled while any Error is present. Warnings allow continuation. When preflight passes,
+scan + compare runs on the master service in the same screen. Live progress shows the current stage
+and which compare mode is being used (`UI-COMPARE-002`). If the user goes Back while scan/plan work
+is still running, the UI asks whether to stop preparation and return. The result is either a
+proposed plan (advance to plan review) or an explainable failure (`UI-COMPARE-001`).
 
-### 5.4 Step 3 — Compare
-
-Runs scan + compare on the master service. Live progress shows files/second, bytes/second, current
-pair, and which compare mode is being used (`UI-COMPARE-002`). Cancel is always available. The
-result is either a proposed plan (advance to step 4) or an explainable failure (`UI-COMPARE-001`).
-
-### 5.5 Step 4 — Plan review
+### 5.4 Step 3 — Plan review
 
 The heart of the wizard.
 
@@ -173,13 +140,13 @@ The heart of the wizard.
 
 [ Filter: pair v ] [ action v ] [ state v ] [ conflicts only [ ] ] [ search ]
 
-+----------------------------------------------------------------------+
-| (ok)  Copy        Photos/2024/cat.jpg          4.2 MB    OnlyInLeft  |
-| (ok)  Overwrite   Photos/2024/dog.jpg (diff)   3.1 MB    Different   |
-| (!)   Conflict    Photos/2024/edit.jpg  both changed     [Resolve]   |
-| (i)   Report      Photos/old/orphan.tmp        0.4 KB    OnlyInRight |
-| ...                                                                  |
-+----------------------------------------------------------------------+
++--------------------------------------------------------------------------------+
+| Left file                  Action        Right file                 Reason      |
+| cat.jpg                    ->            <not present>              Only on left|
+| dog.jpg - 3.1 MB           ->            dog.jpg - 2.9 MB           Files differ|
+| orphan.tmp - 0.4 KB        -             orphan.tmp - 0.4 KB        Only on right|
+| ...                                                                            |
++--------------------------------------------------------------------------------+
 
 [ Re-run compare ]                       [ Cancel ]   [ Approve & submit ]
 ```
@@ -188,6 +155,9 @@ Required behaviours:
 
 - Summary chips show action counts, total bytes, conflicts, errors, and target-only files
   (`UI-PLAN-002`).
+- The action list uses the same left/action/right mental model as folder-pair editing. Sizes are
+  shown on the owning side in KB, MB, or GB, and reasons are user-readable rather than raw enum
+  names (`UI-PLAN-002`, `UI-PLAN-005`).
 - Filtering by folder pair, action type, state, conflict state, and error state (`UI-PLAN-003`).
 - Every row exposes its reason on hover or click (`UI-PLAN-005`).
 - Only safe plan edits are permitted — approve, skip, quarantine, rename incoming, or leave
@@ -214,7 +184,7 @@ edit.jpg -- both sides changed
 There is no plain "Keep both" option. Numbered-duplicate wording is explicit (`UI-PLAN-006`,
 `BR-RENAME-001`).
 
-### 5.6 Step 5 — Submit
+### 5.5 Step 4 — Submit
 
 A confirmation panel summarises what will be submitted: action counts, total bytes, target
 endpoint, the master service, any warnings the user acknowledged, and the verification mode.
@@ -330,15 +300,15 @@ States:
 
 - **OK** — green. Both services reachable.
 - **Degraded** — amber. For example, master reachable but endpoint silent beyond a configured threshold.
-- **Disconnected** — red. The New-Job wizard's Submit button is disabled with a tooltip explaining why.
+- **Disconnected** — red. The Run flow's Submit button is disabled with a tooltip explaining why.
 
 ### 7.2 Jobs page as named-job hub
 
 The Jobs page is anchored on saved named jobs, not raw run IDs. The primary list shows job name,
 kind, folder-pair count, latest run, status, and total runs. Selecting a named job shows its
-definition metadata, folder pairs, and run history. `New run` opens the New-Job wizard
+definition metadata, folder pairs, and run history. `Run` opens the run-preparation flow
 pre-populated from the selected definition so scan, compare, plan review, and approval still happen
-as a separate flow. Edit affordances open the definition editor for folder-pair changes, and
+before submission. Edit affordances open the definition editor for folder-pair changes, and
 deep-verify queues the selected named job's enabled folder pairs (`UI-JOBDEF-001`).
 
 ### 7.3 Reports page
@@ -374,13 +344,12 @@ work goes through a client SDK abstraction so the ViewModels can be unit-tested 
 | `MainWindowViewModel`                                                           | Navigation, banner | Master client SDK            |
 | `JobsListViewModel`                                                             | Named jobs + runs  | profiles, `list-jobs`, `status` |
 | `JobDetailsViewModel`                                                           | One job, all tabs  | `status`, `events`, `report` |
-| `NewJobWizardViewModel`                                                         | The 5-step wizard  | Composes the below           |
-| `FolderPairsEditorViewModel` (+ `FolderPairItemViewModel`)                      | Pairs step         | Definition/profile storage   |
+| `NewJobWizardViewModel`                                                         | Run-preparation flow | Composes the below         |
+| `ProfileEditorViewModel`                                                        | Job editing        | Definition/profile storage   |
 | `PreflightViewModel`                                                            | Preflight step     | `preflight`                  |
 | `CompareViewModel`                                                              | Compare step       | `compare`                    |
 | `PlanReviewViewModel` (+ `PlanActionRowViewModel`, `ConflictResolverViewModel`) | Plan step          | `plan`                       |
 | `ServiceStatusViewModel`                                                        | Banner + popover   | Heartbeat                    |
-| `ProfileEditorViewModel`                                                        | Job editing        | Definition/profile storage   |
 | `ReportsViewModel`                                                              | Reports page       | Report history               |
 
 No ViewModel references WPF. No ViewModel performs file I/O directly. No ViewModel becomes the source of truth for a job.
@@ -390,7 +359,7 @@ No ViewModel references WPF. No ViewModel performs file I/O directly. No ViewMod
 | UI surface                                         | Available in plan phase                      |
 |----------------------------------------------------|----------------------------------------------|
 | Jobs page (named jobs, run history, details)       | Phase 8                                      |
-| New-Job wizard with **Mirror 1 → 2**               | Phase 8 (engine already exists post-Phase 5) |
+| Run-preparation flow with **Left to right**         | Phase 8                                      |
 | Service status banner                              | Phase 8 (depends on Phase 6 hosts)           |
 | Job definition editing from Jobs                   | Phase 8                                      |
 | Reports page (basic history)                       | Phase 8                                      |
@@ -406,7 +375,7 @@ The **Phase 8 buildable UI** is therefore:
 
 - Service status banner.
 - Jobs page (named jobs + run history + details).
-- New-Job wizard with the single "Copy 1 → 2 (add & update)" mode enabled.
+- Run-preparation flow for saved named jobs.
 - Job definition editing from Jobs.
 - Basic Reports page.
 
@@ -420,17 +389,18 @@ The following are deliberately left open. They shape the look-and-feel without c
 behavioural contract or the ViewModel skeleton, so any choice can be made at Phase 8 start
 without re-laying out the window.
 
-1. **Wizard vs. single page** for New Job. The concept above uses a 5-step wizard; the same
-   content can be one scrolling page with collapsing sections. The wizard is friendlier for
-   first-time users, the single page faster for power users.
+1. **Wizard vs. single page** for run preparation. The concept above uses a short staged flow; the
+   same content can be one scrolling page with collapsing sections. The staged flow is friendlier
+   for first-time users, the single page faster for power users.
 2. **Inline plan editing vs. separate dialog**. The concept shows the conflict resolver as a
    popover; the plan otherwise is read-only. Alternative: allow per-row inline editing
    (skip / change action) directly in the table.
 3. **Embedded report viewer vs. external open**. Render the Markdown report inside the Job
    details "Report" tab, or only expose "Open report file" / "Open report folder" and rely on
    the user's editor.
-4. **Profiles as first-class vs. ad-hoc**. Should the New-Job wizard always start from a
-   profile, or are ad-hoc pairs (not saved as a profile) a normal use case?
+4. **Ad-hoc pairs**. The current UI treats named jobs as first-class. If ad-hoc one-off folder
+   pairs become useful later, they should be reintroduced deliberately rather than through the
+   older hidden Pairs screen.
 
 ## 11. Anti-goals (things this concept deliberately does not include)
 
@@ -449,11 +419,10 @@ without re-laying out the window.
 |-------------------------------------------------|--------------------------------------------------------|
 | §2 UI role recap                                | `UI-ROLE-001..003`                                     |
 | §4 Window structure, §7.1 Service status banner | `UI-STATUS-003`                                        |
-| §5.2 Pairs step                                 | `UI-FOLDERPAIR-001..003`, `UI-PLAN-006`, `UI-WARN-001` |
-| §5.3 Preflight step                             | `UI-PREFLIGHT-001..002`                                |
-| §5.4 Compare step                               | `UI-COMPARE-001..002`                                  |
-| §5.5 Plan review step                           | `UI-PLAN-001..006`, `UI-WARN-002..005`                 |
-| §5.6 Submit step                                | `UI-EXEC-001..002`                                     |
+| §5.2 Named job selection                        | `UI-JOBDEF-001..004`, `UI-FOLDERPAIR-001..003`         |
+| §5.3 Prepare-run step                           | `UI-PREPARE-001`, `UI-PREFLIGHT-001..002`, `UI-COMPARE-001..002` |
+| §5.4 Plan review step                           | `UI-PLAN-001..006`, `UI-WARN-002..005`                 |
+| §5.5 Submit step                                | `UI-EXEC-001..002`                                     |
 | §6.2 Status badges, §6.3 Report tab             | `UI-REPORT-003`, `UI-STATUS-005`                       |
 | §6.3 Actions tab                                | `UI-STATUS-001..002`, `UI-STATUS-004`                  |
 | §6.3 Job details controls                       | `UI-EXEC-003..004`                                     |

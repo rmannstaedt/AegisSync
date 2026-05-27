@@ -3,6 +3,8 @@ namespace AegisSync.Presentation;
 // Application root VM. Owns the navigation state and exposes sub-VMs for each page.
 public partial class MainWindowViewModel : ObservableObject
 {
+    private AppPage _newJobReturnPage = AppPage.Jobs;
+
     [ObservableProperty]
     private AppPage _currentPage = AppPage.Jobs;
 
@@ -36,9 +38,14 @@ public partial class MainWindowViewModel : ObservableObject
         Profiles = profiles;
         Reports = reports;
         Settings = settings;
-        Drafts.DraftLoaded += (_, _) => CurrentPage = AppPage.NewJob;
-        JobsList.NewRunRequested += OnNewRunRequested;
+        Drafts.DraftLoaded += (_, _) =>
+        {
+            _newJobReturnPage = AppPage.Drafts;
+            CurrentPage = AppPage.NewJob;
+        };
+        JobsList.RunRequested += OnRunRequested;
         NewJob.JobDefinitionSaved += OnJobDefinitionSaved;
+        NewJob.ReturnToJobsRequested += (_, _) => CurrentPage = _newJobReturnPage;
         JobDetails.RunAgainRequested += OnRunAgainRequested;
         Settings.DataCleared += OnDataCleared;
     }
@@ -54,15 +61,16 @@ public partial class MainWindowViewModel : ObservableObject
 
     private async void OnRunAgainRequested(object? sender, string runId)
     {
+        _newJobReturnPage = AppPage.Jobs;
         await NewJob.LoadJobDefinitionAsync(runId);
         CurrentPage = AppPage.NewJob;
     }
 
-    private async void OnNewRunRequested(object? sender, ProfileSummaryDto definition)
+    private async void OnRunRequested(object? sender, ProfileSummaryDto definition)
     {
-        NewJob.BeginFreshDefinition();
-        await NewJob.ApplyProfileAsync(definition);
+        _newJobReturnPage = AppPage.Jobs;
         CurrentPage = AppPage.NewJob;
+        await NewJob.StartRunFromProfileAsync(definition);
     }
 
     private async void OnJobDefinitionSaved(object? sender, string definitionName)

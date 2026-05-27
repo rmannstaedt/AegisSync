@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using AegisSync.Presentation;
 using AegisSync.Presentation.Wpf.Services;
+using AegisSync.Presentation.Wpf.Views;
 
 namespace AegisSync.Presentation.Wpf;
 
@@ -121,5 +122,50 @@ public partial class MainWindow : Window
             DataContext = vm.Settings
         };
         window.ShowDialog();
+    }
+
+    private async void AddJob_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm ||
+            vm.JobsList.DefinitionEditor is null ||
+            !await vm.JobsList.PrepareNewDefinitionForEditingAsync())
+        {
+            return;
+        }
+
+        var editor = vm.JobsList.DefinitionEditor;
+        var window = new Window
+        {
+            Title = "Add job",
+            Owner = this,
+            FontSize = 14,
+            Width = 1050,
+            Height = 620,
+            MinWidth = 800,
+            MinHeight = 450,
+            SnapsToDevicePixels = true,
+            UseLayoutRounding = true,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Content = new JobDefinitionEditorView { DataContext = editor }
+        };
+        window.Closed += async (_, _) =>
+        {
+            var savedName = editor.ProfileName;
+            try
+            {
+                await vm.JobsList.RefreshAsync();
+                if (!string.IsNullOrWhiteSpace(savedName))
+                {
+                    vm.JobsList.SelectedDefinition = vm.JobsList.JobDefinitions.FirstOrDefault(
+                        d => string.Equals(d.Key, savedName, StringComparison.OrdinalIgnoreCase));
+                }
+            }
+            catch
+            {
+                // Refresh errors are surfaced through the Jobs view on the next explicit refresh.
+            }
+        };
+
+        window.Show();
     }
 }

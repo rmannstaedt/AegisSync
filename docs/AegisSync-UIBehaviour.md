@@ -16,7 +16,7 @@ The UI displays service state but does not become the durable source of job trut
 
 ### UI-ROLE-003 — UI actions map to explicit workflow stages
 
-UI commands should make the current stage clear: preflight, compare, plan review, execution, verification, report, repair/retry.
+UI commands should make the current stage clear: prepare, plan review, execution, verification, report, repair/retry.
 
 ## Named job and folder-pair behaviour
 
@@ -34,23 +34,44 @@ separate "create profile" workflow. Users create a named job, then run it zero o
 
 The UI should make unsaved named-job/folder-pair changes visible and should not discard them silently.
 
+### UI-JOBDEF-004 — New named jobs can start blank or from a selected job
+
+The primary `Add job` action starts an empty job editor when no named job is selected. When a named job
+is selected, it opens an unsaved copy so the user can create a similar job without editing the original.
+
 ### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
 
-The UI lists folder pairs with enabled state, display name, left path, right path, sync mode, compare mode, and verification mode.
+The UI lists folder pairs with left path, right path, sync direction, and compare mode. Internal keys and storage names are not primary user-facing fields.
 
-### UI-FOLDERPAIR-002 — Folder pairs can be enabled or disabled
+### UI-FOLDERPAIR-002 — Saved folder pairs are active
 
-The user can enable or disable each folder pair.
+If a folder pair is saved in a named job, it is active for that job. Removing a pair from the named job is the user-facing way to exclude it.
 
 ### UI-FOLDERPAIR-003 — Direction is explicit
 
 For one-way sync, the UI must make the authoritative side and direction clear.
 
-## Preflight and compare behaviour
+## Prepare-run behaviour
+
+### UI-PREPARE-001 — Preflight and compare can be presented together
+
+The UI may present preflight checks and scan/build-plan progress as one coherent `Prepare run`
+stage. Internally, preflight still runs first and compare must not start while blocking preflight
+errors are present.
+
+If the user navigates Back while scan/build-plan work is still running, the UI should ask whether to
+stop preparation before returning to the previous step. Preparation cancellation stops the temporary
+scan/plan work only; it must not cancel or alter a submitted sync job.
+
+When a run is started from a selected named job, Back from the first Prepare-run screen returns to
+the Jobs page. The older ad-hoc folder-pair entry form is not part of the normal run flow; named job
+creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
 
 ### UI-PREFLIGHT-001 — Preflight problems are separated by severity
 
-The UI should distinguish blocking errors from warnings.
+The UI should distinguish blocking errors from warnings, but the primary preflight view should use
+plain human-readable status text. Raw codes may exist in artifacts or diagnostics, but they should
+not be the main thing a GUI user sees.
 
 ### UI-PREFLIGHT-002 — Unsafe path relationships are prominent
 
@@ -69,11 +90,14 @@ The UI shows whether a run used fast compare or checksum compare.
 ### UI-PLAN-001 — Plan review is mandatory before execution
 
 The user must be able to review proposed actions before execution.
+When a folder pair produces zero proposed actions, the UI should state that no changes were found
+during preparation and may skip the action-review screen for that pair.
 
 ### UI-PLAN-002 — Plan summaries are visible
 
 The UI shows action counts, total bytes, conflicts, errors, target-only files, destructive action
-counts, suspicious-batch indicators, and other important summaries before execution.
+counts, suspicious-batch indicators, and other important summaries before execution. Byte sizes
+should be shown in human-readable units such as KB, MB, or GB.
 
 ### UI-PLAN-003 — Plan actions can be filtered and counted
 
@@ -87,6 +111,8 @@ The UI permits only safe plan edits such as approve, skip, quarantine, rename in
 ### UI-PLAN-005 — Action reasons are visible
 
 Users should be able to see why each action was proposed.
+Reasons should be phrased for users, for example "Only on left" or "Files differ", rather than
+exposing internal enum names.
 
 ### UI-PLAN-006 — Ambiguous keep-both wording is avoided
 
@@ -119,8 +145,9 @@ fresh definition begins.
 
 Unfinished job definitions are not resumed across WPF application restarts. On startup, the UI
 requests cleanup of existing wizard task records and resets the local definition state. Within one
-running UI session, the left-navigation command says `Job definition` while an unfinished
-definition is in progress and `New job` when no definition is in progress.
+running UI session, unfinished definitions are kept in the current wizard flow. The primary
+left-navigation creation action says `Add job` and opens the named-job editor rather than resuming
+or exposing temporary wizard task records.
 
 The user can save an in-progress reviewed plan definition as a draft and load it later from the
 Drafts page. Drafts preserve the reviewed plan data and per-action include/skip choices, but they
@@ -137,8 +164,13 @@ when the data returns. Fast selection changes must not display stale details fro
 ### UI-EXEC-007 — Previous jobs can seed a new run
 
 The Jobs details pane should provide a clear "Run again" action for a selected prior run or job
-group. Running again loads the previous run's named job definition into the New Job flow for review
-and submission; it does not reuse the old execution run ID.
+group. Running again uses the previous run's named job definition to start the prepare/plan-review/
+submission flow; it does not reuse the old execution run ID or expose the old ad-hoc folder-pair
+entry form.
+
+The Jobs page should also provide a clear `Run` action for the selected named job. This starts the
+preflight/compare/plan-review/submission flow for a fresh run; it must not bypass mandatory review
+or submit directly without an approved plan.
 
 ## Progress and status behaviour
 

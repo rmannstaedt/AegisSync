@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using AegisSync.Domain;
+using AegisSync.Infrastructure;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.UIA3;
@@ -39,6 +41,7 @@ public sealed class WpfSmokeTests
         Directory.CreateDirectory(harness.Left);
         Directory.CreateDirectory(harness.Right);
         await File.WriteAllTextAsync(Path.Combine(harness.Left, "hello.txt"), "hello from ui");
+        await SaveSmokeProfileAsync(harness);
 
         var app = LaunchWpf(harness);
         try
@@ -49,18 +52,15 @@ public sealed class WpfSmokeTests
                     StringComparison.OrdinalIgnoreCase),
                 "master service status to become Ok");
 
-            Click(window, "Nav.NewJob");
-            SetText(window, "NewJob.JobName", "Smoke test job");
-            SetText(window, "NewJob.Pairs.LeftPath", harness.Left);
-            SetText(window, "NewJob.Pairs.RightPath", harness.Right);
-
-            Click(window, "NewJob.Next");
+            Click(window, "Nav.Jobs");
+            WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
+            Click(window, "Jobs.Run");
             WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
-                "preflight to finish and Next to become enabled");
+                "preparation to finish and Next to become enabled");
             Click(window, "NewJob.Next");
+            Check(window, "NewJob.PlanApproved");
             WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
-                "compare to finish and Next to become enabled");
-            Click(window, "NewJob.Next");
+                "approved plan to enable Next");
             Click(window, "NewJob.Next");
             SetText(window, "NewJob.EndpointJobsFolder", harness.EndpointJobs);
             WaitUntil(() => WaitForElement(window, "NewJob.Submit").IsEnabled,
@@ -87,6 +87,38 @@ public sealed class WpfSmokeTests
         {
             CloseWpf(app);
         }
+    }
+
+    private static async Task SaveSmokeProfileAsync(AegisSyncProcessHarness harness)
+    {
+        Directory.CreateDirectory(harness.Profiles);
+        var profile = new SyncProfile
+        {
+            SchemaVersion = "1",
+            Id = "smoke-test-job",
+            Name = "Smoke test job",
+            FolderPairs =
+            [
+                new FolderPair
+                {
+                    Id = "pair-1",
+                    DisplayName = "Pair 1",
+                    IsEnabled = true,
+                    LeftPath = harness.Left,
+                    RightPath = harness.Right,
+                    SyncMode = SyncMode.OneWayLeftToRight,
+                    CompareMode = CompareMode.Checksum,
+                    VerificationMode = VerificationMode.ModifiedAndNewFilesOnly,
+                    DeletePolicy = DeletePolicy.ReportOnly,
+                    ConflictPolicy = ConflictPolicy.LeaveUnresolved
+                }
+            ],
+            Endpoints = []
+        };
+
+        await new JsonProfileRepository().WriteAsync(
+            profile,
+            Path.Combine(harness.Profiles, "smoke-test-job.profile.json"));
     }
 
     private static FlaUIApplication LaunchWpf(AegisSyncProcessHarness harness)
@@ -150,6 +182,13 @@ public sealed class WpfSmokeTests
     {
         var textBox = WaitForElement(window, automationId).AsTextBox();
         textBox.Text = value;
+    }
+
+    private static void Check(Window window, string automationId)
+    {
+        var checkBox = WaitForElement(window, automationId).AsCheckBox();
+        if (checkBox.IsChecked != true)
+            checkBox.Toggle();
     }
 
     private static bool WindowContainsText(Window window, string text) =>

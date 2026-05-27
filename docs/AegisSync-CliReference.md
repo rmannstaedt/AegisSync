@@ -499,8 +499,8 @@ The WPF Jobs page also reads profile files as the storage backing for named jobs
 This is the part that often surprises people coming from other sync tools:
 
 - **You do not `execute` a profile from the CLI.** The execution input is a **`plan.json`**, not
-  a profile. The WPF New-Job wizard can load a named job definition/profile, scan/plan selected pairs, review them,
-  and submit the resulting plans through the master service.
+  a profile. The WPF Jobs page can start a Run flow from a named job definition/profile, scan/plan
+  selected pairs, review them, and submit the resulting plans through the master service.
 - **There is no `aegissync sync --profile X.json`** that loops over the profile's pairs, scans
   each side, generates a plan, and submits. That bridge command doesn't exist.
 - **A profile is decoupled from the runtime artifacts.** Manifests carry their own `rootPath`
@@ -525,14 +525,14 @@ The two-document split is intentional and worth understanding:
 
 Profiles encode policy; plans encode pending work. The reviewable-plan safety model needs a fresh
 plan per execution; profiles let the user not re-declare the policy every time. The current CLI
-still has no `scan-and-plan-all-pairs-from-a-profile` command; the WPF wizard is the profile-driven
-control surface today.
+still has no `scan-and-plan-all-pairs-from-a-profile` command; the WPF Jobs page and Run flow are
+the profile-driven control surface today.
 
 ## What the WPF Phase 8 surface does with profiles
 
 The `Jobs` page lists profile-backed named jobs, shows their run history, opens the definition
-editor, and can queue a Phase 9 deep-verification audit for the selected named job. The `New-Job
-wizard` can start from a profile's pair list and walk the user through scan → compare → plan
+editor, and can queue a Phase 9 deep-verification audit for the selected named job. Its `Run`
+action starts from the named job's pair list and walks the user through scan → compare → plan
 review → submit for the selected pairs. Long-running scan, plan, preflight, and deep-verification
 work is owned by the master service as durable wizard tasks.
 
@@ -541,8 +541,8 @@ work is owned by the master service as durable wizard tasks.
 A profile is a **persistent, hand-edited or WPF-generated JSON document that declares a set of
 folder pairs and the policies you want applied to each**. The CLI uses it for validation,
 preflight, and deep verification; the WPF UI uses it as the named-job definition shown on the Jobs
-page, as the starting point of the New-Job wizard, and as the deep-verification profile action. It is **not** a direct execution input — sync runs still
-flow through generated `plan.json` artifacts.
+page, as the starting point of the Run flow, and as the deep-verification profile action. It is
+**not** a direct execution input — sync runs still flow through generated `plan.json` artifacts.
 
 Three subcommands for sync profile files.
 
@@ -639,7 +639,7 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
 1. Run [`profile validate`](#353-profile-validate) checks.
 2. For each enabled folder pair:
    - `PREFLIGHT_LEFT_MISSING` (Error) if the left path doesn't exist.
-   - `PREFLIGHT_RIGHT_MISSING` (Warning) if the right path doesn't exist (it will be created on first execute).
+   - `PREFLIGHT_RIGHT_MISSING` (Warning) if the destination folder doesn't exist (it will be created when the run starts).
    - Free-space check on the right volume:
      - With `--plan`: Error if `available < sum(ExpectedSizeBytes of CopyNew/CopyOverwrite)`.
      - Without `--plan`: Error if `available < 1 GiB`; Warning if `< 2 GiB`.
@@ -667,8 +667,8 @@ aegissync preflight --profile .\demo.profile.json --plan .\plan.json
 #### Output
 
 ```
-Error   PREFLIGHT_INSUFFICIENT_FREE_SPACE [\\AEGIS\Backup\Photos]: Pair 'pair-1': right volume has 5.2 GiB free; plan needs 12.7 GiB.
-Info    PREFLIGHT_JOB_ROOT_WILL_BE_CREATED [C:\ProgramData\AegisSync\Jobs]: Job root 'C:\ProgramData\AegisSync\Jobs' will be created on first execute.
+Error   PREFLIGHT_INSUFFICIENT_FREE_SPACE [\\AEGIS\Backup\Photos]: Destination volume has 5.2 GiB free; this plan needs 12.7 GiB.
+Info    PREFLIGHT_JOB_ROOT_WILL_BE_CREATED [C:\ProgramData\AegisSync\Jobs]: Job root will be created on first execute.
 ```
 
 ---

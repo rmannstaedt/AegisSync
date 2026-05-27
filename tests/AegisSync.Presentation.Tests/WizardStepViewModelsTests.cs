@@ -17,6 +17,9 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(1, vm.ErrorCount);
         Assert.True(vm.HasRun);
         Assert.False(vm.CanAdvance);
+        Assert.True(vm.HasIssues);
+        Assert.Contains("error to fix", vm.PreflightStatusText);
+        Assert.Contains("Fix the item below", vm.PreflightGuidanceText);
     }
 
     [Fact]
@@ -33,6 +36,9 @@ public sealed class WizardStepViewModelsTests
         Assert.True(vm.CanAdvance);
         Assert.Equal(0, vm.ErrorCount);
         Assert.Equal(1, vm.InfoCount);
+        Assert.True(vm.HasIssues);
+        Assert.Equal("OK to proceed.", vm.PreflightStatusText);
+        Assert.Equal("No blocking problems were found.", vm.PreflightGuidanceText);
     }
 
     [Fact]
@@ -65,6 +71,28 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("OneWayLeftToRight", client.PlanCalls[0].SyncMode);
         Assert.True(vm.HasResult);
         Assert.Equal("/tmp/out.plan.json", vm.PlanResult!.PlanPath);
+        Assert.True(vm.HasPlannedActions);
+        Assert.False(vm.HasNoActions);
+        Assert.Contains("1 action", vm.PlanStatusText);
+    }
+
+    [Fact]
+    public async Task CompareStep_Run_ZeroActionPlan_ShowsNoChangesMessage()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new CompareStepViewModel(client);
+
+        await vm.RunAsync(new WizardPair
+        {
+            LeftPath = @"C:\L", RightPath = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum
+        });
+
+        Assert.True(vm.HasResult);
+        Assert.True(vm.HasNoActions);
+        Assert.False(vm.HasPlannedActions);
+        Assert.Equal("No changes found.", vm.PlanStatusText);
+        Assert.Contains("no plan review needed", vm.PlanGuidanceText);
     }
 
     [Fact]
@@ -98,7 +126,7 @@ public sealed class WizardStepViewModelsTests
         Assert.True(vm.HasPlan);
         Assert.Equal(2, vm.Actions.Count);
         Assert.Equal(2, vm.FilteredActions.Count);
-        Assert.Contains("CopyNew=1", vm.Summary);
+        Assert.Contains("Copy new=1", vm.Summary);
         Assert.Contains("Overwrite=1", vm.Summary);
         Assert.Equal(2, vm.AllCount);
         Assert.Equal(1, vm.CopyNewCount);
@@ -108,10 +136,38 @@ public sealed class WizardStepViewModelsTests
         Assert.Contains(vm.DecisionFilters, d => d.Value == "Process" && d.Label.Contains("Include"));
         Assert.False(vm.HasSafetyWarning);
         Assert.False(vm.IsApproved);
+        Assert.True(vm.HasActions);
+        Assert.False(vm.HasNoActions);
+        Assert.False(vm.CanAdvance);
+        Assert.Contains("left to right", vm.RunDirectionText);
+        Assert.Contains("not a two-way", vm.RunDirectionText);
 
         vm.IsApproved = true;
 
         Assert.True(vm.IsApproved);
+        Assert.True(vm.CanAdvance);
+    }
+
+    [Fact]
+    public void PlanReviewStep_Load_ZeroActionPlan_AllowsAdvanceWithoutApproval()
+    {
+        var vm = new PlanReviewStepViewModel();
+
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 0,
+            Actions: []));
+
+        Assert.True(vm.HasPlan);
+        Assert.False(vm.HasActions);
+        Assert.True(vm.HasNoActions);
+        Assert.True(vm.CanAdvance);
+        Assert.False(vm.IsApproved);
+        Assert.Equal("No changes found.", vm.ReviewStatusText);
+        Assert.Contains("nothing to approve", vm.ReviewGuidanceText);
+        Assert.Equal("No approval needed", vm.ApprovalHeading);
     }
 
     [Fact]
@@ -152,8 +208,11 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("", row.RightFileName);
         Assert.Equal("photos", row.LeftDetail);
         Assert.Equal("<not present>", row.RightDetail);
+        Assert.Equal("photos - <1 KB", row.LeftSubtext);
+        Assert.Equal("<not present>", row.RightSubtext);
         Assert.Equal("BIN", row.FileKindLabel);
-        Assert.Equal("→+", row.OperationGlyph);
+        Assert.Equal("->", row.OperationGlyph);
+        Assert.Equal("Only on left", row.ReasonLabel);
 
         row.IsSkipped = true;
 
@@ -180,9 +239,29 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("orphan.txt", row.RightFileName);
         Assert.Equal("<not present>", row.LeftDetail);
         Assert.Equal("", row.RightDetail);
+        Assert.Equal("<not present>", row.LeftSubtext);
+        Assert.Equal("<1 KB", row.RightSubtext);
         Assert.Equal("TXT", row.FileKindLabel);
         Assert.Equal("!", row.OperationGlyph);
         Assert.Equal("Report only", row.OperationLabel);
+        Assert.Equal("Only on right", row.ReasonLabel);
+    }
+
+    [Fact]
+    public void PlanActionReview_FormatsLargeSizesOnOwningSide()
+    {
+        var row = new PlanActionReviewViewModel(
+            new PlanActionDto(
+                "act-0001",
+                "docs/manual.pdf",
+                "CopyOverwrite",
+                "Different",
+                ExpectedSizeBytes: 15_728_640,
+                ExpectedDestinationSizeBytes: 10_485_760));
+
+        Assert.Equal("docs - 15 MB", row.LeftSubtext);
+        Assert.Equal("docs - 10 MB", row.RightSubtext);
+        Assert.Equal("Files differ", row.ReasonLabel);
     }
 
     [Fact]

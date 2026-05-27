@@ -89,10 +89,13 @@ public partial class JobsView : UserControl
         {
             Title = "Edit job definition",
             Owner = owner,
+            FontSize = 14,
             Width = 1050,
             Height = 620,
             MinWidth = 800,
             MinHeight = 450,
+            SnapsToDevicePixels = true,
+            UseLayoutRounding = true,
             WindowStartupLocation = owner is null
                 ? WindowStartupLocation.CenterScreen
                 : WindowStartupLocation.CenterOwner,
@@ -129,10 +132,13 @@ public partial class JobsView : UserControl
         {
             Title = "Wizard tasks",
             Owner = owner,
+            FontSize = 14,
             Width = 1050,
             Height = 620,
             MinWidth = 800,
             MinHeight = 450,
+            SnapsToDevicePixels = true,
+            UseLayoutRounding = true,
             WindowStartupLocation = owner is null
                 ? WindowStartupLocation.CenterScreen
                 : WindowStartupLocation.CenterOwner,

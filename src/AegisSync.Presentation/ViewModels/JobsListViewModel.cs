@@ -30,7 +30,7 @@ public partial class JobsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _statusMessage;
 
-    public event EventHandler<ProfileSummaryDto>? NewRunRequested;
+    public event EventHandler<ProfileSummaryDto>? RunRequested;
 
     public JobsListViewModel(
         IMasterControlClient client,
@@ -130,16 +130,16 @@ public partial class JobsListViewModel : ObservableObject
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanNewRun))]
-    public void NewRun()
+    [RelayCommand(CanExecute = nameof(CanRun))]
+    public void Run()
     {
         if (SelectedDefinition is null)
             return;
 
-        NewRunRequested?.Invoke(this, SelectedDefinition.ToProfileSummary());
+        RunRequested?.Invoke(this, SelectedDefinition.ToProfileSummary());
     }
 
-    public bool CanNewRun => SelectedDefinition is not null;
+    public bool CanRun => SelectedDefinition is not null;
     public bool CanEditDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanDeepVerify => SelectedDefinition is not null;
 
@@ -150,6 +150,20 @@ public partial class JobsListViewModel : ObservableObject
 
         await DefinitionEditor.LoadAsync(SelectedDefinition.Key, ct);
         return true;
+    }
+
+    public async Task<bool> PrepareNewDefinitionForEditingAsync(CancellationToken ct = default)
+    {
+        if (DefinitionEditor is null)
+            return false;
+
+        if (SelectedDefinition is null)
+        {
+            DefinitionEditor.NewProfile();
+            return true;
+        }
+
+        return await DefinitionEditor.LoadCopyAsync(SelectedDefinition.Key, ct);
     }
 
     [RelayCommand(CanExecute = nameof(CanDeepVerify))]
@@ -183,9 +197,9 @@ public partial class JobsListViewModel : ObservableObject
         if (!_isRefreshingRows)
             _selectionChangeVersion++;
 
-        NewRunCommand.NotifyCanExecuteChanged();
+        RunCommand.NotifyCanExecuteChanged();
         StartDeepVerificationCommand.NotifyCanExecuteChanged();
-        OnPropertyChanged(nameof(CanNewRun));
+        OnPropertyChanged(nameof(CanRun));
         OnPropertyChanged(nameof(CanEditDefinition));
         OnPropertyChanged(nameof(CanDeepVerify));
 

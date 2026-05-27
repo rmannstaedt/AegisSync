@@ -20,6 +20,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         Submit = _temp.PathFor("Submit");
         EndpointJobs = _temp.PathFor("EndpointJobs");
         MasterJobs = _temp.PathFor("MasterJobs");
+        Profiles = _temp.PathFor("Profiles");
         Port = GetFreeTcpPort();
         MasterUrl = $"http://127.0.0.1:{Port}";
     }
@@ -29,6 +30,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
     public string Submit { get; }
     public string EndpointJobs { get; }
     public string MasterJobs { get; }
+    public string Profiles { get; }
     public int Port { get; }
     public string MasterUrl { get; }
 
@@ -113,6 +115,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--submit-folder", Quote(Submit),
             "--endpoint-jobs", Quote(EndpointJobs),
             "--jobs-root", Quote(MasterJobs),
+            "--profiles-folder", Quote(Profiles),
             "--http-port", Port.ToString(),
             "--pairing-key", "ui-test-pairing-key",
             "--master-id", "ui-test-master",

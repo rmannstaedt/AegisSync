@@ -29,6 +29,85 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <DataTemplate x:Key="FolderPairSyncIconTemplate">
+            <Border x:Name="SyncOptionChrome"
+                    ToolTip="{Binding SyncMode}"
+                    Padding="0"
+                    Background="#F3F4F6">
+                <Grid Width="36"
+                      Height="16"
+                      HorizontalAlignment="Center"
+                      VerticalAlignment="Center"
+                      SnapsToDevicePixels="True"
+                      UseLayoutRounding="True">
+                    <Border x:Name="SyncIconBackground"
+                            CornerRadius="2"
+                            Margin="4,2"
+                            Background="#E5E7EB" />
+                    <Path x:Name="RightDirectionArrow"
+                          Data="M 8 6 L 19 6 L 19 3 L 28 8 L 19 13 L 19 10 L 8 10 Z"
+                          Fill="#00A83B"
+                          Visibility="Collapsed" />
+                    <Path x:Name="LeftDirectionArrow"
+                          Data="M 28 6 L 17 6 L 17 3 L 8 8 L 17 13 L 17 10 L 28 10 Z"
+                          Fill="#2F62C9"
+                          Visibility="Collapsed" />
+                    <Grid x:Name="SynchroniseDirectionArrow" Visibility="Collapsed">
+                        <Path Data="M 18 6 L 23 6 L 23 3 L 31 8 L 23 13 L 23 10 L 18 10 Z"
+                              Fill="#00A83B" />
+                        <Path Data="M 18 6 L 13 6 L 13 3 L 5 8 L 13 13 L 13 10 L 18 10 Z"
+                              Fill="#2F62C9" />
+                    </Grid>
+                    <Path x:Name="VerifyOnlyIcon"
+                          Data="M 15 12.5 L 10 7.7 L 11.8 5.9 L 15 9 L 23 2 L 24.8 3.8 Z"
+                          Fill="#59636E"
+                          Visibility="Collapsed" />
+                </Grid>
+            </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding SyncMode}" Value="OneWayLeftToRight">
+                    <Setter TargetName="SyncOptionChrome" Property="ToolTip" Value="Left to right" />
+                    <Setter TargetName="SyncOptionChrome" Property="Background" Value="#B9F4CC" />
+                    <Setter TargetName="SyncIconBackground" Property="Background" Value="#B9F4CC" />
+                    <Setter TargetName="RightDirectionArrow" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding SyncMode}" Value="OneWayRightToLeft">
+                    <Setter TargetName="SyncOptionChrome" Property="ToolTip" Value="Right to left" />
+                    <Setter TargetName="SyncOptionChrome" Property="Background" Value="#C7D8FF" />
+                    <Setter TargetName="SyncIconBackground" Property="Background" Value="#C7D8FF" />
+                    <Setter TargetName="LeftDirectionArrow" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding SyncMode}" Value="TwoWay">
+                    <Setter TargetName="SyncOptionChrome" Property="ToolTip" Value="Synchronise" />
+                    <Setter TargetName="SyncOptionChrome" Property="Background" Value="White" />
+                    <Setter TargetName="SyncIconBackground" Property="Background" Value="#E6F3FF" />
+                    <Setter TargetName="SynchroniseDirectionArrow" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding SyncMode}" Value="VerifyOnly">
+                    <Setter TargetName="SyncOptionChrome" Property="ToolTip" Value="Verify only" />
+                    <Setter TargetName="SyncOptionChrome" Property="Background" Value="#F3F4F6" />
+                    <Setter TargetName="SyncIconBackground" Property="Background" Value="#E5E7EB" />
+                    <Setter TargetName="VerifyOnlyIcon" Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <Style x:Key="FolderPairSyncCellStyle" TargetType="DataGridCell">
+            <Setter Property="Focusable" Value="False" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="#F3F4F6" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding SyncMode}" Value="OneWayLeftToRight">
+                    <Setter Property="Background" Value="#B9F4CC" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding SyncMode}" Value="OneWayRightToLeft">
+                    <Setter Property="Background" Value="#C7D8FF" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding SyncMode}" Value="TwoWay">
+                    <Setter Property="Background" Value="White" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </UserControl.Resources>
 
     <Grid>
@@ -43,11 +122,11 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,0,0,8">
-            <TextBlock Text="Jobs" FontSize="20" FontWeight="Bold" />
+            <TextBlock Text="Jobs" FontSize="22" FontWeight="Bold" />
             <Button AutomationProperties.AutomationId="Jobs.Refresh"
                     Content="Refresh" Command="{Binding RefreshCommand}" Margin="16,0,0,0" Padding="10,3" />
-            <Button AutomationProperties.AutomationId="Jobs.NewRun"
-                    Content="New run" Command="{Binding NewRunCommand}" Margin="8,0,0,0" Padding="10,3" />
+            <Button AutomationProperties.AutomationId="Jobs.Run"
+                    Content="Run" Command="{Binding RunCommand}" Margin="8,0,0,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.EditDefinition"
                     Content="Edit" Click="OnEditDefinitionClick" IsEnabled="{Binding CanEditDefinition}"
                     Margin="8,0,0,0" Padding="10,3" />
@@ -129,6 +208,11 @@
                     <DataGrid AutomationProperties.AutomationId="Jobs.FolderPairsGrid"
                               ItemsSource="{Binding SelectedDefinition.FolderPairs}"
                               AutoGenerateColumns="False"
+                              BorderBrush="#D6DDE4"
+                              BorderThickness="1"
+                              GridLinesVisibility="Horizontal"
+                              HorizontalGridLinesBrush="#E5E7EB"
+                              VerticalGridLinesBrush="Transparent"
                               IsReadOnly="True"
                               SelectionMode="Single"
                               SelectionUnit="FullRow"
@@ -145,8 +229,11 @@
                         </DataGrid.Resources>
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Left" Binding="{Binding LeftPath}" Width="*" />
+                            <DataGridTemplateColumn Header="Sync"
+                                                    Width="52"
+                                                    CellStyle="{StaticResource FolderPairSyncCellStyle}"
+                                                    CellTemplate="{StaticResource FolderPairSyncIconTemplate}" />
                             <DataGridTextColumn Header="Right" Binding="{Binding RightPath}" Width="*" />
-                            <DataGridTextColumn Header="Sync" Binding="{Binding SyncMode}" Width="130" />
                             <DataGridTextColumn Header="Compare" Binding="{Binding CompareMode}" Width="95" />
                         </DataGrid.Columns>
                     </DataGrid>

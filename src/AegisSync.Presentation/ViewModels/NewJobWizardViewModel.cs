@@ -9,16 +9,15 @@ public enum WizardStep
     Submit
 }
 
-// The 5-step New-Job wizard (UIConcept §5).
-// Phase 8.1 wires real per-step ViewModels so the wizard drives the engine end-to-end
+// Run-preparation flow (UIConcept §5).
+// Phase 8.1 wires real per-step ViewModels so the UI drives the engine end-to-end
 // through the master service's HTTP control channel — no CLI fallback.
 //
 // Step transitions:
-//   Pairs       — collect left/right paths (ad-hoc or from a profile)        → Next requires IsReady
-//   Preflight   — invoke /preflight                                          → Next requires zero Errors
-//   Compare     — invoke /scan ×2 + /plan                                    → Next requires HasResult
-//   PlanReview  — show the action list                                       → Next requires explicit approval
-//   Submit      — POST /jobs/submit with the produced plan path              → terminal step
+//   Preflight   — invoke /preflight                               → auto-continues when no Errors
+//   Compare     — invoke /scan ×2 + /plan                         → Next requires HasResult
+//   PlanReview  — show the action list                            → Next requires explicit approval
+//   Submit      — POST /jobs/submit with the produced plan path   → terminal step
 public partial class NewJobWizardViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
@@ -32,6 +31,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private string? _currentDraftId;
     private string? _currentJobDefinitionName;
     private bool _planReviewApprovedForSubmit;
+    private bool _backFromFirstPrepareReturnsToJobs;
 
     public FolderPairsStepViewModel PairsStep { get; }
     public PreflightStepViewModel PreflightStep { get; }
@@ -84,9 +84,27 @@ public partial class NewJobWizardViewModel : ObservableObject
          PairsStep.JobPairs.Count > 0 ||
          !string.IsNullOrWhiteSpace(WizardStatusText));
 
-    public string NavigationLabel => IsDefinitionInProgress ? "Job definition" : "New job";
+    public string NavigationLabel => IsDefinitionInProgress ? "Run" : "Run job";
+
+    public string PageTitle => string.IsNullOrWhiteSpace(JobName)
+        ? "Run job"
+        : $"Run: {JobName}";
+
+    public string CurrentStepLabel => CurrentStep switch
+    {
+        WizardStep.Preflight or WizardStep.Compare => "Prepare",
+        WizardStep.PlanReview => "Plan review",
+        _ => CurrentStep.ToString()
+    };
+
+    public string WorkflowLabel => "(Prepare → Plan review → Submit)";
+
+    public bool IsPrepareStep => CurrentStep is WizardStep.Preflight or WizardStep.Compare;
+    public bool ShouldConfirmBackFromRunningPreparation =>
+        CurrentStep == WizardStep.Compare && CompareStep.IsRunning;
 
     public event EventHandler<string>? JobDefinitionSaved;
+    public event EventHandler? ReturnToJobsRequested;
 
     public string CurrentPairLabel => _jobPairs.Count == 0
         ? "Pair 1 of 1"
@@ -106,6 +124,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         CompareStep = new CompareStepViewModel(client);
         PlanReviewStep = new PlanReviewStepViewModel();
         PairsStep.PropertyChanged += OnPairsStepPropertyChanged;
+        CompareStep.PropertyChanged += OnCompareStepPropertyChanged;
         PlanReviewStep.PropertyChanged += OnPlanReviewStepPropertyChanged;
     }
 
@@ -115,79 +134,29 @@ public partial class NewJobWizardViewModel : ObservableObject
         switch (CurrentStep)
         {
             case WizardStep.Pairs:
-                // Advance and immediately run preflight.
-                _definitionSubmitted = false;
-                _currentDraftId = null;
-                _planReviewApprovedForSubmit = false;
-                DraftMessage = null;
-                PairsStep.NormalizePathInputs();
-                _jobPairs.Clear();
-                _jobPairs.AddRange(PairsStep.ToPairs());
-                _reviewedPlans.Clear();
-                _currentPairIndex = 0;
-                if (_jobPairs.Count == 0) return;
-                if (!await SaveCurrentJobDefinitionAsync(ct)) return;
-                AppendWizardStatus($"Preflight started for {CurrentPair.DisplayName}.");
-                CurrentStep = WizardStep.Preflight;
-                NotifyAllCanExecute();
-                await PreflightStep.RunAsync(CurrentPair, ct);
-                AppendWizardStatus(
-                    $"Preflight complete for {CurrentPair.DisplayName}: " +
-                    $"{PreflightStep.ErrorCount} error(s), {PreflightStep.WarningCount} warning(s), {PreflightStep.InfoCount} info.");
-                NotifyAllCanExecute();
+                await StartPreparedRunAsync(saveDefinition: true, ct);
                 return;
 
             case WizardStep.Preflight:
-                // Advance to Compare and immediately scan + plan.
-                AppendWizardStatus($"Compare started for {CurrentPair.DisplayName}.");
-                CurrentStep = WizardStep.Compare;
-                NotifyAllCanExecute();
-                await CompareStep.RunAsync(CurrentPair, ct);
-                if (CompareStep.PlanResult is not null)
-                {
-                    PlanReviewStep.Load(CompareStep.PlanResult);
-                    PlanPath = CompareStep.PlanResult.PlanPath;
-                    AppendWizardStatus(
-                        $"Plan ready for {CurrentPair.DisplayName}: " +
-                        $"{CompareStep.PlanResult.TotalActions:N0} action(s), {CompareStep.PlanResult.TotalCopyBytes:N0} byte(s).");
-                }
-                else if (!string.IsNullOrWhiteSpace(CompareStep.ErrorMessage))
-                {
-                    AppendWizardStatus($"Compare failed for {CurrentPair.DisplayName}: {CompareStep.ErrorMessage}");
-                }
-                NotifyAllCanExecute();
+                if (PreflightStep.CanAdvance && !CompareStep.HasResult)
+                    await RunCompareForCurrentPairAsync(ct);
                 return;
 
             case WizardStep.Compare:
+                if (PlanReviewStep.HasNoActions)
+                {
+                    AppendWizardStatus($"No changes found for {CurrentPair.DisplayName}; plan review skipped.");
+                    await CompleteCurrentPairReviewAsync(saveApprovals: false, ct);
+                    return;
+                }
+
                 CurrentStep = WizardStep.PlanReview;
                 NotifyAllCanExecute();
                 return;
 
             case WizardStep.PlanReview:
-                _planReviewApprovedForSubmit = PlanReviewStep.IsApproved;
-                await SaveCurrentPlanApprovalsAsync(ct);
-                AppendWizardStatus($"Plan review saved for {CurrentPair.DisplayName}.");
-                if (_currentPairIndex + 1 < _jobPairs.Count)
-                {
-                    _currentPairIndex++;
-                    _planReviewApprovedForSubmit = false;
-                    PreflightStep.Reset();
-                    CompareStep.Reset();
-                    PlanReviewStep.Reset();
-                    PlanPath = null;
-                    AppendWizardStatus($"Preflight started for {CurrentPair.DisplayName}.");
-                    CurrentStep = WizardStep.Preflight;
-                    NotifyAllCanExecute();
-                    await PreflightStep.RunAsync(CurrentPair, ct);
-                    AppendWizardStatus(
-                        $"Preflight complete for {CurrentPair.DisplayName}: " +
-                        $"{PreflightStep.ErrorCount} error(s), {PreflightStep.WarningCount} warning(s), {PreflightStep.InfoCount} info.");
-                }
-                else
-                {
-                    CurrentStep = WizardStep.Submit;
-                }
-                NotifyAllCanExecute();
+                _planReviewApprovedForSubmit |= PlanReviewStep.IsApproved;
+                await CompleteCurrentPairReviewAsync(saveApprovals: true, ct);
                 return;
         }
     }
@@ -212,14 +181,30 @@ public partial class NewJobWizardViewModel : ObservableObject
                 }
                 else
                 {
-                    CurrentStep = WizardStep.Pairs;
+                    ReturnToJobsOrPairs();
                 }
                 break;
             case WizardStep.Compare:
+                PreflightStep.Reset();
                 CompareStep.Reset();
                 PlanReviewStep.Reset();
                 PlanPath = null;
-                CurrentStep = WizardStep.Preflight; break;
+                if (_currentPairIndex > 0)
+                {
+                    _currentPairIndex--;
+                    var previous = _reviewedPlans.ElementAtOrDefault(_currentPairIndex);
+                    if (previous is not null)
+                    {
+                        PlanReviewStep.Load(previous);
+                        PlanPath = previous.PlanPath;
+                    }
+                    CurrentStep = WizardStep.PlanReview;
+                }
+                else
+                {
+                    ReturnToJobsOrPairs();
+                }
+                break;
             case WizardStep.PlanReview:
                 CurrentStep = WizardStep.Compare; break;
             case WizardStep.Submit:
@@ -227,6 +212,14 @@ public partial class NewJobWizardViewModel : ObservableObject
                 CurrentStep = WizardStep.PlanReview; break;
         }
         NotifyAllCanExecute();
+    }
+
+    public async Task BackFromUserAsync(CancellationToken ct = default)
+    {
+        if (ShouldConfirmBackFromRunningPreparation && CompareStep.CanCancel)
+            await CompareStep.CancelAsync(ct);
+
+        Back();
     }
 
     [RelayCommand(CanExecute = nameof(CanSubmit))]
@@ -243,8 +236,19 @@ public partial class NewJobWizardViewModel : ObservableObject
         try
         {
             await SaveCurrentPlanApprovalsAsync(ct);
+            var reviewedPlansToSubmit = _reviewedPlans
+                .Select((plan, index) => new { Plan = plan, PairIndex = index })
+                .Where(p => p.Plan.TotalActions > 0)
+                .ToArray();
+            if (_reviewedPlans.Count > 0 && reviewedPlansToSubmit.Length == 0)
+            {
+                SubmitMessage = "No changes found in any folder pair. There is nothing to submit.";
+                AppendWizardStatus(SubmitMessage);
+                return;
+            }
+
             var planPaths = _reviewedPlans.Count > 0
-                ? _reviewedPlans.Select(p => p.PlanPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                ? reviewedPlansToSubmit.Select(p => p.Plan.PlanPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
                 : [PlanPath!];
             var safetyOverrideApproved = _reviewedPlans.Count > 0 && _planReviewApprovedForSubmit;
 
@@ -262,11 +266,11 @@ public partial class NewJobWizardViewModel : ObservableObject
             }
             else
             {
-                var plans = planPaths.Select((planPath, index) =>
+                var plans = reviewedPlansToSubmit.Select(reviewed =>
                 {
-                    var pair = _jobPairs.ElementAtOrDefault(index);
+                    var pair = _jobPairs.ElementAtOrDefault(reviewed.PairIndex);
                     return new SubmitGroupPlanDto(
-                        PlanPath: planPath,
+                        PlanPath: reviewed.Plan.PlanPath,
                         EndpointJobsFolder: EndpointJobsFolder!,
                         FolderPairId: pair?.Id,
                         DisplayName: pair?.DisplayName,
@@ -306,10 +310,44 @@ public partial class NewJobWizardViewModel : ObservableObject
         var updated = await _client.SavePlanApprovalsAsync(request, ct);
         PlanReviewStep.Load(updated);
         PlanPath = updated.PlanPath;
-        if (_reviewedPlans.Count > _currentPairIndex)
-            _reviewedPlans[_currentPairIndex] = updated;
+        RememberReviewedPlan(updated);
+    }
+
+    private async Task CompleteCurrentPairReviewAsync(bool saveApprovals, CancellationToken ct)
+    {
+        if (saveApprovals)
+        {
+            await SaveCurrentPlanApprovalsAsync(ct);
+            AppendWizardStatus($"Plan review saved for {CurrentPair.DisplayName}.");
+        }
+        else if (PlanReviewStep.ToPlanResult() is { } plan)
+        {
+            RememberReviewedPlan(plan);
+        }
+
+        if (_currentPairIndex + 1 < _jobPairs.Count)
+        {
+            _currentPairIndex++;
+            await RunPrepareForCurrentPairAsync(ct);
+        }
         else
-            _reviewedPlans.Add(updated);
+        {
+            CurrentStep = WizardStep.Submit;
+            if (!HasReviewedPlansToSubmit)
+            {
+                SubmitMessage = "No changes found in any folder pair. There is nothing to submit.";
+                AppendWizardStatus(SubmitMessage);
+            }
+            NotifyAllCanExecute();
+        }
+    }
+
+    private void RememberReviewedPlan(PlanResultDto plan)
+    {
+        if (_reviewedPlans.Count > _currentPairIndex)
+            _reviewedPlans[_currentPairIndex] = plan;
+        else
+            _reviewedPlans.Add(plan);
     }
 
     public bool CanGoNext => CurrentStep switch
@@ -317,7 +355,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         WizardStep.Pairs => PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName),
         WizardStep.Preflight => PreflightStep.CanAdvance,
         WizardStep.Compare => CompareStep.HasResult,
-        WizardStep.PlanReview => PlanReviewStep.IsApproved,
+        WizardStep.PlanReview => PlanReviewStep.CanAdvance,
         WizardStep.Submit => false,
         _ => false
     };
@@ -326,9 +364,12 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public bool CanSubmit => CurrentStep == WizardStep.Submit
         && (_reviewedPlans.Count > 0 || !string.IsNullOrWhiteSpace(PlanPath))
+        && (_reviewedPlans.Count == 0 || HasReviewedPlansToSubmit)
         && !string.IsNullOrWhiteSpace(EndpointJobsFolder)
         && !string.IsNullOrWhiteSpace(JobName)
         && !IsSubmitting;
+
+    private bool HasReviewedPlansToSubmit => _reviewedPlans.Any(p => p.TotalActions > 0);
 
     [RelayCommand(CanExecute = nameof(CanSaveDraft))]
     public async Task SaveDraftAsync(CancellationToken ct = default)
@@ -475,6 +516,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         {
             PlanReviewStep.Load(plan);
             PlanPath = plan.PlanPath;
+            _backFromFirstPrepareReturnsToJobs = true;
             CurrentStep = WizardStep.PlanReview;
         }
         else
@@ -501,6 +543,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     partial void OnCurrentStepChanged(WizardStep value)
     {
         NotifyAllCanExecute();
+        OnPropertyChanged(nameof(PageTitle));
         NotifyDefinitionStateChanged();
     }
 
@@ -510,6 +553,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     partial void OnJobNameChanged(string? value)
     {
         NotifyAllCanExecute();
+        OnPropertyChanged(nameof(PageTitle));
         NotifyDefinitionStateChanged();
     }
     partial void OnWizardStatusTextChanged(string? value)
@@ -530,9 +574,13 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(CanSubmit));
         OnPropertyChanged(nameof(CanSaveDraft));
         OnPropertyChanged(nameof(CurrentPairLabel));
+        OnPropertyChanged(nameof(CurrentStepLabel));
+        OnPropertyChanged(nameof(WorkflowLabel));
+        OnPropertyChanged(nameof(IsPrepareStep));
+        OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
     }
 
-    /// <summary>Loads saved job definitions into the Pairs step. Called on wizard open.</summary>
+    /// <summary>Refreshes service-derived defaults needed while preparing a run.</summary>
     public async Task RefreshProfilesAsync(CancellationToken ct = default)
     {
         try
@@ -572,12 +620,23 @@ public partial class NewJobWizardViewModel : ObservableObject
         await RefreshProfilesAsync(ct);
     }
 
+    public async Task StartRunFromProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
+    {
+        BeginFreshDefinition();
+        _backFromFirstPrepareReturnsToJobs = true;
+        await RefreshProfilesAsync(ct);
+        await ApplyProfileAsync(summary, ct);
+        if (CanGoNext)
+            await StartPreparedRunAsync(saveDefinition: false, ct);
+    }
+
     public void BeginFreshDefinition()
     {
         _definitionSubmitted = false;
         _currentDraftId = null;
         _currentJobDefinitionName = null;
         _planReviewApprovedForSubmit = false;
+        _backFromFirstPrepareReturnsToJobs = false;
         _jobPairs.Clear();
         _reviewedPlans.Clear();
         _currentPairIndex = 0;
@@ -594,6 +653,18 @@ public partial class NewJobWizardViewModel : ObservableObject
         CurrentStep = WizardStep.Pairs;
         NotifyAllCanExecute();
         NotifyDefinitionStateChanged();
+    }
+
+    private void ReturnToJobsOrPairs()
+    {
+        if (_backFromFirstPrepareReturnsToJobs)
+        {
+            BeginFreshDefinition();
+            ReturnToJobsRequested?.Invoke(this, EventArgs.Empty);
+            return;
+        }
+
+        CurrentStep = WizardStep.Pairs;
     }
 
     public async Task LoadJobDefinitionAsync(string runId, CancellationToken ct = default)
@@ -626,6 +697,8 @@ public partial class NewJobWizardViewModel : ObservableObject
 
             PairsStep.LoadDraftPairs(pairs);
             WizardStatusText = $"Loaded job '{definition.DisplayName}' from run {runId}.";
+            _backFromFirstPrepareReturnsToJobs = true;
+            await StartPreparedRunAsync(saveDefinition: false, ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -637,6 +710,63 @@ public partial class NewJobWizardViewModel : ObservableObject
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
         }
+    }
+
+    private async Task StartPreparedRunAsync(bool saveDefinition, CancellationToken ct)
+    {
+        _definitionSubmitted = false;
+        _currentDraftId = null;
+        _planReviewApprovedForSubmit = false;
+        DraftMessage = null;
+        PairsStep.NormalizePathInputs();
+        _jobPairs.Clear();
+        _jobPairs.AddRange(PairsStep.ToPairs());
+        _reviewedPlans.Clear();
+        _currentPairIndex = 0;
+        if (_jobPairs.Count == 0) return;
+        if (saveDefinition && !await SaveCurrentJobDefinitionAsync(ct)) return;
+        await RunPrepareForCurrentPairAsync(ct);
+    }
+
+    private async Task RunPrepareForCurrentPairAsync(CancellationToken ct)
+    {
+        PreflightStep.Reset();
+        CompareStep.Reset();
+        PlanReviewStep.Reset();
+        PlanPath = null;
+        AppendWizardStatus($"Preflight started for {CurrentPair.DisplayName}.");
+        CurrentStep = WizardStep.Preflight;
+        NotifyAllCanExecute();
+        await PreflightStep.RunAsync(CurrentPair, ct);
+        AppendWizardStatus(
+            $"Preflight complete for {CurrentPair.DisplayName}: " +
+            $"{PreflightStep.ErrorCount} error(s), {PreflightStep.WarningCount} warning(s), {PreflightStep.InfoCount} info.");
+        NotifyAllCanExecute();
+        if (PreflightStep.CanAdvance)
+            await RunCompareForCurrentPairAsync(ct);
+    }
+
+    private async Task RunCompareForCurrentPairAsync(CancellationToken ct)
+    {
+        CompareStep.Reset();
+        AppendWizardStatus($"Compare started for {CurrentPair.DisplayName}.");
+        CurrentStep = WizardStep.Compare;
+        NotifyAllCanExecute();
+        await CompareStep.RunAsync(CurrentPair, ct);
+        if (CompareStep.PlanResult is not null)
+        {
+            PlanReviewStep.Load(CompareStep.PlanResult);
+            PlanPath = CompareStep.PlanResult.PlanPath;
+            AppendWizardStatus(
+                $"Plan ready for {CurrentPair.DisplayName}: " +
+                $"{CompareStep.PlanResult.TotalActions:N0} action(s), {CompareStep.PlanResult.TotalCopyBytes:N0} byte(s).");
+        }
+        else if (!string.IsNullOrWhiteSpace(CompareStep.ErrorMessage))
+        {
+            AppendWizardStatus($"Compare failed for {CurrentPair.DisplayName}: {CompareStep.ErrorMessage}");
+        }
+
+        NotifyAllCanExecute();
     }
 
     private async Task<bool> SaveCurrentJobDefinitionAsync(CancellationToken ct)
@@ -683,7 +813,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
     }
 
-    /// <summary>Pulls a saved definition's enabled folder pairs into the Pairs step.</summary>
+    /// <summary>Pulls a saved definition's enabled folder pairs into the run state.</summary>
     public async Task ApplyProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
     {
         try
@@ -823,11 +953,21 @@ public partial class NewJobWizardViewModel : ObservableObject
     private void OnPlanReviewStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(PlanReviewStepViewModel.IsApproved)
+            or nameof(PlanReviewStepViewModel.CanAdvance)
             or nameof(PlanReviewStepViewModel.Plan))
         {
             NotifyAllCanExecute();
             SaveDraftCommand.NotifyCanExecuteChanged();
             OnPropertyChanged(nameof(CanSaveDraft));
+        }
+    }
+
+    private void OnCompareStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(CompareStepViewModel.IsRunning)
+            or nameof(CompareStepViewModel.CanCancel))
+        {
+            NotifyAllCanExecute();
         }
     }
 

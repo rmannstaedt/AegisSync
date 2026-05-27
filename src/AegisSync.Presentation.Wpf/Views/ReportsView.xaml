@@ -8,7 +8,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-            <TextBlock Text="Reports" FontSize="20" FontWeight="Bold" />
+            <TextBlock Text="Reports" FontSize="22" FontWeight="Bold" />
             <Button Content="Refresh" Margin="20,0,8,0" Command="{Binding RefreshCommand}" />
             <Button Content="Open file" Margin="0,0,8,0"
                     AutomationProperties.AutomationId="Reports.OpenFile"

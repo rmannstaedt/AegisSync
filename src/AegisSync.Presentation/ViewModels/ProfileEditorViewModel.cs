@@ -7,6 +7,7 @@ public partial class ProfileEditorViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
     private readonly IFolderPicker? _folderPicker;
+    private bool _generateIdentityOnSave;
 
     [ObservableProperty]
     private string? _profileName;
@@ -31,6 +32,19 @@ public partial class ProfileEditorViewModel : ObservableObject
     [ObservableProperty]
     private bool _isBusy;
 
+    public IReadOnlyList<EditorChoiceOption> SyncModeOptions { get; } =
+    [
+        new(nameof(SyncMode.OneWayLeftToRight), "Left to right"),
+        new(nameof(SyncMode.OneWayRightToLeft), "Right to left"),
+        new(nameof(SyncMode.TwoWay), "Synchronise")
+    ];
+
+    public IReadOnlyList<EditorChoiceOption> CompareModeOptions { get; } =
+    [
+        new(nameof(CompareMode.Fast), "Fast"),
+        new(nameof(CompareMode.Checksum), "Checksum")
+    ];
+
     public ProfileEditorViewModel(IMasterControlClient client, IFolderPicker? folderPicker = null)
     {
         _client = client;
@@ -52,6 +66,7 @@ public partial class ProfileEditorViewModel : ObservableObject
                 ErrorMessage = $"Job definition '{name}' not found.";
                 return;
             }
+            _generateIdentityOnSave = false;
             ProfileName = name;
             ProfileId = profile.Id;
             ProfileDisplayName = profile.Name;
@@ -74,12 +89,53 @@ public partial class ProfileEditorViewModel : ObservableObject
     [RelayCommand]
     public void NewProfile()
     {
-        ProfileName = "new-profile";
-        ProfileId = "new";
-        ProfileDisplayName = "New job";
+        _generateIdentityOnSave = true;
+        ProfileName = null;
+        ProfileId = null;
+        ProfileDisplayName = null;
         FolderPairs.Clear();
-        StatusMessage = "New unsaved job definition.";
+        SelectedPair = null;
+        ErrorMessage = null;
+        StatusMessage = "New unsaved job.";
         NotifyCanSaveChanged();
+    }
+
+    public async Task<bool> LoadCopyAsync(string sourceName, CancellationToken ct = default)
+    {
+        IsBusy = true;
+        ErrorMessage = null;
+        StatusMessage = null;
+        try
+        {
+            var profile = await _client.GetProfileAsync(sourceName, ct);
+            if (profile is null)
+            {
+                ErrorMessage = $"Job definition '{sourceName}' not found.";
+                return false;
+            }
+
+            _generateIdentityOnSave = true;
+            ProfileName = null;
+            ProfileId = null;
+            ProfileDisplayName = await CreateUniqueCopyDisplayNameAsync(profile.Name, ct);
+            FolderPairs.Clear();
+            foreach (var p in profile.FolderPairs)
+                FolderPairs.Add(EditableFolderPair.From(p));
+            SelectedPair = FolderPairs.FirstOrDefault();
+            StatusMessage = $"Copied '{profile.Name}'. Choose OK to save it as a new job.";
+            NotifyCanSaveChanged();
+            return true;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            ErrorMessage = ex.Message;
+            return false;
+        }
+        finally
+        {
+            IsBusy = false;
+        }
     }
 
     [RelayCommand]
@@ -119,6 +175,14 @@ public partial class ProfileEditorViewModel : ObservableObject
         if (picked is not null) SelectedPair.LeftPath = picked;
     }
 
+    [RelayCommand(CanExecute = nameof(CanPickFoldersForPair))]
+    public async Task PickLeftForPairAsync(EditableFolderPair? pair)
+    {
+        if (pair is null || _folderPicker is null) return;
+        var picked = await _folderPicker.PickFolderAsync("Pick LEFT path for pair", pair.LeftPath);
+        if (picked is not null) pair.LeftPath = picked;
+    }
+
     [RelayCommand(CanExecute = nameof(CanPickFoldersForSelectedPair))]
     public async Task PickRightForSelectedAsync()
     {
@@ -127,24 +191,42 @@ public partial class ProfileEditorViewModel : ObservableObject
         if (picked is not null) SelectedPair.RightPath = picked;
     }
 
+    [RelayCommand(CanExecute = nameof(CanPickFoldersForPair))]
+    public async Task PickRightForPairAsync(EditableFolderPair? pair)
+    {
+        if (pair is null || _folderPicker is null) return;
+        var picked = await _folderPicker.PickFolderAsync("Pick RIGHT path for pair", pair.RightPath);
+        if (picked is not null) pair.RightPath = picked;
+    }
+
     [RelayCommand(CanExecute = nameof(CanSave))]
     public async Task SaveAsync(CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(ProfileName)) return;
+        var displayName = CleanJobName(ProfileDisplayName);
+        if (displayName is null) return;
         IsBusy = true;
         ErrorMessage = null;
         StatusMessage = null;
         try
         {
+            ProfileDisplayName = displayName;
+            var profileName = await ResolveProfileNameForSaveAsync(displayName, ct);
+            if (profileName is null) return;
+            var profileId = string.IsNullOrWhiteSpace(ProfileId) ? profileName : ProfileId.Trim();
+
             var dto = new ProfileDto(
                 SchemaVersion: "1",
-                Id: ProfileId ?? "default",
-                Name: ProfileDisplayName ?? ProfileName,
+                Id: profileId,
+                Name: displayName,
                 FolderPairs: FolderPairs.Select(p => p.ToDto()).ToArray(),
                 Endpoints: []);
-            await _client.SaveProfileAsync(new SaveProfileRequestDto(ProfileName, dto), ct);
-            StatusMessage = $"Saved job definition '{ProfileName}'.";
+            await _client.SaveProfileAsync(new SaveProfileRequestDto(profileName, dto), ct);
+            ProfileName = profileName;
+            ProfileId = profileId;
+            _generateIdentityOnSave = false;
+            StatusMessage = $"Saved job definition '{displayName}'.";
         }
+        catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
             ErrorMessage = $"Save failed: {ex.Message}";
@@ -157,9 +239,11 @@ public partial class ProfileEditorViewModel : ObservableObject
 
     public bool HasSelectedPair => SelectedPair is not null;
     public bool CanPickFoldersForSelectedPair => SelectedPair is not null && _folderPicker is not null;
+    public bool CanPickFoldersForPair(EditableFolderPair? pair) => pair is not null && _folderPicker is not null;
     public bool CanSave => !IsBusy
-        && !string.IsNullOrWhiteSpace(ProfileName)
-        && !string.IsNullOrWhiteSpace(ProfileId)
+        && !string.IsNullOrWhiteSpace(ProfileDisplayName)
+        && (_generateIdentityOnSave || !string.IsNullOrWhiteSpace(ProfileName))
+        && FolderPairs.Count > 0
         && FolderPairs.All(p => !string.IsNullOrWhiteSpace(p.LeftPath) && !string.IsNullOrWhiteSpace(p.RightPath));
 
     partial void OnSelectedPairChanged(EditableFolderPair? value)
@@ -171,8 +255,8 @@ public partial class ProfileEditorViewModel : ObservableObject
         OnPropertyChanged(nameof(CanPickFoldersForSelectedPair));
     }
 
-    partial void OnIsBusyChanged(bool value) => SaveCommand.NotifyCanExecuteChanged();
-    partial void OnProfileNameChanged(string? value) => SaveCommand.NotifyCanExecuteChanged();
+    partial void OnIsBusyChanged(bool value) => NotifyCanSaveChanged();
+    partial void OnProfileNameChanged(string? value) => NotifyCanSaveChanged();
     partial void OnProfileIdChanged(string? value) => NotifyCanSaveChanged();
     partial void OnProfileDisplayNameChanged(string? value) => NotifyCanSaveChanged();
 
@@ -198,7 +282,89 @@ public partial class ProfileEditorViewModel : ObservableObject
         SaveCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanSave));
     }
+
+    private async Task<string?> ResolveProfileNameForSaveAsync(string displayName, CancellationToken ct)
+    {
+        if (!_generateIdentityOnSave && !string.IsNullOrWhiteSpace(ProfileName))
+            return ProfileName.Trim();
+
+        var baseName = CreateJobDefinitionStorageName(displayName);
+        var profiles = await _client.ListProfilesAsync(ct);
+        var used = profiles
+            .Select(p => p.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var candidate = baseName;
+        var i = 2;
+        while (used.Contains(candidate))
+        {
+            candidate = $"{baseName}-{i}";
+            i++;
+        }
+
+        return candidate;
+    }
+
+    private async Task<string> CreateUniqueCopyDisplayNameAsync(string sourceDisplayName, CancellationToken ct)
+    {
+        var baseName = string.IsNullOrWhiteSpace(sourceDisplayName)
+            ? "New job"
+            : sourceDisplayName.Trim();
+        var profiles = await _client.ListProfilesAsync(ct);
+        var used = profiles
+            .Select(p => p.DisplayName)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .ToHashSet(StringComparer.CurrentCultureIgnoreCase);
+
+        var candidate = $"{baseName} copy";
+        var i = 2;
+        while (used.Contains(candidate))
+        {
+            candidate = $"{baseName} copy {i}";
+            i++;
+        }
+
+        return candidate;
+    }
+
+    private static string? CleanJobName(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+
+    private static string CreateJobDefinitionStorageName(string displayName)
+    {
+        var builder = new System.Text.StringBuilder();
+        var lastWasSeparator = false;
+
+        foreach (var ch in displayName.Trim())
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                builder.Append(char.ToLowerInvariant(ch));
+                lastWasSeparator = false;
+            }
+            else if (ch is '-' or '_')
+            {
+                if (!lastWasSeparator)
+                    builder.Append(ch);
+                lastWasSeparator = true;
+            }
+            else if (!lastWasSeparator)
+            {
+                builder.Append('-');
+                lastWasSeparator = true;
+            }
+        }
+
+        var name = builder.ToString().Trim('-', '_');
+        if (string.IsNullOrWhiteSpace(name))
+            name = "job";
+
+        return name.Length <= 80 ? name : name[..80].Trim('-', '_');
+    }
+
 }
+
+public sealed record EditorChoiceOption(string Value, string Label);
 
 public partial class EditableFolderPair : ObservableObject
 {
@@ -219,7 +385,7 @@ public partial class EditableFolderPair : ObservableObject
     {
         Id = dto.Id,
         DisplayName = dto.DisplayName,
-        IsEnabled = dto.IsEnabled,
+        IsEnabled = true,
         LeftPath = dto.LeftPath,
         RightPath = dto.RightPath,
         LeftEndpointId = dto.LeftEndpointId,
@@ -232,7 +398,7 @@ public partial class EditableFolderPair : ObservableObject
     };
 
     public FolderPairDto ToDto() => new(
-        Id, DisplayName, IsEnabled,
+        Id, DisplayName, true,
         LeftPath, RightPath,
         LeftEndpointId, RightEndpointId,
         SyncMode, CompareMode, VerificationMode,
