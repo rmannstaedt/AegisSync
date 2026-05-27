@@ -19,6 +19,7 @@ public interface IMasterControlClient
     Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default);
+    Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default);
 
     // Engine operations (Phase 8.1, ADR-017). The master service runs scan/compare/plan/preflight
     // on behalf of the UI so the WPF executable never reads or writes files directly.
@@ -139,6 +140,14 @@ public sealed record SubmitGroupResultDto(
     IReadOnlyList<SubmitResultDto> Children);
 
 public sealed record JobControlResult(string RunId, string Outcome, bool Paused, bool CancelRequested);
+
+public sealed record ClearAllDataResultDto(IReadOnlyList<ClearDataPathResultDto> Paths);
+
+public sealed record ClearDataPathResultDto(
+    string Name,
+    string Path,
+    bool WasPresent,
+    int DeletedEntries);
 
 // ── Phase 8.1 DTOs ───────────────────────────────────────────────────────────
 

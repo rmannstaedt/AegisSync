@@ -56,12 +56,12 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0"
@@ -75,34 +75,8 @@
                              Text="{Binding DataContext.JobName, RelativeSource={RelativeSource AncestorType=UserControl}, UpdateSourceTrigger=PropertyChanged}"
                              Margin="0,0,0,8" />
 
-                    <TextBlock Grid.Row="3"
-                               Text="Saved job definitions (optional — pick one to fill the form):" Margin="0,4" />
-                    <ComboBox Grid.Row="4"
-                              AutomationProperties.AutomationId="NewJob.Pairs.Profiles"
-                              ItemsSource="{Binding AvailableProfiles}"
-                              DisplayMemberPath="DisplayName"
-                              SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
-                              Margin="0,0,0,12" />
-                    <TextBlock Grid.Row="5"
-                               Text="{Binding ProfileErrorMessage}" Foreground="DarkRed"
-                               Margin="0,-8,0,8" TextWrapping="Wrap" />
-                    <DataGrid Grid.Row="6"
-                              ItemsSource="{Binding JobPairs}" AutoGenerateColumns="False"
-                              IsReadOnly="True" HeadersVisibility="Column"
-                              MinHeight="120"
-                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                              ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                              Margin="0,0,0,12">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="Pair" Binding="{Binding DisplayName}" Width="160" />
-                            <DataGridTextColumn Header="Left" Binding="{Binding LeftPath}" Width="*" />
-                            <DataGridTextColumn Header="Right" Binding="{Binding RightPath}" Width="*" />
-                            <DataGridTextColumn Header="Mode" Binding="{Binding SyncMode}" Width="130" />
-                        </DataGrid.Columns>
-                    </DataGrid>
-
-                    <TextBlock Grid.Row="7" Text="Left (source) path:" Margin="0,4" />
-                    <DockPanel Grid.Row="8" LastChildFill="True">
+                    <TextBlock Grid.Row="3" Text="Left (source) path:" Margin="0,4" />
+                    <DockPanel Grid.Row="4" LastChildFill="True">
                         <Button DockPanel.Dock="Left" Content="Browse..."
                                 AutomationProperties.AutomationId="NewJob.Pairs.PickLeft"
                                 Command="{Binding PickLeftCommand}" Margin="0,0,6,0" Padding="10,2" />
@@ -110,8 +84,8 @@
                                  Text="{Binding LeftPath, UpdateSourceTrigger=PropertyChanged}" />
                     </DockPanel>
 
-                    <TextBlock Grid.Row="9" Text="Right (destination) path:" Margin="0,8,0,4" />
-                    <DockPanel Grid.Row="10" LastChildFill="True">
+                    <TextBlock Grid.Row="5" Text="Right (destination) path:" Margin="0,8,0,4" />
+                    <DockPanel Grid.Row="6" LastChildFill="True">
                         <Button DockPanel.Dock="Left" Content="Browse..."
                                 AutomationProperties.AutomationId="NewJob.Pairs.PickRight"
                                 Command="{Binding PickRightCommand}" Margin="0,0,6,0" Padding="10,2" />
@@ -124,7 +98,7 @@
                                  Text="{Binding RightPath, UpdateSourceTrigger=PropertyChanged}" />
                     </DockPanel>
 
-                    <StackPanel Grid.Row="11" Orientation="Horizontal" Margin="0,12,0,0">
+                    <StackPanel Grid.Row="7" Orientation="Horizontal" Margin="0,12,0,12">
                         <TextBlock Text="Sync mode:" Margin="0,0,4,0" VerticalAlignment="Center" />
                         <ComboBox AutomationProperties.AutomationId="NewJob.Pairs.SyncMode"
                                   SelectedItem="{Binding SyncMode, Mode=TwoWay}" Width="160" Margin="0,0,16,0">
@@ -147,6 +121,32 @@
                             <d:CompareMode>Checksum</d:CompareMode>
                         </ComboBox>
                     </StackPanel>
+
+                    <TextBlock Grid.Row="8"
+                               Text="Saved jobs (optional — pick one to fill the form):" Margin="0,4" />
+                    <ComboBox Grid.Row="9"
+                              AutomationProperties.AutomationId="NewJob.Pairs.Profiles"
+                              ItemsSource="{Binding AvailableProfiles}"
+                              DisplayMemberPath="DisplayName"
+                              SelectedItem="{Binding SelectedProfile, Mode=TwoWay}"
+                              Margin="0,0,0,12" />
+                    <TextBlock Grid.Row="10"
+                               Text="{Binding ProfileErrorMessage}" Foreground="DarkRed"
+                               Margin="0,-8,0,8" TextWrapping="Wrap" />
+                    <DataGrid Grid.Row="11"
+                              ItemsSource="{Binding JobPairs}" AutoGenerateColumns="False"
+                              IsReadOnly="True" HeadersVisibility="Column"
+                              MinHeight="120"
+                              ScrollViewer.VerticalScrollBarVisibility="Auto"
+                              ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                              Margin="0,0,0,12">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Pair" Binding="{Binding DisplayName}" Width="160" />
+                            <DataGridTextColumn Header="Left" Binding="{Binding LeftPath}" Width="*" />
+                            <DataGridTextColumn Header="Right" Binding="{Binding RightPath}" Width="*" />
+                            <DataGridTextColumn Header="Mode" Binding="{Binding SyncMode}" Width="130" />
+                        </DataGrid.Columns>
+                    </DataGrid>
                 </Grid>
             </Border>
 

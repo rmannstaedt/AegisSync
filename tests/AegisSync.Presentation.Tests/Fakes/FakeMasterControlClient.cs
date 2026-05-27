@@ -28,6 +28,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<string> CancelCalls { get; } = [];
     public List<string> PauseCalls { get; } = [];
     public List<string> ResumeCalls { get; } = [];
+    public int ClearAllDataCalls { get; private set; }
 
     public Task<MasterHealth> GetHealthAsync(CancellationToken cancellationToken = default)
     {
@@ -115,6 +116,24 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(new JobControlResult(runId, "resumed", false, false));
     }
 
+    public Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
+    {
+        ClearAllDataCalls++;
+        Jobs.Clear();
+        JobGroups.Clear();
+        JobStatuses.Clear();
+        JobDefinitions.Clear();
+        EventsByRun.Clear();
+        ReportsByRun.Clear();
+        Profiles.Clear();
+        ProfilesByName.Clear();
+        WizardTasks.Clear();
+        return Task.FromResult(new ClearAllDataResultDto(
+        [
+            new ClearDataPathResultDto("Jobs", @"C:\jobs", WasPresent: true, DeletedEntries: 1)
+        ]));
+    }
+
     // ── Phase 8.1 ────────────────────────────────────────────────────────────
 
     public List<ScanRequestDto> ScanCalls { get; } = [];
@@ -134,6 +153,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<ProfileSummaryDto> Profiles { get; } = [];
     public Dictionary<string, ProfileDto> ProfilesByName { get; } = new(StringComparer.Ordinal);
     public List<SaveProfileRequestDto> SaveProfileCalls { get; } = [];
+    public TaskCompletionSource? ListProfilesDelayGate { get; set; }
+    public TaskCompletionSource? ListProfilesRequestedSignal { get; set; }
 
     public Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
     {
@@ -309,8 +330,14 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             ErrorMessage: null,
             DeepVerificationResult: deepVerificationResult);
 
-    public Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<ProfileSummaryDto>>(Profiles.ToList());
+    public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        ListProfilesRequestedSignal?.TrySetResult();
+        if (ListProfilesDelayGate is not null)
+            await ListProfilesDelayGate.Task.WaitAsync(cancellationToken);
+
+        return Profiles.ToList();
+    }
 
     public Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default) =>
         Task.FromResult(ProfilesByName.TryGetValue(name, out var p) ? p : null);

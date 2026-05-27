@@ -135,6 +135,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var app = builder.Build();
         MasterHttpEndpoints.MapAll(app);
         MasterEngineEndpoints.MapAll(app);
+        MasterSetupEndpoints.MapAll(app);
         await app.StartAsync();
 
         // Resolve the bound port.

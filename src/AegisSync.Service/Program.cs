@@ -293,6 +293,7 @@ static async Task<int> RunMasterAsync(
     {
         MasterHttpEndpoints.MapAll(app);
         MasterEngineEndpoints.MapAll(app);
+        MasterSetupEndpoints.MapAll(app);
         Console.WriteLine($"[master] HTTP control channel: http://127.0.0.1:{httpPort.Value}");
         if (!string.IsNullOrWhiteSpace(profilesFolder))
             Console.WriteLine($"[master] Profiles folder:       {profilesFolder}");

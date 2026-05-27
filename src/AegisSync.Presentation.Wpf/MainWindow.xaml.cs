@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Controls;
 using AegisSync.Presentation;
 using AegisSync.Presentation.Wpf.Services;
 
@@ -87,5 +88,38 @@ public partial class MainWindow : Window
             state.Window.Height = bounds.Height;
             state.Window.IsMaximized = WindowState == WindowState.Maximized;
         });
+    }
+
+    private void SettingsMenuButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || button.ContextMenu is null)
+            return;
+
+        button.ContextMenu.PlacementTarget = button;
+        button.ContextMenu.IsOpen = true;
+    }
+
+    private void AboutAegisSync_Click(object sender, RoutedEventArgs e)
+    {
+        var version = typeof(MainWindow).Assembly.GetName().Version?.ToString() ?? "0.0.0";
+        MessageBox.Show(
+            this,
+            $"AegisSync\nVersion {version}",
+            "About AegisSync",
+            MessageBoxButton.OK,
+            MessageBoxImage.Information);
+    }
+
+    private void Setup_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        var window = new SetupWindow
+        {
+            Owner = this,
+            DataContext = vm.Settings
+        };
+        window.ShowDialog();
     }
 }

@@ -68,6 +68,27 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task NextAsync_FromPairs_RaisesJobDefinitionSaved()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new NewJobWizardViewModel(client)
+        {
+            JobName = "Photos Backup",
+            PairsStep =
+            {
+                LeftPath = @"C:\Source",
+                RightPath = @"H:\Dest"
+            }
+        };
+        string? savedDefinitionName = null;
+        vm.JobDefinitionSaved += (_, name) => savedDefinitionName = name;
+
+        await vm.NextAsync();
+
+        Assert.Equal("photos-backup", savedDefinitionName);
+    }
+
+    [Fact]
     public async Task NextAsync_FromPreflight_RunsCompare_AndAdvancesPlanPath()
     {
         var client = new FakeMasterControlClient
@@ -570,6 +591,13 @@ public sealed class NewJobWizardViewModelTests
         {
             Saved.Remove(draftId);
             return Task.CompletedTask;
+        }
+
+        public Task<int> ClearAllAsync(CancellationToken cancellationToken = default)
+        {
+            var count = Saved.Count;
+            Saved.Clear();
+            return Task.FromResult(count);
         }
     }
 

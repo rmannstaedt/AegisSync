@@ -112,6 +112,13 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
     public Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default) =>
         PostControlAsync(runId, "resume", cancellationToken);
 
+    public async Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _http.DeleteAsync("setup/data", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
+    }
+
     private async Task<JobControlResult> PostControlAsync(string runId, string verb, CancellationToken ct)
     {
         var response = await _http.PostAsync($"jobs/{Uri.EscapeDataString(runId)}/{verb}", content: null, ct);

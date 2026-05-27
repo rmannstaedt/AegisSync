@@ -79,12 +79,14 @@ You can currently:
 - Carry the wizard's explicit `Plan approved` decision into HTTP submission as the operator escalation
   for suspicious-batch findings, while leaving direct/manual submissions blocked unless they have an
   explicit safety approval.
-- Select a previous run in the WPF Jobs page and choose `Run again` to load its named job definition into the New-Job wizard with a fresh execution run ID.
-- Edit saved named job definitions through the WPF Job definitions surface. Profile JSON remains the storage/CLI artifact, not the primary WPF creation flow.
+- Use the WPF Jobs page as the named-job hub: saved definitions are listed with kind, folder-pair count,
+  latest run, current/latest status, total runs, selected-definition folder pairs, and selected-run history.
+- Select a saved named job in the WPF Jobs page and choose `New run` to load its definition into the New-Job wizard with a fresh execution run ID.
+- Edit saved named job definitions from the WPF Jobs page. Profile JSON remains the storage/CLI artifact, not the primary WPF creation flow.
 - Observe jobs, live progress counts, latest activity, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
-- Run a deep verification audit from CLI or the WPF Job definitions page; it hashes all files in enabled
+- Run a deep verification audit from CLI or the WPF Jobs page; it hashes all files in enabled
   saved-definition folder pairs and writes Markdown/JSON audit reports.
 
 Still not implemented:

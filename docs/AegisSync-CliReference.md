@@ -492,7 +492,7 @@ Currently, only three things actually read a profile file:
    on what the `PreflightService` covers).
 
 That's the entire current consumer list inside the engine.
-The WPF Job definitions page also reads profile files as the storage backing for named jobs.
+The WPF Jobs page also reads profile files as the storage backing for named jobs.
 
 ## What a profile is *not* for (today)
 
@@ -530,17 +530,18 @@ control surface today.
 
 ## What the WPF Phase 8 surface does with profiles
 
-The `Profiles` page lists profile files and can queue a Phase 9 deep-verification audit for the
-selected profile. The `New-Job wizard` can start from a profile's pair list and walk the user
-through scan → compare → plan review → submit for the selected pairs. Long-running scan, plan,
-preflight, and deep-verification work is owned by the master service as durable wizard tasks.
+The `Jobs` page lists profile-backed named jobs, shows their run history, opens the definition
+editor, and can queue a Phase 9 deep-verification audit for the selected named job. The `New-Job
+wizard` can start from a profile's pair list and walk the user through scan → compare → plan
+review → submit for the selected pairs. Long-running scan, plan, preflight, and deep-verification
+work is owned by the master service as durable wizard tasks.
 
 ## TL;DR
 
 A profile is a **persistent, hand-edited or WPF-generated JSON document that declares a set of
 folder pairs and the policies you want applied to each**. The CLI uses it for validation,
-preflight, and deep verification; the WPF UI uses it as the starting point of the New-Job wizard
-and the deep-verification profile action. It is **not** a direct execution input — sync runs still
+preflight, and deep verification; the WPF UI uses it as the named-job definition shown on the Jobs
+page, as the starting point of the New-Job wizard, and as the deep-verification profile action. It is **not** a direct execution input — sync runs still
 flow through generated `plan.json` artifacts.
 
 Three subcommands for sync profile files.

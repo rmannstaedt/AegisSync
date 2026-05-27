@@ -43,6 +43,7 @@ public partial class App : System.Windows.Application
         services.AddSingleton<ProfilesViewModel>();
         services.AddSingleton<ProfileEditorViewModel>();
         services.AddSingleton<ReportsListViewModel>();
+        services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<MainWindowViewModel>();
 
         _services = services.BuildServiceProvider();

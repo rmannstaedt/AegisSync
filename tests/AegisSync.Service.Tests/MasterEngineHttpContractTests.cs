@@ -359,6 +359,65 @@ public sealed class MasterEngineHttpContractTests
             client.SaveProfileAsync(new SaveProfileRequestDto("invalid-profile", dto)));
     }
 
+    [Fact]
+    public async Task Setup_ClearAll_RemovesJobsProfilesAndRunData()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        await File.WriteAllTextAsync(Path.Combine(host.SubmitFolder, "queued.submit.json"), "{}");
+        Directory.CreateDirectory(Path.Combine(host.EndpointJobsFolder, "incoming"));
+        await File.WriteAllTextAsync(Path.Combine(host.EndpointJobsFolder, "incoming", "marker.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(host.ProfilesFolder, "photos.profile.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(host.ScratchFolder, "scratch.txt"), "scratch");
+        await File.WriteAllTextAsync(Path.Combine(host.DeepVerificationRoot, "report.json"), "{}");
+
+        var job = await host.JobStore.CreateJobAsync(new SyncPlan
+        {
+            RunIdCandidate = "run-to-clear",
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        });
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Completed);
+
+        var result = await client.ClearAllDataAsync();
+
+        Assert.Contains(result.Paths, p => p.Name == "Jobs" && p.DeletedEntries > 0);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(host.SubmitFolder));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(host.JobsRoot));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(host.EndpointJobsFolder));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(host.ProfilesFolder));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(host.ScratchFolder));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(host.DeepVerificationRoot));
+    }
+
+    [Fact]
+    public async Task Setup_ClearAll_RejectsActiveJobs()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        await host.JobStore.CreateJobAsync(new SyncPlan
+        {
+            RunIdCandidate = "active-job",
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        });
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.ClearAllDataAsync());
+
+        Assert.Contains("active-jobs-present", ex.Message);
+        Assert.True(Directory.Exists(Path.Combine(host.JobsRoot, "active-job")));
+    }
+
     private static async Task<WizardTaskDto> WaitForWizardTaskAsync(
         HttpMasterControlClient client,
         string taskId)

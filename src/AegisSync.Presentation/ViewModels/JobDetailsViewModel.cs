@@ -62,6 +62,20 @@ public partial class JobDetailsViewModel : ObservableObject
         await RefreshAsync(ct);
     }
 
+    public void Clear()
+    {
+        RunId = null;
+        Status = null;
+        IsGroup = false;
+        Events.Clear();
+        GroupChildren.Clear();
+        LastEventIndex = 0;
+        Report = null;
+        JobFolder = null;
+        ErrorMessage = null;
+        NotifyStatusProjectionChanged();
+    }
+
     [RelayCommand(CanExecute = nameof(HasRunId))]
     public async Task RefreshAsync(CancellationToken ct = default)
     {

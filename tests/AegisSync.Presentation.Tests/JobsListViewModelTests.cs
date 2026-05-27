@@ -5,46 +5,95 @@ public sealed class JobsListViewModelTests
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task Refresh_SplitsRunningFromRecentByJobStatus()
+    public async Task Refresh_ShowsNamedJobDefinitionsWithAggregatedRunState()
     {
         var client = new FakeMasterControlClient();
-        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1"));
-        client.Jobs.Add(new JobSummaryDto("run-2", Now.AddMinutes(-5), Now, JobStatus.Completed, @"C:\Jobs\run-2"));
-        client.Jobs.Add(new JobSummaryDto("run-3", Now.AddMinutes(-10), Now, JobStatus.Cancelled, @"C:\Jobs\run-3"));
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now.AddHours(-2), Now.AddHours(-1), JobStatus.Completed,
+            @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan.json",
+                    @"H:\Jobs",
+                    "photos",
+                    "Photos",
+                    JobStatus.Running,
+                    @"C:\Jobs\child-1",
+                    Now)
+            ],
+            DisplayName: "Photos backup",
+            JobDefinitionName: "photos"));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
 
-        Assert.Equal(["run-1"], vm.Running.Select(r => r.RunId).ToArray());
-        Assert.Equal(["run-2", "run-3"], vm.Recent.Select(r => r.RunId).ToArray());
-        Assert.False(vm.IsLoading);
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal("photos", definition.Key);
+        Assert.Equal("Photos backup", definition.Name);
+        Assert.Equal("One-way", definition.Kind);
+        Assert.Equal(1, definition.Pairs);
+        Assert.Equal("Running", definition.Status);
+        Assert.Equal(2, definition.TotalRuns);
+        Assert.Equal("group-1", definition.Runs.First().RunId);
+        Assert.Equal(definition, vm.SelectedDefinition);
+        Assert.Equal("group-1", vm.SelectedRun?.RunId);
     }
 
     [Fact]
-    public async Task Refresh_OrdersByCreatedAtDescending()
+    public async Task Refresh_ShowsNeverRunDefinitionWithEmptyStatus()
     {
         var client = new FakeMasterControlClient();
-        client.Jobs.Add(new JobSummaryDto("old", Now.AddHours(-2), Now, JobStatus.Completed, "f"));
-        client.Jobs.Add(new JobSummaryDto("new", Now, Now, JobStatus.Completed, "f"));
+        SeedDefinition(client, "photos", "Photos backup");
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
 
-        Assert.Equal(["new", "old"], vm.Recent.Select(r => r.RunId).ToArray());
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal("", definition.Status);
+        Assert.Equal(0, definition.TotalRuns);
+        Assert.Null(definition.LastRun);
+        Assert.Null(vm.SelectedRun);
     }
 
     [Fact]
-    public async Task SelectingJob_LoadsDetailsViewModel()
+    public async Task Refresh_MarksLatestCompletedRunWithFailedActionsAsFailed()
     {
         var client = new FakeMasterControlClient();
-        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1"));
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1", JobStatus.Completed, Now, Now, 3, 3, 0, 0, 2, 0, 1, 0, false, false);
+
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal("Failed", definition.Status);
+        Assert.Equal("Failed", Assert.Single(definition.Runs).StatusText);
+    }
+
+    [Fact]
+    public async Task SelectingRun_LoadsDetailsViewModel()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
         var details = new JobDetailsViewModel(client);
         var vm = new JobsListViewModel(client, details);
 
         await vm.RefreshAsync();
-        vm.SelectedJob = vm.Running.Single();
 
         await WaitUntilAsync(() => details.Status is not null);
         Assert.Equal("run-1", details.RunId);
@@ -55,8 +104,11 @@ public sealed class JobsListViewModelTests
     public async Task FastSelectionChange_CancelsStaleDetailsLoad()
     {
         var client = new FakeMasterControlClient();
-        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1"));
-        client.Jobs.Add(new JobSummaryDto("run-2", Now.AddMinutes(-1), Now, JobStatus.Running, @"C:\Jobs\run-2"));
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.Jobs.Add(new JobSummaryDto(
+            "run-2", Now.AddMinutes(-1), Now, JobStatus.Running, @"C:\Jobs\run-2", "Photos backup", "photos"));
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
         client.JobStatuses["run-2"] = new JobStatusDto(
@@ -68,10 +120,10 @@ public sealed class JobsListViewModelTests
         var vm = new JobsListViewModel(client, details);
 
         await vm.RefreshAsync();
-        vm.SelectedJob = vm.Running.Single(j => j.RunId == "run-1");
+        vm.SelectedRun = vm.SelectedDefinition!.Runs.Single(j => j.RunId == "run-1");
         await client.JobStatusRequestedSignals["run-1"].Task.WaitAsync(TimeSpan.FromSeconds(2));
 
-        vm.SelectedJob = vm.Running.Single(j => j.RunId == "run-2");
+        vm.SelectedRun = vm.SelectedDefinition.Runs.Single(j => j.RunId == "run-2");
 
         await WaitUntilAsync(() => details.RunId == "run-2" && details.Status?.RunId == "run-2");
         Assert.Contains("run-1", client.CancelledJobStatusRequests);
@@ -79,37 +131,106 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task Refresh_PreservesSelectedJobWhenItMovesBetweenRunningAndRecent()
+    public async Task Refresh_PreservesSelectedDefinitionAndRun()
     {
         var client = new FakeMasterControlClient();
-        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1"));
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
         var details = new JobDetailsViewModel(client);
         var vm = new JobsListViewModel(client, details);
 
         await vm.RefreshAsync();
-        vm.SelectedJob = vm.Running.Single();
         await WaitUntilAsync(() => details.RunId == "run-1");
 
         client.Jobs.Clear();
-        client.Jobs.Add(new JobSummaryDto("run-1", Now, Now.AddMinutes(1), JobStatus.Completed, @"C:\Jobs\run-1"));
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now.AddMinutes(1), JobStatus.Completed,
+            @"C:\Jobs\run-1", "Photos backup", "photos"));
 
         await vm.RefreshAsync();
 
-        Assert.Empty(vm.Running);
-        Assert.Single(vm.Recent);
-        Assert.Equal("run-1", vm.SelectedJob?.RunId);
-        Assert.Equal(JobStatus.Completed, vm.SelectedJob?.Status);
+        Assert.Equal("photos", vm.SelectedDefinition?.Key);
+        Assert.Equal("run-1", vm.SelectedRun?.RunId);
+        Assert.Equal(JobStatus.Completed, vm.SelectedRun?.Status);
         Assert.Equal("run-1", details.RunId);
+    }
+
+    [Fact]
+    public async Task Refresh_PreservesSelectedDefinitionObject()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        SeedDefinition(client, "docs", "Docs backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "photos");
+        var selected = vm.SelectedDefinition;
+
+        await vm.RefreshAsync();
+
+        Assert.Same(selected, vm.SelectedDefinition);
+        Assert.Contains(selected!, vm.JobDefinitions);
+    }
+
+    [Fact]
+    public async Task Refresh_PreservesFolderPairRows()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup",
+        [
+            Pair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
+            Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")
+        ]);
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        var definition = Assert.Single(vm.JobDefinitions);
+        var selectedFolderPair = definition.FolderPairs.Single(p => p.Id == "docs");
+
+        await vm.RefreshAsync();
+
+        Assert.Same(selectedFolderPair, definition.FolderPairs.Single(p => p.Id == "docs"));
+    }
+
+    [Fact]
+    public async Task Refresh_KeepsDefinitionSelectedDuringInFlightRefresh()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        SeedDefinition(client, "zyxel", "Zyxel");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "photos");
+        var zyxel = vm.JobDefinitions.Single(d => d.Key == "zyxel");
+        client.ListProfilesDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListProfilesRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var refresh = vm.RefreshAsync();
+        await client.ListProfilesRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        vm.SelectedDefinition = zyxel;
+        client.ListProfilesDelayGate.SetResult();
+        await refresh;
+
+        Assert.Same(zyxel, vm.SelectedDefinition);
+        Assert.Equal("zyxel", vm.SelectedDefinition?.Key);
     }
 
     [Fact]
     public async Task Refresh_ShowsGroupAndHidesGroupedChildRuns()
     {
         var client = new FakeMasterControlClient();
-        client.Jobs.Add(new JobSummaryDto("child-1", Now, Now, JobStatus.Running, @"C:\Jobs\child-1"));
-        client.Jobs.Add(new JobSummaryDto("other", Now.AddMinutes(-1), Now, JobStatus.Completed, @"C:\Jobs\other"));
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "child-1", Now, Now, JobStatus.Running,
+            @"C:\Jobs\child-1", "Photos backup", "photos"));
+        client.Jobs.Add(new JobSummaryDto(
+            "other", Now.AddMinutes(-1), Now, JobStatus.Completed,
+            @"C:\Jobs\other", "Other", "other"));
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now.AddMinutes(1),
@@ -128,22 +249,23 @@ public sealed class JobsListViewModelTests
                     Now)
             ],
             DisplayName: "Photos backup",
-            JobDefinitionName: "photos-backup"));
+            JobDefinitionName: "photos"));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
 
-        var row = Assert.Single(vm.Running);
+        var definition = Assert.Single(vm.JobDefinitions);
+        var row = Assert.Single(definition.Runs);
         Assert.Equal("group-1", row.RunId);
         Assert.True(row.IsGroup);
         Assert.Equal("Photos backup", row.DisplayName);
-        Assert.Equal(["other"], vm.Recent.Select(r => r.RunId).ToArray());
     }
 
     [Fact]
     public async Task SelectingGroup_LoadsChildProgressStreams()
     {
         var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
         var group = new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -162,13 +284,12 @@ public sealed class JobsListViewModelTests
                     Now)
             ],
             DisplayName: "Photos backup",
-            JobDefinitionName: "photos-backup");
+            JobDefinitionName: "photos");
         client.JobGroups.Add(group);
         var details = new JobDetailsViewModel(client);
         var vm = new JobsListViewModel(client, details);
 
         await vm.RefreshAsync();
-        vm.SelectedJob = vm.Running.Single();
 
         await WaitUntilAsync(() => details.GroupChildren.Count == 1);
         Assert.True(details.IsGroup);
@@ -176,6 +297,82 @@ public sealed class JobsListViewModelTests
         Assert.Equal("Photos backup", details.DisplayNameText);
         Assert.Equal("Photos", details.GroupChildren.Single().DisplayName);
     }
+
+    [Fact]
+    public async Task NewRun_RaisesSelectedDefinition()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+        ProfileSummaryDto? requested = null;
+        vm.NewRunRequested += (_, definition) => requested = definition;
+
+        await vm.RefreshAsync();
+        vm.NewRun();
+
+        Assert.Equal("photos", requested?.Name);
+    }
+
+    [Fact]
+    public async Task LoadSelectedDefinitionForEditing_LoadsEditor()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var editor = new ProfileEditorViewModel(client);
+        var vm = new JobsListViewModel(client, definitionEditor: editor);
+
+        await vm.RefreshAsync();
+        var loaded = await vm.LoadSelectedDefinitionForEditingAsync();
+
+        Assert.True(loaded);
+        Assert.Equal("photos", editor.ProfileName);
+        Assert.Equal("Photos backup", editor.ProfileDisplayName);
+    }
+
+    [Fact]
+    public async Task StartDeepVerification_QueuesSelectedDefinition()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var tasks = new WizardTasksViewModel(client);
+        var vm = new JobsListViewModel(client, wizardTasks: tasks);
+
+        await vm.RefreshAsync();
+        await vm.StartDeepVerificationAsync();
+
+        var request = Assert.Single(client.DeepVerificationCalls);
+        Assert.Equal("photos", request.ProfileName);
+        Assert.Contains("queued", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Single(tasks.Tasks);
+    }
+
+    private static void SeedDefinition(
+        FakeMasterControlClient client,
+        string key,
+        string displayName,
+        IReadOnlyList<FolderPairDto>? pairs = null)
+    {
+        var folderPairs = pairs ??
+        [
+            Pair("photos", "Photos", @"D:\Photos", @"H:\Photos")
+        ];
+        var profile = new ProfileDto("1", key, displayName, folderPairs, []);
+        client.Profiles.Add(new ProfileSummaryDto(
+            key,
+            $@"C:\profiles\{key}.profile.json",
+            key,
+            displayName,
+            folderPairs.Count));
+        client.ProfilesByName[key] = profile;
+    }
+
+    private static FolderPairDto Pair(string id, string display, string left, string right) =>
+        new(
+            id, display, true,
+            left, right,
+            null, null,
+            "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+            "ReportOnly", "LeaveUnresolved");
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

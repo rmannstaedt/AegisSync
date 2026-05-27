@@ -14,6 +14,7 @@ public partial class MainWindowViewModel : ObservableObject
     public WizardTasksViewModel WizardTasks { get; }
     public ProfilesViewModel Profiles { get; }
     public ReportsListViewModel Reports { get; }
+    public SettingsViewModel Settings { get; }
 
     public MainWindowViewModel(
         ServiceStatusViewModel serviceStatus,
@@ -23,7 +24,8 @@ public partial class MainWindowViewModel : ObservableObject
         DraftsViewModel drafts,
         WizardTasksViewModel wizardTasks,
         ProfilesViewModel profiles,
-        ReportsListViewModel reports)
+        ReportsListViewModel reports,
+        SettingsViewModel settings)
     {
         ServiceStatus = serviceStatus;
         JobsList = jobsList;
@@ -33,8 +35,12 @@ public partial class MainWindowViewModel : ObservableObject
         WizardTasks = wizardTasks;
         Profiles = profiles;
         Reports = reports;
+        Settings = settings;
         Drafts.DraftLoaded += (_, _) => CurrentPage = AppPage.NewJob;
+        JobsList.NewRunRequested += OnNewRunRequested;
+        NewJob.JobDefinitionSaved += OnJobDefinitionSaved;
         JobDetails.RunAgainRequested += OnRunAgainRequested;
+        Settings.DataCleared += OnDataCleared;
     }
 
     [RelayCommand]
@@ -50,5 +56,31 @@ public partial class MainWindowViewModel : ObservableObject
     {
         await NewJob.LoadJobDefinitionAsync(runId);
         CurrentPage = AppPage.NewJob;
+    }
+
+    private async void OnNewRunRequested(object? sender, ProfileSummaryDto definition)
+    {
+        NewJob.BeginFreshDefinition();
+        await NewJob.ApplyProfileAsync(definition);
+        CurrentPage = AppPage.NewJob;
+    }
+
+    private async void OnJobDefinitionSaved(object? sender, string definitionName)
+    {
+        await Profiles.RefreshAsync();
+        Profiles.SelectedProfile = Profiles.Profiles.FirstOrDefault(
+            p => string.Equals(p.Name, definitionName, StringComparison.OrdinalIgnoreCase));
+        await JobsList.RefreshAsync();
+        JobsList.SelectedDefinition = JobsList.JobDefinitions.FirstOrDefault(
+            p => string.Equals(p.Key, definitionName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async void OnDataCleared(object? sender, EventArgs e)
+    {
+        await JobsList.RefreshAsync();
+        await Drafts.RefreshAsync();
+        await Profiles.RefreshAsync();
+        await Reports.RefreshAsync();
+        CurrentPage = AppPage.Jobs;
     }
 }

@@ -86,6 +86,8 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public string NavigationLabel => IsDefinitionInProgress ? "Job definition" : "New job";
 
+    public event EventHandler<string>? JobDefinitionSaved;
+
     public string CurrentPairLabel => _jobPairs.Count == 0
         ? "Pair 1 of 1"
         : $"Pair {_currentPairIndex + 1} of {_jobPairs.Count}: {_jobPairs[_currentPairIndex].DisplayName}";
@@ -667,7 +669,10 @@ public partial class NewJobWizardViewModel : ObservableObject
         {
             await _client.SaveProfileAsync(new SaveProfileRequestDto(definitionName, profile), ct);
             _currentJobDefinitionName = definitionName;
-            AppendWizardStatus($"Saved job definition '{jobName}'.");
+            JobDefinitionSaved?.Invoke(this, definitionName);
+            AppendWizardStatus(
+                $"Saved named job definition '{jobName}'. It is available under Jobs. " +
+                "Drafts are created later from Plan review with Save as draft.");
             return true;
         }
         catch (OperationCanceledException) { throw; }

@@ -50,6 +50,7 @@ public sealed class WpfSmokeTests
                 "master service status to become Ok");
 
             Click(window, "Nav.NewJob");
+            SetText(window, "NewJob.JobName", "Smoke test job");
             SetText(window, "NewJob.Pairs.LeftPath", harness.Left);
             SetText(window, "NewJob.Pairs.RightPath", harness.Right);
 

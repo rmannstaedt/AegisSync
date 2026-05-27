@@ -84,6 +84,22 @@ public sealed class JsonJobDraftStore : IJobDraftStore
         return Task.CompletedTask;
     }
 
+    public Task<int> ClearAllAsync(CancellationToken cancellationToken = default)
+    {
+        if (!Directory.Exists(_draftsFolder))
+            return Task.FromResult(0);
+
+        var deleted = 0;
+        foreach (var path in Directory.EnumerateFiles(_draftsFolder, "*.draft.json"))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            File.Delete(path);
+            deleted++;
+        }
+
+        return Task.FromResult(deleted);
+    }
+
     private string DraftPath(string draftId)
     {
         var fileName = string.Concat(draftId.Select(c =>

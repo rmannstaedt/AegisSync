@@ -1,0 +1,69 @@
+<Window x:Class="AegisSync.Presentation.Wpf.SetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Setup"
+        Width="440"
+        Height="220"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="NoResize">
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock FontSize="18" FontWeight="SemiBold" Text="Setup" />
+            <TextBlock Margin="0,12,0,0"
+                       Text="Clear all jobs, profiles, and run data"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="1" Margin="0,14,0,0">
+            <TextBlock Foreground="#406080"
+                       Text="{Binding StatusMessage}"
+                       TextWrapping="Wrap" />
+            <TextBlock Foreground="#A00000"
+                       Text="{Binding ErrorMessage}"
+                       TextWrapping="Wrap" />
+            <ProgressBar Margin="0,12,0,0"
+                         Height="5"
+                         IsIndeterminate="True">
+                <ProgressBar.Style>
+                    <Style TargetType="ProgressBar">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </ProgressBar.Style>
+            </ProgressBar>
+        </StackPanel>
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button AutomationProperties.AutomationId="Setup.ClearAll"
+                    Content="Clear all"
+                    Padding="12,5"
+                    Margin="0,0,8,0"
+                    Click="ClearAll_Click">
+                <Button.Style>
+                    <Style TargetType="Button">
+                        <Setter Property="IsEnabled" Value="True" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                                <Setter Property="IsEnabled" Value="False" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
+            <Button AutomationProperties.AutomationId="Setup.Close"
+                    Content="Close"
+                    Padding="12,5"
+                    IsCancel="True" />
+        </StackPanel>
+    </Grid>
+</Window>

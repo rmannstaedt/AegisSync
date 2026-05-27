@@ -103,5 +103,12 @@ public sealed class DraftsViewModelTests
             Saved.Remove(draftId);
             return Task.CompletedTask;
         }
+
+        public Task<int> ClearAllAsync(CancellationToken cancellationToken = default)
+        {
+            var count = Saved.Count;
+            Saved.Clear();
+            return Task.FromResult(count);
+        }
     }
 }

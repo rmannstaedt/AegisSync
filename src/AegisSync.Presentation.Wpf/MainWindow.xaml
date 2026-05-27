@@ -13,16 +13,44 @@
 
         <!-- Service status banner -->
         <Border Grid.Row="0" Background="#202830" Padding="12,8">
-            <StackPanel Orientation="Horizontal" DataContext="{Binding ServiceStatus}">
-                <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
-                <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
-                           Foreground="White" Text="{Binding MasterState}" Margin="0,0,12,0" />
-                <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
-                           Foreground="LightGray" Text="{Binding MasterMessage}" />
-                <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
-                        Margin="20,0,0,0" Content="Refresh status"
-                        Padding="10,3" Command="{Binding RefreshCommand}" />
-            </StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal" DataContext="{Binding ServiceStatus}">
+                    <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
+                    <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
+                               Foreground="White" Text="{Binding MasterState}" Margin="0,0,12,0" />
+                    <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
+                               Foreground="LightGray" Text="{Binding MasterMessage}" />
+                    <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
+                            Margin="20,0,0,0" Content="Refresh status"
+                            Padding="10,3" Command="{Binding RefreshCommand}" />
+                </StackPanel>
+
+                <Button x:Name="SettingsMenuButton"
+                        Grid.Column="1"
+                        AutomationProperties.AutomationId="Shell.Settings"
+                        Width="28"
+                        Height="24"
+                        Padding="0"
+                        ToolTip="Settings"
+                        Click="SettingsMenuButton_Click">
+                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14" Text="&#xE713;" />
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="About AegisSync"
+                                      AutomationProperties.AutomationId="Shell.About"
+                                      Click="AboutAegisSync_Click" />
+                            <MenuItem Header="Setup"
+                                      AutomationProperties.AutomationId="Shell.Setup"
+                                      Click="Setup_Click" />
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+            </Grid>
         </Border>
 
         <!-- Nav rail + content -->
@@ -43,9 +71,6 @@
                     <Button AutomationProperties.AutomationId="Nav.Jobs"
                             Content="Jobs" Margin="8" Padding="8,6"
                             Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Jobs}" />
-                    <Button AutomationProperties.AutomationId="Nav.Profiles"
-                            Content="Job definitions" Margin="8" Padding="8,6"
-                            Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Profiles}" />
                     <Button AutomationProperties.AutomationId="Nav.Drafts"
                             Content="Drafts" Margin="8" Padding="8,6"
                             Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Drafts}" />

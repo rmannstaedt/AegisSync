@@ -6,6 +6,7 @@ public interface IJobDraftStore
     Task<IReadOnlyList<JobDraftSummaryDto>> ListAsync(CancellationToken cancellationToken = default);
     Task<JobDraftDto?> LoadAsync(string draftId, CancellationToken cancellationToken = default);
     Task DeleteAsync(string draftId, CancellationToken cancellationToken = default);
+    Task<int> ClearAllAsync(CancellationToken cancellationToken = default);
 }
 
 public sealed record JobDraftSummaryDto(
