@@ -59,22 +59,22 @@ public sealed class WpfSmokeTests
                 "preparation to finish and Next to become enabled");
             Click(window, "NewJob.Next");
             Check(window, "NewJob.PlanApproved");
-            WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
-                "approved plan to enable Next");
-            Click(window, "NewJob.Next");
-            SetText(window, "NewJob.EndpointJobsFolder", harness.EndpointJobs);
-            WaitUntil(() => WaitForElement(window, "NewJob.Submit").IsEnabled,
-                "submit button to become enabled");
+            WaitUntil(() => WaitForElement(window, "NewJob.Run").IsEnabled,
+                "approved plan to enable Run");
 
-            Click(window, "NewJob.Submit");
+            Click(window, "NewJob.Run");
 
             var submittedRunId = "";
             WaitUntil(() =>
                 {
-                    var text = WaitForElement(window, "NewJob.LastSubmittedRunId").Name;
-                    const string prefix = "Last submitted: ";
-                    if (!text.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
-                    submittedRunId = text[prefix.Length..].Trim();
+                    var text = WaitForElement(window, "NewJob.WizardStatus").Name;
+                    const string prefix = "Run started: ";
+                    var start = text.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+                    if (start < 0) return false;
+                    var end = text.IndexOfAny(['.', '\r', '\n'], start + prefix.Length);
+                    submittedRunId = end < 0
+                        ? text[(start + prefix.Length)..].Trim()
+                        : text.Substring(start + prefix.Length, end - start - prefix.Length).Trim();
                     return submittedRunId.Length > 0;
                 },
                 "submitted run id to appear");

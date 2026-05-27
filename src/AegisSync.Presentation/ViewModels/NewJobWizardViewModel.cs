@@ -16,8 +16,7 @@ public enum WizardStep
 // Step transitions:
 //   Preflight   — invoke /preflight                               → auto-continues when no Errors
 //   Compare     — invoke /scan ×2 + /plan                         → Next requires HasResult
-//   PlanReview  — show the action list                            → Next requires explicit approval
-//   Submit      — POST /jobs/submit with the produced plan path   → terminal step
+//   PlanReview  — show the action list                            → Next for more pairs; Run submits final review
 public partial class NewJobWizardViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
@@ -97,7 +96,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         _ => CurrentStep.ToString()
     };
 
-    public string WorkflowLabel => "(Prepare → Plan review → Submit)";
+    public string WorkflowLabel => "(Prepare → Plan review → Run)";
 
     public bool IsPrepareStep => CurrentStep is WizardStep.Preflight or WizardStep.Compare;
     public bool ShouldConfirmBackFromRunningPreparation =>
@@ -109,6 +108,12 @@ public partial class NewJobWizardViewModel : ObservableObject
     public string CurrentPairLabel => _jobPairs.Count == 0
         ? "Pair 1 of 1"
         : $"Pair {_currentPairIndex + 1} of {_jobPairs.Count}: {_jobPairs[_currentPairIndex].DisplayName}";
+
+    public bool IsFinalPlanReview => CurrentStep == WizardStep.PlanReview && IsOnLastPair;
+    public bool ShowNextButton => CurrentStep != WizardStep.PlanReview || !IsOnLastPair;
+    public bool ShowRunButton => IsFinalPlanReview && PlanReviewStep.HasActions && !_definitionSubmitted;
+
+    private bool IsOnLastPair => _jobPairs.Count == 0 || _currentPairIndex + 1 >= _jobPairs.Count;
 
     public NewJobWizardViewModel(
         IMasterControlClient client,
@@ -155,6 +160,9 @@ public partial class NewJobWizardViewModel : ObservableObject
                 return;
 
             case WizardStep.PlanReview:
+                if (IsOnLastPair)
+                    return;
+
                 _planReviewApprovedForSubmit |= PlanReviewStep.IsApproved;
                 await CompleteCurrentPairReviewAsync(saveApprovals: true, ct);
                 return;
@@ -225,9 +233,13 @@ public partial class NewJobWizardViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanSubmit))]
     public async Task SubmitAsync(CancellationToken ct = default)
     {
+        _planReviewApprovedForSubmit |= CurrentStep == WizardStep.PlanReview && PlanReviewStep.IsApproved;
         NormalizeSubmitPathInputs();
         JobName = CleanJobName(JobName);
-        if ((_reviewedPlans.Count == 0 && string.IsNullOrWhiteSpace(PlanPath)) ||
+        if (IsFinalPlanReview && !PlanReviewStep.CanAdvance)
+            return;
+
+        if ((_reviewedPlans.Count == 0 && !PlanReviewStep.HasPlan && string.IsNullOrWhiteSpace(PlanPath)) ||
             string.IsNullOrWhiteSpace(EndpointJobsFolder) ||
             string.IsNullOrWhiteSpace(JobName)) return;
 
@@ -242,7 +254,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 .ToArray();
             if (_reviewedPlans.Count > 0 && reviewedPlansToSubmit.Length == 0)
             {
-                SubmitMessage = "No changes found in any folder pair. There is nothing to submit.";
+                SubmitMessage = "No changes found in any folder pair. There is nothing to run.";
                 AppendWizardStatus(SubmitMessage);
                 return;
             }
@@ -261,7 +273,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                     JobDefinitionName: _currentJobDefinitionName,
                     JobName: JobName), ct);
                 LastSubmittedRunId = result.RunId;
-                SubmitMessage = $"Submitted runId={result.RunId}.";
+                SubmitMessage = $"Run started: {result.RunId}.";
                 AppendWizardStatus(SubmitMessage);
             }
             else
@@ -282,17 +294,18 @@ public partial class NewJobWizardViewModel : ObservableObject
                 var group = await _client.SubmitGroupAsync(new SubmitGroupDto(plans), ct);
                 LastSubmittedRunId = group.GroupId;
                 SubmitMessage =
-                    $"Submitted job group {group.GroupId} with {group.Children.Count} folder-pair runs: " +
+                    $"Run group started: {group.GroupId} with {group.Children.Count} folder-pair runs: " +
                     $"{string.Join(", ", group.Children.Select(c => c.RunId))}.";
                 AppendWizardStatus(SubmitMessage);
             }
             _definitionSubmitted = true;
+            NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            SubmitMessage = $"Submit failed: {ex.Message}";
+            SubmitMessage = $"Run failed: {ex.Message}";
             AppendWizardStatus(SubmitMessage);
         }
         finally
@@ -332,10 +345,10 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
         else
         {
-            CurrentStep = WizardStep.Submit;
+            CurrentStep = WizardStep.PlanReview;
             if (!HasReviewedPlansToSubmit)
             {
-                SubmitMessage = "No changes found in any folder pair. There is nothing to submit.";
+                SubmitMessage = "No changes found in any folder pair. There is nothing to run.";
                 AppendWizardStatus(SubmitMessage);
             }
             NotifyAllCanExecute();
@@ -355,21 +368,29 @@ public partial class NewJobWizardViewModel : ObservableObject
         WizardStep.Pairs => PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName),
         WizardStep.Preflight => PreflightStep.CanAdvance,
         WizardStep.Compare => CompareStep.HasResult,
-        WizardStep.PlanReview => PlanReviewStep.CanAdvance,
+        WizardStep.PlanReview => PlanReviewStep.CanAdvance && !IsOnLastPair,
         WizardStep.Submit => false,
         _ => false
     };
 
     public bool CanGoBack => CurrentStep != WizardStep.Pairs;
 
-    public bool CanSubmit => CurrentStep == WizardStep.Submit
-        && (_reviewedPlans.Count > 0 || !string.IsNullOrWhiteSpace(PlanPath))
-        && (_reviewedPlans.Count == 0 || HasReviewedPlansToSubmit)
+    public bool CanSubmit => !_definitionSubmitted
+        && (CurrentStep == WizardStep.Submit || IsFinalPlanReview)
+        && (CurrentStep != WizardStep.PlanReview || PlanReviewStep.CanAdvance)
+        && (_reviewedPlans.Count > 0 || PlanReviewStep.HasPlan || !string.IsNullOrWhiteSpace(PlanPath))
+        && HasActionsReadyToSubmit
         && !string.IsNullOrWhiteSpace(EndpointJobsFolder)
         && !string.IsNullOrWhiteSpace(JobName)
         && !IsSubmitting;
 
     private bool HasReviewedPlansToSubmit => _reviewedPlans.Any(p => p.TotalActions > 0);
+    private bool HasActionsReadyToSubmit =>
+        _reviewedPlans.Count == 0
+            ? CurrentStep == WizardStep.PlanReview
+                ? PlanReviewStep.HasActions
+                : !string.IsNullOrWhiteSpace(PlanPath)
+            : HasReviewedPlansToSubmit || (CurrentStep == WizardStep.PlanReview && PlanReviewStep.HasActions);
 
     [RelayCommand(CanExecute = nameof(CanSaveDraft))]
     public async Task SaveDraftAsync(CancellationToken ct = default)
@@ -577,6 +598,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(CurrentStepLabel));
         OnPropertyChanged(nameof(WorkflowLabel));
         OnPropertyChanged(nameof(IsPrepareStep));
+        OnPropertyChanged(nameof(IsFinalPlanReview));
+        OnPropertyChanged(nameof(ShowNextButton));
+        OnPropertyChanged(nameof(ShowRunButton));
         OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
     }
 

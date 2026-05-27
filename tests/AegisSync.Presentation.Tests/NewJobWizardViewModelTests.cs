@@ -129,11 +129,13 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public void CanGoNext_FromPlanReview_RequiresExplicitPlanApproval()
+    public void FinalPlanReview_ApprovalEnablesRun()
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
         {
-            CurrentStep = WizardStep.PlanReview
+            CurrentStep = WizardStep.PlanReview,
+            JobName = "Photos",
+            EndpointJobsFolder = @"H:\AegisSyncJobs"
         };
         vm.PlanReviewStep.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
@@ -143,17 +145,22 @@ public sealed class NewJobWizardViewModelTests
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
 
         Assert.False(vm.CanGoNext);
+        Assert.False(vm.CanSubmit);
 
         vm.PlanReviewStep.IsApproved = true;
-        Assert.True(vm.CanGoNext);
+        Assert.False(vm.CanGoNext);
+        Assert.True(vm.CanSubmit);
+        Assert.True(vm.ShowRunButton);
     }
 
     [Fact]
-    public void CanGoNext_FromPlanReview_AllowsZeroActionPlanWithoutApproval()
+    public void FinalPlanReview_ZeroActionPlanDoesNotEnableRun()
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
         {
-            CurrentStep = WizardStep.PlanReview
+            CurrentStep = WizardStep.PlanReview,
+            JobName = "Photos",
+            EndpointJobsFolder = @"H:\AegisSyncJobs"
         };
         vm.PlanReviewStep.Load(new PlanResultDto(
             PlanPath: "p", LeftRoot: "L", RightRoot: "R",
@@ -163,7 +170,9 @@ public sealed class NewJobWizardViewModelTests
             Actions: []));
 
         Assert.False(vm.PlanReviewStep.IsApproved);
-        Assert.True(vm.CanGoNext);
+        Assert.False(vm.CanGoNext);
+        Assert.False(vm.CanSubmit);
+        Assert.False(vm.ShowRunButton);
     }
 
     [Fact]
@@ -312,7 +321,6 @@ public sealed class NewJobWizardViewModelTests
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
         vm.PlanReviewStep.IsApproved = true;
 
-        await vm.NextAsync();
         await vm.SubmitAsync();
 
         var sent = Assert.Single(client.Submissions);
@@ -670,15 +678,16 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync(); // pair 2 review
         vm.PlanReviewStep.IsApproved = true;
-        await vm.NextAsync(); // submit step
 
-        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
-        Assert.Equal(2, client.PlanApprovalCalls.Count);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.False(vm.ShowNextButton);
+        Assert.True(vm.ShowRunButton);
         Assert.Equal("Ignore", client.PlanApprovalCalls[0].Actions.Single().Approval);
 
         vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
         await vm.SubmitAsync();
 
+        Assert.Equal(2, client.PlanApprovalCalls.Count);
         Assert.Empty(client.Submissions);
         var group = Assert.Single(client.GroupSubmissions);
         Assert.Equal(2, group.Plans.Count);
@@ -688,7 +697,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.All(group.Plans, plan => Assert.Equal("backup", plan.JobDefinitionName));
         Assert.All(group.Plans, plan => Assert.Equal("Backup", plan.JobName));
         Assert.StartsWith("group-", vm.LastSubmittedRunId);
-        Assert.Contains("Submitted job group", vm.SubmitMessage);
+        Assert.Contains("Run group started", vm.SubmitMessage);
     }
 
     [Fact]

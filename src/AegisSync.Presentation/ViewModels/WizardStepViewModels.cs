@@ -668,11 +668,11 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ? ""
         : HasNoActions
             ? "This folder pair is already up to date. There is nothing to approve or submit for this pair."
-            : "Choose which actions to include, then approve the reviewed plan to enable Next.";
+            : "Choose which actions to include, then approve the reviewed plan before continuing.";
     public string ApprovalHeading => HasNoActions ? "No approval needed" : "Plan approval";
     public string ApprovalHelpText => HasNoActions
         ? "There are no planned actions for this folder pair. Use Next to continue."
-        : "Approve the reviewed plan to enable Next.";
+        : "Approve the reviewed plan before continuing.";
     public string RunDirectionText => Plan?.SyncMode switch
     {
         "OneWayLeftToRight" => "This is a one-way run: approved actions copy from left to right. It is not a two-way synchronisation.",
