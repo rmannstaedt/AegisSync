@@ -126,7 +126,9 @@ public sealed class JobsListViewModelTests
                     JobStatus.Running,
                     @"C:\Jobs\child-1",
                     Now)
-            ]));
+            ],
+            DisplayName: "Photos backup",
+            JobDefinitionName: "photos-backup"));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
@@ -134,6 +136,7 @@ public sealed class JobsListViewModelTests
         var row = Assert.Single(vm.Running);
         Assert.Equal("group-1", row.RunId);
         Assert.True(row.IsGroup);
+        Assert.Equal("Photos backup", row.DisplayName);
         Assert.Equal(["other"], vm.Recent.Select(r => r.RunId).ToArray());
     }
 
@@ -157,7 +160,9 @@ public sealed class JobsListViewModelTests
                     JobStatus.Running,
                     @"C:\Jobs\child-1",
                     Now)
-            ]);
+            ],
+            DisplayName: "Photos backup",
+            JobDefinitionName: "photos-backup");
         client.JobGroups.Add(group);
         var details = new JobDetailsViewModel(client);
         var vm = new JobsListViewModel(client, details);
@@ -168,6 +173,7 @@ public sealed class JobsListViewModelTests
         await WaitUntilAsync(() => details.GroupChildren.Count == 1);
         Assert.True(details.IsGroup);
         Assert.Equal("group-1", details.RunId);
+        Assert.Equal("Photos backup", details.DisplayNameText);
         Assert.Equal("Photos", details.GroupChildren.Single().DisplayName);
     }
 

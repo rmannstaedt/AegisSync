@@ -12,7 +12,7 @@ Per UIConcept §9, the buildable Phase 8 surface is:
 - Service status banner (master + endpoint reachability).
 - Jobs page (list + details + events + report tab).
 - New-Job wizard (Pairs → Preflight → Compare → Plan review → Submit).
-- Profiles page (CRUD).
+- Job definitions page (saved definitions backed by profile JSON).
 - Reports page (history list).
 
 Out of scope for Phase 8:

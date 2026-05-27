@@ -492,14 +492,14 @@ Currently, only three things actually read a profile file:
    on what the `PreflightService` covers).
 
 That's the entire current consumer list inside the engine.
-The Phase 8 WPF Profiles page also reads profile files for display in the ViewModel.
+The WPF Job definitions page also reads profile files as the storage backing for named jobs.
 
 ## What a profile is *not* for (today)
 
 This is the part that often surprises people coming from other sync tools:
 
 - **You do not `execute` a profile from the CLI.** The execution input is a **`plan.json`**, not
-  a profile. The WPF New-Job wizard can load a profile, scan/plan selected pairs, review them,
+  a profile. The WPF New-Job wizard can load a named job definition/profile, scan/plan selected pairs, review them,
   and submit the resulting plans through the master service.
 - **There is no `aegissync sync --profile X.json`** that loops over the profile's pairs, scans
   each side, generates a plan, and submits. That bridge command doesn't exist.

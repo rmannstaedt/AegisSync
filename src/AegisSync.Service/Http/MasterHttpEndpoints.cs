@@ -22,7 +22,9 @@ public static class MasterHttpEndpoints
                     CreatedAt: s.CreatedAt,
                     LastUpdatedAt: job.Metadata.LastUpdatedAt,
                     Status: s.Status,
-                    JobFolder: s.JobFolder));
+                    JobFolder: s.JobFolder,
+                    DisplayName: job.Metadata.DisplayName,
+                    JobDefinitionName: job.Metadata.ProfileId));
             }
             return Results.Ok(dtos);
         });
@@ -53,6 +55,48 @@ public static class MasterHttpEndpoints
             return Results.Ok(await ToGroupDtoAsync(group, jobStore, ct));
         });
 
+        app.MapGet("/job-groups/{groupId}/definition", async (
+            string groupId,
+            IJobGroupStore groupStore,
+            IJobStore jobStore,
+            CancellationToken ct) =>
+        {
+            JobGroupRecord group;
+            try { group = await groupStore.LoadAsync(groupId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-group-id", groupId }); }
+            catch (InvalidDataException ex) { return Results.BadRequest(new { error = "invalid-group-id", detail = ex.Message }); }
+
+            var pairs = new List<FolderPairDto>(group.Children.Count);
+            string? displayName = null;
+            string? jobDefinitionName = null;
+            foreach (var child in group.Children)
+            {
+                try
+                {
+                    var job = await jobStore.LoadJobAsync(child.RunId, ct);
+                    displayName ??= job.Metadata.DisplayName;
+                    jobDefinitionName ??= job.Metadata.ProfileId;
+                    pairs.Add(ToFolderPairDto(
+                        job.Plan,
+                        child.FolderPairId ?? $"pair-{pairs.Count + 1}",
+                        child.DisplayName ?? $"Pair {pairs.Count + 1}"));
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    // A submit file can exist before the corresponding child job is claimed.
+                }
+            }
+
+            if (pairs.Count == 0)
+                return Results.NotFound(new { error = "no-runnable-child-jobs", groupId });
+
+            return Results.Ok(new JobRunDefinitionDto(
+                RunId: group.GroupId,
+                DisplayName: string.IsNullOrWhiteSpace(displayName) ? $"Job group {ShortRunId(group.GroupId)}" : displayName,
+                JobDefinitionName: jobDefinitionName,
+                FolderPairs: pairs));
+        });
+
         app.MapGet("/jobs/{runId}", async (
             string runId, IJobStore jobStore, IJobPauseController pause, CancellationToken ct) =>
         {
@@ -76,7 +120,29 @@ public static class MasterHttpEndpoints
                 Failed: states.Count(s => s.State == ActionState.Failed),
                 VerificationFailed: states.Count(s => s.State == ActionState.DestinationVerificationFailed),
                 IsPaused: pause.IsPaused(job.RunId),
-                IsCancelRequested: pause.IsCancelRequested(job.RunId)));
+                IsCancelRequested: pause.IsCancelRequested(job.RunId),
+                DisplayName: job.Metadata.DisplayName,
+                JobDefinitionName: job.Metadata.ProfileId));
+        });
+
+        app.MapGet("/jobs/{runId}/definition", async (
+            string runId, IJobStore jobStore, CancellationToken ct) =>
+        {
+            JobHandle job;
+            try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+
+            var displayName = !string.IsNullOrWhiteSpace(job.Metadata.DisplayName)
+                ? job.Metadata.DisplayName!
+                : $"Job {ShortRunId(job.RunId)}";
+            return Results.Ok(new JobRunDefinitionDto(
+                RunId: job.RunId,
+                DisplayName: displayName,
+                JobDefinitionName: job.Metadata.ProfileId,
+                FolderPairs:
+                [
+                    ToFolderPairDto(job.Plan, "pair-1", "Pair 1")
+                ]));
         });
 
         app.MapGet("/jobs/{runId}/events", async (
@@ -157,7 +223,9 @@ public static class MasterHttpEndpoints
                 PlanPath = request.PlanPath,
                 EndpointJobsFolder = request.EndpointJobsFolder ?? "",
                 SubmittedAt = clock.UtcNow,
-                SafetyOverrideApproved = request.SafetyOverrideApproved
+                SafetyOverrideApproved = request.SafetyOverrideApproved,
+                JobDefinitionName = request.JobDefinitionName,
+                JobName = request.JobName
             };
             try
             {
@@ -221,7 +289,9 @@ public static class MasterHttpEndpoints
                     PlanPath = item.PlanPath,
                     EndpointJobsFolder = item.EndpointJobsFolder ?? "",
                     SubmittedAt = clock.UtcNow,
-                    SafetyOverrideApproved = item.SafetyOverrideApproved
+                    SafetyOverrideApproved = item.SafetyOverrideApproved,
+                    JobDefinitionName = item.JobDefinitionName,
+                    JobName = item.JobName
                 };
                 submitRequests.Add(submitRequest);
 
@@ -309,12 +379,32 @@ public static class MasterHttpEndpoints
         KeyId: options.KeyId,
         EndpointJobsFolder: options.EndpointJobsFolder));
 
+    private static string ShortRunId(string runId) =>
+        runId.Length <= 8 ? runId : runId[..8];
+
+    private static FolderPairDto ToFolderPairDto(SyncPlan plan, string id, string displayName) =>
+        new(
+            Id: id,
+            DisplayName: displayName,
+            IsEnabled: true,
+            LeftPath: plan.LeftRoot,
+            RightPath: plan.RightRoot,
+            LeftEndpointId: null,
+            RightEndpointId: null,
+            SyncMode: plan.SyncMode.ToString(),
+            CompareMode: plan.CompareMode.ToString(),
+            VerificationMode: VerificationMode.ModifiedAndNewFilesOnly.ToString(),
+            DeletePolicy: DeletePolicy.ReportOnly.ToString(),
+            ConflictPolicy: ConflictPolicy.LeaveUnresolved.ToString());
+
     private static async Task<JobGroupSummaryDto> ToGroupDtoAsync(
         JobGroupRecord group,
         IJobStore jobStore,
         CancellationToken ct)
     {
         var children = new List<JobGroupChildDto>(group.Children.Count);
+        string? displayName = null;
+        string? jobDefinitionName = null;
         foreach (var child in group.Children)
         {
             JobStatus status = JobStatus.Created;
@@ -326,6 +416,8 @@ public static class MasterHttpEndpoints
                 status = job.Metadata.Status;
                 jobFolder = job.JobFolder;
                 lastUpdatedAt = job.Metadata.LastUpdatedAt;
+                displayName ??= job.Metadata.DisplayName;
+                jobDefinitionName ??= job.Metadata.ProfileId;
             }
             catch (DirectoryNotFoundException)
             {
@@ -349,6 +441,8 @@ public static class MasterHttpEndpoints
             LastUpdatedAt: children.Select(c => c.LastUpdatedAt).Where(d => d is not null).DefaultIfEmpty(group.LastUpdatedAt).Max(),
             Status: JobGroupStatus.Aggregate(children.Select(c => c.Status)),
             GroupFolder: group.GroupFolder,
-            Children: children);
+            Children: children,
+            DisplayName: displayName,
+            JobDefinitionName: jobDefinitionName);
     }
 }

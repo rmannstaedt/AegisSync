@@ -49,7 +49,7 @@ public partial class ProfileEditorViewModel : ObservableObject
             var profile = await _client.GetProfileAsync(name, ct);
             if (profile is null)
             {
-                ErrorMessage = $"Profile '{name}' not found.";
+                ErrorMessage = $"Job definition '{name}' not found.";
                 return;
             }
             ProfileName = name;
@@ -76,9 +76,9 @@ public partial class ProfileEditorViewModel : ObservableObject
     {
         ProfileName = "new-profile";
         ProfileId = "new";
-        ProfileDisplayName = "New profile";
+        ProfileDisplayName = "New job";
         FolderPairs.Clear();
-        StatusMessage = "New (unsaved) profile.";
+        StatusMessage = "New unsaved job definition.";
         NotifyCanSaveChanged();
     }
 
@@ -143,7 +143,7 @@ public partial class ProfileEditorViewModel : ObservableObject
                 FolderPairs: FolderPairs.Select(p => p.ToDto()).ToArray(),
                 Endpoints: []);
             await _client.SaveProfileAsync(new SaveProfileRequestDto(ProfileName, dto), ct);
-            StatusMessage = $"Saved profile '{ProfileName}'.";
+            StatusMessage = $"Saved job definition '{ProfileName}'.";
         }
         catch (Exception ex)
         {

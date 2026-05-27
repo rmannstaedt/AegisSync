@@ -219,6 +219,34 @@ public sealed class MasterHttpContractTests
     }
 
     [Fact]
+    public async Task GetJobDefinition_KnownRunId_ReturnsRerunnableDefinition()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-definition",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        };
+        await host.JobStore.CreateJobAsync(plan, profileId: "photos", displayName: "Photos");
+
+        var definition = await client.GetJobDefinitionAsync("run-definition");
+
+        Assert.NotNull(definition);
+        Assert.Equal("Photos", definition!.DisplayName);
+        Assert.Equal("photos", definition.JobDefinitionName);
+        var pair = Assert.Single(definition.FolderPairs);
+        Assert.Equal(@"C:\L", pair.LeftPath);
+        Assert.Equal(@"C:\R", pair.RightPath);
+    }
+
+    [Fact]
     public async Task Cancel_KnownRunId_RequestsCancelWithoutMarkingTerminal()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

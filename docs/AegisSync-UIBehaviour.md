@@ -18,15 +18,21 @@ The UI displays service state but does not become the durable source of job trut
 
 UI commands should make the current stage clear: preflight, compare, plan review, execution, verification, report, repair/retry.
 
-## Profile and folder-pair behaviour
+## Named job and folder-pair behaviour
 
-### UI-PROFILE-001 — Profiles are user-visible
+### UI-JOBDEF-001 — Named jobs are user-visible
 
-The UI allows users to create, load, save, rename, and delete profiles.
+The UI presents reusable synchronization definitions as named jobs. A job name is required when
+creating a new job, and that name becomes the saved definition that future runs use.
 
-### UI-PROFILE-002 — Unsaved profile changes are visible
+### UI-JOBDEF-002 — Profile storage is not the primary UI concept
 
-The UI should make unsaved profile/folder-pair changes visible and should not discard them silently.
+The implementation may persist named jobs with profile JSON, but the WPF UI should not require a
+separate "create profile" workflow. Users create a named job, then run it zero or more times.
+
+### UI-JOBDEF-003 — Unsaved definition changes are visible
+
+The UI should make unsaved named-job/folder-pair changes visible and should not discard them silently.
 
 ### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
 
@@ -128,6 +134,12 @@ job-specific command in the Jobs details pane.
 Background refreshes and detail loads must apply only to the job or group that is still selected
 when the data returns. Fast selection changes must not display stale details from a previous row.
 
+### UI-EXEC-007 — Previous jobs can seed a new run
+
+The Jobs details pane should provide a clear "Run again" action for a selected prior run or job
+group. Running again loads the previous run's named job definition into the New Job flow for review
+and submission; it does not reuse the old execution run ID.
+
 ## Progress and status behaviour
 
 ### UI-STATUS-001 — Progress distinguishes workflow stage
@@ -201,7 +213,7 @@ The UI should not display a job as successfully complete if the report indicates
 
 ### UI-SCOPE-001 — Initial UI may be minimal
 
-The initial UI may be simple as long as it preserves profile/folder-pair management, compare, plan review, approval, status, and report access.
+The initial UI may be simple as long as it preserves named-job/folder-pair management, compare, plan review, approval, status, and report access.
 
 ### UI-SCOPE-002 — Layout is not yet fixed
 

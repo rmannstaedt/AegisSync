@@ -44,11 +44,12 @@ public sealed class JobStoreIntegrationTests : IDisposable
     public async Task LoadJob_ReadsBackPlanAndMetadata()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
-        var created = await store.CreateJobAsync(MakePlan("smoke-2"), profileId: "p1");
+        var created = await store.CreateJobAsync(MakePlan("smoke-2"), profileId: "p1", displayName: "Photos");
 
         var loaded = await store.LoadJobAsync("smoke-2");
         Assert.Equal("smoke-2", loaded.RunId);
         Assert.Equal("p1", loaded.Metadata.ProfileId);
+        Assert.Equal("Photos", loaded.Metadata.DisplayName);
         Assert.Equal(created.Plan.Actions.Count, loaded.Plan.Actions.Count);
     }
 

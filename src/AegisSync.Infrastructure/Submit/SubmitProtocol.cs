@@ -12,6 +12,8 @@ public sealed record SubmitRequest
     public string EndpointJobsFolder { get; init; } = "";
     public DateTimeOffset SubmittedAt { get; init; }
     public bool SafetyOverrideApproved { get; init; }
+    public string? JobDefinitionName { get; init; }
+    public string? JobName { get; init; }
 }
 
 public static class SubmitProtocol
@@ -100,7 +102,11 @@ public static class SubmitProtocol
                 SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
                     ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue,
                 SafetyOverrideApproved = root.TryGetProperty("safetyOverrideApproved", out var soa) &&
-                    soa.ValueKind == JsonValueKind.True
+                    soa.ValueKind == JsonValueKind.True,
+                JobDefinitionName = root.TryGetProperty("jobDefinitionName", out var jdn) && jdn.ValueKind == JsonValueKind.String
+                    ? jdn.GetString() : null,
+                JobName = root.TryGetProperty("jobName", out var jn) && jn.ValueKind == JsonValueKind.String
+                    ? jn.GetString() : null
             };
         }
         catch (OperationCanceledException)

@@ -167,7 +167,11 @@ public sealed class MasterJobRecoveryServiceTests
         public IReadOnlyDictionary<string, string> ReportsFor(string runId) =>
             _reports.TryGetValue(runId, out var dict) ? dict : new Dictionary<string, string>();
 
-        public Task<JobHandle> CreateJobAsync(SyncPlan plan, string? profileId = null, CancellationToken cancellationToken = default) =>
+        public Task<JobHandle> CreateJobAsync(
+            SyncPlan plan,
+            string? profileId = null,
+            string? displayName = null,
+            CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>

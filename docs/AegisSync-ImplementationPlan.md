@@ -154,7 +154,7 @@ AegisSync/
 |       |                             | completed actions are not repeated, interrupted      |                                                    |                                   |
 |       |                             | transfers redo from the beginning                    |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
-|  8    | WPF control surface         | Load/create profiles, run compare, review the plan,  | `AegisSync.Presentation.Wpf` + `AegisSync.Service` | Production hardening still        |
+|  8    | WPF control surface         | Create named jobs, run compare, review the plan,     | `AegisSync.Presentation.Wpf` + `AegisSync.Service` | Production hardening still        |
 |       |                             | submit for execution, monitor progress, open reports |                                                    | ongoing                           |
 |       |                             | — all from a WPF window                              |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
@@ -165,7 +165,7 @@ AegisSync/
 
 ### Current implementation status snapshot
 
-Verified on 2026-05-26 by scanning the current source, test projects, CLI/service surfaces, and
+Verified on 2026-05-27 by scanning the current source, test projects, CLI/service surfaces, and
 project context documents. This table is a status overlay on the staged plan; it does not change the
 original phase ordering.
 
@@ -179,9 +179,9 @@ original phase ordering.
 | 5 | Implemented | Whole-plan staged execution, endpoint drain loop, per-action events, verification/failure report fields. | None for this phase. |
 | 6 | Implemented | `AegisSync.Service` master/endpoint roles, file-based submit queue, `submit`, `status`, console-host smoke coverage. | Windows-service installation remains Phase 14. |
 | 7 | Implemented | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Master-side stale staged payload reaper is deferred until the reverse-direction staging model in Phase 11. |
-| 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/profiles pages, pause/resume/cancel. | Production deployment polish remains Phase 14. |
-| 8.1 | Implemented | Wizard scan/plan/preflight/profile endpoints and WPF wizard/profile editing integration. | Older synchronous endpoints remain for compatibility. |
-| 8.5 | Implemented | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection. Follow-up hardening added safe task IDs and service-lifetime task draining. | Long-term scratch/report retention remains Phase 14. |
+| 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/job-definitions pages, pause/resume/cancel. | Production deployment polish remains Phase 14. |
+| 8.1 | Implemented | Wizard scan/plan/preflight/profile-backed definition endpoints and WPF wizard/definition editing integration. | Older synchronous endpoints remain for compatibility. |
+| 8.5 | Implemented | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection, required named jobs, and rerun-from-previous-job loading. Follow-up hardening added safe task IDs and service-lifetime task draining. | Long-term scratch/report retention remains Phase 14. |
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
@@ -1114,7 +1114,7 @@ Master HTTP engine endpoints:
 - `POST /scan` runs `ScanService` for one folder and writes the produced manifest into a master-owned scratch folder.
 - `POST /plan` compares two manifest paths and writes a one-way left-to-right plan artifact into scratch.
 - `POST /preflight` runs the preflight service against profile/plan input.
-- `GET /profiles`, `GET /profiles/{name}`, and `POST /profiles` let the WPF profile surface read and save profile JSON through the master.
+- `GET /profiles`, `GET /profiles/{name}`, and `POST /profiles` let the WPF named-job definition surface read and save profile JSON through the master.
 - Master role gains `--profiles-folder` and `--scratch-folder`.
 
 Presentation and WPF:
@@ -1202,9 +1202,11 @@ Progress and cancellation UX:
 
 Multi-pair workflow:
 
-- A new job created from a profile uses the job's enabled folder pairs as a coherent set; the wizard does not offer ad-hoc "run only these pairs today" toggles.
-- To run a subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. Add a visible "Copy job" / "Copy profile for new job" command to support this workflow.
-- For a profile with N folder pairs, produce N plan artifacts and review them serially in the wizard.
+- A new WPF job requires a human-readable name. That name becomes the saved reusable job definition and may have zero or more execution runs.
+- The WPF UI does not expose a separate primary "create profile" workflow; profile JSON remains the storage/CLI artifact behind named job definitions.
+- A new job created from a saved definition uses the job's enabled folder pairs as a coherent set; the wizard does not offer ad-hoc "run only these pairs today" toggles.
+- To run previous work again, the user selects a run or job group on the Jobs page and chooses `Run again`; the wizard loads the prior definition and submits a fresh run ID after review.
+- For a saved definition with N folder pairs, produce N plan artifacts and review them serially in the wizard.
 - The review UI shows "folder pair X of N", pair name/id, left/right roots, compare mode, sync mode, counts, warnings, and plan artifact path.
 - If any folder pair fails preflight or cannot produce a valid plan, no pair in the current job is submitted for execution until the user resolves the issue and all selected job pairs pass preflight.
 - Submission creates a coherent parent job/run concept or equivalent grouping so the Jobs page can show both overall progress and per-folder-pair progress. Individual child runs may still exist internally, but the user sees one job with multiple progress streams.
@@ -1224,14 +1226,14 @@ Per-file action approval:
 
 ### User-testable deliverable
 
-The user can load a multi-pair profile, run durable scan/preflight/plan tasks with visible progress,
+The user can load a multi-pair named job definition, run durable scan/preflight/plan tasks with visible progress,
 cancel them, restart WPF and see a fresh empty New Job definition, review each folder pair's proposed actions serially,
 choose per-file actions, and submit only after all folder pairs in the job pass preflight and review.
 
 ### Manual test procedure
 
-1. Create a profile with at least three enabled folder pairs.
-2. Start a new WPF job from that profile.
+1. Create a named WPF job with at least three enabled folder pairs.
+2. Start a new WPF job from that saved definition.
 3. Observe independent scan/progress state per pair.
 4. Cancel a scan and confirm the master records a durable cancelled wizard task.
 5. Restart WPF and confirm the New Job definition is empty and old unfinished wizard task records are cleared.
@@ -1242,7 +1244,7 @@ choose per-file actions, and submit only after all folder pairs in the job pass 
 ### What this proves
 
 - Long-running GUI pre-execution work is master-owned, cancellable, observable, and intentionally session-scoped from the user's job-definition point of view.
-- Multi-pair profiles do not silently collapse to the first pair.
+- Multi-pair named job definitions do not silently collapse to the first pair.
 - The user remains in control of every planned file operation before execution.
 
 ### What is still simulated / not implemented

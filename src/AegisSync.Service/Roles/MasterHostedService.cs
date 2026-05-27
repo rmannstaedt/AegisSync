@@ -184,7 +184,9 @@ public sealed class MasterHostedService : BackgroundService
             PlanPath = claim.Request.PlanPath,
             EndpointJobsFolder = claim.Request.EndpointJobsFolder,
             SubmittedAt = claim.Request.SubmittedAt,
-            SafetyOverrideApproved = claim.Request.SafetyOverrideApproved
+            SafetyOverrideApproved = claim.Request.SafetyOverrideApproved,
+            JobDefinitionName = claim.Request.JobDefinitionName,
+            JobName = claim.Request.JobName
         };
 
         Console.WriteLine($"[master] Processing submit: runId={request.RunId}");

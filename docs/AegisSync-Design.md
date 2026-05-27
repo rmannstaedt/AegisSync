@@ -68,7 +68,7 @@ The following are deliberately out of scope for early versions:
 
 ### 4.1 AegisSync UI
 
-The UI runs on FIREBIRD in the initial topology. It manages profiles, folder pairs, compare/preflight
+The UI runs on FIREBIRD in the initial topology. It manages named jobs, folder pairs, compare/preflight
 operations, plan review, safe plan editing, job approval/control, status display, and report access.
 
 The UI should not perform multi-hour transfers, own durable job execution state, perform endpoint
@@ -107,9 +107,15 @@ use source/destination where a direction is explicit.
 Each folder pair has synchronization mode, compare mode, verification mode, deletion policy,
 conflict policy, endpoint configuration, and staging/finalization policy.
 
+### Named job / job definition
+
+The WPF-facing reusable synchronization definition. A user creates a job with a required
+human-readable name; that named job can have zero or more execution runs. Profile JSON may back this
+definition internally, but WPF does not require a separate "create profile" step.
+
 ### Sync profile
 
-A saved configuration containing one or more folder pairs and profile-level settings.
+A JSON storage/CLI artifact containing one or more folder pairs and profile-level settings.
 
 ### Manifest
 
@@ -124,7 +130,7 @@ It creates a plan, shows it to the user, allows controlled edits, and executes o
 
 ### Job
 
-A durable execution instance created from an approved plan. A job has a run ID, profile reference,
+A durable execution instance created from an approved plan. A job has a run ID, named-job/profile reference,
 approved plan, per-action state, execution log, source hash records, endpoint result records, and
 final report.
 
@@ -296,7 +302,7 @@ expected by the plan. If not, skip or invalidate the action and report it.
 
 AegisSync should produce and retain:
 
-- Sync profiles.
+- Named job definitions / sync profiles.
 - Endpoint configuration.
 - Manifests.
 - Sync plans.

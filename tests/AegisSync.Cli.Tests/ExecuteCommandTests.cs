@@ -114,6 +114,7 @@ public sealed class ExecuteCommandTests
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
             string? profileId = null,
+            string? displayName = null,
             CancellationToken cancellationToken = default)
         {
             CreatedJobs++;
@@ -156,6 +157,7 @@ public sealed class ExecuteCommandTests
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
             string? profileId = null,
+            string? displayName = null,
             CancellationToken cancellationToken = default)
         {
             CreatedPlan = plan;

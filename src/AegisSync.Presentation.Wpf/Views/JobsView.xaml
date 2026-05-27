@@ -60,6 +60,7 @@
                       HeadersVisibility="Column">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Kind"     Binding="{Binding Kind}"         Width="90" />
+                    <DataGridTextColumn Header="Job"      Binding="{Binding DisplayName}"  Width="160" />
                     <DataGridTextColumn Header="Run id"   Binding="{Binding RunId}"        Width="200" />
                     <DataGridTextColumn Header="Started"  Binding="{Binding CreatedAt}"    Width="160" />
                     <DataGridTextColumn Header="Status"   Binding="{Binding Status}"       Width="120" />
@@ -85,6 +86,7 @@
                       HeadersVisibility="Column">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="Kind"     Binding="{Binding Kind}"         Width="90" />
+                    <DataGridTextColumn Header="Job"      Binding="{Binding DisplayName}"  Width="160" />
                     <DataGridTextColumn Header="Run id"   Binding="{Binding RunId}"        Width="200" />
                     <DataGridTextColumn Header="Created"  Binding="{Binding CreatedAt}"    Width="160" />
                     <DataGridTextColumn Header="Status"   Binding="{Binding Status}"       Width="120" />
@@ -113,8 +115,10 @@
                 </Grid.RowDefinitions>
 
                 <StackPanel Grid.Row="0">
+                    <TextBlock AutomationProperties.AutomationId="JobDetails.DisplayName"
+                               FontWeight="Bold" Text="{Binding DisplayNameText}" />
                     <TextBlock AutomationProperties.AutomationId="JobDetails.RunId"
-                               FontWeight="Bold" Text="{Binding RunId, TargetNullValue='No job selected'}" />
+                               Foreground="#57606A" Text="{Binding RunIdText}" />
                     <WrapPanel Margin="0,4,0,0">
                         <TextBlock AutomationProperties.AutomationId="JobDetails.Status"
                                    Text="{Binding StatusText}"
@@ -168,6 +172,8 @@
                             Content="Resume" Command="{Binding ResumeCommand}" Margin="0,0,8,0" Padding="10,4" />
                     <Button AutomationProperties.AutomationId="JobDetails.Cancel"
                             Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,16,0" Padding="10,4" />
+                    <Button AutomationProperties.AutomationId="JobDetails.RunAgain"
+                            Content="Run again" Command="{Binding RunAgainCommand}" Margin="0,0,16,0" Padding="10,4" />
                     <Button AutomationProperties.AutomationId="JobDetails.OpenFolder"
                             Content="Open folder" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" Padding="10,4" />
                     <Button AutomationProperties.AutomationId="JobDetails.OpenReport"

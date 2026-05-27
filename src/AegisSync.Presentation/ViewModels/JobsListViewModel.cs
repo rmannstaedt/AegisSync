@@ -153,6 +153,8 @@ public partial class JobRowViewModel : ObservableObject
         LastUpdatedAt = summary.LastUpdatedAt;
         Status = summary.Status;
         JobFolder = summary.JobFolder;
+        DisplayName = string.IsNullOrWhiteSpace(summary.DisplayName) ? "Unnamed job" : summary.DisplayName;
+        JobDefinitionName = summary.JobDefinitionName;
     }
 
     public JobRowViewModel(JobGroupSummaryDto summary)
@@ -164,6 +166,10 @@ public partial class JobRowViewModel : ObservableObject
         JobFolder = summary.GroupFolder;
         IsGroup = true;
         ChildCount = summary.Children.Count;
+        DisplayName = string.IsNullOrWhiteSpace(summary.DisplayName)
+            ? $"Job group ({ChildCount})"
+            : summary.DisplayName;
+        JobDefinitionName = summary.JobDefinitionName;
     }
 
     public string RunId { get; }
@@ -171,6 +177,8 @@ public partial class JobRowViewModel : ObservableObject
     public DateTimeOffset? LastUpdatedAt { get; }
     public JobStatus Status { get; }
     public string JobFolder { get; }
+    public string DisplayName { get; } = "";
+    public string? JobDefinitionName { get; }
     public bool IsGroup { get; }
     public int ChildCount { get; }
     public string Kind => IsGroup ? $"Group ({ChildCount})" : "Run";

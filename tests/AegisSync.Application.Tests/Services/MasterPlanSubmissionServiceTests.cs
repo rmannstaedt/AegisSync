@@ -70,6 +70,29 @@ public sealed class MasterPlanSubmissionServiceTests
     }
 
     [Fact]
+    public async Task ProcessAsync_StoresNamedJobDefinitionMetadata()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(Plan()), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "submit-run",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now,
+                JobDefinitionName = "photos",
+                JobName = "Photos"
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("photos", store.CreatedJob?.Metadata.ProfileId);
+        Assert.Equal("Photos", store.CreatedJob?.Metadata.DisplayName);
+    }
+
+    [Fact]
     public async Task ProcessAsync_SuspiciousPlan_FailsBeforeCreatingJob()
     {
         var plan = Plan() with
@@ -242,6 +265,7 @@ public sealed class MasterPlanSubmissionServiceTests
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
             string? profileId = null,
+            string? displayName = null,
             CancellationToken cancellationToken = default)
         {
             var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate) ? "generated" : plan.RunIdCandidate;
@@ -249,7 +273,13 @@ public sealed class MasterPlanSubmissionServiceTests
             {
                 RunId = runId,
                 JobFolder = Path.Combine("jobs", runId),
-                Metadata = new JobMetadata { RunId = runId, CreatedAt = Now, ProfileId = profileId },
+                Metadata = new JobMetadata
+                {
+                    RunId = runId,
+                    CreatedAt = Now,
+                    ProfileId = profileId,
+                    DisplayName = displayName
+                },
                 Plan = plan,
                 EventLog = new FakeActionEventLog()
             };

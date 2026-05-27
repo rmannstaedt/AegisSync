@@ -62,6 +62,7 @@ public sealed class JobStatusServiceTests
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
             string? profileId = null,
+            string? displayName = null,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 

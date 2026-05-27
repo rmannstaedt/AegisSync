@@ -49,6 +49,20 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         return await response.Content.ReadFromJsonAsync<JobStatusDto>(JsonOptions, cancellationToken);
     }
 
+    public async Task<JobRunDefinitionDto?> GetJobDefinitionAsync(
+        string runId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync($"jobs/{Uri.EscapeDataString(runId)}/definition", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            response = await _http.GetAsync($"job-groups/{Uri.EscapeDataString(runId)}/definition", cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        }
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<JobRunDefinitionDto>(JsonOptions, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
         (await _http.GetFromJsonAsync<JobGroupSummaryDto[]>("job-groups", JsonOptions, cancellationToken)) ?? [];
 

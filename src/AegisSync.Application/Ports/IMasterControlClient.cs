@@ -9,6 +9,7 @@ public interface IMasterControlClient
     Task<MasterHealth> GetHealthAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default);
     Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default);
+    Task<JobRunDefinitionDto?> GetJobDefinitionAsync(string runId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default);
     Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(string runId, int since = 0, CancellationToken cancellationToken = default);
@@ -56,7 +57,9 @@ public sealed record JobSummaryDto(
     DateTimeOffset CreatedAt,
     DateTimeOffset? LastUpdatedAt,
     JobStatus Status,
-    string JobFolder);
+    string JobFolder,
+    string? DisplayName = null,
+    string? JobDefinitionName = null);
 
 public sealed record JobStatusDto(
     string RunId,
@@ -72,7 +75,15 @@ public sealed record JobStatusDto(
     int Failed,
     int VerificationFailed,
     bool IsPaused,
-    bool IsCancelRequested);
+    bool IsCancelRequested,
+    string? DisplayName = null,
+    string? JobDefinitionName = null);
+
+public sealed record JobRunDefinitionDto(
+    string RunId,
+    string DisplayName,
+    string? JobDefinitionName,
+    IReadOnlyList<FolderPairDto> FolderPairs);
 
 public sealed record JobGroupSummaryDto(
     string GroupId,
@@ -80,7 +91,9 @@ public sealed record JobGroupSummaryDto(
     DateTimeOffset? LastUpdatedAt,
     JobStatus Status,
     string GroupFolder,
-    IReadOnlyList<JobGroupChildDto> Children);
+    IReadOnlyList<JobGroupChildDto> Children,
+    string? DisplayName = null,
+    string? JobDefinitionName = null);
 
 public sealed record JobGroupChildDto(
     string RunId,
@@ -103,7 +116,9 @@ public sealed record ActionEventDto(
 public sealed record SubmitDto(
     string PlanPath,
     string EndpointJobsFolder,
-    bool SafetyOverrideApproved = false);
+    bool SafetyOverrideApproved = false,
+    string? JobDefinitionName = null,
+    string? JobName = null);
 
 public sealed record SubmitResultDto(string RunId, string SubmitFile);
 
@@ -114,7 +129,9 @@ public sealed record SubmitGroupPlanDto(
     string EndpointJobsFolder,
     string? FolderPairId,
     string? DisplayName,
-    bool SafetyOverrideApproved = false);
+    bool SafetyOverrideApproved = false,
+    string? JobDefinitionName = null,
+    string? JobName = null);
 
 public sealed record SubmitGroupResultDto(
     string GroupId,

@@ -332,12 +332,14 @@ States:
 - **Degraded** — amber. For example, master reachable but endpoint silent beyond a configured threshold.
 - **Disconnected** — red. The New-Job wizard's Submit button is disabled with a tooltip explaining why.
 
-### 7.2 Profiles page
+### 7.2 Job definitions page
 
-A list of saved profiles with create, open, rename, duplicate, and delete actions
-(`UI-PROFILE-001`). Opening a profile lands on the New-Job wizard pre-populated with that
-profile's pairs. Unsaved profile changes are indicated with a dot indicator and a "discard?"
-confirmation on navigation away (`UI-PROFILE-002`).
+A list of saved named jobs with open/edit, rename, delete, and deep-verify actions
+(`UI-JOBDEF-001`). Creating a reusable synchronization definition starts in the New-Job wizard:
+the user enters a required job name, configures folder pairs, and that name becomes the saved
+definition. Opening a saved definition lands on the New-Job wizard pre-populated with that
+definition's pairs. Unsaved definition changes are indicated with a dot indicator and a "discard?"
+confirmation on navigation away (`UI-JOBDEF-003`).
 
 ### 7.3 Reports page
 
@@ -373,12 +375,12 @@ work goes through a client SDK abstraction so the ViewModels can be unit-tested 
 | `JobsListViewModel`                                                             | Jobs page lists    | `list-jobs`, `status`        |
 | `JobDetailsViewModel`                                                           | One job, all tabs  | `status`, `events`, `report` |
 | `NewJobWizardViewModel`                                                         | The 5-step wizard  | Composes the below           |
-| `FolderPairsEditorViewModel` (+ `FolderPairItemViewModel`)                      | Pairs step         | Profile repository           |
+| `FolderPairsEditorViewModel` (+ `FolderPairItemViewModel`)                      | Pairs step         | Definition/profile storage   |
 | `PreflightViewModel`                                                            | Preflight step     | `preflight`                  |
 | `CompareViewModel`                                                              | Compare step       | `compare`                    |
 | `PlanReviewViewModel` (+ `PlanActionRowViewModel`, `ConflictResolverViewModel`) | Plan step          | `plan`                       |
 | `ServiceStatusViewModel`                                                        | Banner + popover   | Heartbeat                    |
-| `ProfileListViewModel`, `ProfileEditorViewModel`                                | Profiles page      | Profile repository           |
+| `ProfileListViewModel`, `ProfileEditorViewModel`                                | Job definitions    | Definition/profile storage   |
 | `ReportsViewModel`                                                              | Reports page       | Report history               |
 
 No ViewModel references WPF. No ViewModel performs file I/O directly. No ViewModel becomes the source of truth for a job.
@@ -390,7 +392,7 @@ No ViewModel references WPF. No ViewModel performs file I/O directly. No ViewMod
 | Jobs page (list, details, report tab)              | Phase 8                                      |
 | New-Job wizard with **Mirror 1 → 2**               | Phase 8 (engine already exists post-Phase 5) |
 | Service status banner                              | Phase 8 (depends on Phase 6 hosts)           |
-| Profiles page                                      | Phase 8                                      |
+| Job definitions page                              | Phase 8                                      |
 | Reports page (basic history)                       | Phase 8                                      |
 | **Mirror 2 → 1**                                   | Phase 11                                     |
 | Quarantine option in plan review                   | Phase 10                                     |
@@ -405,7 +407,7 @@ The **Phase 8 buildable UI** is therefore:
 - Service status banner.
 - Jobs page (list + details + report tab).
 - New-Job wizard with the single "Copy 1 → 2 (add & update)" mode enabled.
-- Profiles page.
+- Job definitions page.
 - Basic Reports page.
 
 Everything else in the concept renders as **disabled with an inline explanation** until its
@@ -455,6 +457,6 @@ without re-laying out the window.
 | §6.2 Status badges, §6.3 Report tab             | `UI-REPORT-003`, `UI-STATUS-005`                       |
 | §6.3 Actions tab                                | `UI-STATUS-001..002`, `UI-STATUS-004`                  |
 | §6.3 Job details controls                       | `UI-EXEC-003..004`                                     |
-| §7.2 Profiles page                              | `UI-PROFILE-001..002`                                  |
+| §7.2 Job definitions page                      | `UI-JOBDEF-001..003`                                  |
 | §7.3 Reports page                               | `UI-REPORT-001..002`                                   |
 | §9 Scope mapping                                | `UI-SCOPE-001..003`                                    |

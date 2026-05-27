@@ -22,6 +22,7 @@ public partial class JobDetailsViewModel : ObservableObject
 
     public ObservableCollection<ActionEventDto> Events { get; } = [];
     public ObservableCollection<JobGroupChildRowViewModel> GroupChildren { get; } = [];
+    public event EventHandler<string>? RunAgainRequested;
 
     [ObservableProperty]
     private RunReport? _report;
@@ -146,6 +147,7 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool CanPause => !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
     public bool CanResume => !IsGroup && Status is { IsPaused: true };
     public bool CanCancel => !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status);
+    public bool CanRunAgain => !string.IsNullOrWhiteSpace(RunId);
 
     public bool IsRunning => Status is { } s && !JobStatuses.IsTerminal(s.Status);
     public bool HasProgress => Status is { TotalActions: > 0 };
@@ -165,6 +167,16 @@ public partial class JobDetailsViewModel : ObservableObject
     public string StatusText => Status is null
         ? "Status: no job selected"
         : $"Status: {Status.Status}";
+    public string DisplayNameText => Status is { DisplayName: { Length: > 0 } name }
+        ? name
+        : RunId is null
+            ? "No job selected"
+            : IsGroup
+                ? "Job group"
+                : "Unnamed job";
+    public string RunIdText => string.IsNullOrWhiteSpace(RunId)
+        ? ""
+        : $"Run id: {RunId}";
     public string LastUpdatedText => Status?.LastUpdatedAt is { } updated
         ? $"Updated: {updated.LocalDateTime:G}"
         : "";
@@ -183,6 +195,15 @@ public partial class JobDetailsViewModel : ObservableObject
         : IsGroup
             ? "Latest: folder-pair status is shown below."
             : "Latest: no action events yet.";
+
+    [RelayCommand(CanExecute = nameof(CanRunAgain))]
+    public void RunAgain()
+    {
+        if (string.IsNullOrWhiteSpace(RunId))
+            return;
+
+        RunAgainRequested?.Invoke(this, RunId);
+    }
 
     [RelayCommand(CanExecute = nameof(HasJobFolder))]
     public void OpenJobFolder()
@@ -211,7 +232,10 @@ public partial class JobDetailsViewModel : ObservableObject
     partial void OnRunIdChanged(string? value)
     {
         RefreshCommand.NotifyCanExecuteChanged();
+        RunAgainCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasRunId));
+        OnPropertyChanged(nameof(CanRunAgain));
+        OnPropertyChanged(nameof(RunIdText));
     }
 
     partial void OnStatusChanged(JobStatusDto? value)
@@ -224,6 +248,8 @@ public partial class JobDetailsViewModel : ObservableObject
         PauseCommand.NotifyCanExecuteChanged();
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
+        RunAgainCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanRunAgain));
     }
 
     private static JobStatusDto ToStatus(JobGroupSummaryDto group) =>
@@ -241,7 +267,9 @@ public partial class JobDetailsViewModel : ObservableObject
             Failed: 0,
             VerificationFailed: 0,
             IsPaused: false,
-            IsCancelRequested: false);
+            IsCancelRequested: false,
+            DisplayName: group.DisplayName,
+            JobDefinitionName: group.JobDefinitionName);
 
     private void NotifyStatusProjectionChanged()
     {
@@ -253,6 +281,8 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(PendingActions));
         OnPropertyChanged(nameof(ProgressPercent));
         OnPropertyChanged(nameof(StatusText));
+        OnPropertyChanged(nameof(DisplayNameText));
+        OnPropertyChanged(nameof(RunIdText));
         OnPropertyChanged(nameof(LastUpdatedText));
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(PipelineText));

@@ -5,6 +5,7 @@ public interface IJobStore
     Task<JobHandle> CreateJobAsync(
         SyncPlan plan,
         string? profileId = null,
+        string? displayName = null,
         CancellationToken cancellationToken = default);
 
     Task<JobHandle> LoadJobAsync(

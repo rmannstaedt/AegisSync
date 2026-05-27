@@ -193,8 +193,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
         OnPropertyChanged(nameof(IsReady));
     }
 
-    // Apply a profile's first folder pair to populate the form (Phase 8.1 first cut handles
-    // one-pair profiles; multi-pair selection is a follow-up).
+    // Apply a saved definition's first folder pair to populate the form.
     public void ApplyProfilePair(ProfileSummaryDto summary, FolderPairDto pair)
     {
         ProfileErrorMessage = null;
@@ -228,7 +227,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
         }
         else
         {
-            SetProfileError($"Profile '{summary.DisplayName}' has no enabled folder pairs.");
+            SetProfileError($"Job definition '{summary.DisplayName}' has no enabled folder pairs.");
         }
 
         OnPropertyChanged(nameof(IsReady));

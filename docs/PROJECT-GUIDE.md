@@ -45,7 +45,7 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
-- **UI**: control surface for profiles, folder pairs, compare runs, plan review, job approval, progress, and reports.
+- **UI**: control surface for named jobs, folder pairs, compare runs, plan review, job approval, progress, and reports.
 - **FIREBIRD master service**: durable approved jobs, file transfer, source hash during transfer where practical, coordination, resume, logs, and status.
 - **AEGIS endpoint service**: trusted-pair endpoint authorization, optional restricted-path policy, local hashing, staged payload verification, receiver-side finalization, failed payload handling, and endpoint results.
 
@@ -72,20 +72,20 @@ You can currently:
   existing run IDs are reserved for job recovery and resume paths.
 - Use the WPF New-Job wizard to drive one-pair scan, preflight, plan creation, plan-summary review, and submit through the master HTTP channel.
 - Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
-- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, the left-nav button says `Job definition` only for an in-memory unfinished definition in the current session, saved drafts can be loaded from the Drafts page, and submitted jobs can expose retained preparation task details from the Jobs details pane.
-- Load multi-pair profiles in the WPF New-Job wizard, review each folder pair serially, filter the per-file action list by path/action/reason/approval, view action statistics, and persist per-file `Process` / `Ignore` choices into the plan before submission.
+- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, the left-nav button says `Job definition` only for an in-memory unfinished definition in the current session, saved drafts can be loaded from the Drafts page, previous jobs can seed a new reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
+- Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can be loaded into the New-Job wizard, review each folder pair serially, filter the per-file action list by path/action/reason/approval, view action statistics, and persist per-file `Process` / `Ignore` choices into the plan before submission.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Submit reviewed multi-pair work as a grouped parent job artifact with child run IDs and per-folder-pair status streams on the Jobs page.
 - Carry the wizard's explicit `Plan approved` decision into HTTP submission as the operator escalation
   for suspicious-batch findings, while leaving direct/manual submissions blocked unless they have an
   explicit safety approval.
-- Copy an existing profile for a new job, then edit the copied folder-pair set instead of running an ad-hoc subset from the original profile.
-- Create, edit, load, and save profiles through the WPF profile surface.
+- Select a previous run in the WPF Jobs page and choose `Run again` to load its named job definition into the New-Job wizard with a fresh execution run ID.
+- Edit saved named job definitions through the WPF Job definitions surface. Profile JSON remains the storage/CLI artifact, not the primary WPF creation flow.
 - Observe jobs, live progress counts, latest activity, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
-- Run a deep verification audit from CLI or the WPF Profiles page; it hashes all files in enabled
-  profile folder pairs and writes Markdown/JSON audit reports.
+- Run a deep verification audit from CLI or the WPF Job definitions page; it hashes all files in enabled
+  saved-definition folder pairs and writes Markdown/JSON audit reports.
 
 Still not implemented:
 
@@ -103,7 +103,7 @@ Suggested projects:
 - `AegisSync.Service`: Windows service host for master and endpoint roles; also runnable as a console host during development.
 - `AegisSync.Service.Endpoint`: Visual Studio launch helper used by `AegisSync.slnLaunch` to start a second service process with endpoint arguments while `AegisSync.Service` starts the master role. It links the shared service-host sources and is not a separate production endpoint architecture.
 - `AegisSync.Cli`: command-line access for development, diagnostics, automation, and isolated engine workflows.
-- `AegisSync.Presentation`: WPF view models, commands, UI state, profile editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency.
+- `AegisSync.Presentation`: WPF view models, commands, UI state, job-definition editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency.
 - `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.
 - `AegisSync.Domain.Tests`, `AegisSync.Application.Tests`, `AegisSync.Infrastructure.Tests`: xUnit test projects, one per implemented production layer. Additional service- and presentation-layer test projects are added as those layers come online.
 
@@ -124,7 +124,8 @@ Presentation view models should depend on Application services and abstractions,
 
 ## Core concepts
 
-- **Sync Profile**: saved configuration containing one or more folder pairs and related settings.
+- **Named Job / Job Definition**: user-facing reusable synchronization definition with a required human-readable name, one or more folder pairs, and zero or more execution runs.
+- **Sync Profile**: JSON storage/CLI artifact containing one or more folder pairs and related settings; in WPF this backs named job definitions rather than appearing as a separate primary creation workflow.
 - **Folder Pair**: 1-to-1 mapping between a left-side root and a right-side root. The internal model uses `Left` and `Right`; UI labels may show source/destination for one-way workflows.
 - **Endpoint**: machine or local execution context responsible for accessing and optionally hashing one side of a folder pair.
 - **Manifest**: durable file-state record, preferably written progressively as JSON Lines.

@@ -44,7 +44,7 @@
                             Content="Jobs" Margin="8" Padding="8,6"
                             Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Jobs}" />
                     <Button AutomationProperties.AutomationId="Nav.Profiles"
-                            Content="Profiles" Margin="8" Padding="8,6"
+                            Content="Job definitions" Margin="8" Padding="8,6"
                             Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Profiles}" />
                     <Button AutomationProperties.AutomationId="Nav.Drafts"
                             Content="Drafts" Margin="8" Padding="8,6"

@@ -78,7 +78,7 @@ follow-up hardening from the architecture/code review folded into the current wo
 Implemented through Phase 8.5:
 
 - Durable wizard scan/preflight/plan tasks with in-session WPF status/cancel, startup cleanup of unfinished job definitions, and job-details inspection of retained preparation records.
-- Serial multi-pair wizard review, copy-profile-for-new-job workflow, per-file `Process`/`Ignore`
+- Serial multi-pair wizard review, required named jobs backed by saved definitions, rerun-from-previous-job loading, per-file `Process`/`Ignore`
   approval persistence in plan artifacts, executor skip behavior for ignored actions, and Reports v4
   approval fields.
 - Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
@@ -102,7 +102,7 @@ Implemented through Phase 8.6 and follow-up hardening:
 Implemented from Phase 9:
 
 - Deep verification is available through `aegissync verify --profile <profile.json> --mode
-  deep-all [--out <folder>]` and from the WPF Profiles page. It hashes all files in enabled
+  deep-all [--out <folder>]` and from the WPF Job definitions page. It hashes all files in enabled
   folder pairs, reports matched/mismatched/missing-side/unstable/error entries, writes
   `deep-verification.md` and `deep-verification.json`, and returns CLI exit code `2` when
   verification problems are found.

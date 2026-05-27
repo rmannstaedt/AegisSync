@@ -128,6 +128,21 @@ public sealed class JobDetailsViewModelTests
         Assert.False(vm.CanCancel);
     }
 
+    [Fact]
+    public async Task RunAgain_RaisesSelectedRunId()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        var vm = new JobDetailsViewModel(client);
+        string? requestedRunId = null;
+        vm.RunAgainRequested += (_, runId) => requestedRunId = runId;
+
+        await vm.LoadAsync("run-1");
+        vm.RunAgain();
+
+        Assert.Equal("run-1", requestedRunId);
+    }
+
     private static RunReport MakeReport() => new()
     {
         RunId = "run-1",

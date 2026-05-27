@@ -23,7 +23,8 @@ public sealed record JobDraftDto(
     string? EndpointJobsFolder,
     int CurrentPairIndex,
     IReadOnlyList<WizardPairDraftDto> Pairs,
-    IReadOnlyList<PlanResultDto> Plans);
+    IReadOnlyList<PlanResultDto> Plans,
+    string? JobName = null);
 
 public sealed record WizardPairDraftDto(
     string Id,

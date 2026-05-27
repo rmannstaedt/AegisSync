@@ -16,6 +16,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<JobSummaryDto> Jobs { get; } = [];
     public List<JobGroupSummaryDto> JobGroups { get; } = [];
     public Dictionary<string, JobStatusDto> JobStatuses { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, JobRunDefinitionDto> JobDefinitions { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, TaskCompletionSource> JobStatusDelayGates { get; } = new(StringComparer.Ordinal);
@@ -56,6 +57,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
 
         return JobStatuses.TryGetValue(runId, out var s) ? s : null;
     }
+
+    public Task<JobRunDefinitionDto?> GetJobDefinitionAsync(string runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(JobDefinitions.TryGetValue(runId, out var definition) ? definition : null);
 
     public Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<JobGroupSummaryDto>>(JobGroups.ToList());

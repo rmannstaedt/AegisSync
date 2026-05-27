@@ -3,10 +3,13 @@ namespace AegisSync.Presentation.Tests;
 public sealed class NewJobWizardViewModelTests
 {
     [Fact]
-    public void CanGoNext_FromPairs_IsFalseUntilLeftAndRightProvided()
+    public void CanGoNext_FromPairs_IsFalseUntilNameLeftAndRightProvided()
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient());
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
+        Assert.False(vm.CanGoNext);
+
+        vm.JobName = "Photos";
         Assert.False(vm.CanGoNext);
 
         vm.PairsStep.LeftPath = @"C:\Source";
@@ -25,6 +28,7 @@ public sealed class NewJobWizardViewModelTests
                 [new PreflightIssueDto("Error", "TEST", "boom", null)])
         };
         var vm = new NewJobWizardViewModel(client);
+        vm.JobName = "Photos";
         vm.PairsStep.LeftPath = @"C:\Source";
         vm.PairsStep.RightPath = @"H:\Dest";
 
@@ -42,6 +46,7 @@ public sealed class NewJobWizardViewModelTests
         var client = new FakeMasterControlClient();
         var vm = new NewJobWizardViewModel(client)
         {
+            JobName = "Source Folder",
             PairsStep =
             {
                 LeftPath = "\tC:\\Source Folder  ",
@@ -56,6 +61,10 @@ public sealed class NewJobWizardViewModelTests
         var request = Assert.Single(client.PreflightCalls);
         Assert.Equal(@"C:\Source Folder", request.LeftPath);
         Assert.Equal(@"H:\Destination Folder", request.RightPath);
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal("source-folder", saved.Name);
+        Assert.Equal("Source Folder", saved.Profile.Name);
+        Assert.Equal(@"C:\Source Folder", Assert.Single(saved.Profile.FolderPairs).LeftPath);
     }
 
     [Fact]
@@ -78,6 +87,7 @@ public sealed class NewJobWizardViewModelTests
                 ])
         };
         var vm = new NewJobWizardViewModel(client);
+        vm.JobName = "Photos";
         vm.PairsStep.LeftPath = @"C:\Source";
         vm.PairsStep.RightPath = @"H:\Dest";
 
@@ -143,6 +153,9 @@ public sealed class NewJobWizardViewModelTests
         Assert.False(vm.CanSubmit);
 
         vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
+        Assert.False(vm.CanSubmit);
+
+        vm.JobName = "Photos";
         Assert.True(vm.CanSubmit);
 
         await vm.SubmitAsync();
@@ -156,6 +169,7 @@ public sealed class NewJobWizardViewModelTests
         var vm = new NewJobWizardViewModel(client)
         {
             CurrentStep = WizardStep.Submit,
+            JobName = "Photos",
             PlanPath = @"C:\plan.json",
             EndpointJobsFolder = @"H:\AegisSyncJobs"
         };
@@ -164,6 +178,8 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(@"C:\plan.json", sent.PlanPath);
         Assert.Equal(@"H:\AegisSyncJobs", sent.EndpointJobsFolder);
         Assert.False(sent.SafetyOverrideApproved);
+        Assert.Equal("Photos", sent.JobName);
+        Assert.Null(sent.JobDefinitionName);
     }
 
     [Fact]
@@ -173,6 +189,7 @@ public sealed class NewJobWizardViewModelTests
         var vm = new NewJobWizardViewModel(client)
         {
             CurrentStep = WizardStep.PlanReview,
+            JobName = "Photos",
             EndpointJobsFolder = @"H:\AegisSyncJobs"
         };
         vm.PlanReviewStep.Load(new PlanResultDto(
@@ -199,12 +216,14 @@ public sealed class NewJobWizardViewModelTests
         var vm = new NewJobWizardViewModel(client)
         {
             CurrentStep = WizardStep.Submit,
+            JobName = "\tPhotos  ",
             PlanPath = "\tC:\\plan.json  ",
             EndpointJobsFolder = "  H:\\AegisSyncJobs\t"
         };
 
         await vm.SubmitAsync();
 
+        Assert.Equal("Photos", vm.JobName);
         Assert.Equal(@"C:\plan.json", vm.PlanPath);
         Assert.Equal(@"H:\AegisSyncJobs", vm.EndpointJobsFolder);
         var sent = Assert.Single(client.Submissions);
@@ -262,6 +281,7 @@ public sealed class NewJobWizardViewModelTests
             null, null, null, null));
 
         var vm = new NewJobWizardViewModel(client);
+        vm.JobName = "Photos";
         vm.PairsStep.LeftPath = @"C:\Source";
         vm.PairsStep.RightPath = @"H:\Dest";
         Assert.True(vm.IsDefinitionInProgress);
@@ -271,6 +291,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(1, client.ClearWizardTaskCalls);
         Assert.Empty(client.WizardTasks);
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
+        Assert.Null(vm.JobName);
         Assert.Null(vm.PairsStep.LeftPath);
         Assert.Null(vm.PairsStep.RightPath);
         Assert.False(vm.IsDefinitionInProgress);
@@ -284,6 +305,7 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal("New job", vm.NavigationLabel);
         vm.PairsStep.LeftPath = @"C:\Source";
+        vm.JobName = "Photos";
 
         Assert.True(vm.IsDefinitionInProgress);
         Assert.Equal("Job definition", vm.NavigationLabel);
@@ -302,6 +324,7 @@ public sealed class NewJobWizardViewModelTests
             new FakeMasterControlClient(),
             draftStore: drafts,
             clock: new FixedClock(new DateTimeOffset(2026, 5, 26, 8, 0, 0, TimeSpan.Zero)));
+        vm.JobName = "Photos backup";
         vm.PairsStep.LeftPath = @"D:\Photos";
         vm.PairsStep.RightPath = @"H:\Photos";
         vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
@@ -318,6 +341,7 @@ public sealed class NewJobWizardViewModelTests
 
         var draft = Assert.Single(drafts.Saved.Values);
         Assert.Equal(@"H:\AegisSyncJobs", draft.EndpointJobsFolder);
+        Assert.Equal("Photos backup", draft.JobName);
         Assert.Equal("Ignore", Assert.Single(Assert.Single(draft.Plans).Actions).Approval);
         Assert.Contains("Saved draft", vm.DraftMessage);
     }
@@ -354,6 +378,7 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.LoadDraftAsync("draft-1");
 
+        Assert.Equal("Photos", vm.JobName);
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.Equal(@"H:\AegisSyncJobs", vm.EndpointJobsFolder);
         Assert.Equal("Pair 1 of 1: Photos", vm.CurrentPairLabel);
@@ -385,6 +410,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(@"H:\Backup\Photos", vm.PairsStep.RightPath);
         Assert.Equal(SyncMode.OneWayLeftToRight, vm.PairsStep.SyncMode);
         Assert.Equal(CompareMode.Checksum, vm.PairsStep.CompareMode);
+        Assert.Equal("Backup", vm.JobName);
         Assert.True(vm.CanGoNext);
     }
 
@@ -479,8 +505,33 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("photos", group.Plans[0].FolderPairId);
         Assert.Equal("Docs", group.Plans[1].DisplayName);
         Assert.All(group.Plans, plan => Assert.True(plan.SafetyOverrideApproved));
+        Assert.All(group.Plans, plan => Assert.Equal("backup", plan.JobDefinitionName));
+        Assert.All(group.Plans, plan => Assert.Equal("Backup", plan.JobName));
         Assert.StartsWith("group-", vm.LastSubmittedRunId);
         Assert.Contains("Submitted job group", vm.SubmitMessage);
+    }
+
+    [Fact]
+    public async Task LoadJobDefinition_LoadsPreviousRunIntoPairsStep()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobDefinitions["run-1"] = new JobRunDefinitionDto(
+            "run-1",
+            "Photos",
+            "photos",
+            [
+                Pair("photos", "Photos", @"D:\Photos", @"H:\Photos")
+            ]);
+
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadJobDefinitionAsync("run-1");
+
+        Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
+        Assert.Equal("Photos", vm.JobName);
+        Assert.Single(vm.PairsStep.JobPairs);
+        Assert.True(vm.CanGoNext);
+        Assert.Contains("Loaded job 'Photos'", vm.WizardStatusText);
     }
 
     private static FolderPairDto Pair(string id, string display, string left, string right) =>

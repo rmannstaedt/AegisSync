@@ -24,7 +24,8 @@ The application shall include:
 ## 3. Terminology
 
 - **Folder Pair**: 1-to-1 mapping between a left-side folder and a right-side folder.
-- **Sync Profile**: saved collection of folder pairs and related settings.
+- **Named Job / Job Definition**: user-facing reusable synchronization definition with a required human-readable name, folder pairs, and zero or more execution runs.
+- **Sync Profile**: JSON storage/CLI artifact containing folder pairs and related settings.
 - **Endpoint**: machine or local execution context responsible for accessing, hashing, verifying, or finalizing one side of a folder pair.
 - **Manifest**: durable file-state record produced by scanning and optionally hashing files.
 - **Sync Plan**: generated, reviewable list of proposed actions.
@@ -37,13 +38,15 @@ The application shall include:
 
 ## 4. Functional requirements
 
-### FR-001 — Sync profiles
+### FR-001 — Named job definitions
 
-AegisSync shall allow the user to create, edit, save, load, and delete synchronization profiles.
+AegisSync shall allow the user to create, edit, save, load, and delete named job definitions. In WPF,
+creating a job with a required human-readable name creates or updates the reusable definition; profile
+JSON may remain the underlying storage and CLI artifact.
 
 ### FR-002 — Multiple folder pairs
 
-A sync profile shall contain zero or more folder pairs.
+A named job definition shall contain zero or more folder pairs.
 
 ### FR-003 — Folder pair mapping
 
@@ -55,7 +58,7 @@ Each folder pair shall be individually enabled or disabled.
 
 ### FR-005 — Folder pair display
 
-The GUI shall list folder pairs in the selected profile and show at minimum enabled state, display name or description, left path, right path,
+The GUI shall list folder pairs in the selected named job definition and show at minimum enabled state, display name or description, left path, right path,
 synchronization mode, compare mode, and verification mode.
 
 ### FR-006 — Synchronization modes
@@ -183,7 +186,7 @@ and action previously performed if any.
 
 ### FR-031 — Final report
 
-AegisSync shall produce a final report after each run including run ID, profile name, timestamps, machine names where known,
+AegisSync shall produce a final report after each run including run ID, job/profile name, timestamps, machine names where known,
 folder pairs, compare/verification modes, scanned counts, planned/approved/executed action counts, copied/replaced/skipped counts,
 errors, and checksum mismatches.
 
@@ -284,9 +287,10 @@ same guard.
 
 ## 5. GUI requirements
 
-### GUI-001 — Profile management
+### GUI-001 — Named job management
 
-The GUI shall provide controls to create, load, save, rename, and delete sync profiles.
+The GUI shall provide controls to create, load, save, rename, and delete named job definitions. It shall
+not require a separate primary "create profile" flow before a user can create a reusable job.
 
 ### GUI-002 — Folder pair management
 
@@ -294,7 +298,7 @@ The GUI shall provide controls to add, edit, remove, enable, and disable folder 
 
 ### GUI-003 — Compare control
 
-The GUI shall provide a clear command to run compare for the selected profile or selected folder pairs.
+The GUI shall provide a clear command to run compare for the selected named job definition or selected folder pairs.
 
 ### GUI-004 — Plan review grid
 
@@ -359,7 +363,7 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 
 ## 8. Data requirements
 
-- **DR-001** — Profiles are stored durably, recommended as JSON.
+- **DR-001** — Named job definitions/profiles are stored durably, recommended as JSON.
 - **DR-002** — Manifests are stored durably and append-friendly, recommended as JSON Lines.
 - **DR-003** — Sync plans are stored durably, recommended as JSON.
 - **DR-004** — Reports are saved automatically after each run.
@@ -385,7 +389,7 @@ See `docs/AegisSync-SafetyRequirements.md` for the expanded numbered safety cata
 
 A first useful one-way version is acceptable when it can:
 
-1. Load a saved profile with at least one folder pair.
+1. Create or load a named job definition with at least one folder pair.
 2. Run preflight checks.
 3. Compare by file size plus modified timestamp.
 4. Generate a reviewable sync plan.

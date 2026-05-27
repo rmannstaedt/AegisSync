@@ -30,6 +30,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private readonly List<PlanResultDto> _reviewedPlans = [];
     private int _currentPairIndex;
     private string? _currentDraftId;
+    private string? _currentJobDefinitionName;
     private bool _planReviewApprovedForSubmit;
 
     public FolderPairsStepViewModel PairsStep { get; }
@@ -39,6 +40,9 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     [ObservableProperty]
     private WizardStep _currentStep = WizardStep.Pairs;
+
+    [ObservableProperty]
+    private string? _jobName;
 
     // The flat fields below remain so the existing "Submit plan" form keeps working
     // for users who bring a pre-built plan.json. The wizard-produced plan path also
@@ -66,13 +70,16 @@ public partial class NewJobWizardViewModel : ObservableObject
     private string? _draftMessage;
 
     public bool HasWizardStatus => !string.IsNullOrWhiteSpace(WizardStatusText);
-    public bool CanSaveDraft => _draftStore is not null && PlanReviewStep.HasPlan;
+    public bool CanSaveDraft => _draftStore is not null
+        && PlanReviewStep.HasPlan
+        && !string.IsNullOrWhiteSpace(JobName);
 
     public bool IsDefinitionInProgress =>
         !_definitionSubmitted &&
         (CurrentStep != WizardStep.Pairs ||
          !string.IsNullOrWhiteSpace(PairsStep.LeftPath) ||
          !string.IsNullOrWhiteSpace(PairsStep.RightPath) ||
+         !string.IsNullOrWhiteSpace(JobName) ||
          PairsStep.SelectedProfile is not null ||
          PairsStep.JobPairs.Count > 0 ||
          !string.IsNullOrWhiteSpace(WizardStatusText));
@@ -117,6 +124,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 _reviewedPlans.Clear();
                 _currentPairIndex = 0;
                 if (_jobPairs.Count == 0) return;
+                if (!await SaveCurrentJobDefinitionAsync(ct)) return;
                 AppendWizardStatus($"Preflight started for {CurrentPair.DisplayName}.");
                 CurrentStep = WizardStep.Preflight;
                 NotifyAllCanExecute();
@@ -223,8 +231,10 @@ public partial class NewJobWizardViewModel : ObservableObject
     public async Task SubmitAsync(CancellationToken ct = default)
     {
         NormalizeSubmitPathInputs();
+        JobName = CleanJobName(JobName);
         if ((_reviewedPlans.Count == 0 && string.IsNullOrWhiteSpace(PlanPath)) ||
-            string.IsNullOrWhiteSpace(EndpointJobsFolder)) return;
+            string.IsNullOrWhiteSpace(EndpointJobsFolder) ||
+            string.IsNullOrWhiteSpace(JobName)) return;
 
         IsSubmitting = true;
         SubmitMessage = null;
@@ -241,7 +251,9 @@ public partial class NewJobWizardViewModel : ObservableObject
                 var result = await _client.SubmitAsync(new SubmitDto(
                     planPaths[0],
                     EndpointJobsFolder,
-                    SafetyOverrideApproved: safetyOverrideApproved), ct);
+                    SafetyOverrideApproved: safetyOverrideApproved,
+                    JobDefinitionName: _currentJobDefinitionName,
+                    JobName: JobName), ct);
                 LastSubmittedRunId = result.RunId;
                 SubmitMessage = $"Submitted runId={result.RunId}.";
                 AppendWizardStatus(SubmitMessage);
@@ -256,7 +268,9 @@ public partial class NewJobWizardViewModel : ObservableObject
                         EndpointJobsFolder: EndpointJobsFolder!,
                         FolderPairId: pair?.Id,
                         DisplayName: pair?.DisplayName,
-                        SafetyOverrideApproved: safetyOverrideApproved);
+                        SafetyOverrideApproved: safetyOverrideApproved,
+                        JobDefinitionName: _currentJobDefinitionName,
+                        JobName: JobName);
                 }).ToArray();
 
                 var group = await _client.SubmitGroupAsync(new SubmitGroupDto(plans), ct);
@@ -298,7 +312,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public bool CanGoNext => CurrentStep switch
     {
-        WizardStep.Pairs => PairsStep.IsReady,
+        WizardStep.Pairs => PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName),
         WizardStep.Preflight => PreflightStep.CanAdvance,
         WizardStep.Compare => CompareStep.HasResult,
         WizardStep.PlanReview => PlanReviewStep.IsApproved,
@@ -311,6 +325,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     public bool CanSubmit => CurrentStep == WizardStep.Submit
         && (_reviewedPlans.Count > 0 || !string.IsNullOrWhiteSpace(PlanPath))
         && !string.IsNullOrWhiteSpace(EndpointJobsFolder)
+        && !string.IsNullOrWhiteSpace(JobName)
         && !IsSubmitting;
 
     [RelayCommand(CanExecute = nameof(CanSaveDraft))]
@@ -366,7 +381,8 @@ public partial class NewJobWizardViewModel : ObservableObject
             EndpointJobsFolder,
             _currentPairIndex,
             pairs.Select(ToDraftPair).ToArray(),
-            plans);
+            plans,
+            JobName);
     }
 
     private IReadOnlyList<PlanResultDto> CurrentDraftPlans()
@@ -442,6 +458,10 @@ public partial class NewJobWizardViewModel : ObservableObject
         _jobPairs.AddRange(draft.Pairs.Select(FromDraftPair));
         _reviewedPlans.Clear();
         _reviewedPlans.AddRange(draft.Plans);
+        JobName = draft.JobName ?? draft.DisplayName.Replace(" draft", "", StringComparison.OrdinalIgnoreCase);
+        _currentJobDefinitionName = string.IsNullOrWhiteSpace(JobName)
+            ? null
+            : CreateJobDefinitionStorageName(JobName);
         var indexCount = _jobPairs.Count > 0 ? _jobPairs.Count : _reviewedPlans.Count;
         _currentPairIndex = Math.Clamp(draft.CurrentPairIndex, 0, Math.Max(0, indexCount - 1));
         EndpointJobsFolder = draft.EndpointJobsFolder;
@@ -485,6 +505,11 @@ public partial class NewJobWizardViewModel : ObservableObject
     partial void OnPlanPathChanged(string? value) => SubmitCommand.NotifyCanExecuteChanged();
     partial void OnEndpointJobsFolderChanged(string? value) => SubmitCommand.NotifyCanExecuteChanged();
     partial void OnIsSubmittingChanged(bool value) => SubmitCommand.NotifyCanExecuteChanged();
+    partial void OnJobNameChanged(string? value)
+    {
+        NotifyAllCanExecute();
+        NotifyDefinitionStateChanged();
+    }
     partial void OnWizardStatusTextChanged(string? value)
     {
         OnPropertyChanged(nameof(HasWizardStatus));
@@ -505,7 +530,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(CurrentPairLabel));
     }
 
-    /// <summary>Loads the available profiles into the Pairs step. Called on wizard open.</summary>
+    /// <summary>Loads saved job definitions into the Pairs step. Called on wizard open.</summary>
     public async Task RefreshProfilesAsync(CancellationToken ct = default)
     {
         try
@@ -549,11 +574,13 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         _definitionSubmitted = false;
         _currentDraftId = null;
+        _currentJobDefinitionName = null;
         _planReviewApprovedForSubmit = false;
         _jobPairs.Clear();
         _reviewedPlans.Clear();
         _currentPairIndex = 0;
         PairsStep.Reset();
+        JobName = null;
         PreflightStep.Reset();
         CompareStep.Reset();
         PlanReviewStep.Reset();
@@ -567,7 +594,91 @@ public partial class NewJobWizardViewModel : ObservableObject
         NotifyDefinitionStateChanged();
     }
 
-    /// <summary>Pulls a profile's enabled folder pairs into the Pairs step.</summary>
+    public async Task LoadJobDefinitionAsync(string runId, CancellationToken ct = default)
+    {
+        BeginFreshDefinition();
+
+        try
+        {
+            var definition = await _client.GetJobDefinitionAsync(runId, ct);
+            if (definition is null)
+            {
+                WizardStatusText = $"Run '{runId}' was not found.";
+                return;
+            }
+
+            JobName = definition.DisplayName;
+            _currentJobDefinitionName = string.IsNullOrWhiteSpace(definition.JobDefinitionName)
+                ? CreateJobDefinitionStorageName(definition.DisplayName)
+                : definition.JobDefinitionName;
+
+            var pairs = definition.FolderPairs
+                .Where(p => p.IsEnabled)
+                .Select(ToWizardPair)
+                .ToArray();
+            if (pairs.Length == 0)
+            {
+                WizardStatusText = $"Run '{runId}' did not contain any enabled folder pairs.";
+                return;
+            }
+
+            PairsStep.LoadDraftPairs(pairs);
+            WizardStatusText = $"Loaded job '{definition.DisplayName}' from run {runId}.";
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            WizardStatusText = $"Could not load run '{runId}' for rerun: {ex.Message}";
+        }
+        finally
+        {
+            NotifyAllCanExecute();
+            NotifyDefinitionStateChanged();
+        }
+    }
+
+    private async Task<bool> SaveCurrentJobDefinitionAsync(CancellationToken ct)
+    {
+        var jobName = CleanJobName(JobName);
+        if (jobName is null)
+        {
+            AppendWizardStatus("Enter a job name before continuing.");
+            NotifyAllCanExecute();
+            return false;
+        }
+
+        JobName = jobName;
+        var definitionName = CreateJobDefinitionStorageName(jobName);
+        var pairs = _jobPairs.Count > 0 ? _jobPairs.ToArray() : PairsStep.ToPairs();
+        if (pairs.Count == 0)
+            return false;
+        pairs = pairs.Select(WithoutProfilePath).ToArray();
+        _jobPairs.Clear();
+        _jobPairs.AddRange(pairs);
+
+        var profile = new ProfileDto(
+            SchemaVersion: "1",
+            Id: definitionName,
+            Name: jobName,
+            FolderPairs: pairs.Select(ToDefinitionPair).ToArray(),
+            Endpoints: []);
+
+        try
+        {
+            await _client.SaveProfileAsync(new SaveProfileRequestDto(definitionName, profile), ct);
+            _currentJobDefinitionName = definitionName;
+            AppendWizardStatus($"Saved job definition '{jobName}'.");
+            return true;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            AppendWizardStatus($"Could not save job definition '{jobName}': {ex.Message}");
+            return false;
+        }
+    }
+
+    /// <summary>Pulls a saved definition's enabled folder pairs into the Pairs step.</summary>
     public async Task ApplyProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
     {
         try
@@ -576,14 +687,16 @@ public partial class NewJobWizardViewModel : ObservableObject
             var profile = await _client.GetProfileAsync(summary.Name, ct);
             if (profile is null)
             {
-                PairsStep.SetProfileError($"Profile '{summary.Name}' was not found.");
+                PairsStep.SetProfileError($"Job definition '{summary.Name}' was not found.");
                 return;
             }
             if (profile.FolderPairs.Count == 0)
             {
-                PairsStep.SetProfileError($"Profile '{summary.Name}' has no folder pairs.");
+                PairsStep.SetProfileError($"Job definition '{summary.Name}' has no folder pairs.");
                 return;
             }
+            JobName = string.IsNullOrWhiteSpace(profile.Name) ? summary.DisplayName : profile.Name;
+            _currentJobDefinitionName = summary.Name;
             PairsStep.ApplyProfilePairs(summary, profile.FolderPairs);
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
@@ -591,7 +704,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            PairsStep.SetProfileError($"Could not load profile '{summary.Name}': {ex.Message}");
+            PairsStep.SetProfileError($"Could not load job definition '{summary.Name}': {ex.Message}");
         }
         finally
         {
@@ -602,6 +715,84 @@ public partial class NewJobWizardViewModel : ObservableObject
     private WizardPair CurrentPair => _jobPairs.Count > 0
         ? _jobPairs[_currentPairIndex]
         : PairsStep.ToPair() ?? new WizardPair();
+
+    private static FolderPairDto ToDefinitionPair(WizardPair pair) =>
+        new(
+            pair.Id,
+            pair.DisplayName,
+            IsEnabled: true,
+            pair.LeftPath,
+            pair.RightPath,
+            LeftEndpointId: null,
+            RightEndpointId: null,
+            pair.SyncMode.ToString(),
+            pair.CompareMode.ToString(),
+            VerificationMode.ModifiedAndNewFilesOnly.ToString(),
+            DeletePolicy.ReportOnly.ToString(),
+            ConflictPolicy.LeaveUnresolved.ToString());
+
+    private static WizardPair ToWizardPair(FolderPairDto pair) =>
+        new()
+        {
+            Id = pair.Id,
+            DisplayName = string.IsNullOrWhiteSpace(pair.DisplayName) ? pair.Id : pair.DisplayName,
+            LeftPath = pair.LeftPath,
+            RightPath = pair.RightPath,
+            SyncMode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var syncMode)
+                ? syncMode
+                : SyncMode.OneWayLeftToRight,
+            CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var compareMode)
+                ? compareMode
+                : CompareMode.Checksum,
+            ProfilePath = null
+        };
+
+    private static WizardPair WithoutProfilePath(WizardPair pair) =>
+        new()
+        {
+            Id = pair.Id,
+            DisplayName = pair.DisplayName,
+            LeftPath = pair.LeftPath,
+            RightPath = pair.RightPath,
+            SyncMode = pair.SyncMode,
+            CompareMode = pair.CompareMode,
+            ProfilePath = null
+        };
+
+    private static string? CleanJobName(string? name) =>
+        string.IsNullOrWhiteSpace(name) ? null : name.Trim();
+
+    private static string CreateJobDefinitionStorageName(string displayName)
+    {
+        var builder = new System.Text.StringBuilder();
+        var lastWasSeparator = false;
+
+        foreach (var ch in displayName.Trim())
+        {
+            if (char.IsLetterOrDigit(ch))
+            {
+                builder.Append(char.ToLowerInvariant(ch));
+                lastWasSeparator = false;
+            }
+            else if (ch is '-' or '_')
+            {
+                if (!lastWasSeparator)
+                    builder.Append(ch);
+                lastWasSeparator = true;
+            }
+            else if (!lastWasSeparator)
+            {
+                builder.Append('-');
+                lastWasSeparator = true;
+            }
+        }
+
+        var name = builder.ToString().Trim('-', '_');
+        if (string.IsNullOrWhiteSpace(name))
+            name = "job";
+
+        return name.Length <= 80 ? name : name[..80].Trim('-', '_');
+    }
 
     private void OnPairsStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {

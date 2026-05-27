@@ -80,7 +80,7 @@ Done (in `master`):
 Implemented through Phase 8.5:
 
 - Durable wizard scan/preflight/plan tasks with in-session WPF status/cancel, startup cleanup of unfinished job definitions, and job-details inspection of retained preparation records.
-- Serial multi-pair wizard review, copy-profile-for-new-job workflow, per-file `Process`/`Ignore`
+- Serial multi-pair wizard review, required named jobs backed by saved definitions, rerun-from-previous-job loading, per-file `Process`/`Ignore`
   approval persistence in plan artifacts, executor skip behavior for ignored actions, and Reports v4
   approval fields.
 - Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
@@ -110,7 +110,7 @@ Implemented from Phase 9:
 - CLI `verify --profile <profile.json> --mode deep-all [--out <folder>]` writes
   `deep-verification.md` and `deep-verification.json`. Exit code `2` means the audit completed
   with verification problems.
-- WPF can queue deep verification from the Profiles page. The master service runs it as a durable
+- WPF can queue deep verification from the Job definitions page. The master service runs it as a durable
   `DeepVerification` wizard task, writes the same Markdown/JSON reports, and exposes report paths
   on the Tasks view.
 - Representative large-sample performance-posture coverage exists behind

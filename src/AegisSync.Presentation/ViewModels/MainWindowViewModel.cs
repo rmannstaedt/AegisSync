@@ -34,6 +34,7 @@ public partial class MainWindowViewModel : ObservableObject
         Profiles = profiles;
         Reports = reports;
         Drafts.DraftLoaded += (_, _) => CurrentPage = AppPage.NewJob;
+        JobDetails.RunAgainRequested += OnRunAgainRequested;
     }
 
     [RelayCommand]
@@ -43,5 +44,11 @@ public partial class MainWindowViewModel : ObservableObject
             NewJob.BeginFreshDefinition();
 
         CurrentPage = page;
+    }
+
+    private async void OnRunAgainRequested(object? sender, string runId)
+    {
+        await NewJob.LoadJobDefinitionAsync(runId);
+        CurrentPage = AppPage.NewJob;
     }
 }

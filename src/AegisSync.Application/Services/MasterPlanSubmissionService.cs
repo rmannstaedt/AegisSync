@@ -72,7 +72,11 @@ public sealed class MasterPlanSubmissionService
                 string.Join("; ", safety.Findings.Select(f => $"{f.Code}: {f.Message}")));
         }
 
-        var job = await _jobStore.CreateJobAsync(plan, profileId: null, cancellationToken);
+        var job = await _jobStore.CreateJobAsync(
+            plan,
+            profileId: request.JobDefinitionName,
+            displayName: request.JobName,
+            cancellationToken);
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
 
         try
