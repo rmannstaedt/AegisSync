@@ -3,9 +3,9 @@
 ## Current state
 
 AegisSync's engine/service/deep-verification work is implemented through Phase 9 of the staged
-implementation plan in `docs/AegisSync-ImplementationPlan.md`. A new Phase 8.7 GUI architecture
-slice is outstanding: replacing the serial folder-pair plan review with one combined
-folder-structured sync-plan review workspace.
+implementation plan in `docs/AegisSync-ImplementationPlan.md`. Phase 8.7's combined
+folder-structured sync-plan review workspace is implemented for the current product surface,
+replacing the serial folder-pair review UX while preserving the internal per-plan artifacts.
 Additional architecture/code-review hardening is applied around execution IDs, wizard tasks, and
 job-detail refresh behaviour.
 The local verified one-way sync engine, the file-based staged transfer protocol, job-level resume,
@@ -57,7 +57,7 @@ Done (in `master`):
   pause/cancel request state consulted by the executor between actions (ADR-016, soft pause);
   HTTP cancel does not mark the job terminal before execution has quiesced. `AegisSync.Presentation` (net10.0, no WPF) holds the
   ViewModels (CommunityToolkit.Mvvm); `AegisSync.Presentation.Wpf` (net10.0-windows) is the
-  WinExe with nav rail, service status banner, Jobs / New job / Profiles / Reports pages. The original
+  WinExe with nav rail, service status banner, Jobs / Drafts / Tasks / Reports pages. The original
   Phase 8 first cut submitted existing artifacts; Phase 8.1 wires WPF-native scan/plan and profile
   editing; Phase 8.5 adds durable wizard tasks, multi-pair serial review, per-file approval, and
   grouped multi-pair submission.
@@ -88,9 +88,9 @@ Implemented through Phase 8.5:
 - Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
   submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
   progress streams.
-- The serial review is now treated as the current implemented surface, not the target UX. Phase 8.7
-  will keep the internal per-folder-pair plan artifacts and grouped submission, but replace the user
-  review flow with one combined run-level folder-structured review.
+- The serial review is now implementation history. Phase 8.7 keeps the internal per-folder-pair
+  plan artifacts and grouped submission, but replaces the user review flow with one combined
+  run-level folder-structured review.
 
 Implemented through Phase 8.6 and follow-up hardening:
 
@@ -121,12 +121,27 @@ Implemented from Phase 9:
 - Representative large-sample performance-posture coverage exists behind
   `AEGISSYNC_RUN_PERF_TESTS=1` so the default test suite remains quick.
 
+Implemented from Phase 8.7:
+
+- WPF Run prepares all enabled folder pairs before review and presents one combined run-level
+  plan-review workspace.
+- The review model preserves plan path, folder-pair identity, action IDs, roots, and approvals so
+  user choices map back to the correct child plan artifact.
+- The review surface supports Grouped by Folder, Tree with Files Inline, Tree with Filepath, and
+  Folder Summary modes, plus a detached large review window, path/type/reason/decision filters,
+  human-friendly filter labels with clearable text search, per-file include/skip choices,
+  deactivated skipped rows, native file icons, explicit `<not present>` markers for missing files
+  and folders, explanatory hover text, keyboard navigation, selected-row decision details, approval
+  summary text, draft save, and a single final `Run` command.
+- Focused Presentation tests cover combined all-pair preparation, row projections, folder-summary
+  aggregates, selection/details behavior, filtering, approval gating, and correct per-plan approval
+  persistence.
+
 Not yet implemented:
 
-- **Phase 8.7 GUI refresh** — combined run-level plan review across all enabled folder pairs,
-  Grouped by Folder default view, full Tree with Files Inline Under Folders, Folder Summary mode,
-  action filters, details pane, final confirmation summary, and one Run command for the combined
-  approved plan.
+- **Advanced plan-review polish** — click-to-drill folder-summary rows, column customization,
+  pinned/richer hover cards, and richer action categories as later phases introduce quarantine,
+  right-to-left, and two-way conflict choices.
 - **Remaining hardening phases** — quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
 
@@ -201,12 +216,10 @@ AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onb
 
 ## Recommended next focus
 
-Phase 8.7 is now the next planned slice: replace the serial folder-pair plan review with the
-combined folder-structured sync-plan review workspace described in
-`docs/AegisSync-UIDesignGuide-SyncFolderViews.md` and tracked in
-`docs/AegisSync-ImplementationPlan.md`. After that GUI architecture slice, resume the remaining
-hardening path: Phase 10 quarantine/rename-incoming policies, then right-to-left, baseline/two-way,
-and operational hardening. Delete-wave safety checks remain tied to future explicit delete actions.
+Phase 8.7's core combined folder-structured plan-review workspace is implemented. Next, resume the
+remaining hardening path: Phase 10 quarantine/rename-incoming policies, then right-to-left,
+baseline/two-way, and operational hardening. Delete-wave safety checks remain tied to future
+explicit delete actions.
 
 ## Known priority
 

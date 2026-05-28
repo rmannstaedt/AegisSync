@@ -125,6 +125,25 @@ exposing internal enum names.
 
 Use explicit language such as “rename incoming file” or “copy incoming as numbered duplicate.”
 
+### UI-PLAN-007 — Folder context remains visible in large reviews
+
+Combined plan review should offer folder-structured modes that keep file ownership clear without
+making internal folder-pair IDs the primary navigation. The UI should support grouped folder review,
+tree-with-files review, a tree-with-filepath mode for large/nested trees, and folder summaries.
+Tree-with-filepath views should show current left/right folder paths with folder icons, use
+natural plural text for folder statistics, keep file sizes on the owning side, and show missing
+files or folders explicitly as `<not present>`.
+
+### UI-PLAN-008 — Plan review supports keyboard and large-window inspection
+
+Large plan reviews should be usable without precise mouse clicks. The user should be able to move
+selection with Up/Down, select the first/last row with Home/End, collapse a selected folder row
+with Left Arrow, and expand a selected folder row and its subfolders with Right Arrow. If no row is
+selected, Down Arrow should select the topmost visible row. The review should also be detachable
+into a larger resizable window while preserving the same selection and plan-review state. Folder
+expand/collapse mouse targets should include the icon and nearby leading whitespace, not only the
+exact glyph pixels.
+
 ## Execution control behaviour
 
 ### UI-EXEC-001 — Execution starts only from an approved plan

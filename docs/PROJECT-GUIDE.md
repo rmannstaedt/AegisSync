@@ -70,12 +70,12 @@ You can currently:
 - Submit an approved plan to the master host through an inspectable file-based submit folder.
 - Reuse plan artifacts safely: new CLI, HTTP, and grouped submissions mint fresh execution run IDs;
   existing run IDs are reserved for job recovery and resume paths.
-- Use the WPF Run flow to drive scan, preflight, plan creation, plan-summary review, and submit through the master HTTP channel for a selected named job.
+- Use the WPF Run flow to drive scan, preflight, plan creation, combined plan review, and approved execution through the master HTTP channel for a selected named job.
 - Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
 - Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, saved drafts can be loaded from the Drafts page, saved jobs can seed a new reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
-- Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can start a Run flow, review each folder pair serially, filter the per-file action list by path/action/reason/approval, view action statistics, and persist per-file `Process` / `Ignore` choices into the plan before submission.
+- Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can start a Run flow, prepare all enabled folder pairs, review one combined folder-structured action list, switch between Grouped by Folder, Tree with Files, Tree with Filepath, and Folder Summary review modes, filter the per-file action list by path/action/reason/approval, detach the review into a large resizable window, inspect selected folder/file decision details, use keyboard navigation to move and expand/collapse folder rows, view action statistics and run-summary text, and persist per-file `Process` / `Ignore` choices into the correct plan artifact before execution.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
-- Submit reviewed multi-pair work as a grouped parent job artifact with child run IDs and per-folder-pair status streams on the Jobs page.
+- Start reviewed multi-pair work with one user-facing `Run` command. Internally, the master still writes grouped parent job artifacts with child run IDs and per-folder-pair status streams on the Jobs page.
 - Carry the wizard's explicit `Plan approved` decision into HTTP submission as the operator escalation
   for suspicious-batch findings, while leaving direct/manual submissions blocked unless they have an
   explicit safety approval.
@@ -92,9 +92,9 @@ You can currently:
 
 Still not implemented:
 
-- Combined folder-structured run-level plan review for multi-pair named jobs. The current WPF
-  review can submit grouped multi-pair work, but the user still reviews one folder pair at a time;
-  Phase 8.7 replaces that with one combined review workspace.
+- Advanced plan-review UI polish: click-to-drill folder summary rows, column customization, pinned
+  or richer hover cards, and later action categories as Phases 10-13 introduce quarantine,
+  right-to-left, and two-way choices.
 - Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
 - Two-way sync, right-to-left execution, and quarantine/rename-incoming workflows.

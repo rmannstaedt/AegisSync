@@ -147,18 +147,21 @@ Status: superseded for the primary user experience by ADR-022. The durable task,
 service-lifetime draining, per-file approval, and grouped submission parts remain valid. The serial
 per-folder-pair review decision is retained here as implementation history for Phase 8.5.
 
-Profiles can contain multiple folder pairs, but the user should not be forced into a dense all-at-once grid for approval. The UI may use `docs/screenshots/FreeFileSync interface.png` as a reference for the amount of state users need to inspect, but AegisSync should walk the user through consequences per folder pair.
+Profiles can contain multiple folder pairs, but the user should not be forced into a dense or
+ambiguous review surface. The Phase 8.5 UI used `docs/screenshots/FreeFileSync interface.png` as a
+reference for the amount of state users need to inspect and originally walked through consequences
+per folder pair; ADR-022 now supersedes that serial review with one combined run-level review.
 
 Decisions:
 
-- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, startup cleanup of unfinished job definitions, serial multi-pair review, per-file action approval, and grouped multi-pair submission.
+- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, startup cleanup of unfinished job definitions, per-file action approval, and grouped multi-pair submission. Its original serial multi-pair review UI is superseded by ADR-022.
 - Wizard task IDs are service-generated filesystem-safe path segments. Any externally supplied task
   ID must be validated before it is used for record lookup, cancellation, cleanup, or deletion.
 - Active wizard task work is linked to the master-service lifetime so host shutdown cancels and
   drains scan/plan/preflight tasks.
 - A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc "run only this subset today" toggles.
 - To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. The UI needs a visible copy-job/copy-profile-for-new-job command.
-- For N folder pairs, the wizard produces N plan artifacts and reviews them serially: one folder pair at a time, with "pair X of N" context.
+- Historical Phase 8.5 UI: for N folder pairs, the wizard produced N plan artifacts and reviewed them serially. Current primary UX: ADR-022 combines all folder-pair plans into one review surface.
 - If any folder pair fails preflight or cannot produce a valid plan, no execution submission happens for the current job until the issue is resolved and all job pairs pass preflight.
 - Plan review must support per-file action decisions. Directional copy/update actions need `Process` or `Ignore`; two-way/sync actions need `Ignore`, `Left-to-right`, or `Right-to-left`.
 - Per-file choices are persisted in plan/job artifacts and must appear in reports as user-approved/user-ignored choices, not merely transient UI state.
@@ -245,11 +248,18 @@ Decisions:
 - The Run flow prepares all enabled folder pairs, then shows one combined plan-review page.
 - The combined review explains what will happen, where it will happen, and why, using folder
   structure, action filters, summaries, and details rather than internal pair IDs.
-- The default view is Grouped by Folder. A full Tree with Files Inline Under Folders is also a
-  required view mode, with explicit folder ownership cues rather than indentation alone.
+- The review supports Grouped by Folder, Tree with Files Inline Under Folders, Tree with Filepath,
+  and Folder Summary modes. Tree with Filepath is the preferred large-tree inspection mode because
+  it keeps compact rows while showing current left/right folder paths.
 - Folder Summary and action-first filtering are required review modes/behaviors.
 - Plan approval, save-as-draft, and Run operate on the combined review. There is no separate
   submit page in the primary flow.
+- The review can be detached into a larger window. The embedded and detached views share the same
+  review model and selection state.
+- Missing files and folders are explicit with `<not present>` markers and explanatory tooltips.
+- Keyboard navigation is part of the plan-review contract: Up/Down move selection, Home/End jump
+  to first/last row, Left collapses the selected folder, and Right expands the selected folder and
+  descendants.
 - The implementation should use a virtualized flattened row projection rather than relying on WPF
   `TreeView` or heavyweight grouping for large plans.
 - The master service still owns scan, preflight, plan creation, submission, execution, and reports.

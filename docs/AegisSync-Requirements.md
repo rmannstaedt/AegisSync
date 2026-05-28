@@ -303,11 +303,16 @@ The GUI shall provide controls to add, edit, remove, enable, and disable folder 
 
 ### GUI-003 — Compare control
 
-The GUI shall provide a clear command to run compare for the selected named job definition or selected folder pairs.
+The GUI shall provide a clear command to prepare/compare the selected named job definition. If the
+user needs a different folder-pair subset, the primary WPF flow should copy/edit the named job
+definition rather than offering ad-hoc run-time toggles.
 
 ### GUI-004 — Plan review grid
 
-The GUI shall present generated sync actions in a grid or list.
+The GUI shall present generated sync actions in a grid or list. For multi-folder-pair jobs, the
+primary GUI shall provide a combined folder-structured review with side-by-side left/action/right
+context, explicit missing-side markers, human-readable reasons, and a large-window inspection
+option for dense plans.
 
 ### GUI-005 — Action summary
 
@@ -319,7 +324,9 @@ The GUI shall allow safe editing of actions as described in FR-018.
 
 ### GUI-007 — Sync control
 
-The GUI shall provide clear commands to submit, start, pause, resume, cancel, and retry sync jobs through the master service.
+The GUI shall provide clear commands to run/start, pause, resume, cancel, and retry sync jobs
+through the master service. Internal submission artifacts may exist, but the primary user-facing
+command for an approved plan should be `Run`.
 
 ### GUI-008 — Verification progress
 

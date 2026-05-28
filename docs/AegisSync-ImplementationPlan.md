@@ -183,7 +183,7 @@ original phase ordering.
 | 8.1 | Implemented | Wizard scan/plan/preflight/profile-backed definition endpoints and WPF wizard/definition editing integration. | Older synchronous endpoints remain for compatibility. |
 | 8.5 | Implemented for the current product surface | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection, required named jobs, and rerun-from-previous-job loading. Follow-up hardening added safe task IDs and service-lifetime task draining. | The serial folder-pair review flow is intentionally superseded by the combined folder-structured review workspace in Phase 8.7. Long-term scratch/report retention remains Phase 14. |
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
-| 8.7 | Outstanding | Current WPF plan review can review and submit grouped multi-pair work, but the user still reviews one folder pair at a time. | Replace the serial review with one combined run-level sync-plan review workspace using the folder-structured design in `docs/AegisSync-UIDesignGuide-SyncFolderViews.md`: grouped-folder default view, full tree-with-inline-files mode, folder summary mode, action filters, details pane, final confirmation summary, and one Run action for all reviewed pairs. |
+| 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; grouped-folder, tree-with-inline-files, tree-with-filepath, and folder-summary modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final approval/run summary; draft save; and one Run action for the approved combined review. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -197,23 +197,21 @@ original phase ordering.
 2. **Staged transfer with master and endpoint roles** — Phases 4–7. In-process first; then split across two service-host processes; then resumable.
 3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, 8.6, and 8.7. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, suspicious-plan guards, and the combined folder-structured sync-plan review workspace.
 
-Phase 8.7 is the next outstanding GUI architecture slice. Phases 10+ are still outstanding advanced
+Phase 8.7 is implemented for the current product surface. Phases 10+ are still outstanding advanced
 features and hardening, with a few forward-compatible schema hooks already present.
 
 ### Current outstanding action order
 
 The implementation plan review on 2026-05-28 leaves the following major outstanding actions:
 
-1. Implement Phase 8.7, replacing the serial folder-pair plan review with the combined
-   folder-structured sync-plan review workspace.
-2. Keep the deferred Phase 8.6 safety follow-ups queued until their prerequisite product surfaces
+1. Keep the deferred Phase 8.6 safety follow-ups queued until their prerequisite product surfaces
    exist: delete-wave detection and scheduled-job guard coverage.
-3. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
+2. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
    and tests.
-4. Implement Phase 11 one-way right-to-left planning and execution.
-5. Implement Phase 12 durable baseline state for future two-way sync.
-6. Implement Phase 13 two-way planning, conflict review, execution, and reports.
-7. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
+3. Implement Phase 11 one-way right-to-left planning and execution.
+4. Implement Phase 12 durable baseline state for future two-way sync.
+5. Implement Phase 13 two-way planning, conflict review, execution, and reports.
+6. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
    pairing/setup bundles, ACL/service-account hardening, throttling, retention, and report-history
    polish.
 
@@ -1163,7 +1161,7 @@ confirm the job appears in Jobs and produces a report.
 
 - `/scan` and `/plan` are synchronous HTTP calls in this phase. This is acceptable for small smoke tests but not for multi-TB production datasets.
 - Wizard scratch artifacts are durable files, but the wizard operation itself is not yet a durable/reconnectable background task.
-- The wizard currently handles one folder pair at a time.
+- The wizard currently handles one folder pair at a time. This was a Phase 8.4 limitation and is superseded by the combined Phase 8.7 review surface.
 - Plan review is still a first-cut summary; full per-file action approval lands in Phase 8.5.
 
 ### Automated tests
@@ -1229,12 +1227,12 @@ Multi-pair workflow:
 - To run saved work again, the user selects a named job on the Jobs page and chooses `Run`; the wizard
   begins a fresh preflight/plan-review/submission sequence without reusing an old run ID. Previous
   run/job-group rerun paths still load the prior definition for review and fresh submission.
-- For a saved definition with N folder pairs, the current implementation produces N plan artifacts
-  and reviews them serially in the wizard. Phase 8.7 keeps the internal plan artifacts but presents
+- For a saved definition with N folder pairs, the Phase 8.5 implementation produced N plan artifacts
+  and reviewed them serially in the wizard. Phase 8.7 keeps the internal plan artifacts but presents
   the user with one combined run-level review.
-- The current serial review UI shows "folder pair X of N", pair name/id, left/right roots, compare
-  mode, sync mode, counts, warnings, and plan artifact path. Phase 8.7 hides internal pair numbers
-  from the primary review flow.
+- The Phase 8.5 serial review UI showed "folder pair X of N", pair name/id, left/right roots,
+  compare mode, sync mode, counts, warnings, and plan artifact path. Phase 8.7 hides internal pair
+  numbers from the primary review flow.
 - If any folder pair fails preflight or cannot produce a valid plan, no pair in the current job is submitted for execution until the user resolves the issue and all selected job pairs pass preflight.
 - Submission creates a coherent parent job/run concept or equivalent grouping so the Jobs page can show both overall progress and per-folder-pair progress. Individual child runs may still exist internally, but the user sees one job with multiple progress streams.
 
@@ -1253,11 +1251,15 @@ Per-file action approval:
 
 ### User-testable deliverable
 
+Historical Phase 8.5 deliverable before the Phase 8.7 UX replacement:
+
 The user can load a multi-pair named job definition, run durable scan/preflight/plan tasks with visible progress,
 cancel them, restart WPF and see a fresh empty New Job definition, review each folder pair's proposed actions serially,
 choose per-file actions, and submit only after all folder pairs in the job pass preflight and review.
 
 ### Manual test procedure
+
+Historical Phase 8.5 procedure; the current combined review procedure is in Phase 8.7.
 
 1. Create a named WPF job with at least three enabled folder pairs.
 2. Start a new WPF job from that saved definition.
@@ -1426,9 +1428,15 @@ Track this as a Phase 8.6 completion follow-up once the prerequisite product sur
 
 ## Phase 8.7 — Combined folder-structured sync-plan review workspace
 
-Status: outstanding. The current WPF workflow can prepare and submit grouped multi-pair work, but
-the plan-review experience is still serial per folder pair. Phase 8.7 replaces that user flow with
-one combined run-level review workspace.
+Status: implemented for the current product surface. Slices 1-6 are implemented: the WPF Run
+workflow prepares all folder pairs before review, preserves the hidden per-plan/action identity
+needed for execution, presents one combined folder-structured review, provides grouped-folder,
+tree-with-files-inline, tree-with-filepath, and folder-summary projections, supports detached
+large review, human-readable filters, explicit missing-side markers, native file icons, explanatory
+hover text, keyboard navigation, selected-row details, and final approval/run summary text before
+the combined `Run` command. Remaining Phase 8.7 work is iterative polish only: click-to-drill
+folder summaries, column customization, pinned/richer hover cards, and richer future action classes
+as later phases introduce them.
 
 ### Purpose
 
@@ -1502,8 +1510,13 @@ Required view modes:
   visible folder blocks, direct-children labels, guide rails or equivalent ownership cues, and
   hover/selection behavior that makes the containing folder clear without relying on indentation
   alone.
-- **Folder Summary** shows folder-level aggregate rows with counts, action categories, warnings,
-  errors, and included bytes. Clicking a folder or number filters/drills into the file list.
+- **Tree with Filepath** is the preferred large-tree inspection mode. It keeps a compact file list
+  while showing the current visible left and right folder paths in the side headers. Folder paths
+  are more important than folder statistics when space is tight; path truncation should preserve
+  the final path segments.
+- **Folder Summary** shows folder-level aggregate rows with counts, action categories, child folder
+  counts, included/skipped totals, and included bytes. Future polish can make those rows drill into
+  scoped file lists.
 - **Action-first filtering** is available through summary/filter controls and combines with the
   selected structural mode.
 
@@ -1533,9 +1546,11 @@ Performance and architecture:
 
 The user can select a named job with multiple folder pairs, choose `Run`, wait for one combined
 prepare step, then review all proposed actions in one folder-structured workspace. The user can
-switch between Grouped by Folder, Tree with Files Inline, and Folder Summary modes; filter by action
-category; select any row to see a plain-language explanation; skip selected actions; save a draft;
-approve the combined plan; and start the run with one `Run` command.
+switch between Grouped by Folder, Tree with Files Inline, Tree with Filepath, and Folder Summary
+modes; open a detached large review window; filter by action category; select any row to see a
+plain-language explanation; use keyboard navigation to move selection and expand/collapse folders;
+skip selected actions; save a draft; approve the combined plan; and start the run with one `Run`
+command.
 
 ### Manual test procedure
 
@@ -1547,13 +1562,15 @@ approve the combined plan; and start the run with one `Run` command.
    folder path, not internal names such as `pair-1`.
 5. Confirm the plan-review page shows one combined action set and does not require clicking through
    "pair 1", "pair 2", and so on.
-6. Switch between Grouped by Folder, Tree with Files Inline, and Folder Summary modes.
+6. Switch between Grouped by Folder, Tree with Files Inline, Tree with Filepath, and Folder Summary
+   modes, then open the large review window and confirm it preserves the same review state.
 7. Filter to `Will copy`, search for a filename, select a file row, and confirm the details pane
    explains why the file is included and what will happen.
-8. Skip one file, confirm the whole row deactivates visually, save as draft, reload the draft, and
+8. Use Up/Down/Home/End and Left/Right Arrow on folder rows to confirm keyboard navigation works.
+9. Skip one file, confirm the whole row deactivates visually, save as draft, reload the draft, and
    confirm the skip choice remains.
-9. Approve the combined plan and choose `Run`.
-10. Confirm the Jobs page shows one named-job run/group while reports preserve per-action choices and
+10. Approve the combined plan and choose `Run`.
+11. Confirm the Jobs page shows one named-job run/group while reports preserve per-action choices and
     the internal folder-pair/action mapping.
 
 ### What this proves
@@ -1570,8 +1587,9 @@ approve the combined plan; and start the run with one `Run` command.
 - Right-to-left execution and two-way conflict resolution remain Phases 11-13. The review model may
   be shaped for those modes, but unsupported execution modes must still be rejected or disabled.
 - Quarantine and rename-incoming controls depend on Phase 10 executable actions.
-- Final custom styling, column customization, and advanced hover cards may be iterative UI polish as
-  long as the required view modes and details pane are present.
+- Final custom styling, column customization, click-to-drill folder summary rows, and advanced
+  hover cards remain iterative UI polish now that the required view modes and details pane are
+  present.
 - Scratch artifact retention and report-history polish remain Phase 14 unless they block correctness.
 
 ### Automated tests
@@ -1583,6 +1601,7 @@ approve the combined plan; and start the run with one `Run` command.
 - Presentation tests for each view mode projection:
   - Grouped by Folder;
   - Tree with Files Inline Under Folders, including direct-children labels;
+  - Tree with Filepath, including visible left/right folder-path headers;
   - Folder Summary.
 - Presentation tests for filter/search composition and summary-card click filtering.
 - Presentation tests proving approval/skip choices map back to the correct plan action even when
@@ -1591,15 +1610,17 @@ approve the combined plan; and start the run with one `Run` command.
   blocking preflight error exists.
 - WPF smoke coverage for a small combined multi-pair review, mode switch, skip action, draft save/load,
   and final Run command.
+- WPF smoke or focused view-mechanics coverage for detached large review and review-grid keyboard
+  navigation where practical.
 
 ### Exit criteria
 
 - The WPF Run flow no longer exposes serial folder-pair review pages.
 - A multi-pair named job is prepared and reviewed as one combined run-level plan.
-- The default review mode is grouped by folder, and the full tree-with-inline-files mode is
+- Grouped by Folder, Tree with Files Inline, Tree with Filepath, and Folder Summary modes are
   implemented.
-- Folder summaries, action filters, search, details pane, draft save/load, approval, and Run are
-  all available in the combined review.
+- Folder summaries, action filters, search, details pane, detached review, keyboard navigation,
+  draft save/load, approval, and Run are all available in the combined review.
 - User-facing text avoids internal identifiers unless the user opens diagnostic/internal details.
 - All changed ViewModels are covered by focused Presentation tests, and relevant WPF smoke tests are
   updated.

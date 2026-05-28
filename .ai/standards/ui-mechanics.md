@@ -24,8 +24,13 @@ verification, endpoint finalization, durable job execution, or resume logic.
 ## Plan review behaviour
 
 - Plan review is mandatory before execution.
-- Action reasons should be visible.
-- Large action lists need filtering by folder pair, action, status, conflict, and error.
+- Combined multi-folder-pair reviews should be presented as one run-level plan, not as serial
+  folder-pair pages.
+- Action reasons should be visible and phrased for users.
+- Large action lists need filtering by folder/location, action, decision/status, reason, conflict,
+  and error. Internal folder-pair identity should not be the primary review axis.
+- Large tree reviews should provide folder-structured modes, explicit missing-side markers,
+  detachable inspection, and keyboard navigation for row selection and folder collapse/expand.
 - Safe edits include approve, skip, quarantine, rename incoming, or mark conflict unresolved.
 - Avoid ambiguous “keep both” wording.
 

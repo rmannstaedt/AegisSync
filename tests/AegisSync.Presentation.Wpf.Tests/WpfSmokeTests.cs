@@ -55,9 +55,8 @@ public sealed class WpfSmokeTests
             Click(window, "Nav.Jobs");
             WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
             Click(window, "Jobs.Run");
-            WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
-                "preparation to finish and Next to become enabled");
-            Click(window, "NewJob.Next");
+            WaitUntil(() => WaitForElement(window, "NewJob.PlanApproved").IsEnabled,
+                "preparation to finish and plan review to appear");
             Check(window, "NewJob.PlanApproved");
             WaitUntil(() => WaitForElement(window, "NewJob.Run").IsEnabled,
                 "approved plan to enable Run");

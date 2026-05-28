@@ -183,7 +183,8 @@ mode and synchronization mode.
 Show actions, summaries, filters, conflicts, errors, total bytes, and safe editing options before
 execution. For a named job with multiple folder pairs, the primary review experience should be one
 combined run-level plan that can still explain the source/target roots and internal folder-pair
-mapping when needed.
+mapping when needed. Large reviews should remain inspectable through folder-structured modes,
+including a detachable large review window and explicit left/right folder context.
 
 ### Stage 3 — Sync execution
 

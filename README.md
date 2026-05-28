@@ -159,8 +159,9 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
 
 The current runnable surface is the CLI, the console-runnable service host, and the WPF control
 surface. The WPF app observes the master service through loopback HTTP, drives durable
-scan/preflight/plan wizard tasks, supports profile editing and multi-pair plan review, submits
-reviewed plan artifacts, and shows job status, events, reports, and pause/resume/cancel controls.
+scan/preflight/plan wizard tasks, supports named-job editing and combined multi-pair plan review,
+starts approved runs through the master service, and shows job status, events, reports, and
+pause/resume/cancel controls.
 
 For a local development run, generate manifests, a plan, execute it, and inspect the report:
 
@@ -201,10 +202,10 @@ Two-way synchronization should come later, after baseline state and conflict han
 
 Current status: the core engine, staged transfer protocol, endpoint verification,
 console-runnable master/endpoint service host, job-level resume, HTTP control channel, WPF control
-surface, durable wizard tasks, grouped multi-pair review/submission, endpoint trust hardening,
-suspicious-plan guards, and deep verification from CLI/WPF are implemented. The next planned GUI
-architecture slice is Phase 8.7: replacing the current serial folder-pair plan review with one
-combined folder-structured run-level review workspace.
+surface, durable wizard tasks, combined folder-structured multi-pair plan review, endpoint trust
+hardening, suspicious-plan guards, and deep verification from CLI/WPF are implemented. The primary
+GUI review surface now prepares all enabled folder pairs, presents one combined run-level review,
+and starts execution with a final `Run` command after approval.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation

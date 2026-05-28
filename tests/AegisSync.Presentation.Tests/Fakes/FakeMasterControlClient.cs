@@ -128,6 +128,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         Profiles.Clear();
         ProfilesByName.Clear();
         WizardTasks.Clear();
+        PlansByPath.Clear();
         return Task.FromResult(new ClearAllDataResultDto(
         [
             new ClearDataPathResultDto("Jobs", @"C:\jobs", WasPresent: true, DeletedEntries: 1)
@@ -140,6 +141,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Func<ScanRequestDto, ScanResultDto>? ScanResultFactory { get; set; }
     public List<PlanRequestDto> PlanCalls { get; } = [];
     public Func<PlanRequestDto, PlanResultDto>? PlanResultFactory { get; set; }
+    public Dictionary<string, PlanResultDto> PlansByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<PreflightRequestDto> PreflightCalls { get; } = [];
     public Func<PreflightRequestDto, PreflightResultDto>? PreflightResultFactory { get; set; }
     public List<DeepVerificationRequestDto> DeepVerificationCalls { get; } = [];
@@ -174,7 +176,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             SyncMode: request.SyncMode, CompareMode: request.CompareMode,
             TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
             TotalCopyBytes: 0, Actions: []);
-        return Task.FromResult(PlanResultFactory?.Invoke(request) ?? defaultResult);
+        var result = PlanResultFactory?.Invoke(request) ?? defaultResult;
+        PlansByPath[result.PlanPath] = result;
+        return Task.FromResult(result);
     }
 
     public Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
@@ -188,6 +192,21 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         CancellationToken cancellationToken = default)
     {
         PlanApprovalCalls.Add(request);
+        if (PlansByPath.TryGetValue(request.PlanPath, out var original))
+        {
+            var approvals = request.Actions.ToDictionary(a => a.ActionId, a => a.Approval, StringComparer.Ordinal);
+            var updated = original with
+            {
+                Actions = original.Actions
+                    .Select(action => approvals.TryGetValue(action.ActionId, out var approval)
+                        ? action with { Approval = approval }
+                        : action)
+                    .ToArray()
+            };
+            PlansByPath[request.PlanPath] = updated;
+            return Task.FromResult(updated);
+        }
+
         var actions = request.Actions.Select(a => new PlanActionDto(
             a.ActionId,
             a.ActionId + ".bin",
@@ -230,6 +249,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             SyncMode: request.SyncMode, CompareMode: request.CompareMode,
             TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
             TotalCopyBytes: 0, Actions: []);
+        PlansByPath[result.PlanPath] = result;
         var task = CompletedTask("Plan", planResult: result);
         WizardTasks.Insert(0, task);
         return Task.FromResult(task);

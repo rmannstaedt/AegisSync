@@ -1,0 +1,700 @@
+<UserControl x:Class="AegisSync.Presentation.Wpf.Views.PlanReviewLargeView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:converters="clr-namespace:AegisSync.Presentation.Wpf.Converters"
+             xmlns:p="clr-namespace:AegisSync.Presentation;assembly=AegisSync.Presentation"
+             xmlns:views="clr-namespace:AegisSync.Presentation.Wpf.Views">
+    <UserControl.Resources>
+        <converters:FileTypeIconConverter x:Key="FileTypeIconConverter" />
+        <converters:AdaptiveFolderSummaryTextConverter x:Key="AdaptiveFolderSummaryTextConverter" />
+        <converters:LeadingEllipsisTextConverter x:Key="LeadingEllipsisTextConverter" />
+        <Style x:Key="FilterClearButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="#24292F" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Style.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter Property="Background" Value="#EEF6FF" />
+                    <Setter Property="Foreground" Value="#0969DA" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="CompactActionToggleButtonStyle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="46" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="#F6F8FA" />
+            <Setter Property="BorderBrush" Value="#D0D7DE" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter Property="BorderBrush" Value="#8DBCE5" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter Property="Background" Value="#B9F4CC" />
+                                <Setter Property="BorderBrush" Value="#49B568" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CompactSkipToggleButtonStyle" TargetType="ToggleButton"
+               BasedOn="{StaticResource CompactActionToggleButtonStyle}">
+            <Setter Property="Width" Value="30" />
+            <Setter Property="Foreground" Value="#57606A" />
+            <Style.Triggers>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter Property="Background" Value="#D8DEE4" />
+                    <Setter Property="BorderBrush" Value="#8C959F" />
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="CompactTreeExpanderButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,5,0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="#57606A" />
+            <Setter Property="HorizontalContentAlignment" Value="Right" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Width="{TemplateBinding Width}"
+                              Height="{TemplateBinding Height}"
+                              Background="{TemplateBinding Background}"
+                              SnapsToDevicePixels="True"
+                              UseLayoutRounding="True">
+                            <Grid Width="18"
+                                  Height="18"
+                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}">
+                                <Ellipse x:Name="ExpanderCircle"
+                                         Margin="1"
+                                         Fill="Transparent"
+                                         Stroke="#57606A"
+                                         StrokeThickness="1.2" />
+                                <Path x:Name="CollapsedChevron"
+                                      Data="M 7 5 L 11 9 L 7 13"
+                                      Stroke="#24292F"
+                                      StrokeThickness="1.5"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" />
+                                <Path x:Name="ExpandedChevron"
+                                      Data="M 5 7 L 9 11 L 13 7"
+                                      Stroke="#24292F"
+                                      StrokeThickness="1.5"
+                                      StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round"
+                                      Visibility="Collapsed" />
+                            </Grid>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Content" Value="v">
+                                <Setter TargetName="CollapsedChevron" Property="Visibility" Value="Collapsed" />
+                                <Setter TargetName="ExpandedChevron" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ExpanderCircle" Property="Fill" Value="#EEF6FF" />
+                                <Setter TargetName="ExpanderCircle" Property="Stroke" Value="#0969DA" />
+                                <Setter TargetName="CollapsedChevron" Property="Stroke" Value="#0969DA" />
+                                <Setter TargetName="ExpandedChevron" Property="Stroke" Value="#0969DA" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CompactPlanReviewRowStyle" TargetType="DataGridRow">
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="Foreground" Value="#24292F" />
+            <Setter Property="Background" Value="White" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding UseCompactPathRow}" Value="True">
+                    <Setter Property="Height" Value="28" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsFolderTreeHeader}" Value="True">
+                    <Setter Property="Background" Value="#F6F8FA" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsFolderGroup}" Value="True">
+                    <Setter Property="Background" Value="#F6F8FA" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsFolderSummary}" Value="True">
+                    <Setter Property="Background" Value="#F6F8FA" />
+                    <Setter Property="FontWeight" Value="SemiBold" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsIncluded}" Value="False">
+                    <Setter Property="Opacity" Value="0.52" />
+                    <Setter Property="Foreground" Value="#6E7781" />
+                    <Setter Property="Background" Value="#F6F8FA" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="PlanReviewFolderPathHeaderStyle" TargetType="DataGridColumnHeader">
+            <Setter Property="Background" Value="#FFF7D6" />
+            <Setter Property="BorderBrush" Value="#000000" />
+            <Setter Property="BorderThickness" Value="0,0,1,1" />
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+    </UserControl.Resources>
+
+    <Grid Margin="10">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <WrapPanel Grid.Row="0" Margin="0,0,0,8">
+            <TextBlock Text="View:" VerticalAlignment="Center" Margin="0,0,4,0" />
+            <ComboBox ItemsSource="{Binding ViewModeOptions}"
+                      SelectedValue="{Binding SelectedViewMode, Mode=TwoWay}"
+                      SelectedValuePath="Value"
+                      DisplayMemberPath="Label"
+                      Width="170" Margin="0,0,12,4" />
+            <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,4,0" />
+            <Grid Width="260" Margin="0,0,12,4">
+                <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
+                         Padding="2,1,24,1" />
+                <Button Content="X"
+                        Command="{Binding ClearFilterCommand}"
+                        HorizontalAlignment="Right"
+                        ToolTip="Clear filter">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource FilterClearButtonStyle}">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding FilterText}" Value="{x:Null}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding FilterText}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+            </Grid>
+            <TextBlock Text="Type:" VerticalAlignment="Center" Margin="0,0,4,0" />
+            <ComboBox ItemsSource="{Binding TypeFilters}"
+                      SelectedValue="{Binding TypeFilter, Mode=TwoWay}"
+                      SelectedValuePath="Value"
+                      DisplayMemberPath="Label"
+                      Width="140" Margin="0,0,12,4" />
+            <TextBlock Text="Reason:" VerticalAlignment="Center" Margin="0,0,4,0" />
+            <ComboBox ItemsSource="{Binding ReasonFilters}"
+                      SelectedValue="{Binding ReasonFilter, Mode=TwoWay}"
+                      SelectedValuePath="Value"
+                      DisplayMemberPath="Label"
+                      Width="170" Margin="0,0,12,4" />
+            <TextBlock Text="Decision:" VerticalAlignment="Center" Margin="0,0,4,0" />
+            <ComboBox ItemsSource="{Binding DecisionFilters}"
+                      SelectedValue="{Binding ApprovalFilter, Mode=TwoWay}"
+                      SelectedValuePath="Value"
+                      DisplayMemberPath="Label"
+                      Width="170" Margin="0,0,12,4" />
+            <TextBlock Text="{Binding Statistics}" VerticalAlignment="Center" Margin="8,0,0,4" />
+        </WrapPanel>
+
+        <Border Grid.Row="1"
+                BorderBrush="#D0D7DE"
+                BorderThickness="1"
+                Background="#F6F8FA"
+                Padding="8,5"
+                Margin="0,0,0,6">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding UsesViewportPathHeaders}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <TextBlock Text="{Binding CurrentReviewContextText}"
+                       Foreground="#57606A"
+                       TextTrimming="CharacterEllipsis" />
+        </Border>
+
+        <DataGrid x:Name="LargePlanReviewGrid"
+                  Grid.Row="2"
+                  ItemsSource="{Binding ReviewRows}"
+                  SelectedItem="{Binding SelectedReviewRow, Mode=TwoWay}"
+                  AutoGenerateColumns="False"
+                  HeadersVisibility="Column"
+                  IsReadOnly="False"
+                  EnableRowVirtualization="True"
+                  VirtualizingPanel.IsVirtualizing="True"
+                  VirtualizingPanel.VirtualizationMode="Recycling"
+                  RowStyle="{StaticResource CompactPlanReviewRowStyle}"
+                  ColumnHeaderStyle="{StaticResource PlanReviewFolderPathHeaderStyle}"
+                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                  ScrollViewer.VerticalScrollBarVisibility="Auto"
+                  Loaded="OnLargePlanReviewGridLoaded"
+                  PreviewKeyDown="OnLargePlanReviewGridPreviewKeyDown"
+                  ScrollViewer.ScrollChanged="OnLargePlanReviewGridScrollChanged">
+            <DataGrid.Resources>
+                <views:BindingProxy x:Key="PlanReviewBindingProxy" Data="{Binding}" />
+            </DataGrid.Resources>
+            <DataGrid.Columns>
+                <DataGridTemplateColumn Width="2*">
+                    <DataGridTemplateColumn.CellStyle>
+                        <Style TargetType="DataGridCell">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        </Style>
+                    </DataGridTemplateColumn.CellStyle>
+                    <DataGridTemplateColumn.Header>
+                        <Grid HorizontalAlignment="Stretch">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Image Width="16"
+                                   Height="16"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"
+                                   Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
+                                   SnapsToDevicePixels="True"
+                                   RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                            <TextBlock x:Name="LargeLeftReviewHeaderText"
+                                       Grid.Column="1"
+                                       TextTrimming="CharacterEllipsis">
+                                <TextBlock.Text>
+                                    <MultiBinding Converter="{StaticResource LeadingEllipsisTextConverter}"
+                                                  Mode="OneWay">
+                                        <Binding Path="Data.LeftReviewHeaderText"
+                                                 Source="{StaticResource PlanReviewBindingProxy}"
+                                                 Mode="OneWay" />
+                                        <Binding ElementName="LargeLeftReviewHeaderText"
+                                                 Path="ActualWidth"
+                                                 Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontFamily" Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontStyle" Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontWeight" Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontStretch" Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontSize" Mode="OneWay" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                        </Grid>
+                    </DataGridTemplateColumn.Header>
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Grid Margin="2,0"
+                                  HorizontalAlignment="Stretch"
+                                  ToolTip="{Binding HoverInfoText}">
+                                <Grid x:Name="FolderPanel"
+                                      Visibility="Collapsed"
+                                      VerticalAlignment="Center"
+                                      HorizontalAlignment="Stretch">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Button Grid.Column="0"
+                                            Width="{Binding ExpanderHitWidth}"
+                                            Content="{Binding TreeToggleGlyph}"
+                                            Command="{Binding ToggleExpandedCommand}"
+                                            Style="{StaticResource CompactTreeExpanderButtonStyle}"
+                                            ToolTip="Show or hide this folder's contents." />
+                                    <Grid x:Name="FolderContentHost"
+                                          Grid.Column="1"
+                                          VerticalAlignment="Center">
+                                        <DockPanel LastChildFill="True">
+                                            <TextBlock DockPanel.Dock="Right"
+                                                       Margin="16,0,0,0"
+                                                       Foreground="#57606A"
+                                                       TextAlignment="Right"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center">
+                                                <TextBlock.Text>
+                                                    <MultiBinding Converter="{StaticResource AdaptiveFolderSummaryTextConverter}"
+                                                                  Mode="OneWay">
+                                                        <Binding Path="FolderDisplayName" Mode="OneWay" />
+                                                        <Binding Path="GroupSummaryText" Mode="OneWay" />
+                                                        <Binding ElementName="FolderContentHost"
+                                                                 Path="ActualWidth"
+                                                                 Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontFamily" Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontStyle" Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontWeight" Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontStretch" Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontSize" Mode="OneWay" />
+                                                    </MultiBinding>
+                                                </TextBlock.Text>
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <Trigger Property="Text" Value="">
+                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                            </Trigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock x:Name="FolderNameText"
+                                                       FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center">
+                                                <TextBlock.Text>
+                                                    <MultiBinding Converter="{StaticResource LeadingEllipsisTextConverter}"
+                                                                  Mode="OneWay">
+                                                        <Binding Path="FolderDisplayName" Mode="OneWay" />
+                                                        <Binding ElementName="FolderNameText"
+                                                                 Path="ActualWidth"
+                                                                 Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontFamily" Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontStyle" Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontWeight" Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontStretch" Mode="OneWay" />
+                                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontSize" Mode="OneWay" />
+                                                    </MultiBinding>
+                                                </TextBlock.Text>
+                                            </TextBlock>
+                                        </DockPanel>
+                                    </Grid>
+                                </Grid>
+
+                                <Grid x:Name="FilePanel">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="24" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Border Width="{Binding IndentWidth}" />
+                                    <Image Grid.Column="1"
+                                           Width="16"
+                                           Height="16"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Center"
+                                           Source="{Binding FileName, Converter={StaticResource FileTypeIconConverter}}"
+                                           SnapsToDevicePixels="True"
+                                           RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                        <Image.Style>
+                                            <Style TargetType="Image">
+                                                <Setter Property="Opacity" Value="1" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding LeftFileExists}" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Image.Style>
+                                    </Image>
+                                    <Grid Grid.Column="2" VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding LeftFileName}"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding LeftSizeText}"
+                                                   Foreground="#6E7781"
+                                                   Margin="12,0,4,0"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                </Grid>
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
+                                    <Setter TargetName="FolderPanel" Property="Visibility" Value="Visible" />
+                                    <Setter TargetName="FilePanel" Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+
+                <DataGridTemplateColumn Header="Action" Width="92">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <StackPanel x:Name="ActionPanel"
+                                        Orientation="Horizontal"
+                                        HorizontalAlignment="Center"
+                                        ToolTip="{Binding OperationToolTip}">
+                                <ToggleButton IsChecked="{Binding IsIncluded, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              Style="{StaticResource CompactActionToggleButtonStyle}"
+                                              ToolTip="{Binding OperationToolTip}">
+                                    <Grid Width="26" Height="14">
+                                        <Border x:Name="OperationBackground" Background="#E5E7EB" />
+                                        <Path x:Name="RightDirectionArrow"
+                                              Data="M 5 5 L 14 5 L 14 2 L 23 7 L 14 12 L 14 9 L 5 9 Z"
+                                              Fill="#00A83B"
+                                              Visibility="Collapsed" />
+                                        <TextBlock x:Name="VerifyGlyph"
+                                                   Text="OK"
+                                                   FontSize="10"
+                                                   FontWeight="Bold"
+                                                   Foreground="#16833A"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   Visibility="Collapsed" />
+                                        <TextBlock x:Name="ReportGlyph"
+                                                   Text="!"
+                                                   FontWeight="Bold"
+                                                   Foreground="#57606A"
+                                                   HorizontalAlignment="Center"
+                                                   VerticalAlignment="Center"
+                                                   Visibility="Collapsed" />
+                                    </Grid>
+                                </ToggleButton>
+                                <ToggleButton Content="—"
+                                              IsChecked="{Binding IsSkipped, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              FontWeight="Bold"
+                                              Style="{StaticResource CompactSkipToggleButtonStyle}"
+                                              Margin="4,0,0,0"
+                                              ToolTip="Skip this planned action." />
+                            </StackPanel>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
+                                    <Setter TargetName="ActionPanel" Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Type}" Value="CopyNew">
+                                    <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
+                                    <Setter TargetName="RightDirectionArrow" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Type}" Value="CopyOverwrite">
+                                    <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
+                                    <Setter TargetName="RightDirectionArrow" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Type}" Value="Verify">
+                                    <Setter TargetName="OperationBackground" Property="Background" Value="#DDFBE7" />
+                                    <Setter TargetName="VerifyGlyph" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Type}" Value="Report">
+                                    <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
+                                    <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsIncluded}" Value="False">
+                                    <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
+                                    <Setter TargetName="RightDirectionArrow" Property="Fill" Value="#8C959F" />
+                                    <Setter TargetName="VerifyGlyph" Property="Foreground" Value="#8C959F" />
+                                    <Setter TargetName="ReportGlyph" Property="Foreground" Value="#8C959F" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+
+                <DataGridTemplateColumn Width="2*">
+                    <DataGridTemplateColumn.CellStyle>
+                        <Style TargetType="DataGridCell">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="ToolTip" Value="{Binding RightFolderHoverInfoText}" />
+                        </Style>
+                    </DataGridTemplateColumn.CellStyle>
+                    <DataGridTemplateColumn.Header>
+                        <Grid HorizontalAlignment="Stretch">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <Image Width="16"
+                                   Height="16"
+                                   Margin="0,0,6,0"
+                                   VerticalAlignment="Center"
+                                   Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
+                                   SnapsToDevicePixels="True"
+                                   RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                            <TextBlock x:Name="LargeRightReviewHeaderText"
+                                       Grid.Column="1"
+                                       TextTrimming="CharacterEllipsis">
+                                <TextBlock.Text>
+                                    <MultiBinding Converter="{StaticResource LeadingEllipsisTextConverter}"
+                                                  Mode="OneWay">
+                                        <Binding Path="Data.RightReviewHeaderText"
+                                                 Source="{StaticResource PlanReviewBindingProxy}"
+                                                 Mode="OneWay" />
+                                        <Binding ElementName="LargeRightReviewHeaderText"
+                                                 Path="ActualWidth"
+                                                 Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontFamily" Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontStyle" Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontWeight" Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontStretch" Mode="OneWay" />
+                                        <Binding RelativeSource="{RelativeSource Self}" Path="FontSize" Mode="OneWay" />
+                                    </MultiBinding>
+                                </TextBlock.Text>
+                            </TextBlock>
+                        </Grid>
+                    </DataGridTemplateColumn.Header>
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Grid Margin="2,0"
+                                  HorizontalAlignment="Stretch"
+                                  Background="Transparent">
+                                <StackPanel x:Name="RightPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Image Width="16"
+                                           Height="16"
+                                           Margin="0,0,8,0"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Center"
+                                           Source="{Binding FileName, Converter={StaticResource FileTypeIconConverter}}"
+                                           SnapsToDevicePixels="True"
+                                           RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                        <Image.Style>
+                                            <Style TargetType="Image">
+                                                <Setter Property="Opacity" Value="1" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RightFileExists}" Value="False">
+                                                        <Setter Property="Opacity" Value="0.45" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Image.Style>
+                                    </Image>
+                                    <Grid VerticalAlignment="Center">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{Binding RightFileName}"
+                                                   FontWeight="SemiBold"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1"
+                                                   Text="{Binding RightSizeText}"
+                                                   Foreground="#6E7781"
+                                                   Margin="12,0,4,0"
+                                                   VerticalAlignment="Center" />
+                                    </Grid>
+                                    <TextBlock Text="&lt;not present&gt;"
+                                               Foreground="#6E7781"
+                                               Margin="4,0,0,0"
+                                               VerticalAlignment="Center">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding RightFileExists}" Value="False">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </StackPanel>
+                                <StackPanel x:Name="RightFolderMissingPanel"
+                                            Orientation="Horizontal"
+                                            VerticalAlignment="Center"
+                                            Visibility="Collapsed"
+                                            ToolTip="{Binding RightFolderHoverInfoText}">
+                                    <Image Width="16"
+                                           Height="16"
+                                           Margin="0,0,8,0"
+                                           HorizontalAlignment="Left"
+                                           VerticalAlignment="Center"
+                                           Opacity="0.45"
+                                           Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
+                                           SnapsToDevicePixels="True"
+                                           RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                    <TextBlock Text="{Binding RightFolderPresenceText}"
+                                               Foreground="#6E7781"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
+                                    <Setter TargetName="RightPanel" Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsFolderMissingOnRight}" Value="True">
+                                    <Setter TargetName="RightFolderMissingPanel" Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+
+                <DataGridTemplateColumn Header="Reason" Width="150" IsReadOnly="True">
+                    <DataGridTemplateColumn.CellStyle>
+                        <Style TargetType="DataGridCell">
+                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                            <Setter Property="Background" Value="Transparent" />
+                            <Setter Property="ToolTip" Value="{Binding ReasonHoverInfoText}" />
+                        </Style>
+                    </DataGridTemplateColumn.CellStyle>
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <TextBlock x:Name="ReasonText"
+                                       Text="{Binding ReasonLabel}"
+                                       Margin="2,0"
+                                       VerticalAlignment="Center"
+                                       ToolTip="{Binding ReasonHoverInfoText}"
+                                       TextTrimming="CharacterEllipsis" />
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
+                                    <Setter TargetName="ReasonText" Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <Border Grid.Row="3"
+                BorderBrush="#D0D7DE"
+                BorderThickness="1"
+                Background="#F6F8FA"
+                Padding="10"
+                Margin="0,8,0,0">
+            <Grid DataContext="{Binding SelectedDetails}">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding}" Value="{x:Null}">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <WrapPanel>
+                    <TextBlock Text="{Binding Title}" FontWeight="SemiBold" Margin="0,0,18,0" />
+                    <TextBlock Text="{Binding DecisionText, StringFormat='Decision: {0}'}" FontWeight="SemiBold" Margin="0,0,18,0" />
+                    <TextBlock Text="{Binding PlannedActionText, StringFormat='Action: {0}'}" Margin="0,0,18,0" />
+                    <TextBlock Text="{Binding ReasonText, StringFormat='Reason: {0}'}" Foreground="#57606A" />
+                </WrapPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

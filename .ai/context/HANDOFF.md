@@ -30,9 +30,9 @@ AEGIS
 
 The engine/service/deep-verification path through Phase 9 of
 `docs/AegisSync-ImplementationPlan.md` is implemented and unit-tested, with follow-up hardening from
-the architecture/code review folded into the current workspace. A new Phase 8.7 GUI architecture
-slice is outstanding: replace the serial folder-pair plan review with one combined
-folder-structured sync-plan review workspace.
+the architecture/code review folded into the current workspace. Phase 8.7's combined
+folder-structured sync-plan review workspace is implemented for the current product surface:
+the Run flow prepares all enabled folder pairs first, then reviews one combined run-level plan.
 
 - Solution skeleton; Domain primitives (`RelativeFilePath`, manifest records, plans, actions,
   jobs, endpoint domain types, reports); manifest scan/hash via `ScanService` and
@@ -73,7 +73,7 @@ folder-structured sync-plan review workspace.
   `JobStatus.Cancelled` is a new terminal status — recovery skips cancelled jobs. New
   `AegisSync.Presentation` (net10.0, CommunityToolkit.Mvvm) holds the ViewModels;
   `AegisSync.Presentation.Wpf` (net10.0-windows) is the WinExe client with nav rail, status
-  banner, and Jobs / New job / Profiles / Reports pages. `AegisSync.Service.Tests` adds HTTP
+  banner, and Jobs / Drafts / Tasks / Reports pages. `AegisSync.Service.Tests` adds HTTP
   contract tests; new `tests/AegisSync.Presentation.Tests` covers ViewModel state and commands.
 - User-facing CLI documentation: `docs/AegisSync-CliReference.md`. New: `abandoned list`,
   `abandoned show`, and the `--http-port` flag on the master service host.
@@ -87,9 +87,12 @@ Implemented through Phase 8.5:
 - Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
   submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
   progress streams.
-- The serial review is now implementation history/current surface, not the target UX. Phase 8.7
-  keeps the internal child plan/group submission model but presents one combined run-level
-  folder-structured plan review to the user.
+- The serial review is now implementation history. Phase 8.7 keeps the internal child
+  plan/group submission model but presents one combined run-level folder-structured plan review to
+  the user, with Grouped by Folder, Tree with Files Inline, Tree with Filepath, and Folder Summary
+  modes; a detached large review window; explicit missing-file/folder markers; explanatory hover
+  text; keyboard navigation; selected-row decision details; approval/run-summary text; draft save;
+  and one final `Run` command.
 
 Implemented through Phase 8.6 and follow-up hardening:
 
@@ -118,10 +121,9 @@ Implemented from Phase 9:
 
 Not yet implemented:
 
-- **Phase 8.7 GUI refresh** — combined run-level plan review across all enabled folder pairs,
-  Grouped by Folder default view, full Tree with Files Inline Under Folders, Folder Summary mode,
-  action filters, details pane, final confirmation summary, and one Run command for the combined
-  approved plan.
+- **Advanced plan-review polish** — click-to-drill folder-summary rows, column customization,
+  pinned/richer hover cards, and richer action categories as later phases introduce quarantine,
+  right-to-left, and two-way conflict choices.
 - **Hardening phases** — quarantine/rename-incoming, right-to-left, two-way baseline + execution,
   operational hardening.
 - **Master-side stale-payload reaper** — deferred to Phase 11 (AEGIS→FIREBIRD direction).
@@ -164,11 +166,10 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Next recommended step: implement Phase 8.7, the combined folder-structured sync-plan review
-workspace. Use `docs/AegisSync-UIDesignGuide-SyncFolderViews.md` and Phase 8.7 in
-`docs/AegisSync-ImplementationPlan.md` as the steering documents. After that, return to the planned
-hardening path: Phase 10 quarantine/rename-incoming policies, then right-to-left, baseline/two-way,
-and operational hardening. Phase 9 deep verification is available from CLI and WPF.
+Next recommended step: return to the planned hardening path: Phase 10 quarantine/rename-incoming
+policies, then right-to-left, baseline/two-way, and operational hardening. Phase 9 deep
+verification is available from CLI and WPF; Phase 8.7's core combined plan-review workspace is in
+place, with only iterative UI polish remaining.
 
 ## Session completion checklist
 

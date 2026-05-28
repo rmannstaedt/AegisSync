@@ -41,11 +41,12 @@ A common user description is "Create a job, then watch its status." AegisSync in
 plan-review step:
 
 ```text
-Create job  ->  Prepare run  ->  Plan review  ->  Submit  ->  Status
+Create job  ->  Prepare run  ->  Plan review  ->  Run  ->  Status
 ```
 
-In the UI, saved named jobs start a **Run** flow whose last step is plan approval. "Submit" is the
-action that produces the running job the user then watches on the Jobs page.
+In the UI, saved named jobs start a **Run** flow whose last step is plan approval. The final
+user-facing command is **Run**; internal submit artifacts remain an implementation detail of the
+master service.
 
 ### 3.2 "Mirror"
 
@@ -96,7 +97,7 @@ The top of the Run page shows the active execution-preparation stage. The user c
 inside the review flow. Forward navigation is gated by the safety rules.
 
 ```text
-[ Prepare run ] -> [ Plan review ] -> [ Submit ]
+[ Prepare run ] -> [ Plan review ] -> [ Run ]
 ```
 
 ### 5.2 Named job selection
@@ -138,7 +139,7 @@ The heart of the wizard.
 |  Total: 482 GB                              Compare mode: Fast       |
 +----------------------------------------------------------------------+
 
-[ Filter: pair v ] [ action v ] [ state v ] [ conflicts only [ ] ] [ search ]
+[ View: Tree with filepath v ] [ Filter ] [ action v ] [ reason v ] [ decision v ]
 
 +--------------------------------------------------------------------------------+
 | Left file                  Action        Right file                 Reason      |
@@ -148,7 +149,7 @@ The heart of the wizard.
 | ...                                                                            |
 +--------------------------------------------------------------------------------+
 
-[ Re-run compare ]                       [ Cancel ]   [ Approve & submit ]
+[ Back ]     [ Save as draft ]                                      [ Run ]
 ```
 
 Required behaviours:
@@ -158,8 +159,16 @@ Required behaviours:
 - The action list uses the same left/action/right mental model as folder-pair editing. Sizes are
   shown on the owning side in KB, MB, or GB, and reasons are user-readable rather than raw enum
   names (`UI-PLAN-002`, `UI-PLAN-005`).
-- Filtering by folder pair, action type, state, conflict state, and error state (`UI-PLAN-003`).
-- Every row exposes its reason on hover or click (`UI-PLAN-005`).
+- Filtering by folder/location, action type, decision state, conflict state, and error state
+  (`UI-PLAN-003`). Internal folder-pair identity may be available in details, but it is not the
+  main review axis.
+- The combined review supports Grouped by Folder, Tree with Files, Tree with Filepath, and Folder
+  Summary modes. Tree with Filepath uses current left/right folder-path headers for large trees
+  (`UI-PLAN-007`).
+- The review can be detached into a large resizable window. Folder rows support keyboard
+  selection, collapse, and expand (`UI-PLAN-008`).
+- Every row exposes its reason on hover or click; reason cells explain the reason specifically,
+  not just the file metadata (`UI-PLAN-005`).
 - Only safe plan edits are permitted — approve, skip, quarantine, rename incoming, or leave
   a conflict unresolved (`UI-PLAN-004`).
 - Conflicts are not hideable (`UI-WARN-004`). Approve is disabled while unresolved conflicts
@@ -184,11 +193,10 @@ edit.jpg -- both sides changed
 There is no plain "Keep both" option. Numbered-duplicate wording is explicit (`UI-PLAN-006`,
 `BR-RENAME-001`).
 
-### 5.5 Step 4 — Submit
+### 5.5 Execution handoff
 
-A confirmation panel summarises what will be submitted: action counts, total bytes, target
-endpoint, the master service, any warnings the user acknowledged, and the verification mode.
-On submit the wizard:
+There is no separate user-facing Submit page in the primary WPF flow. The plan review page is the
+final review surface. Once the plan is approved, the `Run` command:
 
 1. Posts the approved plan to the master service over the control channel (`UI-EXEC-001`,
    `UI-EXEC-002`).
@@ -300,7 +308,7 @@ States:
 
 - **OK** — green. Both services reachable.
 - **Degraded** — amber. For example, master reachable but endpoint silent beyond a configured threshold.
-- **Disconnected** — red. The Run flow's Submit button is disabled with a tooltip explaining why.
+- **Disconnected** — red. The Run flow's `Run` button is disabled with a tooltip explaining why.
 
 ### 7.2 Jobs page as named-job hub
 
@@ -421,8 +429,8 @@ without re-laying out the window.
 | §4 Window structure, §7.1 Service status banner | `UI-STATUS-003`                                        |
 | §5.2 Named job selection                        | `UI-JOBDEF-001..004`, `UI-FOLDERPAIR-001..003`         |
 | §5.3 Prepare-run step                           | `UI-PREPARE-001`, `UI-PREFLIGHT-001..002`, `UI-COMPARE-001..002` |
-| §5.4 Plan review step                           | `UI-PLAN-001..006`, `UI-WARN-002..005`                 |
-| §5.5 Submit step                                | `UI-EXEC-001..002`                                     |
+| §5.4 Plan review step                           | `UI-PLAN-001..008`, `UI-WARN-002..005`                 |
+| §5.5 Execution handoff                          | `UI-EXEC-001..002`                                     |
 | §6.2 Status badges, §6.3 Report tab             | `UI-REPORT-003`, `UI-STATUS-005`                       |
 | §6.3 Actions tab                                | `UI-STATUS-001..002`, `UI-STATUS-004`                  |
 | §6.3 Job details controls                       | `UI-EXEC-003..004`                                     |

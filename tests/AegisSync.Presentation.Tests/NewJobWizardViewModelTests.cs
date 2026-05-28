@@ -115,16 +115,17 @@ public sealed class NewJobWizardViewModelTests
         vm.PairsStep.LeftPath = @"C:\Source";
         vm.PairsStep.RightPath = @"H:\Dest";
 
-        await vm.NextAsync();   // legacy internal entry → prepare run: preflight, then compare
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.Equal("Prepare", vm.CurrentStepLabel);
-        Assert.True(vm.CanGoNext);
+        await vm.NextAsync();   // prepare run: preflight, compare, then combined review
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal("Plan review", vm.CurrentStepLabel);
+        Assert.False(vm.CanGoNext);
         Assert.True(vm.HasWizardStatus);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Equal(2, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Equal(@"C:\scratch\out.plan.json", vm.PlanPath);
         Assert.Equal(3, vm.PlanReviewStep.Actions.Count);
+        Assert.Equal(3, vm.PlanReviewStep.Review.Summary.TotalActions);
         Assert.Contains("Plan ready", vm.WizardStatusText);
     }
 
@@ -176,7 +177,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task NextAsync_FromCompare_ZeroActionPlan_SkipsPlanReviewForPair()
+    public async Task NextAsync_FromPairs_PreparesAllPairsBeforeCombinedReview()
     {
         var client = new FakeMasterControlClient
         {
@@ -214,17 +215,18 @@ public sealed class NewJobWizardViewModelTests
         var vm = new NewJobWizardViewModel(client);
         await vm.ApplyProfileAsync(summary);
 
-        await vm.NextAsync(); // pair 1 prepare: zero-action plan
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.True(vm.PlanReviewStep.HasNoActions);
+        await vm.NextAsync();
 
-        await vm.NextAsync(); // skip pair 1 review, prepare pair 2
-
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.Contains("Pair 2 of 2", vm.CurrentPairLabel);
-        Assert.Contains("plan review skipped", vm.WizardStatusText);
-        Assert.Equal(@"C:\scratch\pair-2.plan.json", vm.PlanPath);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal(2, client.PreflightCalls.Count);
+        Assert.Equal(4, client.ScanCalls.Count);
+        Assert.Equal(2, client.PlanCalls.Count);
+        Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
+        Assert.DoesNotContain("plan review skipped", vm.WizardStatusText);
+        Assert.Equal("2 plan artifacts prepared", vm.PlanPath);
         Assert.Single(vm.PlanReviewStep.Actions);
+        Assert.Equal("docs", Assert.Single(vm.PlanReviewStep.Actions).FolderPairId);
+        Assert.Equal(1, vm.PlanReviewStep.Review.Summary.TotalActions);
     }
 
     [Fact]
@@ -502,12 +504,10 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Photos", vm.JobName);
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.Equal(@"H:\AegisSyncJobs", vm.EndpointJobsFolder);
-        Assert.Equal("Pair 1 of 1: Photos", vm.CurrentPairLabel);
+        Assert.Equal("Photos", vm.CurrentPairLabel);
         Assert.Equal("Ignore", Assert.Single(vm.PlanReviewStep.Actions).Approval);
         Assert.False(vm.PlanReviewStep.IsApproved);
 
-        vm.Back();
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         vm.Back();
         Assert.True(returnedFromRun);
     }
@@ -632,7 +632,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task MultiPairProfile_ReviewsEachPairSerially_AndSubmitsAllPlans()
+    public async Task MultiPairProfile_ReviewsCombinedPlan_AndSubmitsAllPlans()
     {
         var client = new FakeMasterControlClient
         {
@@ -667,27 +667,27 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(2, vm.PairsStep.JobPairs.Count);
 
-        await vm.NextAsync(); // pair 1 prepare: preflight and compare
-        await vm.NextAsync(); // pair 1 review
-        vm.PlanReviewStep.Actions.Single().Approval = "Ignore";
-        vm.PlanReviewStep.IsApproved = true;
-        await vm.NextAsync(); // save pair 1, pair 2 prepare
-
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.Contains("Pair 2 of 2", vm.CurrentPairLabel);
-
-        await vm.NextAsync(); // pair 2 review
-        vm.PlanReviewStep.IsApproved = true;
+        await vm.NextAsync(); // prepare both pairs, then show one combined review
 
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.False(vm.ShowNextButton);
         Assert.True(vm.ShowRunButton);
-        Assert.Equal("Ignore", client.PlanApprovalCalls[0].Actions.Single().Approval);
+        Assert.Equal(2, vm.PlanReviewStep.Actions.Count);
+        Assert.Equal(2, client.PreflightCalls.Count);
+        Assert.Equal(4, client.ScanCalls.Count);
+        Assert.Equal(2, client.PlanCalls.Count);
+        Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
+        Assert.Contains("2 action", vm.PlanReviewStep.Summary);
+
+        var firstAction = vm.PlanReviewStep.Actions.First(a => a.FolderPairId == "photos");
+        firstAction.Approval = "Ignore";
+        vm.PlanReviewStep.IsApproved = true;
 
         vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
         await vm.SubmitAsync();
 
         Assert.Equal(2, client.PlanApprovalCalls.Count);
+        Assert.Equal("Ignore", client.PlanApprovalCalls[0].Actions.Single().Approval);
         Assert.Empty(client.Submissions);
         var group = Assert.Single(client.GroupSubmissions);
         Assert.Equal(2, group.Plans.Count);

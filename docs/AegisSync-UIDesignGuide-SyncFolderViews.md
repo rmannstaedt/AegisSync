@@ -34,6 +34,38 @@ It does not define the full sync engine, hashing engine, database schema, file-c
 
 The design should enable Codex to produce a concrete WPF UI proposal and an implementation plan for AegisSync.
 
+### 2.1 Current AegisSync decisions
+
+The current WPF plan-review implementation follows these concrete decisions:
+
+* Review is combined across all prepared folder pairs for the selected named job. The user should not review and approve one folder pair at a time.
+* The plan-review page is the final review surface before execution. After approval, a prominent `Run` command starts the reviewed work; there is no separate user-facing submit page.
+* The review grid is side-by-side: left item, planned action, right item, and reason.
+* Supported review modes are `Grouped by folder`, `Tree with files`, `Tree with filepath`, and `Folder summary`.
+* `Tree with filepath` is the preferred inspection mode for large trees because the left and right column headers show the current visible folder path with folder icons.
+* The review can be detached into a large resizable window. The detached view uses the same view model and selection state as the embedded view.
+* File rows are compact. Native Windows file-type icons are used where possible, file sizes are right-aligned in the relevant side column, and row height should be kept low enough for laptop screens.
+* Folder/path header rows use a very faint folder-yellow tint, a normal grid border, and folder icons so they are visually distinct without becoming decorative.
+* Folder rows should prioritize showing the folder path/name over statistics. Folder statistics are useful but secondary and may be shortened as space tightens.
+* Folder statistics use natural wording: `0 files`, `1 file`, `2 files`; `0 folders`, `1 folder`, `2 folders`.
+* In tree views, direct files may be shown before child folder rows when that makes ownership clearer; the current folder path remains the primary context.
+* Missing files and missing folders on either side are explicit: show `<not present>` rather than an empty cell.
+* Missing right-side folders show a muted folder icon, `<not present>`, and a tooltip explaining the source folder, target folder, and that AegisSync will create the target folder when included copied files require it.
+* Hover text is explanatory, not merely repetitive. File cells explain file decision/action/source/target. Reason cells explain why the file was selected. Folder-missing cells explain folder presence.
+* The selected-row details/footer text should name the file or folder first, then label the decision, action, and reason explicitly.
+* The action cell uses direct include/skip choices: a directional action glyph for inclusion and a `-` skip control. Skipped rows are greyed out across the full row.
+* Filters use human-friendly labels. The text filter has an explicit clear button.
+* Keyboard navigation is part of the review UI:
+
+  * `Left Arrow`: collapse the selected folder row.
+  * `Right Arrow`: expand the selected folder row and its subfolders.
+  * `Up Arrow`: move selection up one visible row.
+  * `Down Arrow`: move selection down one visible row. If there is no selection, select the topmost visible row.
+  * `Home`: select the first row in the current view, even if it is currently offscreen.
+  * `End`: select the last row in the current view, even if it is currently offscreen.
+* Folder expand/collapse should not require pixel-perfect mouse targeting. The icon and nearby
+  leading whitespace should activate the folder row toggle.
+
 ---
 
 ## 3. Key User Questions
@@ -661,6 +693,7 @@ For the first implementation of Tree with Files Inline Under Folders, include:
    * source info,
    * target info.
 5. Lazy expansion of folders.
+6. Keyboard collapse/expand and row navigation.
 
 Defer:
 
@@ -682,6 +715,8 @@ This view mode is acceptable only if the following are true:
 5. Folder rows summarize their contents.
 6. Large trees can be expanded gradually without freezing the UI.
 7. The view remains readable when folders contain both files and subfolders.
+8. Folder rows can be collapsed and expanded with the keyboard.
+9. Missing files and folders are shown explicitly rather than as blank space.
 
 If these criteria cannot be met cleanly, this mode should be deferred and the default should remain `Grouped Flat List by Folder`.
 
@@ -1171,6 +1206,11 @@ Brugge\upload to flickr & 500px\org
 ```
 
 Avoid showing full paths repeatedly in the main grid when they are long.
+
+When space is tight, folder path text is more important than folder statistics. Truncate folder
+paths from the front so the last path segments remain visible. If folder statistics cannot fit,
+drop or shorten them in this priority order: included/excluded counts first, then total size, then
+folder count, and only then file count.
 
 The full path should be available in:
 
