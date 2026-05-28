@@ -143,6 +143,10 @@ Scope guardrails (preserved):
 
 ## ADR-018 — Multi-pair wizard work is serially reviewed, durable, and per-file approvable
 
+Status: superseded for the primary user experience by ADR-022. The durable task, safe task ID,
+service-lifetime draining, per-file approval, and grouped submission parts remain valid. The serial
+per-folder-pair review decision is retained here as implementation history for Phase 8.5.
+
 Profiles can contain multiple folder pairs, but the user should not be forced into a dense all-at-once grid for approval. The UI may use `docs/screenshots/FreeFileSync interface.png` as a reference for the amount of state users need to inspect, but AegisSync should walk the user through consequences per folder pair.
 
 Decisions:
@@ -228,3 +232,33 @@ Decisions:
 - Existing run IDs are reserved for recovery/resume of already-created durable jobs and claims.
 - Submit/job stores reject duplicate durable execution artifacts rather than silently merging two
   independent runs into one job folder.
+
+## ADR-022 — Plan review is combined at run level, not serial by folder pair
+
+The primary WPF plan-review experience for a named job with multiple folder pairs is one combined
+run-level review workspace. Users should not be required to review "pair 1", "pair 2", and so on.
+The folder pair remains an internal execution, approval, reporting, and troubleshooting identity,
+but it is not the primary user-facing navigation model.
+
+Decisions:
+
+- The Run flow prepares all enabled folder pairs, then shows one combined plan-review page.
+- The combined review explains what will happen, where it will happen, and why, using folder
+  structure, action filters, summaries, and details rather than internal pair IDs.
+- The default view is Grouped by Folder. A full Tree with Files Inline Under Folders is also a
+  required view mode, with explicit folder ownership cues rather than indentation alone.
+- Folder Summary and action-first filtering are required review modes/behaviors.
+- Plan approval, save-as-draft, and Run operate on the combined review. There is no separate
+  submit page in the primary flow.
+- The implementation should use a virtualized flattened row projection rather than relying on WPF
+  `TreeView` or heavyweight grouping for large plans.
+- The master service still owns scan, preflight, plan creation, submission, execution, and reports.
+  Presentation owns review state and WPF owns only view mechanics.
+
+Consequences:
+
+- Phase 8.7 supersedes the Phase 8.5 serial folder-pair review UI.
+- ViewModels must map combined rows and user approval choices back to the correct underlying plan
+  artifact and action ID.
+- The UI should avoid exposing internal identifiers such as `pair-1` in primary text, especially in
+  warnings and review rows.

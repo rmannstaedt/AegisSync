@@ -28,8 +28,11 @@ AEGIS
 
 ## Implementation status
 
-Phases 0–9 of `docs/AegisSync-ImplementationPlan.md` are implemented and unit-tested, with
-follow-up hardening from the architecture/code review folded into the current workspace:
+The engine/service/deep-verification path through Phase 9 of
+`docs/AegisSync-ImplementationPlan.md` is implemented and unit-tested, with follow-up hardening from
+the architecture/code review folded into the current workspace. A new Phase 8.7 GUI architecture
+slice is outstanding: replace the serial folder-pair plan review with one combined
+folder-structured sync-plan review workspace.
 
 - Solution skeleton; Domain primitives (`RelativeFilePath`, manifest records, plans, actions,
   jobs, endpoint domain types, reports); manifest scan/hash via `ScanService` and
@@ -84,6 +87,9 @@ Implemented through Phase 8.5:
 - Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
   submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
   progress streams.
+- The serial review is now implementation history/current surface, not the target UX. Phase 8.7
+  keeps the internal child plan/group submission model but presents one combined run-level
+  folder-structured plan review to the user.
 
 Implemented through Phase 8.6 and follow-up hardening:
 
@@ -112,6 +118,10 @@ Implemented from Phase 9:
 
 Not yet implemented:
 
+- **Phase 8.7 GUI refresh** — combined run-level plan review across all enabled folder pairs,
+  Grouped by Folder default view, full Tree with Files Inline Under Folders, Folder Summary mode,
+  action filters, details pane, final confirmation summary, and one Run command for the combined
+  approved plan.
 - **Hardening phases** — quarantine/rename-incoming, right-to-left, two-way baseline + execution,
   operational hardening.
 - **Master-side stale-payload reaper** — deferred to Phase 11 (AEGIS→FIREBIRD direction).
@@ -154,11 +164,11 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Next recommended step: proceed to the next planned hardening slice, likely Phase 10 quarantine and
-rename-incoming policies. Phase 8.6 has HMAC-SHA256 ready-marker signatures for service-host and
-staged CLI flows, optional restricted-path policy, UI-visible pairing status, and suspicious-batch
-guards for overwrite waves, excessive overwrite bytes, same-size overwrite waves, and suspicious
-new-extension waves. Phase 9 deep verification is now available from CLI and WPF.
+Next recommended step: implement Phase 8.7, the combined folder-structured sync-plan review
+workspace. Use `docs/AegisSync-UIDesignGuide-SyncFolderViews.md` and Phase 8.7 in
+`docs/AegisSync-ImplementationPlan.md` as the steering documents. After that, return to the planned
+hardening path: Phase 10 quarantine/rename-incoming policies, then right-to-left, baseline/two-way,
+and operational hardening. Phase 9 deep verification is available from CLI and WPF.
 
 ## Session completion checklist
 

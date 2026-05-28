@@ -2,10 +2,12 @@
 
 ## Current state
 
-AegisSync is implemented through Phase 9 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
-Additional
-architecture/code-review hardening is applied around execution IDs, wizard tasks, and job-detail
-refresh behaviour.
+AegisSync's engine/service/deep-verification work is implemented through Phase 9 of the staged
+implementation plan in `docs/AegisSync-ImplementationPlan.md`. A new Phase 8.7 GUI architecture
+slice is outstanding: replacing the serial folder-pair plan review with one combined
+folder-structured sync-plan review workspace.
+Additional architecture/code-review hardening is applied around execution IDs, wizard tasks, and
+job-detail refresh behaviour.
 The local verified one-way sync engine, the file-based staged transfer protocol, job-level resume,
 the HTTP control channel, the `AegisSync.Presentation` ViewModel layer, and the
 `AegisSync.Presentation.Wpf` desktop client are all implemented end-to-end. The CLI control
@@ -86,6 +88,9 @@ Implemented through Phase 8.5:
 - Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
   submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
   progress streams.
+- The serial review is now treated as the current implemented surface, not the target UX. Phase 8.7
+  will keep the internal per-folder-pair plan artifacts and grouped submission, but replace the user
+  review flow with one combined run-level folder-structured review.
 
 Implemented through Phase 8.6 and follow-up hardening:
 
@@ -118,6 +123,10 @@ Implemented from Phase 9:
 
 Not yet implemented:
 
+- **Phase 8.7 GUI refresh** — combined run-level plan review across all enabled folder pairs,
+  Grouped by Folder default view, full Tree with Files Inline Under Folders, Folder Summary mode,
+  action filters, details pane, final confirmation summary, and one Run command for the combined
+  approved plan.
 - **Remaining hardening phases** — quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
 
@@ -192,14 +201,12 @@ AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onb
 
 ## Recommended next focus
 
-Phase 8.6 is implemented: service-host and staged CLI ready markers are signed with HMAC-SHA256
-pairing keys, endpoint destination roots are optional restricted mode rather than mandatory
-allowlists, the UI health banner surfaces pairing status, and submit/service paths block suspicious
-overwrite waves, excessive overwrite bytes, same-size overwrite waves, and suspicious
-new-extension waves before execution.
-
-Next focus: move to the next planned hardening slice, likely Phase 10 quarantine and
-rename-incoming policies. Delete-wave safety checks remain tied to future explicit delete actions.
+Phase 8.7 is now the next planned slice: replace the serial folder-pair plan review with the
+combined folder-structured sync-plan review workspace described in
+`docs/AegisSync-UIDesignGuide-SyncFolderViews.md` and tracked in
+`docs/AegisSync-ImplementationPlan.md`. After that GUI architecture slice, resume the remaining
+hardening path: Phase 10 quarantine/rename-incoming policies, then right-to-left, baseline/two-way,
+and operational hardening. Delete-wave safety checks remain tied to future explicit delete actions.
 
 ## Known priority
 

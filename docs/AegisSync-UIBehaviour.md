@@ -90,8 +90,13 @@ The UI shows whether a run used fast compare or checksum compare.
 ### UI-PLAN-001 — Plan review is mandatory before execution
 
 The user must be able to review proposed actions before execution.
-When a folder pair produces zero proposed actions, the UI should state that no changes were found
-during preparation and may skip the action-review screen for that pair.
+For named jobs with multiple folder pairs, the primary review experience should be one combined
+run-level review across all enabled folder pairs, not a serial page-by-page review of internal pair
+IDs. Folder-pair identity may remain available internally and in details where needed for audit,
+execution, or troubleshooting.
+
+When the combined prepared run produces zero proposed actions, the UI should state that no changes
+were found during preparation and may skip the action-review screen.
 
 ### UI-PLAN-002 — Plan summaries are visible
 
@@ -101,7 +106,9 @@ should be shown in human-readable units such as KB, MB, or GB.
 
 ### UI-PLAN-003 — Plan actions can be filtered and counted
 
-The UI should allow filtering by folder pair, action type, reason, approval/status, conflict state, and error state.
+The UI should allow filtering by action type, folder/location scope, reason, approval/status,
+conflict state, and error state. Filtering by internal folder-pair identity may be available in
+diagnostics or advanced details, but it should not be the primary way a user reviews the plan.
 The UI should show counts and byte totals for the current visible action set.
 
 ### UI-PLAN-004 — Safe action editing only

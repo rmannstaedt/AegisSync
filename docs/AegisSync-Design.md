@@ -181,7 +181,9 @@ mode and synchronization mode.
 ### Stage 2 — Plan review
 
 Show actions, summaries, filters, conflicts, errors, total bytes, and safe editing options before
-execution.
+execution. For a named job with multiple folder pairs, the primary review experience should be one
+combined run-level plan that can still explain the source/target roots and internal folder-pair
+mapping when needed.
 
 ### Stage 3 — Sync execution
 

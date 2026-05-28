@@ -202,8 +202,9 @@ Two-way synchronization should come later, after baseline state and conflict han
 Current status: the core engine, staged transfer protocol, endpoint verification,
 console-runnable master/endpoint service host, job-level resume, HTTP control channel, WPF control
 surface, durable wizard tasks, grouped multi-pair review/submission, endpoint trust hardening,
-suspicious-plan guards, and deep verification from CLI/WPF (Phases 0–9 in
-`docs/AegisSync-ImplementationPlan.md`) are implemented.
+suspicious-plan guards, and deep verification from CLI/WPF are implemented. The next planned GUI
+architecture slice is Phase 8.7: replacing the current serial folder-pair plan review with one
+combined folder-structured run-level review workspace.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation

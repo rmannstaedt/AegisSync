@@ -92,6 +92,9 @@ You can currently:
 
 Still not implemented:
 
+- Combined folder-structured run-level plan review for multi-pair named jobs. The current WPF
+  review can submit grouped multi-pair work, but the user still reviews one folder pair at a time;
+  Phase 8.7 replaces that with one combined review workspace.
 - Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
 - Two-way sync, right-to-left execution, and quarantine/rename-incoming workflows.

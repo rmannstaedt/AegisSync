@@ -114,10 +114,15 @@ exists only on non-authoritative side, conflict, file unreadable, or source chan
 ### FR-016 — Plan review stage
 
 The GUI shall allow the user to review the generated sync plan before execution.
+For a named job with multiple folder pairs, the primary GUI review shall be a combined run-level
+review across all enabled folder pairs rather than a required serial review of each internal folder
+pair.
 
 ### FR-017 — Plan filtering
 
-The GUI should allow filtering by folder pair, action type, status, conflict state, and error state.
+The GUI should allow filtering by action type, folder/location scope, status, conflict state, and
+error state. Internal folder-pair identity may remain available for audit/troubleshooting, but it
+should not be the main user-facing review axis.
 
 ### FR-018 — Plan editing
 

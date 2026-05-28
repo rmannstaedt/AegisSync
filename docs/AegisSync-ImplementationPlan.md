@@ -181,8 +181,9 @@ original phase ordering.
 | 7 | Implemented | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Master-side stale staged payload reaper is deferred until the reverse-direction staging model in Phase 11. |
 | 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/job-definitions pages, pause/resume/cancel. | Production deployment polish remains Phase 14. |
 | 8.1 | Implemented | Wizard scan/plan/preflight/profile-backed definition endpoints and WPF wizard/definition editing integration. | Older synchronous endpoints remain for compatibility. |
-| 8.5 | Implemented | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection, required named jobs, and rerun-from-previous-job loading. Follow-up hardening added safe task IDs and service-lifetime task draining. | Long-term scratch/report retention remains Phase 14. |
+| 8.5 | Implemented for the current product surface | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection, required named jobs, and rerun-from-previous-job loading. Follow-up hardening added safe task IDs and service-lifetime task draining. | The serial folder-pair review flow is intentionally superseded by the combined folder-structured review workspace in Phase 8.7. Long-term scratch/report retention remains Phase 14. |
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
+| 8.7 | Outstanding | Current WPF plan review can review and submit grouped multi-pair work, but the user still reviews one folder pair at a time. | Replace the serial review with one combined run-level sync-plan review workspace using the folder-structured design in `docs/AegisSync-UIDesignGuide-SyncFolderViews.md`: grouped-folder default view, full tree-with-inline-files mode, folder summary mode, action filters, details pane, final confirmation summary, and one Run action for all reviewed pairs. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -194,10 +195,27 @@ original phase ordering.
 
 1. **Local verified one-way sync** — Phases 0–3. No services, no WPF, no network. Driven by tests and the CLI.
 2. **Staged transfer with master and endpoint roles** — Phases 4–7. In-process first; then split across two service-host processes; then resumable.
-3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, and 8.6. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, and suspicious-plan guards.
+3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, 8.6, and 8.7. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, suspicious-plan guards, and the combined folder-structured sync-plan review workspace.
 
-Phases 9+ are still outstanding advanced features and hardening, with a few forward-compatible
-schema hooks already present.
+Phase 8.7 is the next outstanding GUI architecture slice. Phases 10+ are still outstanding advanced
+features and hardening, with a few forward-compatible schema hooks already present.
+
+### Current outstanding action order
+
+The implementation plan review on 2026-05-28 leaves the following major outstanding actions:
+
+1. Implement Phase 8.7, replacing the serial folder-pair plan review with the combined
+   folder-structured sync-plan review workspace.
+2. Keep the deferred Phase 8.6 safety follow-ups queued until their prerequisite product surfaces
+   exist: delete-wave detection and scheduled-job guard coverage.
+3. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
+   and tests.
+4. Implement Phase 11 one-way right-to-left planning and execution.
+5. Implement Phase 12 durable baseline state for future two-way sync.
+6. Implement Phase 13 two-way planning, conflict review, execution, and reports.
+7. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
+   pairing/setup bundles, ACL/service-account hardening, throttling, retention, and report-history
+   polish.
 
 ---
 
@@ -1168,11 +1186,13 @@ confirm the job appears in Jobs and produces a report.
 
 Make the GUI workflow production-shaped before deep verification and later sync modes add more
 complexity. Phase 8.5 turns scan/plan/preflight into durable, observable, cancellable master-owned
-tasks; it also defines the multi-pair review model and the per-file approval surface.
+tasks; it also defines the first multi-pair review model and the per-file approval surface.
 
 The dense multi-folder-pair layout in `docs/screenshots/FreeFileSync interface.png` is kept as a
-reference for the kind of information users need to see, not as a layout to copy directly. AegisSync
-should walk the user through consequences per folder pair so large jobs remain understandable.
+reference for the kind of information users need to see, not as a layout to copy directly. The
+implemented Phase 8.5 review walks the user through consequences per folder pair; Phase 8.7 replaces
+that serial user flow with a combined folder-structured review while preserving the internal
+per-folder-pair plan artifacts.
 
 ### Engineering work
 
@@ -1209,8 +1229,12 @@ Multi-pair workflow:
 - To run saved work again, the user selects a named job on the Jobs page and chooses `Run`; the wizard
   begins a fresh preflight/plan-review/submission sequence without reusing an old run ID. Previous
   run/job-group rerun paths still load the prior definition for review and fresh submission.
-- For a saved definition with N folder pairs, produce N plan artifacts and review them serially in the wizard.
-- The review UI shows "folder pair X of N", pair name/id, left/right roots, compare mode, sync mode, counts, warnings, and plan artifact path.
+- For a saved definition with N folder pairs, the current implementation produces N plan artifacts
+  and reviews them serially in the wizard. Phase 8.7 keeps the internal plan artifacts but presents
+  the user with one combined run-level review.
+- The current serial review UI shows "folder pair X of N", pair name/id, left/right roots, compare
+  mode, sync mode, counts, warnings, and plan artifact path. Phase 8.7 hides internal pair numbers
+  from the primary review flow.
 - If any folder pair fails preflight or cannot produce a valid plan, no pair in the current job is submitted for execution until the user resolves the issue and all selected job pairs pass preflight.
 - Submission creates a coherent parent job/run concept or equivalent grouping so the Jobs page can show both overall progress and per-folder-pair progress. Individual child runs may still exist internally, but the user sees one job with multiple progress streams.
 
@@ -1397,6 +1421,188 @@ Track this as a Phase 8.6 completion follow-up once the prerequisite product sur
   suspicious-batch guard used by CLI submit, CLI execute, HTTP submit, and service submission.
 - Update the safety requirements, CLI/service documentation, and tests at the same time so
   delete-wave and scheduled-job guard behavior are described consistently.
+
+---
+
+## Phase 8.7 — Combined folder-structured sync-plan review workspace
+
+Status: outstanding. The current WPF workflow can prepare and submit grouped multi-pair work, but
+the plan-review experience is still serial per folder pair. Phase 8.7 replaces that user flow with
+one combined run-level review workspace.
+
+### Purpose
+
+Make the folder-sync plan review page the trustworthy center of the GUI. A user should review one
+coherent run plan, not click through each folder pair. The UI should answer what will happen,
+where it will happen, and why, while preserving the internal folder-pair identity needed for
+execution, approvals, reports, and recovery.
+
+This phase implements the folder-structured design in
+`docs/AegisSync-UIDesignGuide-SyncFolderViews.md`.
+
+### Engineering work
+
+Run-preparation workflow:
+
+- Change the WPF Run flow from serial `Prepare -> Plan review` per folder pair to:
+  `Prepare all folder pairs -> Combined plan review -> Run`.
+- Prepare all enabled folder pairs in the selected named job before plan review is shown.
+- Keep folder-pair IDs, source/target roots, plan paths, task IDs, and approval mappings internally,
+  but do not make the user review the job by internal pair numbers.
+- Block the combined review if any folder pair has a blocking preflight error. Warnings remain
+  visible in the combined prepare summary.
+- If all folder pairs produce zero proposed actions, show a clear "No changes found" result and do
+  not show an empty action-review page.
+- Keep `Back` behavior explicit: if preparation is still running, ask whether to stop preparation;
+  if review is already built, return to the Jobs page or previous stable entry point without
+  resurrecting the removed ad-hoc folder-pair entry form.
+
+Presentation model:
+
+- Introduce a dedicated sync-plan review model in `AegisSync.Presentation`, for example:
+  - `SyncPlanReviewViewModel`;
+  - `SyncPlanSummaryViewModel`;
+  - `SyncPlanActionFilterViewModel`;
+  - `SyncPlanViewMode`;
+  - `SyncPlanRowViewModel`;
+  - `FolderGroupRowViewModel`;
+  - `FolderTreeHeaderRowViewModel`;
+  - `DirectChildrenLabelRowViewModel`;
+  - `FileSyncRowViewModel`;
+  - `FolderSummaryRowViewModel`;
+  - `SyncDecisionDetailsViewModel`.
+- Add an adapter from the current list of `PlanResultDto` artifacts into a normalized review model
+  that can aggregate actions across all folder pairs.
+- Preserve enough hidden identity on each row to map user choices back to the correct plan artifact
+  and action ID.
+- Enrich Application DTOs only where the UI cannot otherwise answer required user questions, such
+  as source/target full paths, source/target size, modified timestamps, readable action reason,
+  warning/error detail, and root display context.
+
+WPF view:
+
+- Replace the current plan-review grid with a dedicated review surface rather than adding more
+  columns to the existing table.
+- Provide a top Sync Plan Summary with counts and human-readable byte totals. Summary numbers
+  should act as filters where practical.
+- Provide action filters for `All`, `Will copy`, `Will update`, `Target only`, `Will delete`,
+  `Skipped`, `Excluded`, `Conflicts`, `Errors`, and `Warnings` as those action classes become
+  available.
+- Provide a search box that combines with the active action filter and folder scope.
+- Provide a stable details pane explaining the selected folder or file: decision, reason, source
+  details, target details, warnings, and errors.
+- Keep `Plan approved`, `Save as draft`, and the final `Run` command in the bottom action area.
+  The run starts from this approved combined review; there is no separate submit page.
+
+Required view modes:
+
+- **Grouped by Folder** is the default. It shows folder group headers plus file rows so the user can
+  understand which files belong to which folders while still focusing on the proposed actions.
+- **Tree with Files Inline Under Folders** must be implemented, not left as a design note. Use
+  visible folder blocks, direct-children labels, guide rails or equivalent ownership cues, and
+  hover/selection behavior that makes the containing folder clear without relying on indentation
+  alone.
+- **Folder Summary** shows folder-level aggregate rows with counts, action categories, warnings,
+  errors, and included bytes. Clicking a folder or number filters/drills into the file list.
+- **Action-first filtering** is available through summary/filter controls and combines with the
+  selected structural mode.
+
+Action editing:
+
+- Preserve current safe per-file choices for one-way jobs: process/include or ignore/skip.
+- Show deactivated/skipped rows as visually deactivated across the whole row, not only in the action
+  icon.
+- Persist choices into the underlying plan artifacts before execution, including the correct child
+  plan when a combined review spans multiple folder pairs.
+- Keep future two-way choices in the model shape, but do not implement two-way conflict resolution
+  before Phases 12 and 13.
+
+Performance and architecture:
+
+- Prefer a virtualized flattened row projection over a WPF `TreeView` or heavy
+  `CollectionViewSource` grouping for large plans.
+- Compute folder summaries once per plan-review model and update them in batches when filters or
+  approval choices change.
+- Avoid creating visual elements for every row in a large plan up front.
+- Keep all review state, filtering, row projection, and command enablement in
+  `AegisSync.Presentation`. WPF code-behind remains limited to WPF mechanics.
+- The master service still owns scan, preflight, plan creation, submission, execution, resume, and
+  reports. The UI does not perform long-running file work.
+
+### User-testable deliverable
+
+The user can select a named job with multiple folder pairs, choose `Run`, wait for one combined
+prepare step, then review all proposed actions in one folder-structured workspace. The user can
+switch between Grouped by Folder, Tree with Files Inline, and Folder Summary modes; filter by action
+category; select any row to see a plain-language explanation; skip selected actions; save a draft;
+approve the combined plan; and start the run with one `Run` command.
+
+### Manual test procedure
+
+1. Create a named job with at least two folder pairs, including one pair with no changes and one pair
+   with several new files in nested folders.
+2. Choose `Run` from the Jobs page.
+3. Confirm the Prepare page runs all enabled folder pairs and shows a single run-level outcome.
+4. Confirm missing destination folders or other warnings are written in user language using the
+   folder path, not internal names such as `pair-1`.
+5. Confirm the plan-review page shows one combined action set and does not require clicking through
+   "pair 1", "pair 2", and so on.
+6. Switch between Grouped by Folder, Tree with Files Inline, and Folder Summary modes.
+7. Filter to `Will copy`, search for a filename, select a file row, and confirm the details pane
+   explains why the file is included and what will happen.
+8. Skip one file, confirm the whole row deactivates visually, save as draft, reload the draft, and
+   confirm the skip choice remains.
+9. Approve the combined plan and choose `Run`.
+10. Confirm the Jobs page shows one named-job run/group while reports preserve per-action choices and
+    the internal folder-pair/action mapping.
+
+### What this proves
+
+- AegisSync can review a multi-folder-pair job as one coherent user task while preserving the
+  execution artifacts needed by the master service.
+- Folder ownership is clear enough for large photo/media/document trees without forcing the user to
+  infer ownership from indentation or internal folder-pair IDs.
+- The plan review page explains both consequence and reason before execution.
+- Safe plan edits remain durable and auditable.
+
+### What is still simulated / not implemented
+
+- Right-to-left execution and two-way conflict resolution remain Phases 11-13. The review model may
+  be shaped for those modes, but unsupported execution modes must still be rejected or disabled.
+- Quarantine and rename-incoming controls depend on Phase 10 executable actions.
+- Final custom styling, column customization, and advanced hover cards may be iterative UI polish as
+  long as the required view modes and details pane are present.
+- Scratch artifact retention and report-history polish remain Phase 14 unless they block correctness.
+
+### Automated tests
+
+- Presentation tests for combined all-pair preparation state, including one pair with no actions and
+  one pair with actions.
+- Presentation tests for row-model aggregation, folder summaries, human-readable action/reason
+  labels, human-readable byte sizes, and details-pane content.
+- Presentation tests for each view mode projection:
+  - Grouped by Folder;
+  - Tree with Files Inline Under Folders, including direct-children labels;
+  - Folder Summary.
+- Presentation tests for filter/search composition and summary-card click filtering.
+- Presentation tests proving approval/skip choices map back to the correct plan action even when
+  multiple folder pairs contain the same relative path.
+- Presentation tests proving a combined review cannot run before approval and cannot run when a
+  blocking preflight error exists.
+- WPF smoke coverage for a small combined multi-pair review, mode switch, skip action, draft save/load,
+  and final Run command.
+
+### Exit criteria
+
+- The WPF Run flow no longer exposes serial folder-pair review pages.
+- A multi-pair named job is prepared and reviewed as one combined run-level plan.
+- The default review mode is grouped by folder, and the full tree-with-inline-files mode is
+  implemented.
+- Folder summaries, action filters, search, details pane, draft save/load, approval, and Run are
+  all available in the combined review.
+- User-facing text avoids internal identifiers unless the user opens diagnostic/internal details.
+- All changed ViewModels are covered by focused Presentation tests, and relevant WPF smoke tests are
+  updated.
 
 ---
 
