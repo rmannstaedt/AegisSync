@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace AegisSync.Service.Http;
 
 // Phase 8 (ADR-014): minimal-API surface for the master service's loopback HTTP control channel.
@@ -372,12 +374,19 @@ public static class MasterHttpEndpoints
     private static IResult GetHealth(MasterServiceOptions options) => Results.Ok(new MasterHealth(
         Status: "ok",
         Role: "master",
-        Version: typeof(MasterHttpEndpoints).Assembly.GetName().Version?.ToString() ?? "0.0.0",
+        Version: DisplayVersion,
         ReadyMarkerSigningEnabled: options.ReadyMarkerSigningEnabled,
         MasterId: options.MasterId,
         EndpointId: options.EndpointId,
         KeyId: options.KeyId,
         EndpointJobsFolder: options.EndpointJobsFolder));
+
+    private static string DisplayVersion =>
+        typeof(MasterHttpEndpoints).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion
+        ?? typeof(MasterHttpEndpoints).Assembly.GetName().Version?.ToString()
+        ?? "0.0.0";
 
     private static string ShortRunId(string runId) =>
         runId.Length <= 8 ? runId : runId[..8];
