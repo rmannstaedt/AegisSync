@@ -9,6 +9,7 @@ public sealed class ServiceStatusViewModelTests
         var vm = new ServiceStatusViewModel(client);
         await vm.RefreshAsync();
         Assert.Equal(MasterConnectionState.Ok, vm.MasterState);
+        Assert.Contains("pairing", vm.MasterMessage);
         Assert.NotNull(vm.LastSuccessAt);
     }
 

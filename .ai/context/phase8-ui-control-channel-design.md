@@ -12,7 +12,7 @@ Per UIConcept §9, the buildable Phase 8 surface is:
 - Service status banner (master + endpoint reachability).
 - Jobs page (list + details + events + report tab).
 - New-Job wizard (Pairs → Preflight → Compare → Plan review → Submit).
-- Profiles page (CRUD).
+- Job definitions page (saved definitions backed by profile JSON).
 - Reports page (history list).
 
 Out of scope for Phase 8:
@@ -30,7 +30,7 @@ All endpoints use `application/json` request/response bodies and `System.Text.Js
 
 | Method | Path                         | Body          | Response                          | Notes |
 |--------|------------------------------|---------------|-----------------------------------|-------|
-| GET    | `/healthz`                   | —             | `{ "status": "ok", "role": "master", "version": "..." }` | Cheap. |
+| GET    | `/health`                    | —             | `{ "status": "ok", "role": "master", "version": "..." }` | Cheap. |
 | GET    | `/jobs`                      | —             | `JobSummaryDto[]`                 | All jobs newest-first. |
 | GET    | `/jobs/{runId}`              | —             | `JobStatusDto`                    | Includes per-action state counts and overall status. |
 | GET    | `/jobs/{runId}/events`       | `?since=<idx>`| `ActionEventDto[]`                | Replays `action-events.jsonl`. `since` is the last event index seen. |

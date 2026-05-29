@@ -44,11 +44,12 @@ public sealed class JobStoreIntegrationTests : IDisposable
     public async Task LoadJob_ReadsBackPlanAndMetadata()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
-        var created = await store.CreateJobAsync(MakePlan("smoke-2"), profileId: "p1");
+        var created = await store.CreateJobAsync(MakePlan("smoke-2"), profileId: "p1", displayName: "Photos");
 
         var loaded = await store.LoadJobAsync("smoke-2");
         Assert.Equal("smoke-2", loaded.RunId);
         Assert.Equal("p1", loaded.Metadata.ProfileId);
+        Assert.Equal("Photos", loaded.Metadata.DisplayName);
         Assert.Equal(created.Plan.Actions.Count, loaded.Plan.Actions.Count);
     }
 
@@ -82,6 +83,41 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task EventLog_ReadAll_AllowsConcurrentWriterAndIgnoresPartialTrailingLine()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-live-read"));
+        var eventLogPath = Path.Combine(job.JobFolder, "action-events.jsonl");
+
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "first"
+        });
+
+        await using var stream = new FileStream(
+            eventLogPath,
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.Read,
+            bufferSize: 4096,
+            useAsync: true);
+        var partial = System.Text.Encoding.UTF8.GetBytes("{\"actionId\"");
+        await stream.WriteAsync(partial);
+        await stream.FlushAsync();
+
+        var events = new List<ActionEvent>();
+        await foreach (var e in job.EventLog.ReadAllAsync()) events.Add(e);
+
+        var ev = Assert.Single(events);
+        Assert.Equal("act-0001", ev.ActionId);
+        Assert.Equal(ActionState.CopyingToStaging, ev.ToState);
+    }
+
+    [Fact]
     public async Task WriteCurrentState_WritesValidJson()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
@@ -106,5 +142,28 @@ public sealed class JobStoreIntegrationTests : IDisposable
 
         await Assert.ThrowsAsync<InvalidDataException>(() =>
             store.CreateJobAsync(MakePlan(@"..\escape")));
+    }
+
+    [Fact]
+    public async Task CreateJob_ExistingRunId_ThrowsInsteadOfMergingArtifacts()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var original = await store.CreateJobAsync(MakePlan("same-run"));
+        await original.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2026, 5, 26, 12, 0, 0, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.Finalized,
+            Message = "old run"
+        });
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            store.CreateJobAsync(MakePlan("same-run")));
+
+        var events = new List<ActionEvent>();
+        await foreach (var ev in original.EventLog.ReadAllAsync()) events.Add(ev);
+        Assert.Single(events);
+        Assert.Equal("old run", events[0].Message);
     }
 }

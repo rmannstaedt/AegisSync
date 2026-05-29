@@ -23,8 +23,11 @@ public class PreflightServiceTests
         });
 
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
-        Assert.Contains(results, r => r.Code == "PREFLIGHT_LEFT_MISSING"
-            && r.Severity == PreflightSeverity.Error);
+        var issue = Assert.Single(results, r => r.Code == "PREFLIGHT_LEFT_MISSING");
+        Assert.Equal(PreflightSeverity.Error, issue.Severity);
+        Assert.Equal("Source folder does not exist.", issue.Message);
+        Assert.Equal(@"C:\Left", issue.Subject);
+        Assert.DoesNotContain("Pair", issue.Message);
     }
 
     [Fact]
@@ -41,8 +44,11 @@ public class PreflightServiceTests
         });
 
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
-        Assert.Contains(results, r => r.Code == "PREFLIGHT_RIGHT_MISSING"
-            && r.Severity == PreflightSeverity.Warning);
+        var issue = Assert.Single(results, r => r.Code == "PREFLIGHT_RIGHT_MISSING");
+        Assert.Equal(PreflightSeverity.Warning, issue.Severity);
+        Assert.Equal("Destination folder does not exist. AegisSync will create it when the run starts.", issue.Message);
+        Assert.Equal(@"C:\Right", issue.Subject);
+        Assert.DoesNotContain("Pair", issue.Message);
     }
 
     [Fact]
@@ -99,5 +105,40 @@ public class PreflightServiceTests
 
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
         Assert.DoesNotContain(results, r => r.Severity == PreflightSeverity.Error);
+    }
+
+    [Fact]
+    public void Run_ProfileWithEndpoints_RequiresReachableEndpointJobsFolder()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        var profile = new SyncProfile
+        {
+            Id = "p1",
+            Name = "Test",
+            FolderPairs =
+            [
+                new FolderPair
+                {
+                    Id = "p",
+                    LeftPath = @"C:\Left",
+                    RightPath = @"C:\Right",
+                    IsEnabled = true,
+                    RightEndpointId = "aegis"
+                }
+            ],
+            Endpoints = [new EndpointDefinition { Id = "aegis", MachineName = "AEGIS" }]
+        };
+
+        var missing = new PreflightService(fs).Run(profile, @"C:\Jobs");
+        Assert.Contains(missing, r => r.Code == "PREFLIGHT_ENDPOINT_JOBS_NOT_CONFIGURED"
+            && r.Severity == PreflightSeverity.Error);
+
+        fs.AddDirectory(@"C:\EndpointJobs");
+        var reachable = new PreflightService(fs).Run(profile, @"C:\Jobs", endpointJobsFolder: @"C:\EndpointJobs");
+        Assert.Contains(reachable, r => r.Code == "PREFLIGHT_ENDPOINT_JOBS_REACHABLE"
+            && r.Severity == PreflightSeverity.Info);
     }
 }

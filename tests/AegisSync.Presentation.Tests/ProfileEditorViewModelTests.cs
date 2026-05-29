@@ -1,0 +1,135 @@
+namespace AegisSync.Presentation.Tests;
+
+public sealed class ProfileEditorViewModelTests
+{
+    [Fact]
+    public void Options_ExposeFriendlyLabelsForStableValues()
+    {
+        var vm = new ProfileEditorViewModel(new FakeMasterControlClient());
+
+        Assert.Collection(
+            vm.SyncModeOptions,
+            option => AssertOption(option, "OneWayLeftToRight", "Left to right"),
+            option => AssertOption(option, "OneWayRightToLeft", "Right to left"),
+            option => AssertOption(option, "TwoWay", "Synchronise"));
+        Assert.Collection(
+            vm.CompareModeOptions,
+            option => AssertOption(option, "Fast", "Fast"),
+            option => AssertOption(option, "Checksum", "Checksum"));
+    }
+
+    [Fact]
+    public async Task PickLeftForPair_UpdatesRequestedPairOnly()
+    {
+        var picker = new FakeFolderPicker(@"D:\Picked");
+        var vm = new ProfileEditorViewModel(new FakeMasterControlClient(), picker);
+        var first = Pair("first", @"D:\First", @"H:\First");
+        var second = Pair("second", @"D:\Second", @"H:\Second");
+        vm.FolderPairs.Add(first);
+        vm.FolderPairs.Add(second);
+        vm.SelectedPair = first;
+
+        await vm.PickLeftForPairAsync(second);
+
+        Assert.Equal(@"D:\First", first.LeftPath);
+        Assert.Equal(@"D:\Picked", second.LeftPath);
+        Assert.Equal("Pick LEFT path for pair", picker.Title);
+        Assert.Equal(@"D:\Second", picker.InitialPath);
+    }
+
+    [Fact]
+    public async Task Save_TreatsProfileFolderPairsAsEnabled()
+    {
+        var client = new FakeMasterControlClient();
+        client.ProfilesByName["photos"] = new ProfileDto(
+            "1",
+            "profile-1",
+            "Photos",
+            [new FolderPairDto(
+                "photos", "Photos", false,
+                @"D:\Photos", @"H:\Photos",
+                null, null,
+                "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                "ReportOnly", "LeaveUnresolved")],
+            []);
+        var vm = new ProfileEditorViewModel(client);
+
+        await vm.LoadAsync("photos");
+        await vm.SaveAsync();
+
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.True(Assert.Single(saved.Profile.FolderPairs).IsEnabled);
+    }
+
+    [Fact]
+    public async Task LoadCopy_SaveCreatesNewNamedJob()
+    {
+        var client = new FakeMasterControlClient();
+        client.Profiles.Add(new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos", 1));
+        client.ProfilesByName["photos"] = new ProfileDto(
+            "1",
+            "photos",
+            "Photos",
+            [new FolderPairDto(
+                "photos", "Photos", true,
+                @"D:\Photos", @"H:\Photos",
+                null, null,
+                "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                "ReportOnly", "LeaveUnresolved")],
+            []);
+        var vm = new ProfileEditorViewModel(client);
+
+        var loaded = await vm.LoadCopyAsync("photos");
+        await vm.SaveAsync();
+
+        Assert.True(loaded);
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal("photos-copy", saved.Name);
+        Assert.Equal("Photos copy", saved.Profile.Name);
+        Assert.Equal("photos-copy", vm.ProfileName);
+    }
+
+    [Fact]
+    public async Task NewProfile_SaveUsesVisibleJobNameAsStorageKey()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new ProfileEditorViewModel(client);
+        vm.NewProfile();
+        vm.ProfileDisplayName = "Archive job";
+        vm.FolderPairs.Add(Pair("archive", @"D:\Archive", @"H:\Archive"));
+
+        await vm.SaveAsync();
+
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal("archive-job", saved.Name);
+        Assert.Equal("Archive job", saved.Profile.Name);
+        Assert.Equal("archive-job", vm.ProfileName);
+    }
+
+    private static EditableFolderPair Pair(string id, string left, string right) => new()
+    {
+        Id = id,
+        DisplayName = id,
+        LeftPath = left,
+        RightPath = right
+    };
+
+    private static void AssertOption(EditorChoiceOption option, string value, string label)
+    {
+        Assert.Equal(value, option.Value);
+        Assert.Equal(label, option.Label);
+    }
+
+    private sealed class FakeFolderPicker(string pickedPath) : IFolderPicker
+    {
+        public string? Title { get; private set; }
+        public string? InitialPath { get; private set; }
+
+        public Task<string?> PickFolderAsync(string? title = null, string? initialPath = null)
+        {
+            Title = title;
+            InitialPath = initialPath;
+            return Task.FromResult<string?>(pickedPath);
+        }
+    }
+}

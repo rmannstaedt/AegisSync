@@ -70,6 +70,93 @@ public sealed class MasterPlanSubmissionServiceTests
     }
 
     [Fact]
+    public async Task ProcessAsync_StoresNamedJobDefinitionMetadata()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(Plan()), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "submit-run",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now,
+                JobDefinitionName = "photos",
+                JobName = "Photos"
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal("photos", store.CreatedJob?.Metadata.ProfileId);
+        Assert.Equal("Photos", store.CreatedJob?.Metadata.DisplayName);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SuspiciousPlan_FailsBeforeCreatingJob()
+    {
+        var plan = Plan() with
+        {
+            Actions = Enumerable.Range(1, 20).Select(i => new SyncAction
+            {
+                ActionId = $"act-{i:0000}",
+                RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
+                Type = SyncActionType.CopyOverwrite,
+                Reason = ActionReason.Different,
+                ExpectedSizeBytes = 100
+            }).ToArray()
+        };
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(plan), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-suspicious",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("suspicious-batch", result.Message);
+        Assert.Null(store.CreatedJob);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SuspiciousPlanWithSafetyOverride_Executes()
+    {
+        var plan = Plan() with
+        {
+            Actions = Enumerable.Range(1, 20).Select(i => new SyncAction
+            {
+                ActionId = $"act-{i:0000}",
+                RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
+                Type = SyncActionType.CopyOverwrite,
+                Reason = ActionReason.Different,
+                ExpectedSizeBytes = 100
+            }).ToArray()
+        };
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(plan), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-reviewed",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now,
+                SafetyOverrideApproved = true
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        Assert.NotNull(store.CreatedJob);
+    }
+
+    [Fact]
     public async Task ProcessAsync_UserCancellation_MarksJobCancelled()
     {
         var store = new FakeJobStore();
@@ -178,6 +265,7 @@ public sealed class MasterPlanSubmissionServiceTests
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
             string? profileId = null,
+            string? displayName = null,
             CancellationToken cancellationToken = default)
         {
             var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate) ? "generated" : plan.RunIdCandidate;
@@ -185,7 +273,13 @@ public sealed class MasterPlanSubmissionServiceTests
             {
                 RunId = runId,
                 JobFolder = Path.Combine("jobs", runId),
-                Metadata = new JobMetadata { RunId = runId, CreatedAt = Now, ProfileId = profileId },
+                Metadata = new JobMetadata
+                {
+                    RunId = runId,
+                    CreatedAt = Now,
+                    ProfileId = profileId,
+                    DisplayName = displayName
+                },
                 Plan = plan,
                 EventLog = new FakeActionEventLog()
             };

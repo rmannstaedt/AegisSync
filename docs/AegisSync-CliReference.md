@@ -1,8 +1,12 @@
 # AegisSync CLI Reference
 
 This is the user-facing reference for `aegissync` and the console-runnable `AegisSync.Service` host
-as they exist today (post-Phase 6).
+as they exist today (post-Phase 9 deep verification, with trusted endpoint pairing and
+optional restricted-path policy).
 Every command, every option, every exit code, every artifact it produces — with examples.
+
+Implementation note: all staged master/endpoint paths require a shared pairing key. `--allowlist`
+is optional restricted-path mode; it is not the primary trust boundary.
 
 The CLI binary is `aegissync.exe` (Windows apphost) or `aegissync.dll` (run via `dotnet aegissync.dll`).
 Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identically.
@@ -20,15 +24,17 @@ Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identicall
    - 3.4 [`plan`](#34-plan)
    - 3.5 [`profile new` / `show` / `validate`](#35-profile)
    - 3.6 [`preflight`](#36-preflight)
-   - 3.7 [`execute`](#37-execute)
-   - 3.8 [`report`](#38-report)
-   - 3.9 [`master stage-file`](#39-master-stage-file)
-   - 3.10 [`master read-result`](#310-master-read-result)
-   - 3.11 [`endpoint process-once`](#311-endpoint-process-once)
-   - 3.12 [`endpoint run`](#312-endpoint-run)
-   - 3.13 [`submit`](#313-submit)
-   - 3.14 [`status`](#314-status)
-   - 3.15 [`abandoned list` / `abandoned show`](#315-abandoned)
+   - 3.7 [`verify`](#37-verify)
+   - 3.8 [`execute`](#38-execute)
+   - 3.9 [`report`](#39-report)
+   - 3.10 [`master stage-file`](#310-master-stage-file)
+   - 3.11 [`master read-result`](#311-master-read-result)
+   - 3.12 [`endpoint process-once`](#312-endpoint-process-once)
+   - 3.13 [`endpoint run`](#313-endpoint-run)
+   - 3.14 [`submit`](#314-submit)
+   - 3.15 [`status`](#315-status)
+   - 3.16 [`pairing generate-key`](#316-pairing)
+   - 3.17 [`abandoned list` / `abandoned show`](#317-abandoned)
 4. [Service host](#4-service-host)
 5. [Artifact locations](#5-artifact-locations)
 6. [File formats](#6-file-formats)
@@ -57,7 +63,7 @@ All commands follow the same convention:
 | 0    | Success. Whatever the command intended to do, it did.                        |
 | 1    | Usage error (bad arguments, missing required option, unrecognised mode).     |
 | 2    | Action ran but produced failures / verification mismatches / actions failed. |
-| 3    | Allowlist rejection (endpoint-side command).                                 |
+| 3    | Endpoint policy rejection.                                                  |
 |------|------------------------------------------------------------------------------|
 
 PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
@@ -67,7 +73,7 @@ PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
 - Long options only: `--out`, `--mode`, `--hash`. No short-form aliases.
 - Switches with a value: `--out path\to\file.jsonl`. Equals is also accepted (`--out=path\to\file.jsonl`).
 - Switches without a value: `--hash`, `--overwrite`. Presence = true.
-- Multi-value: `--allowlist <root1> <root2> ...`. Order does not matter.
+- Multi-value: `--allowlist <root1> <root2> ...`. Order does not matter. When supplied, it enables optional restricted-path mode for the endpoint.
 - File and directory arguments are passed as strings; quoting is required when they contain spaces.
 
 ### Paths
@@ -87,6 +93,8 @@ PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
   `submit --submit-folder/--master-folder`, `submit --endpoint-jobs`, `status --jobs-root`,
   `AegisSync.Service --submit-folder/--endpoint-jobs/--jobs-root/--jobs`, and every entry in
   `--allowlist`.
+- Deep verification writes reports under `%ProgramData%\AegisSync\DeepVerification\<runId>\` when
+  `--out` is omitted.
 
 ---
 
@@ -100,6 +108,12 @@ scan → compare → plan → preflight → execute → report
 
 Each stage produces a durable JSON/JSONL/Markdown artifact that the next stage reads.
 You can stop and inspect between any two stages.
+
+Deep verification is an explicit audit path that can run independently of sync execution:
+
+```
+verify → deep-verification.md/.json
+```
 
 ```
               ┌──────────┐
@@ -271,6 +285,14 @@ aegissync compare --left <a.jsonl> --right <b.jsonl> --mode <fast|checksum> [--o
 
 `fast` and `checksum` are the only modes. There is no filesize-only mode (BR-COMPARE-002).
 
+`--mode checksum` requires that **both** manifests were produced with `scan --hash`.
+If a matched-pair entry on either side lacks a checksum, the command fails with exit code 2 and asks for
+a re-scan; nothing is re-hashed by `compare`.
+
+Note: a single-document JSON is written by `compare --out`. Not JSONL: the diff is bounded by its input
+manifests, carries document-level metadata (`schemaVersion`, `compareMode`), and is not consumed by any
+other AegisSync command (`plan` reads manifests directly).
+
 #### Behaviour
 
 1. Read both manifests. Schema version must be `"1"`.
@@ -287,12 +309,12 @@ aegissync compare --left <a.jsonl> --right <b.jsonl> --mode <fast|checksum> [--o
 
 #### Exit codes
 
-| Code | Meaning                                          |
-|------|--------------------------------------------------|
-| 0    | Diff completed.                                  |
-| 1    | Usage error.                                     |
-| 2    | Compare failed (missing checksum, safety error). |
-|------|--------------------------------------------------|
+| Code | Meaning                                            |
+|------|----------------------------------------------------|
+| 0    | Diff completed.                                    |
+| 1    | Usage error.                                       |
+| 2    | Compare failed (missing checksum or safety error). |
+|------|----------------------------------------------------|
 
 #### Examples
 
@@ -423,6 +445,105 @@ aegissync plan --left .\left.jsonl --right .\right.jsonl `
 
 ### 3.5 `profile`
 
+A profile is a **saved declaration of what you want to sync**, not a recipe for *how to do it right now*.
+
+#### The shape of a profile
+
+A profile is a **bundle of folder pairs that belong together**, each with its own sync rules,
+plus the named endpoint machines those pairs can point at:
+
+```text
+SyncProfile
+├── schemaVersion
+├── id              "photos-nightly"
+├── name            "Nightly photo backup"
+├── folderPairs[]   one or more FolderPair entries:
+│       ├── id                  "pair-photos"
+│       ├── displayName         "Photos archive"
+│       ├── isEnabled           true
+│       ├── leftPath            "D:\Photos"
+│       ├── rightPath           "H:\Backup\Photos"
+│       ├── leftEndpointId      null = local machine
+│       ├── rightEndpointId     "aegis"
+│       ├── syncMode            OneWayLeftToRight  ← per-pair, not profile-wide
+│       ├── compareMode         Fast
+│       ├── verificationMode    ModifiedAndNewFilesOnly
+│       ├── deletePolicy        ReportOnly
+│       └── conflictPolicy      LeaveUnresolved
+└── endpoints[]     named machine definitions:
+        ├── id            "aegis"
+        └── machineName   "AEGIS"
+```
+
+#### What a profile is for (in today's codebase)
+
+A profile is the user's stable answer to "what are my sync jobs, and where do they go?"
+It's the thing you keep, version, share, and edit between runs.
+
+Currently, only three things actually read a profile file:
+
+1. **`aegissync profile show`** — pretty-print it.
+2. **`aegissync profile validate`** — structural checks only (`ProfileValidator.Validate`):
+   every pair has an `id`, every pair has non-empty paths, no two pairs share an id, no pair
+   has identical left/right paths, no pair has left nested inside right (or vice versa).
+   No filesystem I/O.
+3. **`aegissync preflight --profile X.json`** — structural validation
+   + filesystem readiness checks (paths exist, free space, endpoint reachable, etc., depending
+   on what the `PreflightService` covers).
+
+That's the entire current consumer list inside the engine.
+The WPF Jobs page also reads profile files as the storage backing for named jobs.
+
+## What a profile is *not* for (today)
+
+This is the part that often surprises people coming from other sync tools:
+
+- **You do not `execute` a profile from the CLI.** The execution input is a **`plan.json`**, not
+  a profile. The WPF Jobs page can start a Run flow from a named job definition/profile, scan/plan
+  selected pairs, review them, and submit the resulting plans through the master service.
+- **There is no `aegissync sync --profile X.json`** that loops over the profile's pairs, scans
+  each side, generates a plan, and submits. That bridge command doesn't exist.
+- **A profile is decoupled from the runtime artifacts.** Manifests carry their own `rootPath`
+  and plans carry their own `leftRoot`/`rightRoot`; neither references the profile that
+  conceptually spawned them. You can throw the profile away after planning and execution still
+  works fine.
+- **Several profile fields are still forward-looking placeholders.** `deletePolicy`,
+  `conflictPolicy`, `verificationMode`, and `leftEndpointId`/`rightEndpointId` exist on the
+  `FolderPair` record but are not fully honored by the planner or executor yet. `isEnabled` is
+  honored by profile-driven WPF planning and deep verification.
+
+## Why the profile/plan split exists
+
+The two-document split is intentional and worth understanding:
+
+- A **profile** says *"I want D:\Photos and H:\Backup\Photos to stay in sync, by Mirror 1→2,
+  fast compare."* It's user intent. It's stable across runs. You version it in source control
+  or save it to disk like a saved game.
+- A **plan** says *"Right now, given what's actually on disk, here are 124 files to copy,
+  8 to overwrite, 3 to report on, 0 to delete."* It's a snapshot of work to do. It's specific
+  to one moment in time.
+
+Profiles encode policy; plans encode pending work. The reviewable-plan safety model needs a fresh
+plan per execution; profiles let the user not re-declare the policy every time. The current CLI
+still has no `scan-and-plan-all-pairs-from-a-profile` command; the WPF Jobs page and Run flow are
+the profile-driven control surface today.
+
+## What the WPF Phase 8 surface does with profiles
+
+The `Jobs` page lists profile-backed named jobs, shows their run history, opens the definition
+editor, and can queue a Phase 9 deep-verification audit for the selected named job. Its `Run`
+action starts from the named job's pair list and walks the user through scan → compare → plan
+review → submit for the selected pairs. Long-running scan, plan, preflight, and deep-verification
+work is owned by the master service as durable wizard tasks.
+
+## TL;DR
+
+A profile is a **persistent, hand-edited or WPF-generated JSON document that declares a set of
+folder pairs and the policies you want applied to each**. The CLI uses it for validation,
+preflight, and deep verification; the WPF UI uses it as the named-job definition shown on the Jobs
+page, as the starting point of the Run flow, and as the deep-verification profile action. It is
+**not** a direct execution input — sync runs still flow through generated `plan.json` artifacts.
+
 Three subcommands for sync profile files.
 
 #### 3.5.1 `profile new`
@@ -444,7 +565,11 @@ aegissync profile new --out <p.json> [--id <id>] [--name <name>] [--left <path>]
 
 If both `--left` and `--right` are given, the profile starts with one `FolderPair`
 (`pair-1`, `SyncMode: OneWayLeftToRight`, `CompareMode: Checksum`, default policies).
-Otherwise the profile has zero pairs and you edit the JSON by hand.
+
+A profile holds a **set of folder pairs** managed together (e.g. a "nightly backup" profile may contain
+pairs for photos, documents, and code). `profile new` creates a profile with at most one initial pair
+from `--left`/`--right`; additional pairs are added by editing the JSON directly (a `profile add-pair`
+subcommand is a planned follow-up). Otherwise the profile has zero pairs and you edit the JSON by hand.
 
 ```powershell
 aegissync profile new --out .\demo.profile.json --id demo --name "Demo" `
@@ -514,7 +639,7 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
 1. Run [`profile validate`](#353-profile-validate) checks.
 2. For each enabled folder pair:
    - `PREFLIGHT_LEFT_MISSING` (Error) if the left path doesn't exist.
-   - `PREFLIGHT_RIGHT_MISSING` (Warning) if the right path doesn't exist (it will be created on first execute).
+   - `PREFLIGHT_RIGHT_MISSING` (Warning) if the destination folder doesn't exist (it will be created when the run starts).
    - Free-space check on the right volume:
      - With `--plan`: Error if `available < sum(ExpectedSizeBytes of CopyNew/CopyOverwrite)`.
      - Without `--plan`: Error if `available < 1 GiB`; Warning if `< 2 GiB`.
@@ -542,13 +667,76 @@ aegissync preflight --profile .\demo.profile.json --plan .\plan.json
 #### Output
 
 ```
-Error   PREFLIGHT_INSUFFICIENT_FREE_SPACE [\\AEGIS\Backup\Photos]: Pair 'pair-1': right volume has 5.2 GiB free; plan needs 12.7 GiB.
-Info    PREFLIGHT_JOB_ROOT_WILL_BE_CREATED [C:\ProgramData\AegisSync\Jobs]: Job root 'C:\ProgramData\AegisSync\Jobs' will be created on first execute.
+Error   PREFLIGHT_INSUFFICIENT_FREE_SPACE [\\AEGIS\Backup\Photos]: Destination volume has 5.2 GiB free; this plan needs 12.7 GiB.
+Info    PREFLIGHT_JOB_ROOT_WILL_BE_CREATED [C:\ProgramData\AegisSync\Jobs]: Job root will be created on first execute.
 ```
 
 ---
 
-### 3.7 `execute`
+### 3.7 `verify`
+
+Run an explicit verification audit without modifying either side. The CLI command and WPF profile
+action use the same deep verification engine and write Markdown/JSON audit reports.
+
+#### Synopsis
+
+```
+aegissync verify --profile <p.json> --mode deep-all [--out <folder>]
+```
+
+#### Options
+
+| Option      | Required | Type   | Default                                                   | Description                                                                 |
+|-------------|----------|--------|-----------------------------------------------------------|-----------------------------------------------------------------------------|
+| `--profile` | yes      | file   | -                                                         | Profile JSON containing the folder pairs to audit.                          |
+| `--mode`    | yes      | enum   | -                                                         | Currently `deep-all` only. Hashes all files in enabled folder pairs.        |
+| `--out`     | no       | folder | `%ProgramData%\AegisSync\DeepVerification\<runId>`        | Output folder for `deep-verification.md` and `deep-verification.json`.      |
+|-------------|----------|--------|-----------------------------------------------------------|-----------------------------------------------------------------------------|
+
+#### Behaviour
+
+1. Load and structurally validate the profile.
+2. Enumerate each enabled folder pair.
+3. Hash every readable file on both sides with SHA-256.
+4. Compare matching relative paths by checksum and size.
+5. Record matched files, mismatches, left-only files, right-only files, unstable files, and
+   read/hash errors.
+6. Write both Markdown and JSON reports under the output folder.
+
+Deep verification is intentionally slower than normal execution verification. It is for deliberate
+audits, not the default run path.
+
+#### Exit codes
+
+| Code | Meaning                                                        |
+|------|----------------------------------------------------------------|
+| 0    | Audit completed with no mismatches, missing files, or errors.  |
+| 1    | Usage/profile validation error.                                |
+| 2    | Audit completed and found one or more verification problems.   |
+|------|----------------------------------------------------------------|
+
+#### Examples
+
+```powershell
+aegissync verify --profile .\demo.profile.json --mode deep-all
+aegissync verify --profile .\demo.profile.json --mode deep-all --out C:\Tmp\AegisVerify
+```
+
+#### Output
+
+```
+Deep verification is explicit and may be slow: hashing all files in enabled folder pairs.
+Run id:     f2c3a5e7…
+Pairs:      1
+Matched:    124
+Problems:   2
+Report MD:  C:\Tmp\AegisVerify\deep-verification.md
+Report JSON: C:\Tmp\AegisVerify\deep-verification.json
+```
+
+---
+
+### 3.8 `execute`
 
 Run an approved plan. Two modes: local (Phase 3) or staged (Phase 5).
 
@@ -556,6 +744,7 @@ Run an approved plan. Two modes: local (Phase 3) or staged (Phase 5).
 
 ```
 aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <folder>]
+                 [--pairing-key <key>] [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
 ```
 
 #### Options
@@ -565,29 +754,39 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 | `--plan`          | yes         | file   | —       | Plan JSON to execute.                                                                                            |
 | `--mode`          | no          | enum   | `local` | `local` = in-process executor; `staged` = master/endpoint protocol.                                              |
 | `--endpoint-jobs` | conditional | folder | —       | Required when `--mode staged`. Path to the endpoint AegisSyncJobs folder (typically on AEGIS, accessed via SMB). |
+| `--pairing-key`   | conditional | string | —       | Required when `--mode staged`. Shared key used to sign ready markers. Prefix with `base64:` for base64 input.    |
+| `--master-id`     | no          | string | master  | Trusted master id written into marker authorization.                                                             |
+| `--endpoint-id`   | no          | string | endpoint| Endpoint id written into marker authorization.                                                                   |
+| `--key-id`        | no          | string | default | Pairing key id written into marker authorization.                                                                |
 |-------------------|-------------|--------|---------|------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
 
 1. Read the plan.
 
-2. Create a durable job folder at `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`,
-   an empty `action-events.jsonl`, and `logs/`/`reports/` subfolders.
+2. Evaluate the approved plan with the suspicious-batch guard before creating a job. If the plan
+   contains a suspicious overwrite or new-extension wave, execution is blocked and no job folder is
+   created.
 
-3. For each action:
+3. Mint a fresh execution run id and create a durable job folder at
+   `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`, an empty
+   `action-events.jsonl`, and `logs/`/`reports/` subfolders. Reusing an existing run id is a
+   recovery/resume concern, not a new execution concern.
+
+4. For each action:
    - **`local` mode**: pre-validate source (skip on drift), stream-copy to `<dest>.aegissync-part` while hashing,
      compare against `expectedChecksum`, atomic-move on match, delete staging on mismatch.
    - **`staged` mode**: stream-copy to `<destination-volume>\.AegisSyncStaging\incoming\` while hashing,
      write a ready marker, then poll the endpoint jobs folder for `completed/<runId>/<actionId>/result.json` or `failed/<runId>/<actionId>/failure.json`.
 
-4. Emit per-action events to `action-events.jsonl`. The state machine for each copy is:
+5. Emit per-action events to `action-events.jsonl`. The state machine for each copy is:
    ```
    Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized
                                                                         → DestinationVerificationFailed
                                                                         → Failed
                                                                         → Skipped
    ```
-5. Write `current-state.json` and both `reports/report.md` and `reports/report.json`.
+6. Write `current-state.json` and both `reports/report.md` and `reports/report.json`.
 
 The left (source) side is never written to. There is no delete action.
 
@@ -597,7 +796,7 @@ The left (source) side is never written to. There is no delete action.
 |------|---------------------------------------------------------------------------|
 | 0    | All actions ended in `Finalized`, `Reported`, or `Skipped`.               |
 | 1    | Usage error.                                                              |
-| 2    | At least one action ended in `Failed` or `DestinationVerificationFailed`. |
+| 2    | Plan was blocked by the suspicious-batch guard, or at least one action ended in `Failed` or `DestinationVerificationFailed`. |
 |------|---------------------------------------------------------------------------|
 
 #### Examples
@@ -608,7 +807,8 @@ aegissync execute --plan .\plan.json
 
 # Staged sync to an endpoint running on AEGIS via SMB.
 aegissync execute --plan .\plan.json --mode staged `
-                  --endpoint-jobs "\\AEGIS\AegisSyncJobs"
+                  --endpoint-jobs "\\AEGIS\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
 ```
 
 #### Output
@@ -628,7 +828,7 @@ Verif.fail:0
 
 ---
 
-### 3.8 `report`
+### 3.9 `report`
 
 Re-render the report for an existing job to stdout.
 
@@ -655,7 +855,7 @@ aegissync report --job <runId> [--format <md|json>]
 Reports include:
 - Run id, generated time, sync mode, compare mode, left/right roots.
 - Summary counts: Planned / Finalized / Reported / Skipped / Failed / Verification failed.
-- Per-action table: id, path, type, reason, final state, expected hash, actual hash, message.
+- Per-action table: id, path, type, reason, user approval, final state, expected hash, actual hash, message.
 - A "Failed payloads" section listing the on-disk locations of any failed staged payloads.
 
 Reports are also written to the job folder under `reports\report.md` and `reports\report.json` during `execute`;
@@ -678,7 +878,7 @@ aegissync report --job f2c3a5e7… --format json
 
 ---
 
-### 3.9 `master stage-file`
+### 3.10 `master stage-file`
 
 Master role. Stage a single source file to the destination volume and write its ready marker.
 Use this to drive the staged protocol manually (one file at a time).
@@ -687,8 +887,10 @@ Use this to drive the staged protocol manually (one file at a time).
 
 ```
 aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folder>
+                            --pairing-key <key>
                             [--source-root <path>] [--overwrite]
                             [--run-id <id>] [--action-id <id>]
+                            [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
 ```
 
 #### Options
@@ -702,6 +904,10 @@ aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folde
 | `--overwrite`     | no       | flag   | false      | Allow finalization to replace an existing destination.                                                                                                 |
 | `--run-id`        | no       | string | new GUID   | Stable run id for this stage operation.                                                                                                                |
 | `--action-id`     | no       | string | `act-0001` | Stable action id.                                                                                                                                      |
+| `--pairing-key`   | yes      | string | —          | Shared key used to sign the ready marker. Prefix with `base64:` for base64 input.                                                                      |
+| `--master-id`     | no       | string | master     | Trusted master id written into marker authorization.                                                                                                   |
+| `--endpoint-id`   | no       | string | endpoint   | Endpoint id written into marker authorization.                                                                                                         |
+| `--key-id`        | no       | string | default    | Pairing key id written into marker authorization.                                                                                                      |
 |-------------------|----------|--------|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
@@ -728,7 +934,8 @@ The endpoint will not see the marker until the rename completes (SR-STAGE-006).
 aegissync master stage-file `
   --source "D:\Source\film.mov" `
   --dest   "H:\Backup\film.mov" `
-  --endpoint-jobs "H:\AegisSyncJobs"
+  --endpoint-jobs "H:\AegisSyncJobs" `
+  --pairing-key "<shared-secret>"
 
 # With --source-root: preserves "videos/2025/film.mov" as the marker's relativePath.
 aegissync master stage-file `
@@ -737,7 +944,8 @@ aegissync master stage-file `
   --dest        "H:\Backup\videos\2025\film.mov" `
   --endpoint-jobs "H:\AegisSyncJobs" `
   --run-id      "run-2026-05-18" `
-  --action-id   "act-0001"
+  --action-id   "act-0001" `
+  --pairing-key "<shared-secret>"
 ```
 
 #### Output
@@ -754,7 +962,7 @@ SHA-256:     a1b2c3d4…
 
 ---
 
-### 3.10 `master read-result`
+### 3.11 `master read-result`
 
 Master role. Look up the endpoint's outcome for a specific (run-id, action-id).
 
@@ -815,14 +1023,16 @@ succeeded
 
 ---
 
-### 3.11 `endpoint process-once`
+### 3.12 `endpoint process-once`
 
 Endpoint role. Process exactly one waiting ready marker, then exit.
 
 #### Synopsis
 
 ```
-aegissync endpoint process-once --jobs <folder> --allowlist <root> [<root> ...]
+aegissync endpoint process-once --jobs <folder> --pairing-key <key>
+                                [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
+                                [--allowlist <root> [<root> ...]]
 ```
 
 #### Options
@@ -830,20 +1040,25 @@ aegissync endpoint process-once --jobs <folder> --allowlist <root> [<root> ...]
 | Option        | Required | Type              | Description                                                                                                                                                  |
 |---------------|----------|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--jobs`      | yes      | folder            | The endpoint AegisSyncJobs folder to drain from.                                                                                                             |
-| `--allowlist` | yes      | one or more paths | Allowed destination roots. A marker's `finalDestinationPath` must lie under one of these roots; otherwise the action is rejected before any destination I/O. |
+| `--pairing-key` | yes    | string            | Shared key used to verify ready-marker authorization. Prefix with `base64:` for base64 input.                                                               |
+| `--master-id` | no       | string            | Trusted master id. Defaults to `master`.                                                                                                                     |
+| `--endpoint-id` | no     | string            | This endpoint id. Defaults to `endpoint`.                                                                                                                    |
+| `--key-id`    | no       | string            | Trusted pairing key id. Defaults to `default`.                                                                                                               |
+| `--allowlist` | no       | one or more paths | Optional restricted-mode destination roots. When omitted, safe absolute destination paths are allowed. When supplied, `finalDestinationPath` must lie under one of these roots. |
 |---------------|----------|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
 
 1. Scan `<jobs>\incoming\` for the first `*.ready.json`. Exit with "no markers to process" if none.
-2. Read the marker. Move it to `<jobs>\working\`.
-3. Check the marker's `finalDestinationPath` against the allowlist. Reject (writes failure.json under `failed/`) if outside.
-4. Confirm the staged payload exists on disk.
-5. Re-check destination precondition (e.g. `CreateNew` and destination already exists → fail).
-6. Hash the staged payload locally with SHA-256.
-7. Compare against the marker's `expectedChecksum`. On match: atomic-move to the final destination, write `completed/<runId>/<actionId>/result.json`.
+2. Read the marker and verify trusted-master authorization.
+3. Move authorized markers to `<jobs>\working\`.
+4. Check the marker's `finalDestinationPath` against endpoint path policy. Reject (writes failure.json under `failed/`) if unsafe or outside configured restricted roots.
+5. Confirm the staged payload exists on disk.
+6. Re-check destination precondition (e.g. `CreateNew` and destination already exists → fail).
+7. Hash the staged payload locally with SHA-256.
+8. Compare against the marker's `expectedChecksum`. On match: atomic-move to the final destination, write `completed/<runId>/<actionId>/result.json`.
    On mismatch: move the staged payload to `failed/<runId>/<actionId>/payload.aegissync-failed`, write `failure.json` with `failureStage: "EndpointHashMismatch"`.
-8. Delete the marker from `<jobs>\working\`.
+9. Delete the marker from `<jobs>\working\`.
 
 #### Exit codes
 
@@ -852,17 +1067,18 @@ aegissync endpoint process-once --jobs <folder> --allowlist <root> [<root> ...]
 | 0    | Action succeeded (or there was nothing to do).                              |
 | 1    | Usage error.                                                                |
 | 2    | Action failed (hash mismatch, staged payload missing, precondition failed). |
-| 3    | Action rejected (allowlist violation).                                      |
+| 3    | Action rejected by endpoint policy.                                         |
 |------|-----------------------------------------------------------------------------|
 
 #### Examples
 
 ```powershell
 aegissync endpoint process-once --jobs "H:\AegisSyncJobs" `
-                                --allowlist "H:\Backup"
+                                --pairing-key "<shared-secret>"
 
-# Multiple allowed roots:
+# Optional restricted roots:
 aegissync endpoint process-once --jobs "H:\AegisSyncJobs" `
+                                --pairing-key "<shared-secret>" `
                                 --allowlist "H:\Backup" "G:\Archive"
 ```
 
@@ -877,23 +1093,25 @@ Message:   Finalized.
 
 ---
 
-### 3.12 `endpoint run`
+### 3.13 `endpoint run`
 
 Endpoint role. Drain ready markers in a loop until cancelled (Ctrl+C).
 
 #### Synopsis
 
 ```
-aegissync endpoint run --jobs <folder> --allowlist <root> [<root> ...]
+aegissync endpoint run --jobs <folder> --pairing-key <key>
+                     [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
+                     [--allowlist <root> [<root> ...]]
 ```
 
 #### Options
 
-Same as [`endpoint process-once`](#311-endpoint-process-once).
+Same as [`endpoint process-once`](#312-endpoint-process-once).
 
 #### Behaviour
 
-1. Print the configured `--jobs` folder and allowlist.
+1. Print the configured `--jobs` folder and path-policy mode.
 2. Loop:
    - Try to process one marker via the same logic as `process-once`.
    - If processed: log the outcome and loop immediately for the next.
@@ -911,14 +1129,14 @@ Same as [`endpoint process-once`](#311-endpoint-process-once).
 #### Examples
 
 ```powershell
-aegissync endpoint run --jobs "H:\AegisSyncJobs" --allowlist "H:\Backup"
+aegissync endpoint run --jobs "H:\AegisSyncJobs" --pairing-key "<shared-secret>"
 ```
 
 #### Output (interactive)
 
 ```
 Endpoint running. Jobs: H:\AegisSyncJobs
-Allowlist: H:\Backup
+Restricted roots: (off)
 Press Ctrl+C to stop.
 [14:30:02] run=run-2026-05-18 action=act-0001 status=Succeeded — Finalized.
 [14:30:02] run=run-2026-05-18 action=act-0002 status=Succeeded — Finalized.
@@ -928,7 +1146,7 @@ Press Ctrl+C to stop.
 
 ---
 
-### 3.13 `submit`
+### 3.14 `submit`
 
 Submit an approved plan to a running Phase 6 master service through the file-based submit folder.
 
@@ -951,10 +1169,13 @@ aegissync submit --plan <plan.json> [--submit-folder <folder>] [--endpoint-jobs 
 
 #### Behaviour
 
-1. Read the plan to obtain its run id candidate.
-2. Write `<runId>.submit.json.tmp` in the submit folder.
-3. Atomically rename it to `<runId>.submit.json`.
-4. The master service claims it by renaming it to `<runId>.processing.json`.
+1. Read the plan and evaluate it with the suspicious-batch guard.
+2. Mint a fresh execution run id for this submission. The plan's `runIdCandidate` remains part of
+   the reusable plan artifact, but new submissions do not silently reuse it.
+3. Write a unique temporary file in the submit folder.
+4. Atomically rename it to `<runId>.submit.json`; the write fails if a pending or processing
+   submit artifact already exists for that run id.
+5. The master service claims it by renaming it to `<runId>.processing.json`.
 
 #### Exit codes
 
@@ -974,7 +1195,7 @@ aegissync submit --plan "C:\tmp\plan.json" `
 
 ---
 
-### 3.14 `status`
+### 3.15 `status`
 
 Print a structured snapshot of master job folders.
 
@@ -1012,7 +1233,37 @@ of querying the master process; a richer control channel is deferred to the WPF/
 
 ---
 
-### 3.15 `abandoned`
+### 3.16 `pairing`
+
+Trusted endpoint pairing helper commands.
+
+##### `pairing generate-key`
+
+```
+aegissync pairing generate-key [--bytes <count>]
+```
+
+Generates a random base64 pairing key suitable for `--pairing-key` or service configuration files.
+The default is 32 random bytes and the output includes the required `base64:` prefix.
+
+Example:
+
+```powershell
+$key = aegissync pairing generate-key
+AegisSync.Service --role endpoint --jobs "H:\AegisSyncJobs" --pairing-key $key
+```
+
+Exit codes:
+
+| Code | Meaning                                |
+|------|----------------------------------------|
+| 0    | Key printed.                           |
+| 1    | Usage error, such as `--bytes < 32`.   |
+|------|----------------------------------------|
+
+---
+
+### 3.17 `abandoned`
 
 Inspect the endpoint's `abandoned/` folder produced by Phase 7 startup recovery. The endpoint moves
 unsafe restart residue (claimed-but-orphaned markers, orphan payloads, malformed markers) into
@@ -1052,16 +1303,24 @@ Prints the raw `abandoned.json` content for one record.
 
 `AegisSync.Service` is a console-runnable host for the Phase 6 master and endpoint roles. It is
 composition-only: the hosted roles reuse the same Application and Infrastructure services exercised by
-the CLI.
+the CLI. In the service-host topology, both roles require the same pairing configuration so the
+master can sign ready markers and the endpoint can verify them before local I/O.
 
 ### Master role
 
 ```
 AegisSync.Service --role master --console `
+                  [--config <file>] `
+                  --pairing-key <key> `
                   [--submit-folder <folder>] `
                   [--endpoint-jobs <folder>] `
                   [--jobs-root <folder>] `
-                  [--http-port <port>]
+                  [--http-port <port>] `
+                  [--master-id <id>] `
+                  [--endpoint-id <id>] `
+                  [--key-id <id>] `
+                  [--profiles-folder <folder>] `
+                  [--scratch-folder <folder>]
 ```
 
 The master watches the submit folder for `*.submit.json`, claims each request by renaming it to
@@ -1072,6 +1331,27 @@ corresponding job folder, the claim is requeued as `*.submit.json` instead of be
 HTTP cancel is a non-terminal request: it sets the in-process cancel flag, the current service run
 stops between actions, and the job remains recoverable from durable job state.
 
+Both roles can load settings from a JSON configuration file. If `--config <file>` is omitted,
+`AegisSync.Service` reads `%ProgramData%\AegisSync\Config\service.json` when that file exists.
+Command-line options override values from the file. The supported keys match the service host
+configuration property names; JSON property casing is not significant:
+
+```json
+{
+  "role": "master",
+  "submitFolder": "C:\\ProgramData\\AegisSync\\Submit",
+  "endpointJobs": "H:\\AegisSyncJobs",
+  "jobsRoot": "C:\\ProgramData\\AegisSync\\Jobs",
+  "httpPort": 9444,
+  "profilesFolder": "C:\\ProgramData\\AegisSync\\Profiles",
+  "scratchFolder": "C:\\ProgramData\\AegisSync\\WizardScratch",
+  "pairingKey": "local-dev-pairing-key",
+  "masterId": "master",
+  "endpointId": "endpoint",
+  "keyId": "default"
+}
+```
+
 #### Phase 8 HTTP control channel (`--http-port`)
 
 When `--http-port <port>` is provided, the master also binds a loopback HTTP server on
@@ -1080,28 +1360,86 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 
 | Method | Path                          | Purpose                                                       |
 |--------|-------------------------------|---------------------------------------------------------------|
-| GET    | `/healthz`                    | Master alive + version.                                       |
+| GET    | `/health`                     | Master alive, version, ready-marker signing status, and configured endpoint jobs folder. |
 | GET    | `/jobs`                       | All jobs newest-first.                                        |
 | GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
 | GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |
-| GET    | `/jobs/{runId}/report`        | Returns Reports v3 JSON when written, else 404.               |
-| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → validates the plan, chooses the run id, and writes a `*.submit.json` file the master watcher then claims. |
+| GET    | `/jobs/{runId}/report`        | Returns Reports v4 JSON when written, else 404.               |
+| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → validates the plan, mints a fresh execution run id, and writes a `*.submit.json` file the master watcher then claims. |
+| GET    | `/job-groups`                 | Lists grouped multi-pair submissions with aggregated parent status and child run streams. |
+| GET    | `/job-groups/{groupId}`       | Returns one grouped multi-pair submission.                    |
+| POST   | `/job-groups/submit`          | `{ plans: [...] }` → writes one durable group artifact plus one fresh `*.submit.json` child run per reviewed folder pair. |
 | POST   | `/jobs/{runId}/cancel`        | Sets the in-process cancel flag without marking the job terminal. |
 | POST   | `/jobs/{runId}/pause`         | Soft pause (executor stops between actions).                  |
 | POST   | `/jobs/{runId}/resume`        | Release the pause gate.                                       |
 
 If `--http-port` is omitted, the master runs as before (file-based submit only, no HTTP).
 
+#### Phase 8.1 engine endpoints (ADR-017)
+
+When `--http-port` is set, the master also exposes the engine operations the WPF wizard needs
+so the GUI runs scan / compare / plan / preflight without dropping to the CLI.
+
+| Method | Path                       | Purpose                                                                                          |
+|--------|----------------------------|--------------------------------------------------------------------------------------------------|
+| POST   | `/scan`                    | `{ folder, hash }` → runs `ScanService`; returns a manifest path + `{ fileCount, errorCount, totalBytes }`. |
+| POST   | `/plan`                    | `{ leftManifestPath, rightManifestPath, syncMode, compareMode }` → runs compare + plan; returns plan path + action summary + the full action list. |
+| POST   | `/plan/approvals`          | `{ planPath, actions: [{ actionId, approval }] }` → persists per-action approval choices into the plan artifact. |
+| POST   | `/preflight`               | `{ profilePath?, folderPairId?, leftPath?, rightPath?, planPath? }` → runs `PreflightService`; returns the issue list. |
+| GET    | `/profiles`                | Lists `*.profile.json` files in `--profiles-folder`.                                              |
+| GET    | `/profiles/{name}`         | Loads one profile.                                                                                |
+| POST   | `/profiles`                | `{ name, profile }` → writes/updates a profile file under `--profiles-folder`.                    |
+
+#### Durable wizard task endpoints
+
+The synchronous `/scan`, `/plan`, and `/preflight` endpoints remain available for compatibility.
+The WPF client now prefers durable wizard tasks so long-running pre-execution and verification work is owned by the
+master service and can be observed/cancelled while the UI is running. WPF does not resume unfinished
+job definitions across application restarts; startup cleanup clears existing preparation task records.
+
+| Method | Path                              | Purpose                                                                 |
+|--------|-----------------------------------|-------------------------------------------------------------------------|
+| POST   | `/wizard/tasks/scan`              | Starts a background scan task; returns a durable task record immediately. |
+| POST   | `/wizard/tasks/plan`              | Starts a background compare/plan task from two manifest paths.           |
+| POST   | `/wizard/tasks/preflight`         | Starts a background preflight task.                                      |
+| POST   | `/wizard/tasks/deep-verification` | Starts a background deep verification task for a saved profile name.     |
+| GET    | `/wizard/tasks`                   | Lists persisted wizard tasks newest-first for status/inspection.        |
+| GET    | `/wizard/tasks/{taskId}`          | Returns task status, progress, result, and error details.                |
+| POST   | `/wizard/tasks/{taskId}/cancel`   | Requests cancellation for a queued/running wizard task.                  |
+| DELETE | `/wizard/tasks/completed`         | Best-effort cleanup of terminal wizard task records.                     |
+| DELETE | `/wizard/tasks`                   | Best-effort startup cleanup of all wizard task records.                  |
+
+The wizard's scratch folder (`--scratch-folder`, defaults to `<jobs-root>/WizardScratch`) holds the
+manifests + plan files produced by `/scan` and `/plan`, plus task records under `Tasks/<taskId>/`.
+Task IDs are treated as filesystem-safe path segments before records are loaded, cancelled, or
+deleted. Running task work is linked to the master-service lifetime so shutdown cancels and drains
+active scan/plan/preflight operations before the host exits. Files there persist until manually
+cleaned or until WPF startup/new-definition cleanup removes task records. Longer-term scratch
+artifact retention remains operator policy (Phase 14). Deep verification reports are written under
+the service deep-verification report root and surfaced through each completed task's result paths.
+
 ### Endpoint role
 
 ```
 AegisSync.Service --role endpoint --console `
+                  [--config <file>] `
+                  --pairing-key <key> `
                   --jobs <folder> `
-                  --allowlist <root> [<root> ...]
+                  [--master-id <id>] `
+                  [--endpoint-id <id>] `
+                  [--key-id <id>] `
+                  [--allowlist <root> [<root> ...]]
 ```
 
-The endpoint drains ready markers from the endpoint jobs folder in the same way as
-`aegissync endpoint run`, enforcing the configured allowlist before destination I/O.
+The endpoint drains ready markers from the endpoint jobs folder and verifies that each marker was
+signed by the paired master before claiming and touching local destination paths. `--pairing-key`
+is required for the service host. `--master-id`, `--endpoint-id`, and `--key-id` default to
+`master`, `endpoint`, and `default`; use matching values on both service roles.
+
+`--allowlist` is optional restricted mode. When omitted, safe absolute destination paths are
+allowed. When supplied, destination paths must also lie under one of the configured roots.
+Endpoint configuration uses the same file shape; the endpoint-specific keys are `role`, `jobs`,
+`pairingKey`, `masterId`, `endpointId`, `keyId`, and optional `allowlist`.
 
 ---
 
@@ -1166,6 +1504,16 @@ Successful processing removes the `.processing.json` file. Operator-cancelled pr
 the claim after the current service run stops; the durable job remains recoverable. Other processing
 failures leave the claim behind for operator inspection.
 
+### Deep verification report folder
+
+```
+%ProgramData%\AegisSync\DeepVerification\<runId>\
+├── deep-verification.md      # human audit report
+└── deep-verification.json    # structured audit report
+```
+
+Use `aegissync verify --out <folder>` to choose a different location.
+
 ---
 
 ## 6. File formats
@@ -1184,6 +1532,13 @@ Indented JSON. See [`plan`](#34-plan) output.
 
 Indented JSON. See [`compare`](#33-compare) output.
 
+### Deep verification report (`deep-verification.json`)
+
+Indented JSON with `schemaVersion`, run/profile metadata, aggregate summary counts, and one entry
+per audited path. Entry statuses are `Matched`, `Mismatched`, `OnlyInLeft`, `OnlyInRight`,
+`Unstable`, or `Error`. The Markdown report contains the same information in a human-readable
+table.
+
 ### Ready marker (`<runId>.<actionId>.ready.json` in `incoming/`)
 
 Indented JSON written via temp + atomic rename.
@@ -1201,7 +1556,14 @@ Indented JSON written via temp + atomic rename.
   "expectedChecksum": "a1b2c3d4…",
   "expectedChecksumAlgorithm": "SHA-256",
   "finalizationMode": "CreateNew",
-  "writtenAt": "2026-05-18T…"
+  "writtenAt": "2026-05-18T…",
+  "authorization": {
+    "masterId": "master",
+    "endpointId": "endpoint",
+    "keyId": "default",
+    "algorithm": "HMAC-SHA256",
+    "signature": "base64-signature..."
+  }
 }
 ```
 
@@ -1239,8 +1601,9 @@ Indented JSON written via temp + atomic rename.
 }
 ```
 
-`failureStage` is one of: `EndpointHashMismatch`, `AllowlistViolation`, `StagedPayloadMissing`,
-`DestinationPreconditionFailed`, `MalformedMarker`.
+`failureStage` is one of: `EndpointHashMismatch`, `EndpointPolicyRejected`,
+`EndpointAuthorizationFailed`, `StagedPayloadMissing`, `DestinationPreconditionFailed`,
+`MalformedMarker`.
 
 ### Submit request (`<runId>.submit.json`)
 
@@ -1350,7 +1713,8 @@ aegissync execute   --plan "$tmp\plan.json"
 Window A (endpoint, simulating AEGIS):
 
 ```powershell
-aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
+$key = aegissync pairing generate-key
+aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --pairing-key $key
 ```
 
 Window B (master, simulating FIREBIRD):
@@ -1362,7 +1726,8 @@ aegissync scan "D:\AegisDemo\Dest" --hash --out "$env:TEMP\right.jsonl"
 aegissync plan --left "$env:TEMP\left.jsonl" --right "$env:TEMP\right.jsonl" `
                --mode oneway-lr --compare checksum --out "$env:TEMP\plan.json"
 aegissync execute --plan "$env:TEMP\plan.json" --mode staged `
-                  --endpoint-jobs "D:\AegisDemo\Jobs"
+                  --endpoint-jobs "D:\AegisDemo\Jobs" `
+                  --pairing-key $key
 ```
 
 Ctrl+C window A when done.
@@ -1372,9 +1737,10 @@ Ctrl+C window A when done.
 Window A (endpoint host):
 
 ```powershell
+$key = aegissync pairing generate-key
 AegisSync.Service --role endpoint --console `
                   --jobs "D:\AegisDemo\Jobs" `
-                  --allowlist "D:\AegisDemo\Dest"
+                  --pairing-key $key
 ```
 
 Window B (master host):
@@ -1382,7 +1748,8 @@ Window B (master host):
 ```powershell
 AegisSync.Service --role master --console `
                   --submit-folder "D:\AegisDemo\Submit" `
-                  --endpoint-jobs "D:\AegisDemo\Jobs"
+                  --endpoint-jobs "D:\AegisDemo\Jobs" `
+                  --pairing-key $key
 ```
 
 Window C (submit work and inspect status):
@@ -1401,18 +1768,34 @@ installed and the destination folder on a local volume.
 On AEGIS:
 
 ```powershell
-aegissync endpoint run --jobs "H:\AegisSyncJobs" --allowlist "H:\Backup"
+AegisSync.Service --role endpoint --console `
+                  --jobs "H:\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
 ```
 
-On FIREBIRD:
+On FIREBIRD, create the plan:
 
 ```powershell
 aegissync scan "D:\Source"           --hash --out "C:\tmp\left.jsonl"
 aegissync scan "\\AEGIS\Backup"      --hash --out "C:\tmp\right.jsonl"
 aegissync plan --left "C:\tmp\left.jsonl" --right "C:\tmp\right.jsonl" `
                --mode oneway-lr --compare checksum --out "C:\tmp\plan.json"
-aegissync execute --plan "C:\tmp\plan.json" --mode staged `
-                  --endpoint-jobs "\\AEGIS\AegisSyncJobs"
+```
+
+In a FIREBIRD master-service window:
+
+```powershell
+AegisSync.Service --role master --console `
+                  --submit-folder "C:\ProgramData\AegisSync\Submit" `
+                  --endpoint-jobs "\\AEGIS\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
+```
+
+Then submit from another FIREBIRD shell:
+
+```powershell
+aegissync submit --plan "C:\tmp\plan.json" `
+                 --submit-folder "C:\ProgramData\AegisSync\Submit"
 ```
 
 Local hashing happens on AEGIS, which is the whole point — large destination files never travel back over the wire for verification.
@@ -1423,11 +1806,13 @@ Local hashing happens on AEGIS, which is the whole point — large destination f
 # Stage one file.
 aegissync master stage-file --source "D:\Source\big.mov" `
                             --dest   "H:\Backup\big.mov" `
-                            --endpoint-jobs "H:\AegisSyncJobs"
+                            --endpoint-jobs "H:\AegisSyncJobs" `
+                            --pairing-key "<shared-secret>"
 # (note the printed run-id and action-id)
 
 # Run the endpoint once.
-aegissync endpoint process-once --jobs "H:\AegisSyncJobs" --allowlist "H:\Backup"
+aegissync endpoint process-once --jobs "H:\AegisSyncJobs" `
+                                --pairing-key "<shared-secret>"
 
 # Read back the result.
 aegissync master read-result --jobs "H:\AegisSyncJobs" `
@@ -1449,3 +1834,13 @@ aegissync plan --left .\left.jsonl --right .\right.jsonl `
 aegissync execute --plan .\verify.json
 # Every action is a Report; nothing is written.
 ```
+
+### 7.8 Deep verify every file in a profile
+
+```powershell
+aegissync verify --profile .\demo.profile.json --mode deep-all --out C:\Tmp\AegisVerify
+```
+
+This hashes every readable file in each enabled folder pair and writes
+`deep-verification.md` plus `deep-verification.json`. Exit code `2` means the audit completed and
+found at least one mismatch, missing-side file, unstable file, or read/hash error.

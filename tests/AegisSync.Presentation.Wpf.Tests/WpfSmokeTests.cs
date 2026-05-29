@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using AegisSync.Domain;
+using AegisSync.Infrastructure;
 using FlaUI.Core;
 using FlaUI.Core.AutomationElements;
 using FlaUI.UIA3;
@@ -33,11 +35,13 @@ public sealed class WpfSmokeTests
     }
 
     [UiFact]
-    public async Task NewJob_SubmitsExistingPlan_AndJobAppearsInUi()
+    public async Task NewJob_WizardBuildsPlanSubmitsJob_AndJobAppearsInUi()
     {
         await using var harness = await AegisSyncProcessHarness.StartAsync();
-        var runId = $"ui-{Guid.NewGuid():N}";
-        var planPath = await harness.CreateEmptyPlanAsync(runId);
+        Directory.CreateDirectory(harness.Left);
+        Directory.CreateDirectory(harness.Right);
+        await File.WriteAllTextAsync(Path.Combine(harness.Left, "hello.txt"), "hello from ui");
+        await SaveSmokeProfileAsync(harness);
 
         var app = LaunchWpf(harness);
         try
@@ -48,31 +52,78 @@ public sealed class WpfSmokeTests
                     StringComparison.OrdinalIgnoreCase),
                 "master service status to become Ok");
 
-            Click(window, "Nav.NewJob");
-            SetText(window, "NewJob.PlanPath", planPath);
-            SetText(window, "NewJob.EndpointJobsFolder", harness.EndpointJobs);
-            Click(window, "NewJob.Next");
-            Click(window, "NewJob.Next");
-            Click(window, "NewJob.Next");
-            Click(window, "NewJob.Next");
-            WaitUntil(() => WaitForElement(window, "NewJob.Submit").IsEnabled,
-                "submit button to become enabled");
-
-            Click(window, "NewJob.Submit");
-
-            WaitUntil(() => WaitForElement(window, "NewJob.LastSubmittedRunId").Name.Contains(runId,
-                    StringComparison.OrdinalIgnoreCase),
-                "submitted run id to appear");
-            await harness.WaitForJobAsync(runId, AegisSync.Domain.JobStatus.Completed);
-
             Click(window, "Nav.Jobs");
-            Click(window, "Jobs.Refresh");
-            WaitUntil(() => WindowContainsText(window, runId), "submitted job to appear in the jobs page");
+            WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
+            Click(window, "Jobs.Run");
+            WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
+                "preparation to finish and review-plan button to enable");
+            Click(window, "NewJob.Next");
+            WaitUntil(() => WaitForElement(window, "NewJob.Run").IsEnabled,
+                "plan review to enable Run");
+
+            Click(window, "NewJob.Run");
+            WaitUntil(() => WaitForElement(window, "NewJob.RunProgressStatus").Name.Contains("Status:",
+                    StringComparison.OrdinalIgnoreCase),
+                "live run progress view to appear");
+
+            var submittedRunId = "";
+            WaitUntil(() =>
+                {
+                    submittedRunId = FirstClaimedRunId(harness.MasterJobs) ?? "";
+                    return submittedRunId.Length > 0;
+                },
+                "master to claim submitted run");
+            await harness.WaitForJobAsync(submittedRunId, AegisSync.Domain.JobStatus.Completed);
+
+            WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted run id to appear in the live run view");
+            WaitUntil(() => WindowContainsText(window, "hello.txt"), "live file activity to be visible");
         }
         finally
         {
             CloseWpf(app);
         }
+    }
+
+    private static string? FirstClaimedRunId(string jobsRoot)
+    {
+        if (!Directory.Exists(jobsRoot))
+            return null;
+
+        return Directory.EnumerateDirectories(jobsRoot)
+            .Select(Path.GetFileName)
+            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name) && !name.StartsWith("_", StringComparison.Ordinal));
+    }
+
+    private static async Task SaveSmokeProfileAsync(AegisSyncProcessHarness harness)
+    {
+        Directory.CreateDirectory(harness.Profiles);
+        var profile = new SyncProfile
+        {
+            SchemaVersion = "1",
+            Id = "smoke-test-job",
+            Name = "Smoke test job",
+            FolderPairs =
+            [
+                new FolderPair
+                {
+                    Id = "pair-1",
+                    DisplayName = "Pair 1",
+                    IsEnabled = true,
+                    LeftPath = harness.Left,
+                    RightPath = harness.Right,
+                    SyncMode = SyncMode.OneWayLeftToRight,
+                    CompareMode = CompareMode.Checksum,
+                    VerificationMode = VerificationMode.ModifiedAndNewFilesOnly,
+                    DeletePolicy = DeletePolicy.ReportOnly,
+                    ConflictPolicy = ConflictPolicy.LeaveUnresolved
+                }
+            ],
+            Endpoints = []
+        };
+
+        await new JsonProfileRepository().WriteAsync(
+            profile,
+            Path.Combine(harness.Profiles, "smoke-test-job.profile.json"));
     }
 
     private static FlaUIApplication LaunchWpf(AegisSyncProcessHarness harness)
@@ -136,6 +187,13 @@ public sealed class WpfSmokeTests
     {
         var textBox = WaitForElement(window, automationId).AsTextBox();
         textBox.Text = value;
+    }
+
+    private static void Check(Window window, string automationId)
+    {
+        var checkBox = WaitForElement(window, automationId).AsCheckBox();
+        if (checkBox.IsChecked != true)
+            checkBox.Toggle();
     }
 
     private static bool WindowContainsText(Window window, string text) =>

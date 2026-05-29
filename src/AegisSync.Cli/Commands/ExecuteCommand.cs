@@ -6,11 +6,13 @@ public static class ExecuteCommand
         ISyncPlanReader planReader,
         IJobStore jobStore,
         LocalSyncExecutor localExecutor,
-        IStagedPlanExecutor stagedExecutor,
+        Func<IReadyMarkerTrustService, IStagedPlanExecutor> stagedExecutorFactory,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter mdWriter,
-        IJsonReportWriter jsonWriter)
+        IJsonReportWriter jsonWriter,
+        IPlanSafetyGuard planSafetyGuard)
     {
+        var trustOptions = new ReadyMarkerTrustCommandOptions();
         var planOption = new Option<FileInfo>("--plan", [])
         {
             Description = "Plan JSON file.",
@@ -30,6 +32,7 @@ public static class ExecuteCommand
         cmd.Add(planOption);
         cmd.Add(modeOption);
         cmd.Add(endpointJobsOption);
+        trustOptions.AddTo(cmd);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
@@ -58,15 +61,36 @@ public static class ExecuteCommand
                 }
             }
 
+            IReadyMarkerTrustService? trust = null;
+            if (staged)
+            {
+                try { trust = trustOptions.CreateRequired(pr); }
+                catch (InvalidOperationException ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    return 1;
+                }
+            }
+
             var plan = await planReader.ReadAsync(planFile.FullName, ct);
-            var job = await jobStore.CreateJobAsync(plan, profileId: null, ct);
+            var safety = planSafetyGuard.Assess(plan);
+            if (safety.IsBlocked)
+            {
+                Console.Error.WriteLine("Plan blocked by suspicious-batch guard:");
+                foreach (var finding in safety.Findings)
+                    Console.Error.WriteLine($"  {finding.Code}: {finding.Message}");
+                return 2;
+            }
+
+            plan = plan with { RunIdCandidate = Guid.NewGuid().ToString("N") };
+            var job = await jobStore.CreateJobAsync(plan, profileId: null, cancellationToken: ct);
 
             Console.WriteLine($"Job folder: {job.JobFolder}");
             Console.WriteLine($"Mode:       {modeText}");
             Console.WriteLine($"Executing {plan.Actions.Count} action(s) ...");
 
             if (staged)
-                await stagedExecutor.ExecuteAsync(job, endpointJobs!, ct);
+                await stagedExecutorFactory(trust!).ExecuteAsync(job, endpointJobs!, ct);
             else
                 await localExecutor.ExecuteAsync(job, ct);
 

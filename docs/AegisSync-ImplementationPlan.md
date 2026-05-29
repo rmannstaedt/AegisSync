@@ -53,7 +53,7 @@ The first stable release targets verified one-way synchronization. Two-way synch
 
 - **CLI control surface** — `AegisSync.Cli` acts as the user-facing control surface before the WPF UI exists. It is not the real UI.
 - **Master role / master service** — the FIREBIRD-side role that owns durable approved jobs, transfer execution, source hashing, ready-marker submission, and job-state coordination. Early phases may run this in-process as a class; later phases run it as a separate service-host process.
-- **Endpoint role / endpoint service** — the AEGIS-side role that watches job/staging folders, enforces path allowlists, hashes staged payloads locally, finalizes verified payloads, handles failed payloads, and writes result artifacts.
+- **Endpoint role / endpoint service** — the AEGIS-side role that watches job/staging folders, accepts work only from a trusted/paired master, hashes staged payloads locally, finalizes verified payloads, handles failed payloads, and writes result artifacts. Optional path restrictions may exist for restricted deployments, but broad trusted-pair backup scenarios must not require enumerating destination drives.
 - The term **SlaveService** is not used. The receiver-side role is always called the **endpoint role** or **endpoint service**.
 - **In-process** vs **hosted** — "in-process" means a plain class instantiated inside a single executable (CLI or test). "Hosted" means running inside the `AegisSync.Service` process via `Microsoft.Extensions.Hosting`.
 
@@ -69,13 +69,15 @@ The first stable release targets verified one-way synchronization. Two-way synch
 - The FIREBIRD master service owns durable jobs and performs transfer execution.
 - The AEGIS endpoint service verifies staged files locally and finalizes them into destination paths.
 - The endpoint service must not execute arbitrary commands.
-- The endpoint service must enforce path allowlists.
+- The endpoint service must authenticate/authorize its paired master before accepting work. Destination path restrictions are optional deployment policy, not a mandatory safety boundary for trusted-pair mode.
 - Job-level resume is required. Partial-file resume is not required initially; interrupted individual file transfers may be redone from the beginning.
 - The plan stays focused on verified one-way synchronization first. Two-way synchronization comes later and requires baseline state.
 
 ## 6. Safety principles preserved
 
-- No deletion by default.
+- No silent deletion.
+- Destructive operations are allowed only when the selected sync/copy policy produces explicit
+  planned actions and the user or automation policy accepts that plan.
 - No arbitrary remote execution.
 - Authoritative side is never modified in one-way sync.
 - Copy completion alone is not proof of success.
@@ -83,6 +85,8 @@ The first stable release targets verified one-way synchronization. Two-way synch
 - Destination files are staged first.
 - Endpoint finalization happens only after destination-local checksum verification.
 - Ready markers prevent hashing incomplete staged payloads.
+- Suspicious high-volume change batches must be blocked or escalated before execution so AegisSync
+  does not blindly propagate ransomware-style damage.
 - Every run leaves inspectable artifacts: manifests, plans, action event logs, result files, and reports.
 - File formats stay boring and inspectable: JSON, JSONL, Markdown, HTML where appropriate.
 
@@ -96,7 +100,6 @@ AegisSync/
   Directory.Build.props
   README.md
   AGENTS.md
-  CLAUDE.md
   docs/
   .ai/
 
@@ -106,6 +109,7 @@ AegisSync/
     AegisSync.Infrastructure/         net10.0
     AegisSync.Cli/                    net10.0           (console executable, early control surface)
     AegisSync.Service/                net10.0           (console-runnable service host; master + endpoint roles)
+    AegisSync.Service.Endpoint/       net10.0           (Visual Studio endpoint launch convenience)
     AegisSync.Presentation/           net10.0           (ViewModels, presentation state, no WPF deps)
     AegisSync.Presentation.Wpf/       net10.0-windows   (WPF executable and composition root)
 
@@ -114,8 +118,9 @@ AegisSync/
     AegisSync.Application.Tests/      xUnit
     AegisSync.Infrastructure.Tests/   xUnit
     AegisSync.Presentation.Tests/     xUnit   (added in M8)
+    AegisSync.Presentation.Wpf.Tests/ xUnit   (WPF smoke automation, opt-in)
     AegisSync.Service.Tests/          xUnit   (added when master/endpoint hosting behavior becomes non-trivial, around M7)
-    AegisSync.Cli.Tests/              xUnit   (added only if CLI parsing or process-level behavior becomes non-trivial)
+    AegisSync.Cli.Tests/              xUnit
 ```
 
 ## 8. Deliverable roadmap at a glance
@@ -149,22 +154,70 @@ AegisSync/
 |       |                             | completed actions are not repeated, interrupted      |                                                    |                                   |
 |       |                             | transfers redo from the beginning                    |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
-|  8    | WPF control surface         | Load/create profiles, run compare, review the plan,  | `AegisSync.Presentation.Wpf` + `AegisSync.Service` | Production hardening still        |
+|  8    | WPF control surface         | Create named jobs, run compare, review the plan,     | `AegisSync.Presentation.Wpf` + `AegisSync.Service` | Production hardening still        |
 |       |                             | submit for execution, monitor progress, open reports |                                                    | ongoing                           |
 |       |                             | — all from a WPF window                              |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
-|  9+   | Hardening                   | Deep verify all files, quarantine policy,            | various                                            | Each phase explicitly scoped      |
+|  9+   | Hardening                   | Deep verify all files, live progress/ETA,            | various                                            | Each phase explicitly scoped      |
 |       |                             | right-to-left, baseline-state two-way sync,          |                                                    |                                   |
-|       |                             | operational hardening                                |                                                    |                                   |
+|       |                             | quarantine policy, operational hardening             |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
+
+### Current implementation status snapshot
+
+This table is a current status overlay on the staged plan; it does not change the original phase
+ordering. When the worktree is dirty, the current worktree and `.ai/context/HANDOFF.md` supersede
+any earlier status snapshot.
+
+| Phase | Status | Verified implemented | Still outstanding |
+|-------|--------|----------------------|-------------------|
+| 0 | Implemented | Solution skeleton, `Directory.Build.props`, `AegisSync.slnx`, Domain test bootstrap. | None for this phase. |
+| 1 | Implemented | `scan`, `inspect-file`, JSONL manifests, streaming SHA-256 hashing, scan progress/error records. | None for this phase. |
+| 2 | Implemented | Fast/checksum compare, one-way left-to-right plan generation, immutable JSON plans, no filesize-only mode. | None for this phase. |
+| 3 | Implemented | Profiles, preflight, durable job store/event log, local verified execution, Markdown/JSON reports. | None for this phase. |
+| 4 | Implemented | Single-file staged payloads, ready markers, endpoint processing, endpoint result artifacts. Later hardening added signed ready markers and optional restricted-path policy. | None for this phase. |
+| 5 | Implemented | Whole-plan staged execution, endpoint drain loop, per-action events, verification/failure report fields. | None for this phase. |
+| 6 | Implemented | `AegisSync.Service` master/endpoint roles, file-based submit queue, `submit`, `status`, console-host smoke coverage. | Windows-service installation remains Phase 14. |
+| 7 | Implemented | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Master-side stale staged payload reaper is deferred until the reverse-direction staging model in Phase 11. |
+| 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/job-definitions pages, pause/resume/cancel. | Production deployment polish remains Phase 14. |
+| 8.1 | Implemented | Wizard scan/plan/preflight/profile-backed definition endpoints and WPF wizard/definition editing integration. | Older synchronous endpoints remain for compatibility. |
+| 8.5 | Implemented for the current product surface | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, grouped submission, retained task inspection, required named jobs, and rerun-from-previous-job loading. Follow-up hardening added safe task IDs and service-lifetime task draining. | The serial folder-pair review flow is intentionally superseded by the combined folder-structured review workspace in Phase 8.7. Long-term scratch/report retention remains Phase 14. |
+| 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
+| 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; Grouped by Folder and Folder tree modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final run summary; and one Run action for the reviewed combined plan. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
+| 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
+| 9.1 | Outstanding | Current job status and action-event streams expose counts and per-file state transitions. | Live byte sampling, UI-neutral progress snapshots, current/one-minute MB/s, cautious ETA, WPF execution display, and focused tests. |
+| 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
+| 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
+| 12 | Outstanding | No durable baseline implementation found. | Baseline schema/store, init/show/update flows, CLI/WPF surface, and tests. |
+| 13 | Outstanding | `SyncMode.TwoWay`, `ConflictPolicy`, and approval-direction values exist as forward-compatible schema hooks. | Two-way planner/executor, conflict records/resolution UI, baseline use, reports, and tests. |
+| 14 | Outstanding with partial prerequisites | Console service host, pairing-key helpers, launch profiles, WPF report list/open commands, and some cleanup primitives exist. | Windows-service installation, generated endpoint setup/pairing bundles, ACL/service-account hardening, throttling/low-priority IO, retention policy, report-history polish, installer/bootstrap tests. |
 
 ## 9. Three large milestones (mapped to phases)
 
 1. **Local verified one-way sync** — Phases 0–3. No services, no WPF, no network. Driven by tests and the CLI.
 2. **Staged transfer with master and endpoint roles** — Phases 4–7. In-process first; then split across two service-host processes; then resumable.
-3. **WPF on top of a working engine** — Phase 8. Control channel, ViewModels, WPF executable, end-to-end UI run.
+3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, 8.6, and 8.7. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, suspicious-plan guards, and the combined folder-structured sync-plan review workspace.
 
-Phases 9+ are advanced features and hardening.
+Phase 8.7 is implemented for the current product surface. Phase 9.1 and Phases 10+ are still
+outstanding advanced features and hardening, with a few forward-compatible schema hooks already
+present.
+
+### Current outstanding action order
+
+The implementation plan review on 2026-05-28 leaves the following major outstanding actions:
+
+1. Keep the deferred Phase 8.6 safety follow-ups queued until their prerequisite product surfaces
+   exist: delete-wave detection and scheduled-job guard coverage.
+2. Implement Phase 9.1 live execution progress: throttled byte sampling, progress snapshots,
+   current/one-minute MB/s, cautious ETA, and WPF display.
+3. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
+   and tests.
+4. Implement Phase 11 one-way right-to-left planning and execution.
+5. Implement Phase 12 durable baseline state for future two-way sync.
+6. Implement Phase 13 two-way planning, conflict review, execution, and reports.
+7. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
+   pairing/setup bundles, ACL/service-account hardening, throttling, retention, and report-history
+   polish.
 
 ---
 
@@ -525,7 +578,7 @@ Local engine performs the full chain:
 scan → compare → plan → preflight → execute → verify → report
 ```
 
-with `SR-FILE-001..005` (preserve authoritative side, no silent deletion, source-change invalidation, no direct blind overwrite, per-file error capture)
+with `SR-FILE-001..006` (preserve authoritative side, no silent deletion, source-change invalidation, no direct blind overwrite, per-file error capture, explicit destructive operations)
 and `SR-VERIFY-001..002` (copy completion is not verification; default checksum verification) honored end-to-end.
 
 ### What is still simulated / not implemented
@@ -577,16 +630,19 @@ Application + Infrastructure:
 - Ready marker schema (run id, action id, operation, source/destination paths, expected source hash and size, finalization policy).
 - Ready marker writer: write `*.tmp`, then atomic rename to `*.ready.json` (`SR-STAGE-005`, `SR-STAGE-006`).
 - Ready marker reader and validator.
-- `IEndpointService` (Application): claim a marker, check the destination path against the allowlist, hash the staged payload locally, finalize on success, move to the failed area on mismatch, write a result file.
-- Path allowlist enforcement: rejected before any I/O (`SR-ENDPOINT-002`).
+- `IEndpointService` (Application): claim a marker, apply the endpoint's authorization/path policy,
+  hash the staged payload locally, finalize on success, move to the failed area on mismatch, write a
+  result file.
+- Current restricted-root path check: rejected before destination I/O. Phase 8.6 replaces mandatory
+  allowlists with trusted-pair authorization plus optional restricted-path policy (`SR-ENDPOINT-002`).
 - Failed area writer: `failed/<runId>/<actionId>/{payload.aegissync-failed, failure.json}` (`SR-STAGE-007`).
 - Completed result writer: `completed/<runId>/<actionId>/result.json`.
 - Master-side helper that, given a single source file and an endpoint job folder, writes the staged payload and the ready marker, computing the source hash while streaming bytes.
 
 CLI:
 
-- `aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folder>` — master-role command that writes one staged payload plus its ready marker.
-- `aegissync endpoint process-once --jobs <folder> --allowlist <roots...>` — endpoint-role command that processes one waiting marker.
+- `aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folder> --pairing-key <key>` — master-role command that writes one staged payload plus its signed ready marker.
+- `aegissync endpoint process-once --jobs <folder> --pairing-key <key> [--allowlist <roots...>]` — endpoint-role command that processes one waiting marker; `--allowlist` enables optional restricted-root mode.
 - `aegissync master read-result --jobs <folder> --action <actionId>` — master-role command that reads the endpoint result and prints success/failure.
 
 Architectural notes:
@@ -623,12 +679,13 @@ Success case:
 aegissync master stage-file `
   --source "D:\AegisSyncTest\Firebird\Source\film.mov" `
   --dest   "H:\AegisSyncTest\Aegis\Dest\film.mov" `
-  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs"
+  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
+  --pairing-key "<shared-secret>"
 
 # 2. Endpoint processes the marker.
 aegissync endpoint process-once `
   --jobs      "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
-  --allowlist "H:\AegisSyncTest\Aegis\Dest"
+  --pairing-key "<shared-secret>"
 
 # 3. Master reads the result.
 aegissync master read-result `
@@ -646,13 +703,13 @@ Failure case (hash mismatch): corrupt the staged payload between steps 1 and 2 (
 Step 2 should print `failed`, move the staged payload to `failed/<runId>/<actionId>/payload.aegissync-failed`,
 write `failure.json` with `failureStage: "EndpointHashMismatch"` plus expected/actual hashes, and **not** create or modify the destination file.
 
-Allowlist violation case: pass `--allowlist H:\Other\Path` so the destination is rejected. Step 2 should print `rejected` and never open the destination file.
+Restricted-path rejection case: pass `--allowlist H:\Other\Path` so the destination is rejected. Step 2 should print `rejected` and never open the destination file.
 
 ### What this proves
 
 - Ready markers are atomically published (`SR-STAGE-005`, `SR-STAGE-006`).
 - The endpoint role ignores staged payloads without a marker (`SR-STAGE-004`).
-- Allowlist enforcement happens before any I/O on the destination (`SR-ENDPOINT-002`).
+- Endpoint authorization/path policy happens before any I/O on the destination (`SR-ENDPOINT-002`).
 - Finalization requires destination-local checksum match (`SR-VERIFY-003`).
 - The endpoint role does not execute arbitrary commands (`SR-ENDPOINT-001`).
 - Failed payloads are preserved with metadata (`SR-STAGE-007`).
@@ -683,7 +740,8 @@ Allowlist violation case: pass `--allowlist H:\Other\Path` so the destination is
 
 ### Exit criteria
 
-- All three CLI commands exist and behave as described in the success, failure, and allowlist-violation cases.
+- All three CLI commands exist and behave as described in the success, failure, and endpoint-policy
+  rejection cases.
 - All `SR-STAGE-*` and `SR-ENDPOINT-001..005` paths exercised here are covered by tests.
 
 ---
@@ -710,8 +768,8 @@ Application:
 
 CLI:
 
-- `aegissync execute --plan plan.json --mode staged` — executes the approved plan through the staged path.
-- `aegissync endpoint run --jobs <folder> --allowlist <roots...>` — long-running endpoint-role loop that drains markers until cancelled.
+- `aegissync execute --plan plan.json --mode staged --pairing-key <key>` — executes the approved plan through the staged path.
+- `aegissync endpoint run --jobs <folder> --pairing-key <key> [--allowlist <roots...>]` — long-running endpoint-role loop that drains markers until cancelled; `--allowlist` enables optional restricted-root mode.
 
 The Phase 3 `aegissync execute` (local in-process mode) remains available for local same-volume sync; the `--mode staged` switch selects the new path.
 
@@ -730,7 +788,7 @@ A user can execute a whole plan over the staged path and observe per-action prog
 # In one PowerShell window: start the endpoint loop.
 aegissync endpoint run `
   --jobs      "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
-  --allowlist "H:\AegisSyncTest\Aegis\Dest"
+  --pairing-key "<shared-secret>"
 
 # In another window: build and execute a plan over the staged path.
 aegissync scan "D:\AegisSyncTest\Firebird\Source" --hash --out left.manifest.jsonl
@@ -740,7 +798,8 @@ aegissync plan --left left.manifest.jsonl `
                --mode oneway-lr `
                --out plan.json
 aegissync execute --plan plan.json --mode staged `
-                  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs"
+                  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
 
 aegissync report --job <runId>
 ```
@@ -750,9 +809,10 @@ Expected:
 - The endpoint window prints each marker it claims and the corresponding result.
 - The execute window prints per-action progress and exits with a summary.
 - `%ProgramData%\AegisSync\Jobs\<runId>\action-events.jsonl` shows the full state machine for each action (`Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized` or `… → Failed`).
-- The report lists successes, failures, allowlist rejections, and verification results.
+- The report lists successes, failures, endpoint-policy rejections, and verification results.
 
-Inject a failure by corrupting one staged payload after step 2 (or by including a destination outside the allowlist) to confirm structured failure reporting.
+Inject a failure by corrupting one staged payload after step 2 (or by including a destination that
+violates the configured endpoint policy) to confirm structured failure reporting.
 
 ### What this proves
 
@@ -771,7 +831,8 @@ Inject a failure by corrupting one staged payload after step 2 (or by including 
 
 - `AegisSync.Application.Tests`:
   - End-to-end staged execution against in-memory fakes: every action passes through the full state machine and lands in `Finalized`.
-  - Partial-failure scenarios: hash mismatch on one action does not affect others; allowlist rejection on one action is reported and the run continues.
+  - Partial-failure scenarios: hash mismatch on one action does not affect others; endpoint-policy
+    rejection on one action is reported and the run continues.
   - Event-log replay: from any partial `action-events.jsonl`, `current-state.json` is reconstructible and matches the live state.
 - `AegisSync.Infrastructure.Tests`:
   - Real-filesystem end-to-end test where the executor and endpoint operate on the same `TempDirectory`.
@@ -800,7 +861,7 @@ Service host (`AegisSync.Service`):
 - Role selection: `AegisSync.Service --role master --console` and `AegisSync.Service --role endpoint --console`.
 - Configuration loading from `%ProgramData%\AegisSync\Config`.
 - The master host owns the staged executor and a small queue of submitted plans.
-- The endpoint host owns the marker-watcher loop and allowlist enforcement.
+- The endpoint host owns the marker-watcher loop and endpoint authorization/path policy enforcement.
 - Both hosts use the same Application services as the Phase 5 CLI; the host is composition only.
 
 CLI:
@@ -824,11 +885,12 @@ Two console processes the user can launch independently and exercise via the CLI
 # Window A — endpoint host.
 AegisSync.Service --role endpoint --console `
                   --jobs      "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
-                  --allowlist "H:\AegisSyncTest\Aegis\Dest"
+                  --pairing-key "<shared-secret>"
 
 # Window B — master host.
 AegisSync.Service --role master --console `
-                  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs"
+                  --endpoint-jobs "H:\AegisSyncTest\Aegis\AegisSyncJobs" `
+                  --pairing-key "<shared-secret>"
 
 # Window C — submit work.
 aegissync plan --left left.manifest.jsonl `
@@ -851,7 +913,8 @@ Expected:
 
 - Master and endpoint can run as separate processes against shared folders, matching the FIREBIRD/AEGIS topology.
 - The Application layer is genuinely host-agnostic; the same services drive the CLI executor (Phase 5) and the hosted master (Phase 6).
-- The endpoint role enforces allowlists in a hosted process, not only in a one-shot CLI command.
+- The endpoint role enforces endpoint authorization/path policy in a hosted process, not only in a
+  one-shot CLI command.
 
 ### What is still simulated / not implemented
 
@@ -984,7 +1047,8 @@ WPF executable (`AegisSync.Presentation.Wpf`):
 - Minimal Views for service status, job monitoring/control, submit-existing-plan workflow, profile listing, and report summaries.
 - Show master service connection status.
 - Code-behind reserved for WPF-specific view mechanics only; no sync logic.
-- No `AegisSync.Presentation.Wpf.Tests`: keep most UI logic in `AegisSync.Presentation` and avoid early UI automation.
+- WPF smoke automation now lives in `AegisSync.Presentation.Wpf.Tests`, while most UI logic
+  remains in `AegisSync.Presentation` for fast ViewModel testing.
 
 Architectural notes:
 
@@ -1028,7 +1092,8 @@ Expected:
 ### What is still simulated / not implemented
 
 - One-way left-to-right only. Right-to-left and two-way are later phases.
-- WPF-native profile editing, scan/compare execution, full plan review, and retry controls are not yet implemented; use the CLI for those workflows.
+- WPF-native profile editing, scan/compare execution, and first-cut plan review are extended in Phase 8.1; durable long-running wizard tasks and multi-pair/per-file approval are Phase 8.5.
+- Retry controls are not yet implemented.
 - Deep verification, quarantine, and rename-incoming are not yet wired into the UI (later phases).
 - Operational hardening (throttling, low-priority mode, report history, conservative cleanup UX) is deferred.
 - Windows-service installation flow for the master and endpoint hosts is operational hardening; Phase 8 still runs them in `--console` mode for smoke.
@@ -1054,11 +1119,513 @@ Tests stay contract-oriented: assertions target observable ViewModel state and c
 
 ---
 
+## Phase 8.1 — WPF wizard engine integration (M8.1)
+
+### Purpose
+
+Close the immediate GUI gap left by the Phase 8 first cut: the WPF run-preparation flow should be able to
+drive scan, preflight, compare/plan, plan review, and submit through the master service without
+requiring the user to drop to the CLI for the middle of the workflow.
+
+### Engineering work
+
+Master HTTP engine endpoints:
+
+- `POST /scan` runs `ScanService` for one folder and writes the produced manifest into a master-owned scratch folder.
+- `POST /plan` compares two manifest paths and writes a one-way left-to-right plan artifact into scratch.
+- `POST /preflight` runs the preflight service against profile/plan input.
+- `GET /profiles`, `GET /profiles/{name}`, and `POST /profiles` let the WPF named-job definition surface read and save profile JSON through the master.
+- Master role gains `--profiles-folder` and `--scratch-folder`.
+
+Presentation and WPF:
+
+- Add per-step ViewModels for named-job loading, preflight, compare/plan, plan review, and submit.
+- Add a profile editor ViewModel and WPF profile editor surface.
+- Add WPF abstractions/implementations for folder picking and opening job/report artifacts.
+- Add auto-refresh on running Jobs/Job Details.
+
+### User-testable deliverable
+
+The WPF app can create a simple one-pair left-to-right job from a profile or typed paths, run scan
+and plan through the master, show the produced plan summary, submit the plan, and monitor the job.
+
+### Manual test procedure
+
+Run endpoint and master hosts with HTTP enabled and scratch/profile folders configured. Launch WPF,
+create or load a one-pair profile, step through Prepare -> Plan review -> Submit, then
+confirm the job appears in Jobs and produces a report.
+
+### What this proves
+
+- The WPF executable remains a control surface: scan/plan work runs in the master service process, not in the UI process.
+- The Phase 8 HTTP channel can support engine calls as well as job-control calls.
+- Profile editing and new-job flow can be driven without hand-written CLI artifacts.
+
+### What is still simulated / not implemented
+
+- `/scan` and `/plan` are synchronous HTTP calls in this phase. This is acceptable for small smoke tests but not for multi-TB production datasets.
+- Wizard scratch artifacts are durable files, but the wizard operation itself is not yet a durable/reconnectable background task.
+- The wizard currently handles one folder pair at a time. This was a Phase 8.4 limitation and is superseded by the combined Phase 8.7 review surface.
+- Plan review is still a first-cut summary; full per-file action approval lands in Phase 8.5.
+
+### Automated tests
+
+- Presentation tests cover per-step ViewModel state transitions and command enablement.
+- Service tests cover the engine HTTP endpoint contracts.
+- WPF automation smoke tests may exercise the real master/endpoint/WPF topology, but remain opt-in so the normal test suite stays fast.
+
+### Exit criteria
+
+- A one-pair WPF-driven run can reach job submission without CLI scan/plan commands.
+- Profiles can be created/loaded/saved from the GUI without violating MVVM or layer boundaries.
+- Existing service/job tests continue to pass.
+
+---
+
+## Phase 8.5 — Durable wizard tasks, multi-pair review, and per-file approval (M8.5)
+
+### Purpose
+
+Make the GUI workflow production-shaped before deep verification and later sync modes add more
+complexity. Phase 8.5 turns scan/plan/preflight into durable, observable, cancellable master-owned
+tasks; it also defines the first multi-pair review model and the per-file approval surface.
+
+The dense multi-folder-pair layout in `docs/screenshots/FreeFileSync interface.png` is kept as a
+reference for the kind of information users need to see, not as a layout to copy directly. The
+implemented Phase 8.5 review walks the user through consequences per folder pair; Phase 8.7 replaces
+that serial user flow with a combined folder-structured review while preserving the internal
+per-folder-pair plan artifacts.
+
+### Engineering work
+
+Durable wizard/session task model:
+
+- Add master-owned wizard sessions or pre-execution job records with stable IDs, scratch folder, status, and event/progress artifacts.
+- Change long-running wizard operations to return quickly and run as background tasks:
+  - start scan left/right;
+  - start compare/plan;
+  - start preflight;
+  - cancel a running wizard task.
+- Add polling endpoints for task status, progress, result artifacts, and task events.
+- Persist enough task state that the running WPF app can observe, cancel, and inspect pre-execution work through the master. Unfinished job definitions are intentionally not resumed across WPF restarts; startup cleanup clears existing wizard task records.
+- Treat task IDs as service-generated, filesystem-safe path segments before loading, cancelling, or deleting task records.
+- Tie background wizard work to the master-service lifetime so host shutdown cancels and drains active scan/plan/preflight tasks.
+- Treat scratch manifests/plans as owned artifacts with explicit lifecycle state rather than orphan files tied only to one HTTP request.
+- Ensure `ScanService` and related enumeration/hashing paths honor cancellation promptly between files and during hashing.
+
+Progress and cancellation UX:
+
+- Show progress separately for each folder pair and each side being scanned: current stage, files processed, bytes processed, error count, and current path where practical.
+- Add a visible Cancel command for in-progress pre-execution tasks. Cancellation records a durable cancelled state and leaves partial artifacts clearly marked for review/cleanup.
+- UI closure cancels the in-memory job-definition workflow. On next startup, WPF clears unfinished wizard preparation state and begins with an empty New Job definition.
+- The left-nav action says `Add job` and always opens an empty named-job editor. The Jobs page exposes
+  explicit `Copy` and `Delete` commands for the selected saved job definition.
+- Reviewed plan definitions are not saved as reusable plan-review state. Returning to a job later starts a fresh
+  prepare/plan-review sequence.
+- Wizard task/progress details appear as a multiline status field below the New Job pages only when there is data. Submitted jobs expose retained preparation task details through a `Wizard tasks` command in the Jobs details pane.
+
+Multi-pair workflow:
+
+- A new WPF job requires a human-readable name. That name becomes the saved reusable job definition and may have zero or more execution runs.
+- The WPF UI does not expose a separate primary "create profile" workflow; profile JSON remains the storage/CLI artifact behind named job definitions.
+- A new job created from a saved definition uses the job's enabled folder pairs as a coherent set; the wizard does not offer ad-hoc "run only these pairs today" toggles.
+- To run saved work again, the user selects a named job on the Jobs page and chooses `Run`; the wizard
+  begins a fresh preflight/plan-review/submission sequence without reusing an old run ID. Previous
+  run/job-group rerun paths still load the prior definition for review and fresh submission.
+- For a saved definition with N folder pairs, the Phase 8.5 implementation produced N plan artifacts
+  and reviewed them serially in the wizard. Phase 8.7 keeps the internal plan artifacts but presents
+  the user with one combined run-level review.
+- The Phase 8.5 serial review UI showed "folder pair X of N", pair name/id, left/right roots,
+  compare mode, sync mode, counts, warnings, and plan artifact path. Phase 8.7 hides internal pair
+  numbers from the primary review flow.
+- If any folder pair fails preflight or cannot produce a valid plan, no pair in the current job is submitted for execution until the user resolves the issue and all selected job pairs pass preflight.
+- Submission creates a coherent parent job/run concept or equivalent grouping so the Jobs page can show both overall progress and per-folder-pair progress. Individual child runs may still exist internally, but the user sees one job with multiple progress streams.
+
+Per-file action approval:
+
+- Plan review must expose every proposed file/folder action for the current folder pair with filtering by path, action type, conflict/error state, size, and direction.
+- For directional copy/update jobs, each proposed action must allow at least:
+  - `Process`;
+  - `Ignore`.
+- For two-way/sync jobs, each proposed action must allow at least:
+  - `Ignore`;
+  - `Left-to-right`;
+  - `Right-to-left`.
+- The approved/ignored/direction choice must be persisted into the plan/job artifact, not held only in WPF memory.
+- Reports must distinguish planned, approved, ignored/skipped-by-user, executed, failed, and verification-failed actions.
+
+### User-testable deliverable
+
+Historical Phase 8.5 deliverable before the Phase 8.7 UX replacement:
+
+The user can load a multi-pair named job definition, run durable scan/preflight/plan tasks with visible progress,
+cancel them, restart WPF and see a fresh empty New Job definition, review each folder pair's proposed actions serially,
+choose per-file actions, and submit only after all folder pairs in the job pass preflight and review.
+
+### Manual test procedure
+
+Historical Phase 8.5 procedure; the current combined review procedure is in Phase 8.7.
+
+1. Create a named WPF job with at least three enabled folder pairs.
+2. Start a new WPF job from that saved definition.
+3. Observe independent scan/progress state per pair.
+4. Cancel a scan and confirm the master records a durable cancelled wizard task.
+5. Restart WPF and confirm the New Job definition is empty and old unfinished wizard task records are cleared.
+6. Rerun the task, review each folder pair serially, ignore at least one file action, approve the rest, and submit.
+7. Confirm the Jobs page shows grouped overall progress plus per-folder-pair progress.
+8. Confirm reports preserve the user's per-file choices.
+
+### What this proves
+
+- Long-running GUI pre-execution work is master-owned, cancellable, observable, and intentionally session-scoped from the user's job-definition point of view.
+- Multi-pair named job definitions do not silently collapse to the first pair.
+- The user remains in control of every planned file operation before execution.
+
+### What is still simulated / not implemented
+
+- Two-way conflict resolution still depends on later baseline/two-way phases, but the action-choice surface is designed to support it.
+- Parent-job/child-run internals begin with a minimal durable group artifact plus child run IDs; richer group-level pause/cancel/report aggregation can be expanded in later hardening.
+- Cleanup/retention policy for old scratch artifacts remains Phase 14 unless it blocks correctness; WPF startup cleanup handles unfinished job-definition task records.
+
+### Automated tests
+
+- Application tests for task state transitions, cancellation, startup cleanup, and grouped folder-pair planning.
+- Presentation tests for multi-pair wizard navigation, serial plan review, per-file approval commands, and copy-job command behavior.
+- Service contract tests for async task start/status/cancel endpoints.
+- WPF automation tests for one small multi-pair run, including at least one ignored file action.
+
+### Exit criteria
+
+- A multi-pair WPF job cannot submit until every folder pair has passed preflight and plan review.
+- Closing WPF during scan/plan work does not lose the operation or hide its outcome.
+- Per-file action choices survive reload and appear in the final report.
+
+---
+
 # Hardening and additional capabilities (post-M8)
 
 Each phase below uses the same eight-section structure but is described more briefly because the foundation is now stable.
 
+## Phase 8.6 — Trusted endpoint pairing and optional path restrictions
+
+Status: implemented. Service-host and low-level staged CLI paths use HMAC-SHA256 signed ready
+markers with a shared pairing key; endpoint path restrictions are optional restricted mode; and the
+master-side suspicious-batch guard blocks overwrite waves, excessive overwrite bytes, same-size
+overwrite waves, and suspicious new-extension waves before submit or service execution unless a
+wizard-reviewed HTTP submission carries explicit safety approval from the user. Delete-wave
+detection remains tied to future explicit delete actions.
+
+### Purpose
+
+Replace mandatory endpoint path allowlists with a trust model that fits the intended
+FIREBIRD-to-AEGIS deployment. AEGIS may receive backups across many drives; requiring the user to
+enumerate every permitted root is not acceptable. The endpoint must instead accept work only from
+its trusted/paired master, while keeping strict path normalization and no-arbitrary-command
+invariants.
+
+This phase also adds the first ransomware-propagation guard. AegisSync is not trying to survive
+malware that already owns the machine, but it must not make cross-machine damage easy by blindly
+executing a plan that suddenly overwrites, deletes, or renames a large portion of a backup set.
+
+### Engineering work
+
+- Add a trusted-pair endpoint authorization model for master-to-endpoint work:
+  - shared secret plus signed ready-marker envelope;
+  - pairing config through service-host options/config file;
+  - verification before any endpoint claim, hash, or finalization work.
+- Make path restrictions optional restricted-mode policy rather than mandatory endpoint behavior.
+- Keep mandatory path sanity checks:
+  - reject relative paths;
+  - reject path traversal and malformed paths;
+  - reject Windows drive-relative paths such as `D:folder`;
+  - reject arbitrary command execution or executable payload instructions.
+- Update CLI/service options:
+  - endpoint trusted-pair mode does not require `--allowlist`;
+  - optional restricted mode may still accept one or more allowed roots.
+- Update WPF/preflight wording so destination authorization failures distinguish trust/pairing
+  failures from optional restricted-mode path failures.
+- Add a master-side destructive/suspicious-batch policy:
+  - deletes and overwrites are permitted when generated by the selected sync/copy policy, but must
+    be explicit plan actions;
+  - plan summaries must count deletes, overwrites, extension changes, and total changed bytes;
+  - suspicious overwrite waves, excessive overwrite bytes, same-size overwrite waves, and
+    suspicious new-extension waves are blocked before execution in the current plan model;
+  - WPF wizard submissions may carry the reviewed `Run` decision as the human/operator escalation for
+    reviewed suspicious batches;
+  - large delete waves are blocked or escalated once explicit delete actions exist;
+  - scheduled/automation jobs obey the same guard and cannot silently bypass it.
+- Update safety requirements, system architecture, CLI reference, AGENTS/project standards, and
+  tests to replace mandatory allowlist language with trusted-pair endpoint authorization.
+
+### User-testable deliverable
+
+The user can run the local full-stack Visual Studio profile and a broad AEGIS-style endpoint
+configuration without listing destination drive roots. Endpoint work is still rejected if the
+trusted-pair credential/signature is missing or invalid.
+
+The user can also see when a proposed run is being stopped because it looks like a mass-damage
+propagation event rather than an ordinary synchronization.
+
+### Manual test procedure
+
+1. Start the master, endpoint, and WPF UI.
+2. Run a local one-way test to a destination outside the old `C:\Tmp\AegisSync\Right` sandbox.
+3. Confirm endpoint execution succeeds when the trusted-pair configuration is valid.
+4. Break/remove the service-host trust configuration and confirm endpoint work is rejected before destination
+   I/O.
+5. Enable optional restricted mode with a narrow root and confirm out-of-policy destinations fail
+   with explicit restricted-mode wording.
+6. Create a test plan with a high percentage of changed files and confirm it is blocked or requires
+   explicit danger acknowledgement before submit.
+7. Create a test plan with normal small changes and confirm the guard does not interrupt the flow.
+
+### What this proves
+
+- Endpoint safety comes from trusted-pair authorization plus explicit reviewed plans, not from
+  manually listing every destination drive.
+- Optional path restriction remains available for deployments that genuinely need it.
+- The endpoint still cannot execute arbitrary remote commands or process malformed destination
+  paths.
+- AegisSync can perform real delete/overwrite work when the selected policy calls for it, while
+  still refusing to blindly propagate suspicious mass changes.
+
+### What is still simulated / not implemented
+
+- Full certificate lifecycle, rotation, and Windows service account hardening may remain Phase 14
+  operational hardening unless needed for correctness.
+- Delete-wave detection awaits explicit delete actions. The Phase 8.6 guard covers the current
+  non-delete plan model.
+
+### Automated tests
+
+- Application tests for endpoint authorization success/failure before claim/finalization.
+- Service/WPF harness tests proving `--allowlist` is not required in trusted-pair mode.
+- Restricted-mode tests proving optional roots still block out-of-policy destinations.
+- Regression tests for unsafe path rejection independent of allowlist/restricted mode.
+- Plan/submission tests for suspicious batch detection: high overwrite count, overwrite bytes,
+  same-size overwrite waves, suspicious new-extension waves, and normal-change false-positive
+  control in the current model.
+- Once scheduled jobs exist, scheduled-job tests must prove automation cannot bypass the
+  suspicious-batch guard.
+
+### Exit criteria
+
+- Normal endpoint startup no longer requires an allowlist.
+- Endpoint work is rejected without valid trusted-pair authorization.
+- Destination paths outside the former dev allowlist can succeed in trusted-pair mode.
+- Overwrites remain available as explicit planned actions, but suspicious overwrite waves,
+  excessive overwrite bytes, same-size overwrite waves, and suspicious new-extension waves are
+  blocked before execution unless the WPF wizard has carried an explicit reviewed safety approval.
+- HTTP and service-based submissions obey the same suspicious-batch policy as interactive submits.
+- All docs and standards stop treating allowlists as a mandatory invariant.
+
+### Deferred Phase 8.6 follow-up item
+
+Track this as a Phase 8.6 completion follow-up once the prerequisite product surfaces exist:
+
+- Add suspicious delete-wave detection when plans can represent explicit delete actions.
+- Add scheduled-job/automation coverage proving scheduled execution cannot bypass the same
+  suspicious-batch guard used by CLI submit, CLI execute, HTTP submit, and service submission.
+- Update the safety requirements, CLI/service documentation, and tests at the same time so
+  delete-wave and scheduled-job guard behavior are described consistently.
+
+---
+
+## Phase 8.7 — Combined folder-structured sync-plan review workspace
+
+Status: implemented for the current product surface. Slices 1-6 are implemented: the WPF Run
+workflow prepares all folder pairs before review, preserves the hidden per-plan/action identity
+needed for execution, presents one combined folder-structured review, provides grouped-folder,
+and Folder tree projections, supports detached
+large review, human-readable filters, explicit missing-side markers, native file icons, explanatory
+hover text, keyboard navigation, selected-row details, and final run summary text before
+the combined `Run` command. Remaining Phase 8.7 work is iterative polish only: click-to-drill
+folder summaries, column customization, pinned/richer hover cards, and richer future action classes
+as later phases introduce them.
+
+### Purpose
+
+Make the folder-sync plan review page the trustworthy center of the GUI. A user should review one
+coherent run plan, not click through each folder pair. The UI should answer what will happen,
+where it will happen, and why, while preserving the internal folder-pair identity needed for
+execution, approvals, reports, and recovery.
+
+This phase implements the folder-structured design in
+`docs/AegisSync-UIDesignGuide-SyncFolderViews.md`.
+
+### Engineering work
+
+Run-preparation workflow:
+
+- Change the WPF Run flow from serial `Prepare -> Plan review` per folder pair to:
+  `Prepare all folder pairs -> Combined plan review -> Run`.
+- Prepare all enabled folder pairs in the selected named job before plan review is shown.
+- Keep folder-pair IDs, source/target roots, plan paths, task IDs, and approval mappings internally,
+  but do not make the user review the job by internal pair numbers.
+- Block the combined review if any folder pair has a blocking preflight error. Warnings remain
+  visible in the combined prepare summary.
+- If all folder pairs produce zero proposed actions, show a clear "No changes found" result and do
+  not show an empty action-review page.
+- Keep `Back` behavior explicit: if preparation is still running, ask whether to stop preparation;
+  if review is already built, return to the Jobs page or previous stable entry point without
+  resurrecting the removed ad-hoc folder-pair entry form.
+
+Presentation model:
+
+- Introduce a dedicated sync-plan review model in `AegisSync.Presentation`, for example:
+  - `SyncPlanReviewViewModel`;
+  - `SyncPlanSummaryViewModel`;
+  - `SyncPlanActionFilterViewModel`;
+  - `SyncPlanViewMode`;
+  - `SyncPlanRowViewModel`;
+  - `FolderTreeHeaderRowViewModel`;
+  - `FileSyncRowViewModel`;
+  - `SyncDecisionDetailsViewModel`.
+- Add an adapter from the current list of `PlanResultDto` artifacts into a normalized review model
+  that can aggregate actions across all folder pairs.
+- Preserve enough hidden identity on each row to map user choices back to the correct plan artifact
+  and action ID.
+- Enrich Application DTOs only where the UI cannot otherwise answer required user questions, such
+  as source/target full paths, source/target size, modified timestamps, readable action reason,
+  warning/error detail, and root display context.
+
+WPF view:
+
+- Replace the current plan-review grid with a dedicated review surface rather than adding more
+  columns to the existing table.
+- Provide a top Sync Plan Summary with counts and human-readable byte totals. Summary numbers
+  should act as filters where practical.
+- Provide action filters for `All`, `Will copy`, `Will update`, `Target only`, `Will delete`,
+  `Skipped`, `Excluded`, `Conflicts`, `Errors`, and `Warnings` as those action classes become
+  available.
+- Provide a search box that combines with the active action filter and folder scope.
+- Provide a stable details pane explaining the selected folder or file: decision, reason, source
+  details, target details, warnings, and errors.
+- Keep the final `Run` command in the bottom action area.
+  The run starts from this reviewed combined plan; there is no separate submit page or separate approval checkbox.
+
+Required view modes:
+
+- **Grouped by Folder** is the default. It uses collapsible folder rows with an expand/collapse
+  icon, folder icon, and root-prefixed folder path. File rows are indented beneath their containing
+  folder, direct files appear before child folders, and folder statistics remain secondary to the
+  folder path.
+- **Folder tree** is the preferred large-tree inspection mode. It keeps a compact file list
+  while showing the current visible left and right folder paths in the side headers. Folder paths
+  are more important than folder statistics when space is tight; path truncation should preserve
+  the final path segments.
+- **Action-first filtering** is available through summary/filter controls and combines with the
+  selected structural mode.
+
+Action editing:
+
+- Preserve current safe per-file choices for one-way jobs: process/include or ignore/skip.
+- Show deactivated/skipped rows as visually deactivated across the whole row, not only in the action
+  icon.
+- Persist choices into the underlying plan artifacts before execution, including the correct child
+  plan when a combined review spans multiple folder pairs.
+- Keep future two-way choices in the model shape, but do not implement two-way conflict resolution
+  before Phases 12 and 13.
+
+Performance and architecture:
+
+- Prefer a virtualized flattened row projection over a WPF `TreeView` or heavy
+  `CollectionViewSource` grouping for large plans.
+- Compute folder summaries once per plan-review model and update them in batches when filters or
+  approval choices change.
+- Avoid creating visual elements for every row in a large plan up front.
+- Keep all review state, filtering, row projection, and command enablement in
+  `AegisSync.Presentation`. WPF code-behind remains limited to WPF mechanics.
+- The master service still owns scan, preflight, plan creation, submission, execution, resume, and
+  reports. The UI does not perform long-running file work.
+
+### User-testable deliverable
+
+The user can select a named job with multiple folder pairs, choose `Run`, wait for one combined
+prepare step, explicitly advance from the completed Prepare screen to Plan review, then review all
+proposed actions in one folder-structured workspace. The user can
+switch between Grouped by Folder and Folder tree modes; open a detached large review window; filter by action category; select any row to see a
+plain-language explanation; use keyboard navigation to move selection and expand/collapse folders;
+skip selected actions; save a review; and start the reviewed combined plan with one `Run` command.
+
+### Manual test procedure
+
+1. Create a named job with at least two folder pairs, including one pair with no changes and one pair
+   with several new files in nested folders.
+2. Choose `Run` from the Jobs page.
+3. Confirm the Prepare page runs all enabled folder pairs, shows a single run-level outcome, and
+   waits for the user before opening Plan review.
+4. Confirm missing destination folders or other warnings are written in user language using the
+   folder path, not internal names such as `pair-1`.
+5. Advance to Plan review and confirm the page shows one combined action set and does not require clicking through
+   "pair 1", "pair 2", and so on.
+6. Switch between Grouped by Folder and Folder tree modes, then open the large review window and
+   confirm it preserves the same review state.
+7. Filter to `Will copy`, search for a filename, select a file row, and confirm the details pane
+   explains why the file is included and what will happen.
+8. Use Up/Down/Home/End and Left/Right Arrow on folder rows to confirm keyboard navigation works.
+9. Skip one file, confirm the whole row deactivates visually, save the review, reload it, and
+   confirm the skip choice remains.
+10. Choose `Run` from the reviewed combined plan.
+11. Confirm the Jobs page shows one named-job run/group while reports preserve per-action choices and
+    the internal folder-pair/action mapping.
+
+### What this proves
+
+- AegisSync can review a multi-folder-pair job as one coherent user task while preserving the
+  execution artifacts needed by the master service.
+- Folder ownership is clear enough for large photo/media/document trees without forcing the user to
+  infer ownership from indentation or internal folder-pair IDs.
+- The plan review page explains both consequence and reason before execution.
+- Safe plan edits remain durable and auditable.
+
+### What is still simulated / not implemented
+
+- Right-to-left execution and two-way conflict resolution remain Phases 11-13. The review model may
+  be shaped for those modes, but unsupported execution modes must still be rejected or disabled.
+- Quarantine and rename-incoming controls depend on Phase 10 executable actions.
+- Final custom styling, column customization, click-to-drill folder summary rows, and advanced
+  hover cards remain iterative UI polish now that the required view modes and details pane are
+  present.
+- Scratch artifact retention and report-history polish remain Phase 14 unless they block correctness.
+
+### Automated tests
+
+- Presentation tests for combined all-pair preparation state, including one pair with no actions and
+  one pair with actions.
+- Presentation tests for row-model aggregation, folder summaries, human-readable action/reason
+  labels, human-readable byte sizes, and details-pane content.
+- Presentation tests for each view mode projection:
+  - Grouped by Folder;
+  - Folder tree, including visible left/right folder-path headers.
+- Presentation tests for filter/search composition and summary-card click filtering.
+- Presentation tests proving approval/skip choices map back to the correct plan action even when
+  multiple folder pairs contain the same relative path.
+- Presentation tests proving a combined review cannot run before the reviewed plan is available and
+  cannot run when a blocking preflight error exists.
+- WPF smoke coverage for a small combined multi-pair review, mode switch, skip action,
+  and final Run command.
+- WPF smoke or focused view-mechanics coverage for detached large review and review-grid keyboard
+  navigation where practical.
+
+### Exit criteria
+
+- The WPF Run flow no longer exposes serial folder-pair review pages.
+- A multi-pair named job is prepared and reviewed as one combined run-level plan.
+- Grouped by Folder and Folder tree modes are implemented.
+- Folder summaries, action filters, search, details pane, detached review, keyboard navigation,
+  and Run are all available in the combined review.
+- User-facing text avoids internal identifiers unless the user opens diagnostic/internal details.
+- All changed ViewModels are covered by focused Presentation tests, and relevant WPF smoke tests are
+  updated.
+
+---
+
 ## Phase 9 — Deep verification
+
+Status: implemented. `DeepVerificationService`, `aegissync verify --profile ... --mode deep-all`,
+Markdown/JSON deep-audit reports, WPF profile action, durable master-service wizard task
+orchestration, and opt-in large-sample performance-posture coverage are in place.
 
 ### Purpose
 
@@ -1091,6 +1658,10 @@ Run deep verify against a known-good and a known-bad fixture; observe explicit s
 
 - Application: deep-verify finds mismatches on a corrupted fixture.
 - Infrastructure: report includes per-file expected/actual hash for mismatches.
+- Service/Presentation: WPF-requested deep verification is queued as a durable wizard task and
+  writes inspectable report paths.
+- Performance posture: representative large-sample test is available behind
+  `AEGISSYNC_RUN_PERF_TESTS=1` so the default suite remains fast (`QR-TEST-004`).
 
 ### Exit criteria
 
@@ -1098,7 +1669,110 @@ Run deep verify against a known-good and a known-bad fixture; observe explicit s
 
 ---
 
+## Phase 9.1 — Live execution progress and ETA
+
+Status: outstanding. The Jobs page currently shows action counts and one live row per file based on
+state-transition events, but it does not expose in-flight byte progress, current throughput,
+rolling speed, or estimated time remaining.
+
+### Purpose
+
+Make long-running execution visibly alive and understandable. Users should be able to see what is
+happening now, how quickly data is moving, the calmer average speed over the last minute, and a
+cautious estimate of time remaining without relying on console logs or interpreting raw state
+names.
+
+### Engineering work
+
+- Add lightweight, throttled byte-sampling hooks to streaming copy/hash paths. Counter updates may
+  happen per buffer, but published progress must be throttled and compact.
+- Add endpoint verification/hash sampling where practical. Until endpoint-side live hash sampling is
+  implemented, verification ETA must be labelled as lower confidence and may use completed-action
+  samples.
+- Add an Application-owned progress snapshot model for action counts, copied/verified bytes,
+  current phase, current MB/s, rolling one-minute MB/s, ETA, and confidence.
+- Expose progress snapshots through the master control surface, either by extending the job-status
+  DTO or by adding a focused progress endpoint.
+- Keep ETA/progress calculation in Application/master-service code. WPF must display the snapshot;
+  it must not parse action-event messages or perform long-running work.
+- Update the WPF run/details surface to show current MB/s, one-minute average MB/s, ETA, and clear
+  `estimating...` states.
+- Keep high-frequency samples out of append-only action-event logs. Durable logs remain for state
+  transitions; progress snapshots may be in-memory and/or coarse persisted state.
+- Use `docs/AegisSync-Performance-Evaluation-Design.md` as the design guide. Historical
+  folder-pair performance and diagnostics are later extensions, not part of this phase.
+
+### User-testable deliverable
+
+While a reviewed run is executing, WPF shows:
+
+- current operation phase;
+- files/actions completed, skipped, failed, pending, copying, and verifying;
+- bytes copied/verified where known;
+- current MB/s for the active phase;
+- average MB/s over the last minute;
+- estimated time remaining, or `estimating...` when the estimate is not yet trustworthy;
+- the existing live one-row-per-file activity view.
+
+### Manual test procedure
+
+1. Create a job with one large file and several small files.
+2. Start a reviewed run from WPF.
+3. During the large file copy, confirm copied bytes and current copy speed update before the file
+   completes.
+4. Confirm the one-minute average stabilizes more slowly than the current speed.
+5. Confirm ETA begins as `estimating...`, then becomes a cautious approximate value only after
+   enough live samples exist.
+6. Confirm endpoint verification is labelled distinctly from copying and does not present copied
+   bytes as verified before checksum verification succeeds.
+7. Pause/resume/cancel while progress is visible and confirm the displayed state remains coherent.
+8. Run a many-small-files job and confirm ETA does not rely only on remaining bytes.
+
+### What this proves
+
+- AegisSync can show real live execution progress without moving transfer, hashing, verification,
+  or ETA ownership into WPF.
+- Live sampling can make a single large in-flight file visibly progress without polluting durable
+  event logs with per-buffer records.
+- ETA is useful but honest: it improves as samples arrive and admits uncertainty when data is thin.
+
+### What is still simulated / not implemented
+
+- Historical per-folder-pair performance is not required in this phase.
+- File-size buckets, anomaly detection, and benchmark commands are later refinements.
+- ETA for endpoint verification may be lower confidence until endpoint-side hash progress is
+  reported live.
+- Throttling/low-priority IO remains Phase 14 operational hardening.
+
+### Automated tests
+
+- Application tests for progress snapshot calculation with:
+  - one large in-flight file;
+  - many small files;
+  - mixed workloads;
+  - insufficient live samples;
+  - skipped and failed actions.
+- Tests proving ETA separates copy and endpoint verification work.
+- Tests proving current speed and one-minute average use throttled samples and do not require one
+  event-log entry per buffer.
+- Service contract tests for the progress snapshot endpoint or extended job-status DTO.
+- Presentation tests for WPF-facing ViewModel text/properties: current MB/s, one-minute average,
+  ETA, `estimating...`, and phase labels.
+
+### Exit criteria
+
+- WPF shows current MB/s, one-minute average MB/s, and ETA during a running job.
+- A single large file visibly advances before it completes.
+- ETA is never displayed with false precision when insufficient data exists.
+- Progress calculation stays outside WPF code-behind/ViewModels except for display projection.
+- Focused Application, Service, and Presentation tests cover the new contracts.
+
+---
+
 ## Phase 10 — Quarantine and rename-incoming policies
+
+Status: outstanding. The domain contains preparatory policy values, but quarantine and
+rename-incoming are not yet executable plan actions or user-facing CLI/WPF workflows.
 
 ### Purpose
 
@@ -1141,6 +1815,9 @@ Run a plan where an incoming file would overwrite a different existing file, wit
 
 ## Phase 11 — One-way right-to-left
 
+Status: outstanding. `SyncMode.OneWayRightToLeft` exists as a forward-compatible schema value, but
+the current planner rejects it and only one-way left-to-right execution is implemented.
+
 ### Purpose
 
 Mirror of one-way left-to-right with direction reversed.
@@ -1177,6 +1854,8 @@ Reverse-direction equivalent of the Phase 5 manual procedure.
 ---
 
 ## Phase 12 — Baseline state for two-way sync
+
+Status: outstanding. No durable baseline schema/store or CLI/WPF baseline workflow is implemented.
 
 ### Purpose
 
@@ -1219,6 +1898,9 @@ Initialize a baseline on a small folder pair; verify the baseline file contents;
 
 ## Phase 13 — Two-way plan generation and execution
 
+Status: outstanding. `SyncMode.TwoWay`, conflict policy, and directional approval values exist as
+schema hooks, but two-way planning, conflict resolution, execution, and reports are not implemented.
+
 ### Purpose
 
 Add two-way synchronization with explicit conflict records.
@@ -1258,21 +1940,47 @@ Modify both sides between two scans; produce a two-way plan; confirm conflicts a
 
 ## Phase 14 — Operational hardening
 
+Status: outstanding with partial prerequisites. The console service host, pairing helpers, launch
+profiles, WPF reports surface, and safety primitives exist, but production installation,
+deployment-time pairing bundles, service-account/ACL hardening, throttling, retention policy, and
+installer/bootstrap tests are not implemented.
+
 ### Purpose
 
-Production-grade behavior: throttling, low-priority IO, report history UX, conservative cleanup policy, progress UX polish, Windows-service installation, ACLs, and service-account configuration.
+Production-grade behavior: generated endpoint setup packages, deployment-time pairing,
+throttling, low-priority IO, report history UX, conservative cleanup policy, operational progress
+polish beyond Phase 9.1, Windows-service installation, ACLs, and service-account configuration.
 
 ### Engineering work
 
 - Throttling and low-priority mode (`QR-OPS-004`).
 - Conservative cleanup policy for `abandoned/` and old reports (`SR-STAGE-008`).
 - Report history view in WPF.
+- Master/UI installer that installs the local UI and master service, asks for the endpoint
+  machine, generates endpoint-specific bootstrap material, and writes master-side pairing config.
+- Static Endpoint-service Installation Wizard plus generated endpoint-specific pairing bundle that
+  can be placed locally or on a file share for the endpoint computer. The installer executable does
+  not need to be generated at runtime.
+- Endpoint installer bootstrap mode:
+  - inert until paired;
+  - no ready-marker processing, hashing, finalization, or job execution before pairing;
+  - accepts only the generated bootstrap material;
+  - may import a generated one-time bootstrap token from the endpoint-specific pairing bundle;
+  - must not rely on a universal bootstrap secret compiled into the generic installer;
+  - writes local endpoint config with the real pairing key and tight ACLs;
+  - disables bootstrap mode after successful pairing.
 - Windows-service installation tooling.
+- No AegisSync general remote-command channel. Optional future remote deployment convenience may
+  use generated setup packages plus explicit Windows administration tooling, not endpoint job
+  execution privileges.
 - Operational documentation.
 
 ### User-testable deliverable
 
-A deployable master and endpoint service pair installable as Windows services on FIREBIRD and AEGIS respectively, with throttling controls and a polished report history view.
+A deployable master and endpoint service pair installable as Windows services on FIREBIRD and AEGIS
+respectively. The master-side installer can generate an endpoint-specific pairing bundle to carry
+with the static endpoint installer; the endpoint remains inert until that bundle completes pairing.
+Throttling controls and a polished report history view are included.
 
 ### Manual test procedure
 
@@ -1282,6 +1990,8 @@ confirm UI responsiveness, report history navigation, and conservative cleanup.
 ### What this proves
 
 - AegisSync is operationally suitable for the target FIREBIRD/AEGIS workload, not only test-fixture sized data.
+- Pairing keys are generated during deployment and never compiled into binaries.
+- Endpoint setup cannot be hijacked into a general remote execution surface.
 
 ### What is still simulated / not implemented
 
@@ -1291,10 +2001,12 @@ confirm UI responsiveness, report history navigation, and conservative cleanup.
 
 - Throttling unit tests.
 - Cleanup policy unit tests (no automatic deletion of unverified data).
+- Installer/bootstrap state-machine tests proving an unpaired endpoint cannot process jobs.
 
 ### Exit criteria
 
-- A real multi-terabyte FIREBIRD → AEGIS run completes with throttling, reports, and conservative cleanup as designed.
+- A real multi-terabyte FIREBIRD → AEGIS run completes with generated deployment pairing,
+  throttling, reports, and conservative cleanup as designed.
 
 ---
 
@@ -1312,6 +2024,7 @@ confirm UI responsiveness, report history navigation, and conservative cleanup.
 |  7    |           ✓               | ✓ (second practical milestone) |          ✓              |         ✓        |      partial         |
 |  8    |           ✓               | ✓ (third practical milestone)  |          ✓              |         ✓        |         –            |
 |  9    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
+|  9.1  |           ✓               |           ✓                    |          ✓              |         ✓        |         –            |
 | 10    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
 | 11    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
 | 12    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
@@ -1334,7 +2047,10 @@ None of these change phase shape; each is a small spike inside its phase.
 ## 15. Risk register
 
 - **Two-way sync complexity** — delay two-way sync; require baseline state; surface conflicts explicitly.
-- **Accidental deletion** — no deletion by default; prefer report or quarantine; require explicit user action for deletion.
+- **Accidental deletion** — no silent deletion; destructive operations must be explicit planned
+  actions accepted by the user or automation policy.
+- **Ransomware propagation** — detect suspicious mass overwrites/deletes/extension changes before
+  execution; block or escalate instead of silently propagating damage to backup sets.
 - **Files changing during sync** — capture metadata before and after reads; revalidate before copy; mark unstable files (`SR-FILE-003`).
 - **Network verification bottleneck** — use endpoint hashing; transfer manifests and result files instead of destination content (`QR-NET-001`).
 - **Overbuilding** — focus first on verified one-way sync; defer service host, control channel, and WPF until the engine works.

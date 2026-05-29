@@ -3,6 +3,7 @@ using AegisSync.Application;
 using AegisSync.Domain;
 using AegisSync.Infrastructure;
 using AegisSync.Presentation;
+using AegisSync.Presentation.Wpf.Services;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AegisSync.Presentation.Wpf;
@@ -28,14 +29,23 @@ public partial class App : System.Windows.Application
         var services = new ServiceCollection();
         services.AddSingleton<IClock>(new SystemClock());
         services.AddSingleton<IMasterControlClient>(_ => new HttpMasterControlClient(masterUrl));
+        services.AddSingleton(new UiRuntimeDetails(
+            MasterUrl: masterUrl,
+            LayoutFilePath: UiLayoutStore.DefaultPath,
+            CommandLine: BuildCommandLine()));
         services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
+        services.AddSingleton<IFolderPicker, WpfFolderPicker>();
+        services.AddSingleton<IFileOpener, WpfFileOpener>();
 
         services.AddSingleton<ServiceStatusViewModel>();
         services.AddSingleton<JobsListViewModel>();
         services.AddSingleton<JobDetailsViewModel>();
         services.AddSingleton<NewJobWizardViewModel>();
+        services.AddSingleton<WizardTasksViewModel>();
         services.AddSingleton<ProfilesViewModel>();
+        services.AddSingleton<ProfileEditorViewModel>();
         services.AddSingleton<ReportsListViewModel>();
+        services.AddSingleton<SettingsViewModel>();
         services.AddSingleton<MainWindowViewModel>();
 
         _services = services.BuildServiceProvider();
@@ -51,5 +61,17 @@ public partial class App : System.Windows.Application
     {
         if (_services is IDisposable disposable) disposable.Dispose();
         base.OnExit(e);
+    }
+
+    private static string BuildCommandLine() =>
+        string.Join(" ", Environment.GetCommandLineArgs().Select(FormatCommandLineArgument));
+
+    private static string FormatCommandLineArgument(string value)
+    {
+        if (value.Length == 0)
+            return "\"\"";
+
+        var escaped = value.Replace("\"", "\\\"", StringComparison.Ordinal);
+        return escaped.Any(char.IsWhiteSpace) ? $"\"{escaped}\"" : escaped;
     }
 }

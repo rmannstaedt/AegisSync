@@ -1,8 +1,12 @@
+using System.ComponentModel;
+
 namespace AegisSync.Presentation;
 
 // Application root VM. Owns the navigation state and exposes sub-VMs for each page.
 public partial class MainWindowViewModel : ObservableObject
 {
+    private AppPage _newJobReturnPage = AppPage.Jobs;
+
     [ObservableProperty]
     private AppPage _currentPage = AppPage.Jobs;
 
@@ -10,25 +14,121 @@ public partial class MainWindowViewModel : ObservableObject
     public JobsListViewModel JobsList { get; }
     public JobDetailsViewModel JobDetails { get; }
     public NewJobWizardViewModel NewJob { get; }
+    public WizardTasksViewModel WizardTasks { get; }
     public ProfilesViewModel Profiles { get; }
     public ReportsListViewModel Reports { get; }
+    public SettingsViewModel Settings { get; }
 
     public MainWindowViewModel(
         ServiceStatusViewModel serviceStatus,
         JobsListViewModel jobsList,
         JobDetailsViewModel jobDetails,
         NewJobWizardViewModel newJob,
+        WizardTasksViewModel wizardTasks,
         ProfilesViewModel profiles,
-        ReportsListViewModel reports)
+        ReportsListViewModel reports,
+        SettingsViewModel settings)
     {
         ServiceStatus = serviceStatus;
         JobsList = jobsList;
         JobDetails = jobDetails;
         NewJob = newJob;
+        WizardTasks = wizardTasks;
         Profiles = profiles;
         Reports = reports;
+        Settings = settings;
+        JobsList.RunRequested += OnRunRequested;
+        NewJob.JobDefinitionSaved += OnJobDefinitionSaved;
+        NewJob.ReturnToJobsRequested += (_, _) => CurrentPage = _newJobReturnPage;
+        NewJob.RunSubmitted += OnRunSubmitted;
+        NewJob.PropertyChanged += OnNewJobPropertyChanged;
+        JobDetails.RunAgainRequested += OnRunAgainRequested;
+        Settings.DataCleared += OnDataCleared;
+    }
+
+    public bool ShowShellChrome => CurrentPage != AppPage.NewJob || !NewJob.UseFocusedRunShell;
+
+    [RelayCommand]
+    public void NavigateTo(AppPage page)
+    {
+        if (page == AppPage.NewJob && !NewJob.IsDefinitionInProgress)
+            NewJob.BeginFreshDefinition();
+
+        CurrentPage = page;
     }
 
     [RelayCommand]
-    public void NavigateTo(AppPage page) => CurrentPage = page;
+    public async Task RefreshStatusAsync()
+    {
+        await ServiceStatus.RefreshAsync();
+
+        switch (CurrentPage)
+        {
+            case AppPage.Jobs:
+                await JobsList.RefreshAsync();
+                break;
+            case AppPage.WizardTasks:
+                await WizardTasks.RefreshAsync();
+                break;
+            case AppPage.Profiles:
+                await Profiles.RefreshAsync();
+                break;
+            case AppPage.Reports:
+                await Reports.RefreshAsync();
+                break;
+        }
+    }
+
+    private async void OnRunAgainRequested(object? sender, string runId)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        await NewJob.LoadJobDefinitionAsync(runId);
+        CurrentPage = AppPage.NewJob;
+    }
+
+    private async void OnRunRequested(object? sender, ProfileSummaryDto definition)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        CurrentPage = AppPage.NewJob;
+        await NewJob.StartRunFromProfileAsync(definition);
+    }
+
+    private async void OnRunSubmitted(object? sender, SubmittedRunEventArgs run)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        JobsList.TrackSubmittedRun(run);
+
+        try { await JobsList.RefreshAsync(); }
+        catch
+        {
+            // Refresh errors are surfaced in the Jobs page view model.
+        }
+    }
+
+    private async void OnJobDefinitionSaved(object? sender, string definitionName)
+    {
+        await Profiles.RefreshAsync();
+        Profiles.SelectedProfile = Profiles.Profiles.FirstOrDefault(
+            p => string.Equals(p.Name, definitionName, StringComparison.OrdinalIgnoreCase));
+        await JobsList.RefreshAsync();
+        JobsList.SelectedDefinition = JobsList.JobDefinitions.FirstOrDefault(
+            p => string.Equals(p.Key, definitionName, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private async void OnDataCleared(object? sender, EventArgs e)
+    {
+        await JobsList.RefreshAsync();
+        await Profiles.RefreshAsync();
+        await Reports.RefreshAsync();
+        CurrentPage = AppPage.Jobs;
+    }
+
+    partial void OnCurrentPageChanged(AppPage value) =>
+        OnPropertyChanged(nameof(ShowShellChrome));
+
+    private void OnNewJobPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(NewJobWizardViewModel.UseFocusedRunShell) or nameof(NewJobWizardViewModel.CurrentStep))
+            OnPropertyChanged(nameof(ShowShellChrome));
+    }
 }

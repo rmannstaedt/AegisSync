@@ -43,7 +43,8 @@ AegisSync should provide:
 - Destination-side local hash verification before finalization.
 - Destination-volume staging to avoid unnecessary secondary copies.
 - Durable manifests, plans, logs, job state, endpoint results, and reports.
-- Safe defaults that avoid accidental deletion or source modification.
+- Safe defaults that avoid silent destructive operations or source modification.
+- Guardrails that avoid blindly propagating ransomware-style mass damage to backup sets.
 - A GUI for normal operation and a CLI for testing, automation, and troubleshooting.
 
 ## 3. Early non-goals
@@ -67,7 +68,7 @@ The following are deliberately out of scope for early versions:
 
 ### 4.1 AegisSync UI
 
-The UI runs on FIREBIRD in the initial topology. It manages profiles, folder pairs, compare/preflight
+The UI runs on FIREBIRD in the initial topology. It manages named jobs, folder pairs, compare/preflight
 operations, plan review, safe plan editing, job approval/control, status display, and report access.
 
 The UI should not perform multi-hour transfers, own durable job execution state, perform endpoint
@@ -82,14 +83,14 @@ state, resumes after restart, and produces execution data for reports.
 
 ### 4.3 AEGIS endpoint service
 
-The endpoint service watches configured job/staging folders, enforces path allowlists, verifies
-staged payloads, finalizes verified payloads into destination paths, moves failed files into a
-structured failed area, hashes existing endpoint files when requested, and writes completed/failed
-result artifacts.
+The endpoint service watches configured job/staging folders, accepts work only from its trusted
+paired master, optionally enforces restricted local roots, verifies staged payloads, finalizes
+verified payloads into destination paths, moves failed files into a structured failed area, hashes
+existing endpoint files when requested, and writes completed/failed result artifacts.
 
-It must not execute arbitrary commands, access paths outside its allowlist, pull from FIREBIRD in
-the initial topology, independently decide sync policy, or delete files unless explicitly instructed
-by an approved safe plan and policy.
+It must not execute arbitrary commands, accept work from an untrusted master, bypass optional
+restricted-path policy when enabled, pull from FIREBIRD in the initial topology, independently
+decide sync policy, or delete files unless explicitly instructed by an approved safe plan and policy.
 
 ## 5. Core concepts
 
@@ -106,9 +107,15 @@ use source/destination where a direction is explicit.
 Each folder pair has synchronization mode, compare mode, verification mode, deletion policy,
 conflict policy, endpoint configuration, and staging/finalization policy.
 
+### Named job / job definition
+
+The WPF-facing reusable synchronization definition. A user creates a job with a required
+human-readable name; that named job can have zero or more execution runs. Profile JSON may back this
+definition internally, but WPF does not require a separate "create profile" step.
+
 ### Sync profile
 
-A saved configuration containing one or more folder pairs and profile-level settings.
+A JSON storage/CLI artifact containing one or more folder pairs and profile-level settings.
 
 ### Manifest
 
@@ -123,7 +130,7 @@ It creates a plan, shows it to the user, allows controlled edits, and executes o
 
 ### Job
 
-A durable execution instance created from an approved plan. A job has a run ID, profile reference,
+A durable execution instance created from an approved plan. A job has a run ID, named-job/profile reference,
 approved plan, per-action state, execution log, source hash records, endpoint result records, and
 final report.
 
@@ -163,8 +170,8 @@ Verification mode is separate from compare mode:
 ### Stage 0 — Preflight
 
 Validate configuration before expensive work: path existence/accessibility, unsafe nesting, endpoint
-availability, allowlists, writable job/staging/report directories, and estimated free space where
-calculable.
+availability, endpoint trust/pairing state, optional restricted-path policy, writable
+job/staging/report directories, and estimated free space where calculable.
 
 ### Stage 1 — Compare
 
@@ -174,7 +181,10 @@ mode and synchronization mode.
 ### Stage 2 — Plan review
 
 Show actions, summaries, filters, conflicts, errors, total bytes, and safe editing options before
-execution.
+execution. For a named job with multiple folder pairs, the primary review experience should be one
+combined run-level plan that can still explain the source/target roots and internal folder-pair
+mapping when needed. Large reviews should remain inspectable through folder-structured modes,
+including a detachable large review window and explicit left/right folder context.
 
 ### Stage 3 — Sync execution
 
@@ -220,9 +230,9 @@ Ready marker sequence:
 5. AEGIS processes only ready marker files.
 ```
 
-The receiving endpoint then claims the marker, validates paths against allowlists, confirms staged
-payload existence and size, hashes locally, compares hash, writes a result, and finalizes only if
-verification succeeds.
+The receiving endpoint then claims the marker, verifies the trusted-master authorization, validates
+path syntax and optional restricted-path policy, confirms staged payload existence and size, hashes
+locally, compares hash, writes a result, and finalizes only if verification succeeds.
 
 Failed payloads should be moved into a structured failed area with metadata containing action ID,
 relative path, failure stage, expected/actual hash where available, expected/actual size, and error
@@ -251,7 +261,8 @@ AegisSyncJobs/
 The endpoint service supports a small safe operation set: scan tree, hash listed files, hash tree,
 verify staged file, finalize verified staged file, return job status, and cancel job where possible.
 
-Endpoint jobs must be constrained by local allowlists.
+Endpoint jobs must be authorized by the configured trusted master. Optional restricted-path mode may
+constrain local roots for deployments that need that additional boundary.
 
 ## 12. Job-level resumability
 
@@ -269,10 +280,15 @@ current-state file.
 
 ## 13. Deletion, quarantine, and rename semantics
 
-AegisSync does not delete files by default.
+AegisSync does not delete files or folders by default.
 
-For non-authoritative-side-only files in one-way sync, available policies should include report only,
-ignore, move to quarantine, and explicit advanced delete.
+For non-authoritative-side-only files or folders in one-way sync, available policies should include
+report only, ignore, move to quarantine, and explicit advanced delete.
+
+When the selected sync/copy policy permits delete or overwrite work, those operations must appear as
+specific planned actions with reasons and counts. AegisSync should block or escalate suspicious
+mass-change plans, such as large overwrite waves, delete waves, or extension-change waves, before
+execution so it does not blindly propagate ransomware-style damage.
 
 The phrase “keep both” is ambiguous. Use explicit wording such as “Rename incoming file” or
 “Copy incoming as numbered duplicate.”
@@ -289,7 +305,7 @@ expected by the plan. If not, skip or invalidate the action and report it.
 
 AegisSync should produce and retain:
 
-- Sync profiles.
+- Named job definitions / sync profiles.
 - Endpoint configuration.
 - Manifests.
 - Sync plans.
@@ -316,7 +332,7 @@ Large staged payloads should be stored on destination volumes, not in `%ProgramD
 ## 16. Design principles
 
 1. Source safety first.
-2. No deletion by default.
+2. No silent destructive operations.
 3. Plans before actions.
 4. The UI controls jobs; services execute jobs.
 5. Long-running work belongs in services, not the GUI.
@@ -331,3 +347,4 @@ Large staged payloads should be stored on destination volumes, not in `%ProgramD
 14. Two-way sync requires baseline state.
 15. Fail visibly, not silently.
 16. Prefer boring, inspectable file formats.
+17. Suspicious mass changes require an explicit stop-and-review point.

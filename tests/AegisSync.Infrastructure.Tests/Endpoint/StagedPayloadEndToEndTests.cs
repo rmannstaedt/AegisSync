@@ -92,9 +92,9 @@ public sealed class StagedPayloadEndToEndTests : IDisposable
     }
 
     [Fact]
-    public async Task EndToEnd_AllowlistViolation_NoDestinationFile_NoStagingMoved()
+    public async Task EndToEnd_RestrictedPathPolicyRejection_NoDestinationFile_NoStagingMoved()
     {
-        var bytes = Encoding.UTF8.GetBytes("allowlist-test");
+        var bytes = Encoding.UTF8.GetBytes("path-policy-test");
         await File.WriteAllBytesAsync(SourcePath, bytes);
         Directory.CreateDirectory(DestRoot);
         var destFile = Path.Combine(DestRoot, "out.bin");
@@ -102,7 +102,7 @@ public sealed class StagedPayloadEndToEndTests : IDisposable
         var (master, endpoint) = BuildPair();
         var stage = await master.StageFileAsync(SourcePath, destFile, EndpointJobs);
 
-        // Provide an allowlist that does NOT include the destination root.
+        // Provide restricted roots that do NOT include the destination root.
         var elsewhere = Path.Combine(_dir.Root, "Elsewhere");
         Directory.CreateDirectory(elsewhere);
         var outcome = await endpoint.ProcessOneAsync(EndpointJobs, new PathAllowlist([elsewhere]));
@@ -114,7 +114,7 @@ public sealed class StagedPayloadEndToEndTests : IDisposable
         var failure = EndpointJobLayout.FailedFailurePath(
             EndpointJobs, stage.Marker.RunId, stage.Marker.ActionId);
         Assert.True(File.Exists(failure));
-        Assert.Contains("AllowlistViolation", await File.ReadAllTextAsync(failure));
+        Assert.Contains("EndpointPolicyRejected", await File.ReadAllTextAsync(failure));
     }
 
     [Fact]
@@ -125,5 +125,39 @@ public sealed class StagedPayloadEndToEndTests : IDisposable
         var (_, endpoint) = BuildPair();
         var outcome = await endpoint.ProcessOneAsync(EndpointJobs, new PathAllowlist([DestRoot]));
         Assert.Null(outcome);
+    }
+
+    [Fact]
+    public async Task EndpointClaimLog_ReadAll_AllowsConcurrentWriterAndIgnoresPartialTrailingLine()
+    {
+        var log = new JsonlEndpointClaimEventLog();
+        var logPath = Path.Combine(_dir.Root, "claim-events.jsonl");
+
+        await log.AppendAsync(logPath, new EndpointClaimEvent
+        {
+            RunId = "run-1",
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            Kind = EndpointEventKind.Claimed,
+            Message = "claimed"
+        });
+
+        await using var stream = new FileStream(
+            logPath,
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.Read,
+            bufferSize: 4096,
+            useAsync: true);
+        var partial = Encoding.UTF8.GetBytes("{\"runId\"");
+        await stream.WriteAsync(partial);
+        await stream.FlushAsync();
+
+        var events = new List<EndpointClaimEvent>();
+        await foreach (var ev in log.ReadAllAsync(logPath)) events.Add(ev);
+
+        var single = Assert.Single(events);
+        Assert.Equal("run-1", single.RunId);
+        Assert.Equal(EndpointEventKind.Claimed, single.Kind);
     }
 }

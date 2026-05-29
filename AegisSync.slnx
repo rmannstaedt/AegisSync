@@ -1,9 +1,9 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path="AGENTS.md" />
-    <File Path="CLAUDE.md" />
     <File Path="Directory.Build.props" />
     <File Path="README.md" />
+    <File Path="AegisSync.slnLaunch" />
   </Folder>
 
   <Folder Name="/docs/">
@@ -16,10 +16,11 @@
     <File Path="docs/AegisSync-NumberedRules-Index.md" />
     <File Path="docs/AegisSync-BusinessRules.md" />
     <File Path="docs/AegisSync-SafetyRequirements.md" />
+    <File Path="docs/AegisSync-Performance-Evaluation-Design.md" />
     <File Path="docs/AegisSync-QualityRequirements.md" />
     <File Path="docs/AegisSync-UIBehaviour.md" />
     <File Path="docs/AegisSync-UIConcept.md" />
-    <File Path="docs/Claude-Code-Operating-Reference.md" />
+    <File Path="docs/AegisSync-UIDesignGuide-SyncFolderViews.md" />
   </Folder>
   <Folder Name="/.ai/" />
 
@@ -55,10 +56,14 @@
   <Project Path="src/AegisSync.Cli/AegisSync.Cli.csproj" />
   <Project Path="src/AegisSync.Domain/AegisSync.Domain.csproj" />
   <Project Path="src/AegisSync.Infrastructure/AegisSync.Infrastructure.csproj" />
-  <Project Path="src/AegisSync.Presentation/AegisSync.Presentation.csproj" />
   <Project Path="src/AegisSync.Presentation.Wpf/AegisSync.Presentation.Wpf.csproj" />
+  <Project Path="src/AegisSync.Presentation/AegisSync.Presentation.csproj" />
+  <Project Path="src/AegisSync.Service.Endpoint/AegisSync.Service.Endpoint.csproj" />
   <Project Path="src/AegisSync.Service/AegisSync.Service.csproj" />
   <Project Path="tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj" />
+  <Project Path="tests/AegisSync.Cli.Tests/AegisSync.Cli.Tests.csproj">
+    <Build Solution="Debug|*" Project="false" />
+  </Project>
   <Project Path="tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj" />
   <Project Path="tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj" />
   <Project Path="tests/AegisSync.Presentation.Tests/AegisSync.Presentation.Tests.csproj" />

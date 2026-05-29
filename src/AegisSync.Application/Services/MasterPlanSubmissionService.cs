@@ -8,6 +8,7 @@ public sealed class MasterPlanSubmissionService
     private readonly ReportBuilder _reportBuilder;
     private readonly IMarkdownReportWriter _markdownReportWriter;
     private readonly IJsonReportWriter _jsonReportWriter;
+    private readonly IPlanSafetyGuard _planSafetyGuard;
 
     public MasterPlanSubmissionService(
         IJobStore jobStore,
@@ -15,7 +16,8 @@ public sealed class MasterPlanSubmissionService
         IStagedPlanExecutor executor,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter markdownReportWriter,
-        IJsonReportWriter jsonReportWriter)
+        IJsonReportWriter jsonReportWriter,
+        IPlanSafetyGuard? planSafetyGuard = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -23,6 +25,7 @@ public sealed class MasterPlanSubmissionService
         _reportBuilder = reportBuilder;
         _markdownReportWriter = markdownReportWriter;
         _jsonReportWriter = jsonReportWriter;
+        _planSafetyGuard = planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard();
     }
 
     public async Task<MasterPlanSubmissionResult> ProcessAsync(
@@ -60,7 +63,20 @@ public sealed class MasterPlanSubmissionService
         EndpointJobLayout.EnsureSafeSegment(request.RunId);
         plan = plan with { RunIdCandidate = request.RunId };
 
-        var job = await _jobStore.CreateJobAsync(plan, profileId: null, cancellationToken);
+        var safety = _planSafetyGuard.Assess(plan);
+        if (safety.IsBlocked && !request.SafetyOverrideApproved)
+        {
+            return MasterPlanSubmissionResult.Failure(
+                request.RunId,
+                "Plan blocked by suspicious-batch guard: " +
+                string.Join("; ", safety.Findings.Select(f => $"{f.Code}: {f.Message}")));
+        }
+
+        var job = await _jobStore.CreateJobAsync(
+            plan,
+            profileId: request.JobDefinitionName,
+            displayName: request.JobName,
+            cancellationToken);
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
 
         try

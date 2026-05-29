@@ -9,7 +9,8 @@ public class EndpointServiceTests
 
     private static (EndpointService Endpoint, FakeFileSystem Fs, FakeReadyMarkerReader Reader,
         FakeEndpointResultWriter Writer, FakeHashCalculator Hasher) Build(
-        Func<string, HashOutcome>? hashFactory = null)
+        Func<string, HashOutcome>? hashFactory = null,
+        IReadyMarkerTrustService? trustService = null)
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(EndpointJobLayout.Incoming(JobsRoot));
@@ -20,7 +21,7 @@ public class EndpointServiceTests
             : new FakeHashCalculator(hashFactory);
         var claimLog = new FakeEndpointClaimEventLog(fs);
         var registry = new InMemoryEndpointOperationRegistry();
-        var endpoint = new EndpointService(fs, hasher, reader, writer, claimLog, registry, new FakeClock(Now));
+        var endpoint = new EndpointService(fs, hasher, reader, writer, claimLog, registry, new FakeClock(Now), trustService);
         return (endpoint, fs, reader, writer, hasher);
     }
 
@@ -153,15 +154,15 @@ public class EndpointServiceTests
     }
 
     [Fact]
-    public async Task ProcessOne_AllowlistViolation_RejectedBeforeAnyDestinationIO()
+    public async Task ProcessOne_RestrictedPathPolicy_RejectedBeforeAnyDestinationIO()
     {
         // SR-ENDPOINT-002.
         var (endpoint, fs, reader, writer, _) = Build();
         var bytes = new byte[] { 1, 2, 3, 4, 5 };
-        var stagedPath = Path.Combine(StagingRoot, "run-1.act-0001.payload.aegissync-part");
-        var finalDest = @"C:\Forbidden\payload";   // not under the allowlist
+        var stagedPath = @"D:\.AegisSyncStaging\incoming\run-1.act-0001.payload.aegissync-part";
+        var finalDest = @"C:\Forbidden\payload";   // not under the restricted root
         fs.AddFile(stagedPath, bytes, Now);
-        // Hash value is irrelevant — the allowlist check runs before hashing.
+        // Hash value is irrelevant — the path-policy check runs before hashing.
         var marker = MarkerFor("act-0001", stagedPath, finalDest, "irrelevant", expectedSize: bytes.Length);
         PlaceMarker(fs, reader, marker);
 
@@ -172,7 +173,49 @@ public class EndpointServiceTests
         // Staged payload is left intact (was not opened for write to dest).
         Assert.True(fs.HasFile(stagedPath));
         var (failure, _) = Assert.Single(writer.Failures);
-        Assert.Equal("AllowlistViolation", failure.FailureStage);
+        Assert.Equal("EndpointPolicyRejected", failure.FailureStage);
+    }
+
+    [Fact]
+    public async Task ProcessOne_UnrestrictedPathPolicy_AllowsDestinationOutsideOldAllowlist()
+    {
+        var fsTemp = new FakeFileSystem();
+        var (endpoint, fs, reader, _, _) = Build(HashFromContent(fsTemp));
+        var bytes = new byte[] { 1, 2, 3, 4, 5 };
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+        var stagedPath = @"D:\.AegisSyncStaging\incoming\run-1.act-0001.payload.aegissync-part";
+        var finalDest = @"D:\AnotherDisk\payload";
+        fs.AddFile(stagedPath, bytes, Now);
+        fsTemp.AddFile(stagedPath, bytes, Now);
+        var marker = MarkerFor("act-0001", stagedPath, finalDest, hash, expectedSize: bytes.Length);
+        PlaceMarker(fs, reader, marker);
+
+        var outcome = await endpoint.ProcessOneAsync(JobsRoot, UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointResultStatus.Succeeded, outcome!.Status);
+        Assert.True(fs.HasFile(finalDest));
+    }
+
+    [Fact]
+    public async Task ProcessOne_TrustedEndpointRejectsUnsignedMarkerBeforeClaim()
+    {
+        var trust = new RejectingTrustService("Ready marker is not signed.");
+        var (endpoint, fs, reader, writer, _) = Build(trustService: trust);
+        var stagedPath = Path.Combine(StagingRoot, "run-1.act-0001.payload.aegissync-part");
+        var finalDest = Path.Combine(DestRoot, "payload");
+        fs.AddFile(stagedPath, "payload"u8.ToArray(), Now);
+        var marker = MarkerFor("act-0001", stagedPath, finalDest, "irrelevant", expectedSize: 7);
+        PlaceMarker(fs, reader, marker);
+
+        var outcome = await endpoint.ProcessOneAsync(JobsRoot, new PathAllowlist([DestRoot]));
+
+        Assert.Equal(EndpointResultStatus.Rejected, outcome!.Status);
+        Assert.False(fs.HasFile(Path.Combine(EndpointJobLayout.Working(JobsRoot),
+            EndpointJobLayout.MarkerFileName("run-1", "act-0001"))));
+        var (failure, _) = Assert.Single(writer.Failures);
+        Assert.Equal("EndpointAuthorizationFailed", failure.FailureStage);
+        Assert.True(fs.HasFile(Path.Combine(EndpointJobLayout.Failed(JobsRoot, "run-1", "act-0001"),
+            "marker.rejected.json")));
     }
 
     [Fact]
@@ -191,7 +234,7 @@ public class EndpointServiceTests
         Assert.Empty(hasher.RequestedPaths);
         Assert.True(fs.HasFile(stagedPath));
         var (failure, _) = Assert.Single(writer.Failures);
-        Assert.Equal("AllowlistViolation", failure.FailureStage);
+        Assert.Equal("EndpointPolicyRejected", failure.FailureStage);
         Assert.Contains("Staged payload", failure.Message);
     }
 
@@ -317,5 +360,13 @@ public class EndpointServiceTests
             n.Contains("exec", StringComparison.OrdinalIgnoreCase) ||
             n.Contains("script", StringComparison.OrdinalIgnoreCase) ||
             n.Contains("delete", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private sealed class RejectingTrustService(string message) : IReadyMarkerTrustService
+    {
+        public bool RequiresAuthorization => true;
+        public ReadyMarker Sign(ReadyMarker marker) => marker;
+        public ReadyMarkerTrustValidation Validate(ReadyMarker marker) =>
+            ReadyMarkerTrustValidation.Rejected(message);
     }
 }

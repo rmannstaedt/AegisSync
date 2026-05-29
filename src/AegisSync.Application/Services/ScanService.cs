@@ -19,7 +19,10 @@ public sealed class ScanService
         _clock = clock;
     }
 
-    public async Task ScanAsync(ScanRequest request, CancellationToken cancellationToken = default)
+    public async Task<ScanSummary> ScanAsync(
+        ScanRequest request,
+        CancellationToken cancellationToken = default,
+        IProgress<ScanProgress>? progress = null)
     {
         var runId = string.IsNullOrWhiteSpace(request.RunId)
             ? Guid.NewGuid().ToString("N")
@@ -35,6 +38,7 @@ public sealed class ScanService
 
         var fileCount = 0;
         var errorCount = 0;
+        var totalBytes = 0L;
 
         await using var session = _writer.Open(request.OutputPath);
         await session.WriteHeaderAsync(header, cancellationToken);
@@ -49,6 +53,7 @@ public sealed class ScanService
                     Error = entry.Error!
                 }, cancellationToken);
                 errorCount++;
+                progress?.Report(new ScanProgress(fileCount, errorCount, totalBytes, entry.RelativePath.Value));
                 continue;
             }
 
@@ -77,6 +82,8 @@ public sealed class ScanService
                         Error = ex.Message
                     }, cancellationToken);
                     errorCount++;
+                    totalBytes += entry.SizeBytes;
+                    progress?.Report(new ScanProgress(fileCount, errorCount, totalBytes, entry.RelativePath.Value));
                     continue;
                 }
             }
@@ -91,6 +98,8 @@ public sealed class ScanService
                 Status = status
             }, cancellationToken);
             fileCount++;
+            totalBytes += entry.SizeBytes;
+            progress?.Report(new ScanProgress(fileCount, errorCount, totalBytes, entry.RelativePath.Value));
         }
 
         await session.WriteFooterAsync(new ManifestFooter
@@ -99,5 +108,7 @@ public sealed class ScanService
             TotalErrors = errorCount,
             CompletedAt = _clock.UtcNow
         }, cancellationToken);
+
+        return new ScanSummary(fileCount, errorCount, totalBytes);
     }
 }

@@ -1,0 +1,53 @@
+<UserControl x:Class="AegisSync.Presentation.Wpf.Views.WizardTasksView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
+            <TextBlock Text="Wizard tasks" FontSize="22" FontWeight="Bold" />
+            <Button AutomationProperties.AutomationId="WizardTasks.Refresh"
+                    Content="Refresh" Margin="20,0,8,0" Command="{Binding RefreshCommand}" />
+            <Button AutomationProperties.AutomationId="WizardTasks.Cancel"
+                    Content="Cancel task" Margin="0,0,8,0" Command="{Binding CancelSelectedCommand}" />
+            <TextBlock AutomationProperties.AutomationId="WizardTasks.ErrorMessage"
+                       Margin="20,0,0,0" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
+        </StackPanel>
+
+        <DataGrid Grid.Row="1"
+                  AutomationProperties.AutomationId="WizardTasks.Grid"
+                  ItemsSource="{Binding Tasks}"
+                  AutoGenerateColumns="False"
+                  IsReadOnly="True"
+                  SelectedItem="{Binding SelectedTask, Mode=TwoWay}"
+                  HeadersVisibility="Column">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Task id" Binding="{Binding TaskId}" Width="230" />
+                <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="100" />
+                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110" />
+                <DataGridTextColumn Header="Created" Binding="{Binding CreatedAt}" Width="160" />
+                <DataGridTextColumn Header="Stage" Binding="{Binding Stage}" Width="180" />
+                <DataGridTextColumn Header="Files" Binding="{Binding FilesProcessed}" Width="80" />
+                <DataGridTextColumn Header="Errors" Binding="{Binding ErrorCount}" Width="80" />
+                <DataGridTextColumn Header="Problems" Binding="{Binding DeepVerificationProblems}" Width="90" />
+                <DataGridTextColumn Header="Bytes" Binding="{Binding BytesProcessed}" Width="110" />
+                <DataGridTextColumn Header="Current path" Binding="{Binding CurrentPath}" Width="*" />
+            </DataGrid.Columns>
+        </DataGrid>
+
+        <Border Grid.Row="2" BorderBrush="#D0D7DE" BorderThickness="1" Padding="8" Margin="0,8,0,0">
+            <StackPanel DataContext="{Binding SelectedTask}">
+                <TextBlock FontWeight="Bold"
+                           Text="{Binding TaskId, TargetNullValue='No wizard task selected'}" />
+                <TextBlock Text="{Binding ResultPath, StringFormat='Result artifact: {0}'}" />
+                <TextBlock Text="{Binding ErrorMessage, StringFormat='Error: {0}'}"
+                           Foreground="DarkRed"
+                           TextWrapping="Wrap" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

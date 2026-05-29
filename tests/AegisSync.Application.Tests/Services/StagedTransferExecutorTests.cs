@@ -199,9 +199,9 @@ public class StagedTransferExecutorTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_AllowlistRejection_LogsFailed()
+    public async Task ExecuteAsync_RestrictedPathPolicyRejection_LogsFailed()
     {
-        // Single-action plan where the destination is outside the allowlist.
+        // Single-action plan where the destination is outside the restricted roots.
         var b = "beta"u8.ToArray();
         var actB = new SyncAction
         {
@@ -233,7 +233,7 @@ public class StagedTransferExecutorTests
         var states = await CurrentStateReplay.ReplayAsync(plan, harness.EventLog);
         Assert.Equal(ActionState.Failed, Assert.Single(states).State);
         Assert.Contains(harness.EventLog.Events,
-            e => (e.Message ?? "").Contains("allowlist", StringComparison.OrdinalIgnoreCase));
+            e => (e.Message ?? "").Contains("Endpoint rejected by policy.", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

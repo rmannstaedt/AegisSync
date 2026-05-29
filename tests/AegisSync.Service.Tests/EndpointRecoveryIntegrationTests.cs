@@ -2,9 +2,8 @@ using System.Text;
 
 namespace AegisSync.Service.Tests;
 
-// Phase 7: real-disk integration test for the endpoint-host recovery flow.
-// Crashes the endpoint mid-claim, restarts, and verifies the marker + payload move into
-// abandoned/<runId>/<actionId>/ with the right reason and a real abandoned.json on disk.
+// Phase 7/8.6: real-disk integration test for the endpoint-host recovery flow.
+// Recovery must apply the same endpoint path/staging policy as normal marker processing.
 public sealed class EndpointRecoveryIntegrationTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
@@ -12,15 +11,16 @@ public sealed class EndpointRecoveryIntegrationTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
-    public async Task Recovery_OrphanedWorkingMarker_LandsInAbandonedWithMetadata()
+    public async Task Recovery_WorkingMarkerOutsideExpectedStagingRoot_WritesFailureAndPreservesPayload()
     {
         var endpointJobs = Path.Combine(_dir.Root, "EndpointJobs");
         var stagingRoot = Path.Combine(_dir.Root, ".AegisSyncStaging", "incoming");
         Directory.CreateDirectory(EndpointJobLayout.Working(endpointJobs));
         Directory.CreateDirectory(stagingRoot);
 
-        // Simulate a pre-crash state: a claimed marker plus its staged payload sitting in
-        // working/, with no live operation registered (because the process just started).
+        // Simulate a pre-crash state with a marker whose staged payload is not under the
+        // destination-volume staging root. Recovery must reject it before marker-driven
+        // payload moves or destination hashing.
         var stagedPayloadPath = Path.Combine(stagingRoot, "run-1.act-0001.payload.aegissync-part");
         await File.WriteAllBytesAsync(stagedPayloadPath, Encoding.UTF8.GetBytes("payload"));
 
@@ -45,33 +45,30 @@ public sealed class EndpointRecoveryIntegrationTests : IDisposable
         Assert.True(File.Exists(markerPath));
 
         var fs = new SystemFileSystem();
+        var hashCalculator = new StreamingSha256HashCalculator();
+        var resultWriter = new JsonEndpointResultWriter();
         var claimLog = new JsonlEndpointClaimEventLog();
         var abandonedWriter = new JsonAbandonedRecordWriter();
         var registry = new InMemoryEndpointOperationRegistry();
         var recovery = new EndpointRecoveryService(
-            fs, markerReader, claimLog, abandonedWriter, registry, clock);
+            fs, markerReader, claimLog, resultWriter, hashCalculator, abandonedWriter, registry, clock);
 
         var report = await recovery.RecoverAsync(endpointJobs);
 
-        var item = Assert.Single(report.Items);
-        Assert.Equal(AbandonReason.EndpointRestartedWithClaimedMarker, item.Reason);
+        Assert.Empty(report.Items);
 
-        // Marker and payload moved into abandoned/.
-        var abandonedDir = EndpointJobLayout.Abandoned(endpointJobs, "run-1", "act-0001");
-        Assert.True(File.Exists(Path.Combine(abandonedDir, "marker.ready.json")));
-        Assert.True(File.Exists(Path.Combine(abandonedDir, "payload.aegissync-abandoned")));
-        Assert.True(File.Exists(Path.Combine(abandonedDir, "abandoned.json")));
+        // Marker is preserved with failure metadata; payload remains untouched.
+        var failedDir = EndpointJobLayout.Failed(endpointJobs, "run-1", "act-0001");
+        Assert.True(File.Exists(Path.Combine(failedDir, "marker.rejected.json")));
+        Assert.True(File.Exists(Path.Combine(failedDir, "failure.json")));
 
-        // Originals are gone.
         Assert.False(File.Exists(markerPath));
-        Assert.False(File.Exists(stagedPayloadPath));
+        Assert.True(File.Exists(stagedPayloadPath));
 
-        // abandoned.json round-trips through the reader.
-        var reread = await new JsonAbandonedRecordReader().TryReadAsync(
-            Path.Combine(abandonedDir, "abandoned.json"));
-        Assert.NotNull(reread);
-        Assert.Equal("run-1", reread!.RunId);
-        Assert.Equal("act-0001", reread.ActionId);
-        Assert.Equal(AbandonReason.EndpointRestartedWithClaimedMarker, reread.Reason);
+        var failure = await new JsonEndpointResultReader().TryReadFailureAsync(
+            Path.Combine(failedDir, "failure.json"));
+        Assert.NotNull(failure);
+        Assert.Equal("EndpointPolicyRejected", failure!.FailureStage);
+        Assert.Contains("outside expected staging root", failure.Message);
     }
 }

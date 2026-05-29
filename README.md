@@ -36,13 +36,14 @@ AEGIS
 
 - **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports. It does not perform long-running file transfers.
 - **FIREBIRD master service** owns durable approved jobs, transfer, source-side hash calculation where practical, coordination with endpoint services, job-level resume, logs, and status.
-- **AEGIS endpoint service** owns path allowlist enforcement, local checksum calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
+- **AEGIS endpoint service** owns trusted-master authorization, optional restricted-path enforcement, local checksum calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
 
 ## Key safety principles
 
 - Sync plans are generated and reviewed before execution.
 - The authoritative side is not modified in one-way sync.
-- Deletion is never default behavior.
+- Deletion is never default behavior, and destructive operations must be explicit planned actions.
+- Suspicious mass changes must be blocked or escalated before AegisSync propagates them to another machine or backup set.
 - Fast compare means file size plus modified timestamp; there is no filesize-only compare mode.
 - Default verification is checksum verification of modified and new files.
 - Deep verification can checksum all files when needed.
@@ -85,7 +86,6 @@ docs/
   AegisSync-SafetyRequirements.md
   AegisSync-QualityRequirements.md
   AegisSync-UIBehaviour.md
-  Claude-Code-Operating-Reference.md
 
 .ai/
   context/
@@ -157,10 +157,11 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
 
 ## Use the current solution
 
-The current runnable surface is the CLI, the console-runnable service host, and the first-cut WPF
-control surface. The WPF app observes the master service through loopback HTTP, submits an existing
-plan artifact, and shows job status, events, reports, and pause/resume/cancel controls. Scan,
-compare, detailed profile editing, and full plan review still use the CLI in this phase.
+The current runnable surface is the CLI, the console-runnable service host, and the WPF control
+surface. The WPF app observes the master service through loopback HTTP, drives durable
+scan/preflight/plan wizard tasks, supports named-job editing and combined multi-pair plan review,
+starts approved runs through the master service, and shows job status, events, reports, and
+pause/resume/cancel controls.
 
 For a local development run, generate manifests, a plan, execute it, and inspect the report:
 
@@ -174,13 +175,14 @@ aegissync plan --left "C:\Tmp\left.manifest.jsonl" `
                --out "C:\Tmp\plan.json"
 aegissync execute --plan "C:\Tmp\plan.json"
 aegissync report --job <runId>
+aegissync verify --profile "C:\Tmp\profile.json" --mode deep-all --out "C:\Tmp\AegisVerify"
 ```
 
 For the current service-host topology, run endpoint and master hosts in separate consoles, then submit a plan:
 
 ```powershell
-AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
-AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs" --http-port 9444
+AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\Jobs" --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs" --profiles-folder "C:\Tmp\AegisDemo\Profiles" --http-port 9444 --pairing-key "local-dev-pairing-key"
 aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
 aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
 AegisSync.Presentation.Wpf --master-url "http://127.0.0.1:9444"
@@ -198,15 +200,17 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 
 Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
 
-Current status as of the latest commit: the core engine, staged transfer protocol, endpoint
-verification, console-runnable master/endpoint service host, job-level resume, HTTP control channel,
-and first-cut WPF control surface (Phases 0–8 of `docs/AegisSync-ImplementationPlan.md`) are
-implemented. See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
+Current status: the core engine, staged transfer protocol, endpoint verification,
+console-runnable master/endpoint service host, job-level resume, HTTP control channel, WPF control
+surface, durable wizard tasks, combined folder-structured multi-pair plan review, endpoint trust
+hardening, suspicious-plan guards, and deep verification from CLI/WPF are implemented. The primary
+GUI review surface now prepares all enabled folder pairs, presents one combined run-level review,
+and starts execution with a final `Run` command after approval.
+See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation
 
 - `AGENTS.md` — required entry point for coding agents.
-- `CLAUDE.md` — Claude Code entry point.
 - `docs/PROJECT-GUIDE.md` — human-facing architecture and workflow guide.
 - `docs/AegisSync-Design.md` — product and design model.
 - `docs/AegisSync-Requirements.md` — functional, safety, GUI, CLI, data, and non-functional requirements.
@@ -218,7 +222,6 @@ implemented. See `.ai/context/progress.md` for the up-to-date breakdown and curr
 - `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.
 - `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability, and operational quality requirements.
 - `docs/AegisSync-UIBehaviour.md` — stable UI behaviour independent of exact screen layout.
-- `docs/Claude-Code-Operating-Reference.md` — extended Claude Code operating guidance.
 
 ## Development philosophy
 
@@ -227,5 +230,5 @@ AegisSync should be calm, explicit, and auditable.
 Prefer small classes with clear responsibilities, streaming file operations, inspectable JSON/JSONL/Markdown/HTML artifacts,
 conservative safety defaults, explicit state transitions, durable logs and reports, and simple service boundaries.
 
-Avoid hidden sync decisions, broad remote execution, loading large files into memory, UI-owned backend work, silent deletion,
+Avoid hidden sync decisions, broad remote execution, loading large files into memory, UI-owned backend work, silent destructive operations,
 premature two-way sync, and abstractions that add ceremony without clarifying ownership.

@@ -48,6 +48,16 @@ public sealed class JsonReadyMarkerWriter : IReadyMarkerWriter
         expectedDestinationSizeBytes = m.ExpectedDestinationSizeBytes,
         expectedDestinationLastModifiedUtc = m.ExpectedDestinationLastModifiedUtc,
         finalizationMode = m.FinalizationMode.ToString(),
-        writtenAt = m.WrittenAt
+        writtenAt = m.WrittenAt,
+        authorization = m.Authorization is null
+            ? null
+            : new
+            {
+                masterId = m.Authorization.MasterId,
+                endpointId = m.Authorization.EndpointId,
+                keyId = m.Authorization.KeyId,
+                algorithm = m.Authorization.Algorithm,
+                signature = m.Authorization.Signature
+            }
     };
 }

@@ -2,7 +2,7 @@ namespace AegisSync.Cli.Commands;
 
 public static class SubmitCommand
 {
-    public static Command Build(ISyncPlanReader planReader)
+    public static Command Build(ISyncPlanReader planReader, IPlanSafetyGuard planSafetyGuard)
     {
         var planOption = new Option<FileInfo>("--plan", [])
         {
@@ -55,9 +55,16 @@ public static class SubmitCommand
                 return 1;
             }
 
-            var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
-                ? Guid.NewGuid().ToString("N")
-                : plan.RunIdCandidate;
+            var runId = Guid.NewGuid().ToString("N");
+
+            var safety = planSafetyGuard.Assess(plan);
+            if (safety.IsBlocked)
+            {
+                Console.Error.WriteLine("Plan blocked by suspicious-batch guard:");
+                foreach (var finding in safety.Findings)
+                    Console.Error.WriteLine($"  {finding.Code}: {finding.Message}");
+                return 2;
+            }
 
             var request = new SubmitRequest
             {
@@ -67,7 +74,15 @@ public static class SubmitCommand
                 SubmittedAt = DateTimeOffset.UtcNow
             };
 
-            await SubmitProtocol.WriteAsync(request, masterFolder, ct);
+            try
+            {
+                await SubmitProtocol.WriteAsync(request, masterFolder, ct);
+            }
+            catch (IOException ex)
+            {
+                Console.Error.WriteLine($"Could not write submit request: {ex.Message}");
+                return 1;
+            }
 
             Console.WriteLine($"Submitted to:  {masterFolder}");
             Console.WriteLine($"Run id:        {runId}");

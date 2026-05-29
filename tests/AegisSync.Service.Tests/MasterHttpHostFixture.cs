@@ -19,6 +19,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
     public string SubmitFolder { get; }
     public string JobsRoot { get; }
     public string EndpointJobsFolder { get; }
+    public string ProfilesFolder { get; }
+    public string ScratchFolder { get; }
+    public string DeepVerificationRoot { get; }
     public InMemoryJobPauseController PauseController { get; }
     public FileSystemJobStore JobStore { get; }
 
@@ -29,6 +32,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         string submitFolder,
         string jobsRoot,
         string endpointJobsFolder,
+        string profilesFolder,
+        string scratchFolder,
+        string deepVerificationRoot,
         InMemoryJobPauseController pauseController,
         FileSystemJobStore jobStore)
     {
@@ -38,6 +44,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         SubmitFolder = submitFolder;
         JobsRoot = jobsRoot;
         EndpointJobsFolder = endpointJobsFolder;
+        ProfilesFolder = profilesFolder;
+        ScratchFolder = scratchFolder;
+        DeepVerificationRoot = deepVerificationRoot;
         PauseController = pauseController;
         JobStore = jobStore;
     }
@@ -48,19 +57,43 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var submitFolder = Path.Combine(tmp.Root, "submit");
         var jobsRoot = Path.Combine(tmp.Root, "jobs");
         var endpointJobs = Path.Combine(tmp.Root, "endpoint-jobs");
+        var profilesFolder = Path.Combine(tmp.Root, "profiles");
+        var scratchFolder = Path.Combine(tmp.Root, "scratch");
+        var deepVerificationRoot = Path.Combine(tmp.Root, "deep-verification");
         Directory.CreateDirectory(submitFolder);
         Directory.CreateDirectory(jobsRoot);
         Directory.CreateDirectory(endpointJobs);
+        Directory.CreateDirectory(profilesFolder);
+        Directory.CreateDirectory(scratchFolder);
+        Directory.CreateDirectory(deepVerificationRoot);
 
         var clock = new SystemClock();
         var jobStore = new FileSystemJobStore(jobsRoot, clock);
+        var jobGroupStore = new FileSystemJobGroupStore(jobsRoot, clock);
         var pauseController = new InMemoryJobPauseController();
+        var fs = new SystemFileSystem();
+        var manifestWriter = new JsonlManifestWriter();
         var options = new MasterServiceOptions
         {
             SubmitFolder = submitFolder,
             JobsRoot = jobsRoot,
-            EndpointJobsFolder = endpointJobs
+            ServiceConfigPath = Path.Combine(tmp.Root, "service.json"),
+            ServiceCommandLine = "AegisSync.Service --role master --pairing-key <redacted>",
+            MasterHttpUrl = "http://127.0.0.1:0",
+            EndpointJobsFolder = endpointJobs,
+            ProfilesFolder = profilesFolder,
+            ScratchFolder = scratchFolder,
+            ReadyMarkerSigningEnabled = true,
+            MasterId = "test-master",
+            EndpointId = "test-endpoint",
+            KeyId = "test-key"
         };
+        var wizardWorkspace = new WizardWorkspaceOptions(
+            jobsRoot,
+            scratchFolder,
+            endpointJobs,
+            profilesFolder,
+            deepVerificationRoot);
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.ConfigureKestrel(o =>
@@ -71,12 +104,41 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IClock>(clock);
         builder.Services.AddSingleton<IJobStore>(jobStore);
+        builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
+        builder.Services.AddSingleton<IFileSystem>(fs);
         builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());
+        builder.Services.AddSingleton<ISyncPlanWriter>(new JsonSyncPlanWriter());
+        builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
+        builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
+        builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
+        builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard());
+        builder.Services.AddSingleton(new ScanService(
+            new FileSystemReader(),
+            new StreamingSha256HashCalculator(),
+            manifestWriter,
+            clock));
+        builder.Services.AddSingleton(new PreflightService(fs));
+        builder.Services.AddSingleton(new DeepVerificationService(
+            new FileSystemReader(),
+            new StreamingSha256HashCalculator(),
+            clock));
+        var mdWriter = new MarkdownReportWriter();
+        var jsonWriter = new JsonReportWriter();
+        builder.Services.AddSingleton<IDeepVerificationMarkdownReportWriter>(mdWriter);
+        builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
+        builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(wizardWorkspace);
+        builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
+        builder.Services.AddSingleton<WizardEngineService>();
+        builder.Services.AddSingleton<WizardTaskService>();
+        builder.Services.AddHostedService<WizardTaskHostedService>();
 
         var app = builder.Build();
         MasterHttpEndpoints.MapAll(app);
+        MasterEngineEndpoints.MapAll(app);
+        MasterSetupEndpoints.MapAll(app);
         await app.StartAsync();
 
         // Resolve the bound port.
@@ -84,7 +146,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var addressesFeature = server.Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>();
         var address = addressesFeature!.Addresses.First();
 
-        return new MasterHttpHostFixture(app, tmp, address, submitFolder, jobsRoot, endpointJobs, pauseController, jobStore);
+        return new MasterHttpHostFixture(
+            app, tmp, address, submitFolder, jobsRoot, endpointJobs,
+            profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore);
     }
 
     public async ValueTask DisposeAsync()

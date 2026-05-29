@@ -8,7 +8,6 @@ Read the relevant subset of:
 
 - `README.md`
 - `AGENTS.md`
-- `CLAUDE.md`
 - `docs/PROJECT-GUIDE.md`
 - `docs/AegisSync-Design.md`
 - `docs/AegisSync-Requirements.md`

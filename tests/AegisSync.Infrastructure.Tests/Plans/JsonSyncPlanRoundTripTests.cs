@@ -57,6 +57,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
                     RelativePath = RelativeFilePath.Parse("a.txt"),
                     Type = SyncActionType.CopyOverwrite,
                     Reason = ActionReason.Different,
+                    Approval = PlanActionApproval.Ignore,
                     ExpectedSizeBytes = 1024,
                     ExpectedLastModifiedUtc = new DateTimeOffset(2025, 1, 15, 0, 0, 0, TimeSpan.Zero),
                     ExpectedChecksum = "abc123",
@@ -84,6 +85,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Equal("act-0001", a.ActionId);
         Assert.Equal(SyncActionType.CopyOverwrite, a.Type);
         Assert.Equal(ActionReason.Different, a.Reason);
+        Assert.Equal(PlanActionApproval.Ignore, a.Approval);
         Assert.Equal(1024, a.ExpectedSizeBytes);
         Assert.Equal(new DateTimeOffset(2025, 1, 15, 0, 0, 0, TimeSpan.Zero), a.ExpectedLastModifiedUtc);
         Assert.Equal("abc123", a.ExpectedChecksum);

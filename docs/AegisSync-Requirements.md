@@ -24,24 +24,29 @@ The application shall include:
 ## 3. Terminology
 
 - **Folder Pair**: 1-to-1 mapping between a left-side folder and a right-side folder.
-- **Sync Profile**: saved collection of folder pairs and related settings.
+- **Named Job / Job Definition**: user-facing reusable synchronization definition with a required human-readable name, folder pairs, and zero or more execution runs.
+- **Sync Profile**: JSON storage/CLI artifact containing folder pairs and related settings.
 - **Endpoint**: machine or local execution context responsible for accessing, hashing, verifying, or finalizing one side of a folder pair.
 - **Manifest**: durable file-state record produced by scanning and optionally hashing files.
 - **Sync Plan**: generated, reviewable list of proposed actions.
 - **Sync Job**: durable execution instance created from an approved sync plan.
 - **Master Service**: FIREBIRD-side service that owns job execution, file transfer, durable job state, resume behavior, and endpoint coordination.
-- **Endpoint Service**: endpoint machine service that processes controlled job files, enforces allowlists, hashes local files, verifies staged payloads, finalizes files, and writes result artifacts.
+- **Endpoint Service**: endpoint machine service that processes controlled job files from a trusted
+  master, optionally enforces restricted path roots, hashes local files, verifies staged payloads,
+  finalizes files, and writes result artifacts.
 - **Verification**: post-sync checksum calculation and comparison proving whether synchronized files match by content.
 
 ## 4. Functional requirements
 
-### FR-001 — Sync profiles
+### FR-001 — Named job definitions
 
-AegisSync shall allow the user to create, edit, save, load, and delete synchronization profiles.
+AegisSync shall allow the user to create, edit, save, load, and delete named job definitions. In WPF,
+creating a job with a required human-readable name creates or updates the reusable definition; profile
+JSON may remain the underlying storage and CLI artifact.
 
 ### FR-002 — Multiple folder pairs
 
-A sync profile shall contain zero or more folder pairs.
+A named job definition shall contain zero or more folder pairs.
 
 ### FR-003 — Folder pair mapping
 
@@ -53,7 +58,7 @@ Each folder pair shall be individually enabled or disabled.
 
 ### FR-005 — Folder pair display
 
-The GUI shall list folder pairs in the selected profile and show at minimum enabled state, display name or description, left path, right path,
+The GUI shall list folder pairs in the selected named job definition and show at minimum enabled state, display name or description, left path, right path,
 synchronization mode, compare mode, and verification mode.
 
 ### FR-006 — Synchronization modes
@@ -87,9 +92,10 @@ The default shall be verify modified/new files only.
 
 ### FR-012 — Preflight stage
 
-Before compare or sync, AegisSync shall perform preflight validation including path accessibility, path existence or creatability,
-unsafe nested source/destination relationships, endpoint service availability, path allowlist compliance, report/staging/job folder writability,
-and estimated free space where calculable.
+Before compare or sync, AegisSync shall perform preflight validation including path accessibility,
+path existence or creatability, unsafe nested source/destination relationships, endpoint service
+availability, endpoint trust/pairing state, optional restricted-path compliance,
+report/staging/job folder writability, and estimated free space where calculable.
 
 ### FR-013 — Compare stage
 
@@ -108,10 +114,15 @@ exists only on non-authoritative side, conflict, file unreadable, or source chan
 ### FR-016 — Plan review stage
 
 The GUI shall allow the user to review the generated sync plan before execution.
+For a named job with multiple folder pairs, the primary GUI review shall be a combined run-level
+review across all enabled folder pairs rather than a required serial review of each internal folder
+pair.
 
 ### FR-017 — Plan filtering
 
-The GUI should allow filtering by folder pair, action type, status, conflict state, and error state.
+The GUI should allow filtering by action type, folder/location scope, status, conflict state, and
+error state. Internal folder-pair identity may remain available for audit/troubleshooting, but it
+should not be the main user-facing review axis.
 
 ### FR-018 — Plan editing
 
@@ -147,13 +158,15 @@ rather than relying on plain `.part` semantics.
 
 ### FR-024 — Quarantine
 
-AegisSync shall support moving files to quarantine instead of deleting them. Quarantine shall preserve enough path information
-to identify the original location.
+AegisSync shall support moving files or folders to quarantine instead of deleting them. Quarantine
+shall preserve enough path information to identify the original location.
 
 ### FR-025 — Delete safety
 
-AegisSync shall not delete files by default. Deletion of files that exist only on the non-authoritative side shall require explicit
-user configuration or action.
+AegisSync shall not delete files or folders by default. Deletion of files or folders that exist only
+on the non-authoritative side shall require explicit user configuration or action. When deletion is
+enabled by a chosen sync/copy policy, each delete shall still be represented as a specific planned
+action and reviewed or accepted according to policy.
 
 ### FR-026 — Verification stage
 
@@ -179,7 +192,7 @@ and action previously performed if any.
 
 ### FR-031 — Final report
 
-AegisSync shall produce a final report after each run including run ID, profile name, timestamps, machine names where known,
+AegisSync shall produce a final report after each run including run ID, job/profile name, timestamps, machine names where known,
 folder pairs, compare/verification modes, scanned counts, planned/approved/executed action counts, copied/replaced/skipped counts,
 errors, and checksum mismatches.
 
@@ -202,9 +215,11 @@ AegisSync shall support an endpoint service that processes jobs from a job folde
 Initial endpoint operations should include scan tree, hash tree, hash specified files, verify staged file, finalize verified staged file,
 and return job status. The endpoint service shall not support arbitrary command execution.
 
-### FR-036 — Endpoint path allowlist
+### FR-036 — Endpoint trust and optional path restrictions
 
-Each endpoint service shall enforce an allowlist of permitted local root paths. Jobs requesting paths outside the allowlist shall fail.
+Each endpoint service shall accept work only from its configured trusted master/pairing mechanism.
+Optional restricted-path mode may additionally constrain permitted local roots. Jobs failing endpoint
+trust or optional restricted-path policy shall fail before destination I/O.
 
 ### FR-037 — Changed-during-read detection
 
@@ -269,11 +284,19 @@ The master service shall persist per-action state transitions so a job can be re
 For FIREBIRD-to-AEGIS transfers, AegisSync should support a permission model where FIREBIRD writes only to AEGIS staging and job/result shares,
 while the AEGIS endpoint service writes final destination files locally.
 
+### FR-050 — Ransomware propagation guard
+
+Before execution or submission, AegisSync shall detect suspicious mass-change patterns such as broad
+overwrite waves, delete waves, extension-change waves, or timestamp-change waves. Suspicious plans
+shall be blocked or escalated for explicit human/operator approval. Scheduled jobs shall obey the
+same guard.
+
 ## 5. GUI requirements
 
-### GUI-001 — Profile management
+### GUI-001 — Named job management
 
-The GUI shall provide controls to create, load, save, rename, and delete sync profiles.
+The GUI shall provide controls to create, load, save, rename, and delete named job definitions. It shall
+not require a separate primary "create profile" flow before a user can create a reusable job.
 
 ### GUI-002 — Folder pair management
 
@@ -281,11 +304,16 @@ The GUI shall provide controls to add, edit, remove, enable, and disable folder 
 
 ### GUI-003 — Compare control
 
-The GUI shall provide a clear command to run compare for the selected profile or selected folder pairs.
+The GUI shall provide a clear command to prepare/compare the selected named job definition. If the
+user needs a different folder-pair subset, the primary WPF flow should copy/edit the named job
+definition rather than offering ad-hoc run-time toggles.
 
 ### GUI-004 — Plan review grid
 
-The GUI shall present generated sync actions in a grid or list.
+The GUI shall present generated sync actions in a grid or list. For multi-folder-pair jobs, the
+primary GUI shall provide a combined folder-structured review with side-by-side left/action/right
+context, explicit missing-side markers, human-readable reasons, and a large-window inspection
+option for dense plans.
 
 ### GUI-005 — Action summary
 
@@ -297,7 +325,9 @@ The GUI shall allow safe editing of actions as described in FR-018.
 
 ### GUI-007 — Sync control
 
-The GUI shall provide clear commands to submit, start, pause, resume, cancel, and retry sync jobs through the master service.
+The GUI shall provide clear commands to run/start, pause, resume, cancel, and retry sync jobs
+through the master service. Internal submission artifacts may exist, but the primary user-facing
+command for an approved plan should be `Run`.
 
 ### GUI-008 — Verification progress
 
@@ -309,7 +339,8 @@ The GUI shall allow the user to open the final report after a run.
 
 ### GUI-010 — Dangerous action warnings
 
-The GUI shall clearly warn before destructive or potentially destructive actions, including deletion and replacement without quarantine.
+The GUI shall clearly warn before destructive or potentially destructive actions, including deletion,
+replacement without quarantine, and suspicious mass-change batches.
 
 ### GUI-011 — Service status
 
@@ -335,7 +366,8 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 - **NFR-004 Progressive output**: long-running operations write progress/results incrementally where practical.
 - **NFR-005 Network efficiency**: avoid reading all destination file contents over the network when endpoint hashing is available.
 - **NFR-006 Safety**: do not modify the authoritative side in one-way sync.
-- **NFR-007 Safe defaults**: avoid deletion and verify modified/new files by checksum by default.
+- **NFR-007 Safe defaults**: avoid silent deletion, require destructive operations to be explicit
+  planned actions, and verify modified/new files by checksum by default.
 - **NFR-008 Testability**: core logic is testable without the GUI.
 - **NFR-009 Inspectable formats**: prefer JSON, JSON Lines, Markdown, and HTML.
 - **NFR-010 Windows compatibility**: target Windows desktop environments and Windows filesystems.
@@ -344,7 +376,7 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 
 ## 8. Data requirements
 
-- **DR-001** — Profiles are stored durably, recommended as JSON.
+- **DR-001** — Named job definitions/profiles are stored durably, recommended as JSON.
 - **DR-002** — Manifests are stored durably and append-friendly, recommended as JSON Lines.
 - **DR-003** — Sync plans are stored durably, recommended as JSON.
 - **DR-004** — Reports are saved automatically after each run.
@@ -355,13 +387,14 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 ## 9. Safety requirements
 
 - **SR-001** — Endpoint service shall not execute arbitrary files or commands supplied by another machine.
-- **SR-002** — Endpoint service shall reject jobs outside configured allowed roots.
-- **SR-003** — Files shall not be deleted without explicit user configuration or user action.
+- **SR-002** — Endpoint service shall reject work that is not authorized by the configured trusted master/pairing mechanism.
+- **SR-003** — Files or folders shall not be deleted without explicit user configuration or user action.
 - **SR-004** — In one-way sync, the authoritative side shall not be modified.
 - **SR-005** — Conflicts shall be surfaced and not silently resolved in two-way mode.
 - **SR-006** — Files that change during scan, hash, or copy shall not be treated as verified.
 - **SR-007** — Endpoint services shall not verify or finalize staged payloads unless a valid ready marker exists.
 - **SR-008** — Endpoint services shall not finalize staged payloads unless destination-side checksum matches expected source checksum.
+- **SR-009** — Suspicious mass-change plans shall be blocked or escalated before execution, including scheduled jobs.
 
 See `docs/AegisSync-SafetyRequirements.md` for the expanded numbered safety catalog.
 
@@ -369,7 +402,7 @@ See `docs/AegisSync-SafetyRequirements.md` for the expanded numbered safety cata
 
 A first useful one-way version is acceptable when it can:
 
-1. Load a saved profile with at least one folder pair.
+1. Create or load a named job definition with at least one folder pair.
 2. Run preflight checks.
 3. Compare by file size plus modified timestamp.
 4. Generate a reviewable sync plan.

@@ -17,7 +17,8 @@ public sealed class PreflightService
     public IReadOnlyList<PreflightCheckResult> Run(
         SyncProfile profile,
         string jobRootPath,
-        SyncPlan? plan = null)
+        SyncPlan? plan = null,
+        string? endpointJobsFolder = null)
     {
         var results = new List<PreflightCheckResult>();
         results.AddRange(ProfileValidator.Validate(profile));
@@ -32,7 +33,7 @@ public sealed class PreflightService
                 {
                     results.Add(new PreflightCheckResult(
                         PreflightSeverity.Error, "PREFLIGHT_LEFT_MISSING",
-                        $"Pair '{pair.Id}': left path does not exist.",
+                        "Source folder does not exist.",
                         Subject: pair.LeftPath));
                 }
             }
@@ -43,7 +44,7 @@ public sealed class PreflightService
             {
                 results.Add(new PreflightCheckResult(
                     PreflightSeverity.Warning, "PREFLIGHT_RIGHT_MISSING",
-                    $"Pair '{pair.Id}': right path does not exist (it will be created on first execute).",
+                    "Destination folder does not exist. AegisSync will create it when the run starts.",
                     Subject: pair.RightPath));
                 continue;
             }
@@ -59,8 +60,8 @@ public sealed class PreflightService
                 results.Add(new PreflightCheckResult(
                     PreflightSeverity.Error, "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
                     planSized
-                        ? $"Pair '{pair.Id}': right volume has {FormatBytes(available)} free; plan needs {FormatBytes(required)}."
-                        : $"Pair '{pair.Id}': right volume has {FormatBytes(available)} free; recommended floor is {FormatBytes(required)}.",
+                        ? $"Destination volume has {FormatBytes(available)} free; this plan needs {FormatBytes(required)}."
+                        : $"Destination volume has {FormatBytes(available)} free; the recommended floor is {FormatBytes(required)}.",
                     Subject: pair.RightPath));
             }
             else if (!planSized && available < DefaultLowFreeSpaceThresholdBytes * 2)
@@ -68,7 +69,7 @@ public sealed class PreflightService
                 // No plan supplied; raise a Warning when free space is near the floor.
                 results.Add(new PreflightCheckResult(
                     PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
-                    $"Pair '{pair.Id}': right volume has {FormatBytes(available)} free.",
+                    $"Destination volume has {FormatBytes(available)} free.",
                     Subject: pair.RightPath));
             }
         }
@@ -77,15 +78,32 @@ public sealed class PreflightService
         {
             results.Add(new PreflightCheckResult(
                 PreflightSeverity.Info, "PREFLIGHT_JOB_ROOT_WILL_BE_CREATED",
-                $"Job root '{jobRootPath}' will be created on first execute.",
+                "Job root will be created on first execute.",
                 Subject: jobRootPath));
         }
 
         if (profile.Endpoints.Count > 0)
         {
-            results.Add(new PreflightCheckResult(
-                PreflightSeverity.Info, "PREFLIGHT_ENDPOINT_CHECK_STUBBED",
-                "Endpoint availability check is not implemented yet (Phase 6)."));
+            if (string.IsNullOrWhiteSpace(endpointJobsFolder))
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Error, "PREFLIGHT_ENDPOINT_JOBS_NOT_CONFIGURED",
+                    "Profile declares endpoint(s), but no endpoint jobs folder is configured."));
+            }
+            else if (!_fileSystem.DirectoryExists(endpointJobsFolder))
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Error, "PREFLIGHT_ENDPOINT_JOBS_MISSING",
+                    "Endpoint jobs folder is not reachable.",
+                    Subject: endpointJobsFolder));
+            }
+            else
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Info, "PREFLIGHT_ENDPOINT_JOBS_REACHABLE",
+                    "Endpoint jobs folder is reachable.",
+                    Subject: endpointJobsFolder));
+            }
         }
 
         return results;

@@ -6,6 +6,7 @@ namespace AegisSync.Application;
 //      actions and emits a "Resumed" event for mid-flight ones.
 //   3. Replay the event log, write current-state.json and reports.
 //   4. Mark the job Completed.
+// User-requested cancellation during recovery is terminal and marks the job Cancelled.
 //
 // Recovery is idempotent: a job that has nothing left to do after reconciliation finishes
 // immediately and is marked Completed.
@@ -86,6 +87,14 @@ public sealed class MasterJobRecoveryService
                     RecoveryOutcome.Completed,
                     $"Reconciled {reconcile.SynthesizedEventCount} endpoint event(s)."));
             }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
+                recovered.Add(new RecoveredJob(
+                    summary.RunId,
+                    RecoveryOutcome.Cancelled,
+                    "Cancelled via control channel."));
+            }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
@@ -102,7 +111,8 @@ public enum RecoveryOutcome
     Completed,
     LoadFailed,
     ReconcileFailed,
-    ExecuteFailed
+    ExecuteFailed,
+    Cancelled
 }
 
 public sealed record RecoveredJob(string RunId, RecoveryOutcome Outcome, string? Message);

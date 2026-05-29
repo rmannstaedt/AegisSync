@@ -1,9 +1,12 @@
 # Phase 7 — Job-level resume: design notes
 
-Status: design (pre-implementation).
+Status: implemented.
 Companion ADR: `ADR-013 — Endpoint-owned durable state, no time-based stale heuristics` in `decisions.md`.
 
-These notes are the design substrate for Phase 7 of `docs/AegisSync-ImplementationPlan.md`. They are intentionally precise about endpoint state, recovery decisions, and artifact layout so the implementation does not slide into folder-scan inference.
+These notes began as the design substrate for Phase 7 of `docs/AegisSync-ImplementationPlan.md`
+and now document the implemented recovery model. They remain intentionally precise about endpoint
+state, recovery decisions, and artifact layout so the implementation does not slide into folder-scan
+inference.
 
 ## 1. Scope
 
@@ -113,7 +116,7 @@ Identity (`runId`, `actionId`, `relativePath`) is duplicated into `abandoned.jso
 | `EndpointRestartedWithClaimedMarker`  | Found a `working/` claim on startup; no live operation owned it.                   |
 | `PayloadWithoutReadyMarker`           | Found an `.aegissync-part` payload with no matching ready marker.                  |
 | `MarkerReferencesMissingPayload`      | Ready marker present but the payload it references is absent on disk.              |
-| `MalformedMarker`                     | Ready marker fails to parse, fails schema validation, or violates allowlist.       |
+| `MalformedMarker`                     | Ready marker fails to parse, fails schema validation, violates trusted-pair authorization, or violates optional restricted-path policy. |
 
 Extension is allowed; additions are intentional and require the Domain enum to grow.
 
@@ -143,7 +146,7 @@ Recovery is idempotent: re-running it produces no further changes.
 - **Moved:** the ready marker, the payload (if present), and the per-claim event log all move from their original folder into `abandoned/<runId>/<actionId>/`. This is a metadata-only move within a volume.
 - **Recorded:** `abandoned.json` is written **after** the move completes, so its presence implies the move has happened. The final `Abandoned` event is appended to the per-claim log immediately before the move.
 - **Never deleted:** consistent with `SR-STAGE-008`, recovery never deletes. Cleanup of `abandoned/` is operator policy, deferred to Phase 14.
-- **Allowlist:** all moves are subject to the endpoint's `PathAllowlist`. A recovery move that would land outside the allowlist is a recovery failure, not a silent success; it must be logged and surfaced.
+- **Endpoint policy:** all moves are subject to endpoint trust and, when enabled, optional restricted-path policy. A recovery move that would violate policy is a recovery failure, not a silent success; it must be logged and surfaced.
 
 ## 7. Master-side parity
 
@@ -153,7 +156,7 @@ The master applies the same model to its own FIREBIRD-side staging:
 - `AbandonReason` is shared Domain vocabulary; the master would use `MasterRestartedWithStagingPayload`, `PayloadWithoutEventLog`, `MalformedEventLog` initially. (Naming may shift slightly during implementation; the principle is shared.)
 - The master would also keep an in-process `IMasterOperationRegistry` mirroring the endpoint registry pattern. Same shape, same role.
 
-**Implementation status (Phase 7):** the FIREBIRD→AEGIS direction has no FIREBIRD-side staging volume — `MasterStagingService` writes payloads directly into `<destinationVolume>\.AegisSyncStaging\` on AEGIS via SMB. Every staging artifact that needs reaping lives on AEGIS and is therefore owned by the endpoint's allowlist boundary (architecture §5, §16). The endpoint's recovery (see §5 of this document) catches every Phase-7 stale-payload case — including orphan `.aegissync-part` files the master wrote before crashing without publishing a marker — under `PayloadWithoutReadyMarker`.
+**Implementation status (Phase 7):** the FIREBIRD→AEGIS direction has no FIREBIRD-side staging volume — `MasterStagingService` writes payloads directly into `<destinationVolume>\.AegisSyncStaging\` on AEGIS via SMB. Every staging artifact that needs reaping lives on AEGIS and is therefore owned by the endpoint policy boundary (architecture §5, §16). The endpoint's recovery (see §5 of this document) catches every Phase-7 stale-payload case — including orphan `.aegissync-part` files the master wrote before crashing without publishing a marker — under `PayloadWithoutReadyMarker`.
 
 Master-side reaping infrastructure (`IMasterOperationRegistry`, master-side per-payload event log, `StaleStagedPayloadReaper`) is therefore deferred. It will land alongside Phase 11 (AEGIS→FIREBIRD direction), when FIREBIRD gains its own staging volume that the master, not the endpoint, owns. The shared `AbandonReason` enum already carries the master-side reason codes so the vocabulary stays stable.
 
@@ -187,19 +190,23 @@ Phase 7 contains **no** logic that asks "is this older than N seconds/hours/days
 
 If a future operational-hardening phase introduces a time-based policy (e.g. "auto-prune `abandoned/` entries older than 90 days"), that policy applies to **disposal of terminal data**, never to **classification of in-flight state**. The distinction is load-bearing.
 
-## 10. Open implementation items
+## 10. Implementation status
 
-To resolve during 7a–7e, not blocking on this design note:
+Phase 7 is implemented for the current FIREBIRD-to-AEGIS topology.
 
-- Exact JSON schema (and reader/writer placement) for `endpoint-events.jsonl` — Infrastructure adapter under `Endpoint/`, with Domain owning the event record types.
-- `IMasterOperationRegistry` exact naming and whether it shares an interface with `IEndpointOperationRegistry` or remains parallel-but-separate.
-- Whether `synthesized` events from endpoint reconciliation carry a distinct event kind or reuse the existing per-action event kinds with a `source: "endpoint"` field. Lean toward distinct kinds for clarity.
-- CLI surface for inspecting `abandoned/`: minimum is `aegissync abandoned list <endpointJobsFolder>` and `aegissync abandoned show <runId> <actionId>`. Confirm naming during 7e.
+- Endpoint claim events are persisted as JSON Lines with Domain-owned event vocabulary and
+  Infrastructure-owned file adapters.
+- The runtime endpoint operation registry is implemented and remains separate from durable truth.
+- Master startup recovery reconciles endpoint `completed/`, `failed/`, and `abandoned/` artifacts
+  into the master event stream before resuming non-terminal work.
+- Master-side staging reaping remains intentionally deferred until Phase 11 because the current
+  FIREBIRD-to-AEGIS path stages on AEGIS-owned volumes.
+- CLI inspection exists through `aegissync abandoned list` and `aegissync abandoned show`.
 
 ## 11. Cross-references
 
 - `docs/AegisSync-ImplementationPlan.md` — Phase 7 section.
 - `docs/AegisSync-SystemArchitecture.md` — §11 (per-action state model), §12 (job-level resume), §13 (failure scenarios), §14 (failed payload handling).
-- `docs/AegisSync-SafetyRequirements.md` — `SR-JOB-004`, `SR-STAGE-008`, `SR-ALLOWLIST-*`.
+- `docs/AegisSync-SafetyRequirements.md` — `SR-JOB-004`, `SR-STAGE-008`, `SR-ENDPOINT-002`.
 - `.ai/standards/service-and-job-design.md` — endpoint protocol and safety checklist.
 - `.ai/context/decisions.md` — ADR-009, ADR-013.

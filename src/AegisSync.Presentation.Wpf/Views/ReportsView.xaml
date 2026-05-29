@@ -8,13 +8,21 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-            <TextBlock Text="Reports" FontSize="20" FontWeight="Bold" />
-            <Button Content="Refresh" Margin="20,0,0,0" Command="{Binding RefreshCommand}" />
+            <TextBlock Text="Reports" FontSize="22" FontWeight="Bold" />
+            <Button Content="Refresh" Margin="20,0,8,0" Command="{Binding RefreshCommand}" />
+            <Button Content="Open file" Margin="0,0,8,0"
+                    AutomationProperties.AutomationId="Reports.OpenFile"
+                    Command="{Binding OpenSelectedReportCommand}" />
+            <Button Content="Open folder"
+                    AutomationProperties.AutomationId="Reports.OpenFolder"
+                    Command="{Binding OpenSelectedFolderCommand}" />
             <TextBlock Margin="20,0,0,0" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
         </StackPanel>
 
         <DataGrid Grid.Row="1" ItemsSource="{Binding Reports}" AutoGenerateColumns="False"
-                  IsReadOnly="True" HeadersVisibility="Column">
+                  IsReadOnly="True"
+                  SelectedItem="{Binding SelectedReport, Mode=TwoWay}"
+                  HeadersVisibility="Column">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Run id"     Binding="{Binding RunId}"      Width="200" />
                 <DataGridTextColumn Header="Outcome"    Binding="{Binding Outcome}"    Width="180" />

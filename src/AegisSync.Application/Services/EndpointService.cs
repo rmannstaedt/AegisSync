@@ -15,6 +15,7 @@ public sealed class EndpointService
     private readonly IEndpointClaimEventLog _claimLog;
     private readonly IEndpointOperationRegistry _registry;
     private readonly IClock _clock;
+    private readonly IReadyMarkerTrustService _trustService;
 
     public EndpointService(
         IFileSystem fs,
@@ -23,7 +24,8 @@ public sealed class EndpointService
         IEndpointResultWriter resultWriter,
         IEndpointClaimEventLog claimLog,
         IEndpointOperationRegistry registry,
-        IClock clock)
+        IClock clock,
+        IReadyMarkerTrustService? trustService = null)
     {
         _fs = fs;
         _hashCalculator = hashCalculator;
@@ -32,6 +34,7 @@ public sealed class EndpointService
         _claimLog = claimLog;
         _registry = registry;
         _clock = clock;
+        _trustService = trustService ?? UnpairedReadyMarkerTrustService.Instance;
     }
 
     // Processes exactly one ready marker. Returns null when there is nothing to process
@@ -71,6 +74,15 @@ public sealed class EndpointService
                 cancellationToken);
         }
 
+        // SR-ENDPOINT-002: trusted-pair authorization happens before any local endpoint operation
+        // beyond reading the marker itself.
+        var trust = _trustService.Validate(marker);
+        if (!trust.IsAuthorized)
+        {
+            return await RecordAuthorizationRejectionAsync(endpointJobsFolder, markerFile, marker,
+                trust.Message ?? "Ready marker authorization failed.", cancellationToken);
+        }
+
         // Claim by moving marker + per-claim log (if any) to working/.
         var working = EndpointJobLayout.Working(endpointJobsFolder);
         _fs.EnsureDirectory(working);
@@ -90,17 +102,20 @@ public sealed class EndpointService
         using var _ = _registry.Register(new EndpointOperationInfo(
             marker.RunId, marker.ActionId, claimedPath, _clock.UtcNow));
 
-        // SR-ENDPOINT-002: allowlist check happens BEFORE any destination I/O.
+        // SR-ENDPOINT-002: optional restricted-path policy happens BEFORE any destination I/O.
         if (!allowlist.IsAllowed(marker.FinalDestinationPath))
         {
+            var policyMessage = allowlist.RestrictedModeEnabled
+                ? $"Destination '{marker.FinalDestinationPath}' is outside the restricted path policy."
+                : $"Destination '{marker.FinalDestinationPath}' is not a safe absolute path.";
             await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.Failed,
-                $"Destination '{marker.FinalDestinationPath}' is outside the allowlist."), cancellationToken);
+                policyMessage), cancellationToken);
             await RecordRejectionAsync(endpointJobsFolder, marker, workingLogPath,
-                $"Destination '{marker.FinalDestinationPath}' is outside the allowlist.",
+                policyMessage,
                 cancellationToken);
             _fs.Delete(claimedPath);
             return new ProcessOutcome(EndpointResultStatus.Rejected, marker.RunId, marker.ActionId,
-                "Destination outside allowlist.");
+                allowlist.RestrictedModeEnabled ? "Destination outside restricted path policy." : "Unsafe destination path.");
         }
 
         var stagingRoot = MasterStagingService.ResolveStagingRoot(marker.FinalDestinationPath);
@@ -282,7 +297,7 @@ public sealed class EndpointService
         {
             RunId = marker.RunId,
             ActionId = marker.ActionId,
-            FailureStage = "AllowlistViolation",
+            FailureStage = "EndpointPolicyRejected",
             RecordedAt = _clock.UtcNow,
             Message = message,
             FinalDestinationPath = marker.FinalDestinationPath,
@@ -296,6 +311,41 @@ public sealed class EndpointService
         MoveClaimLogIfPresent(workingLogPath,
             EndpointJobLayout.Failed(jobsRoot, marker.RunId, marker.ActionId),
             marker.RunId, marker.ActionId);
+    }
+
+    private async Task<ProcessOutcome> RecordAuthorizationRejectionAsync(
+        string jobsRoot,
+        string markerPath,
+        ReadyMarker marker,
+        string message,
+        CancellationToken ct)
+    {
+        var failure = new EndpointFailure
+        {
+            RunId = marker.RunId,
+            ActionId = marker.ActionId,
+            FailureStage = "EndpointAuthorizationFailed",
+            RecordedAt = _clock.UtcNow,
+            Message = message,
+            FinalDestinationPath = marker.FinalDestinationPath,
+            ExpectedChecksum = marker.ExpectedChecksum,
+            ExpectedSizeBytes = marker.ExpectedSizeBytes
+        };
+
+        var failureDir = EndpointJobLayout.Failed(jobsRoot, marker.RunId, marker.ActionId);
+        _fs.EnsureDirectory(failureDir);
+        await _resultWriter.WriteFailureAsync(failure, Path.Combine(failureDir, "failure.json"), ct);
+
+        try
+        {
+            _fs.Move(markerPath, Path.Combine(failureDir, "marker.rejected.json"), overwrite: true);
+        }
+        catch
+        {
+            try { _fs.Delete(markerPath); } catch { /* best-effort */ }
+        }
+
+        return new ProcessOutcome(EndpointResultStatus.Rejected, marker.RunId, marker.ActionId, message);
     }
 
     private async Task RecordFailureAsync(

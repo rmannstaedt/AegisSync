@@ -87,6 +87,11 @@ Execution uses the approved plan. It must not silently invent a different plan d
 The user may edit a plan only within safe limits such as approve, skip, quarantine, rename incoming,
 or leave conflict unresolved.
 
+### BR-PLAN-005 — Destructive actions are first-class
+
+Deletes, overwrites, replacements, and quarantine moves are valid only as explicit plan actions with
+reasons. They must be counted in summaries and preserved in reports.
+
 ## One-way sync rules
 
 ### BR-ONEWAY-001 — Left-to-right authority
@@ -150,13 +155,18 @@ and execution logs.
 
 ### BR-SERVICE-003 — Endpoint service owns local endpoint work
 
-The endpoint service owns local hashing, allowlist enforcement, staged payload verification,
-finalization, failed payload handling, and result writing.
+The endpoint service owns trusted-master authorization, optional restricted-path enforcement, local
+hashing, staged payload verification, finalization, failed payload handling, and result writing.
 
 ### BR-SERVICE-004 — Endpoint service does not decide sync policy
 
 Endpoint services perform requested safe operations within policy.
 They do not independently choose synchronization actions.
+
+### BR-SERVICE-005 — Automation obeys safety gates
+
+Scheduled or automated jobs must obey the same plan review, destructive-action, and suspicious-batch
+guards as interactive jobs. Automation may pre-approve normal runs only within explicit policy.
 
 ## Staging and finalization rules
 
@@ -184,11 +194,18 @@ Endpoint services write durable completed or failed result artifacts.
 
 ### BR-DELETE-001 — Deletion is never default
 
-AegisSync must not delete files by default.
+AegisSync must not delete files or folders by default.
 
 ### BR-DELETE-002 — Deletion requires explicit action or configuration
 
 Deletion requires explicit user configuration or action and should be treated as advanced/destructive.
+When enabled, deletion still occurs only through specific approved plan actions.
+
+### BR-DAMAGE-001 — Suspicious mass changes are escalated
+
+Plans with suspicious mass overwrite, delete, extension-change, or timestamp-change patterns must be
+blocked or escalated before execution so synchronization does not blindly propagate ransomware-style
+damage.
 
 ### BR-QUARANTINE-001 — Quarantine preserves traceability
 

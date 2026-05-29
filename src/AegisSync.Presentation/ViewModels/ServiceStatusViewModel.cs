@@ -27,7 +27,10 @@ public partial class ServiceStatusViewModel : ObservableObject
             MasterState = string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase)
                 ? MasterConnectionState.Ok
                 : MasterConnectionState.Degraded;
-            MasterMessage = $"{health.Role} v{health.Version}";
+            var trust = health.ReadyMarkerSigningEnabled
+                ? $"pairing {health.MasterId}->{health.EndpointId} key {health.KeyId}"
+                : "pairing not configured";
+            MasterMessage = $"{health.Role} v{health.Version} · {trust}";
             LastSuccessAt = DateTimeOffset.UtcNow;
         }
         catch (OperationCanceledException)

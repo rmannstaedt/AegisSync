@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace AegisSync.Service.Http;
 
 // Phase 8 (ADR-014): minimal-API surface for the master service's loopback HTTP control channel.
@@ -6,10 +8,7 @@ public static class MasterHttpEndpoints
 {
     public static void MapAll(WebApplication app)
     {
-        app.MapGet("/healthz", () => Results.Ok(new MasterHealth(
-            Status: "ok",
-            Role: "master",
-            Version: typeof(MasterHttpEndpoints).Assembly.GetName().Version?.ToString() ?? "0.0.0")));
+        app.MapGet("/health", GetHealth);
 
         app.MapGet("/jobs", async (IJobStore jobStore, CancellationToken ct) =>
         {
@@ -25,9 +24,79 @@ public static class MasterHttpEndpoints
                     CreatedAt: s.CreatedAt,
                     LastUpdatedAt: job.Metadata.LastUpdatedAt,
                     Status: s.Status,
-                    JobFolder: s.JobFolder));
+                    JobFolder: s.JobFolder,
+                    DisplayName: job.Metadata.DisplayName,
+                    JobDefinitionName: job.Metadata.ProfileId));
             }
             return Results.Ok(dtos);
+        });
+
+        app.MapGet("/job-groups", async (
+            IJobGroupStore groupStore,
+            IJobStore jobStore,
+            CancellationToken ct) =>
+        {
+            var groups = await groupStore.ListAsync(ct);
+            var dtos = new List<JobGroupSummaryDto>(groups.Count);
+            foreach (var group in groups.OrderByDescending(g => g.CreatedAt))
+                dtos.Add(await ToGroupDtoAsync(group, jobStore, ct));
+            return Results.Ok(dtos);
+        });
+
+        app.MapGet("/job-groups/{groupId}", async (
+            string groupId,
+            IJobGroupStore groupStore,
+            IJobStore jobStore,
+            CancellationToken ct) =>
+        {
+            JobGroupRecord group;
+            try { group = await groupStore.LoadAsync(groupId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-group-id", groupId }); }
+            catch (InvalidDataException ex) { return Results.BadRequest(new { error = "invalid-group-id", detail = ex.Message }); }
+
+            return Results.Ok(await ToGroupDtoAsync(group, jobStore, ct));
+        });
+
+        app.MapGet("/job-groups/{groupId}/definition", async (
+            string groupId,
+            IJobGroupStore groupStore,
+            IJobStore jobStore,
+            CancellationToken ct) =>
+        {
+            JobGroupRecord group;
+            try { group = await groupStore.LoadAsync(groupId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-group-id", groupId }); }
+            catch (InvalidDataException ex) { return Results.BadRequest(new { error = "invalid-group-id", detail = ex.Message }); }
+
+            var pairs = new List<FolderPairDto>(group.Children.Count);
+            string? displayName = null;
+            string? jobDefinitionName = null;
+            foreach (var child in group.Children)
+            {
+                try
+                {
+                    var job = await jobStore.LoadJobAsync(child.RunId, ct);
+                    displayName ??= job.Metadata.DisplayName;
+                    jobDefinitionName ??= job.Metadata.ProfileId;
+                    pairs.Add(ToFolderPairDto(
+                        job.Plan,
+                        child.FolderPairId ?? $"pair-{pairs.Count + 1}",
+                        child.DisplayName ?? $"Pair {pairs.Count + 1}"));
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    // A submit file can exist before the corresponding child job is claimed.
+                }
+            }
+
+            if (pairs.Count == 0)
+                return Results.NotFound(new { error = "no-runnable-child-jobs", groupId });
+
+            return Results.Ok(new JobRunDefinitionDto(
+                RunId: group.GroupId,
+                DisplayName: string.IsNullOrWhiteSpace(displayName) ? $"Job group {ShortRunId(group.GroupId)}" : displayName,
+                JobDefinitionName: jobDefinitionName,
+                FolderPairs: pairs));
         });
 
         app.MapGet("/jobs/{runId}", async (
@@ -53,7 +122,29 @@ public static class MasterHttpEndpoints
                 Failed: states.Count(s => s.State == ActionState.Failed),
                 VerificationFailed: states.Count(s => s.State == ActionState.DestinationVerificationFailed),
                 IsPaused: pause.IsPaused(job.RunId),
-                IsCancelRequested: pause.IsCancelRequested(job.RunId)));
+                IsCancelRequested: pause.IsCancelRequested(job.RunId),
+                DisplayName: job.Metadata.DisplayName,
+                JobDefinitionName: job.Metadata.ProfileId));
+        });
+
+        app.MapGet("/jobs/{runId}/definition", async (
+            string runId, IJobStore jobStore, CancellationToken ct) =>
+        {
+            JobHandle job;
+            try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+
+            var displayName = !string.IsNullOrWhiteSpace(job.Metadata.DisplayName)
+                ? job.Metadata.DisplayName!
+                : $"Job {ShortRunId(job.RunId)}";
+            return Results.Ok(new JobRunDefinitionDto(
+                RunId: job.RunId,
+                DisplayName: displayName,
+                JobDefinitionName: job.Metadata.ProfileId,
+                FolderPairs:
+                [
+                    ToFolderPairDto(job.Plan, "pair-1", "Pair 1")
+                ]));
         });
 
         app.MapGet("/jobs/{runId}/events", async (
@@ -64,6 +155,10 @@ public static class MasterHttpEndpoints
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var skip = since.GetValueOrDefault(0);
+            var pathByActionId = job.Plan.Actions.ToDictionary(
+                action => action.ActionId,
+                action => action.RelativePath.Value,
+                StringComparer.Ordinal);
             var events = new List<ActionEventDto>();
             var idx = 0;
             await foreach (var ev in job.EventLog.ReadAllAsync(ct))
@@ -76,7 +171,8 @@ public static class MasterHttpEndpoints
                         Timestamp: ev.Timestamp,
                         FromState: ev.FromState,
                         ToState: ev.ToState,
-                        Message: ev.Message));
+                        Message: ev.Message,
+                        RelativePath: pathByActionId.GetValueOrDefault(ev.ActionId)));
                 }
                 idx++;
             }
@@ -102,6 +198,7 @@ public static class MasterHttpEndpoints
             SubmitDto request,
             MasterServiceOptions options,
             ISyncPlanReader planReader,
+            IPlanSafetyGuard planSafetyGuard,
             IClock clock,
             CancellationToken ct) =>
         {
@@ -119,27 +216,118 @@ public static class MasterHttpEndpoints
                 return Results.BadRequest(new { error = "plan-read-failed", detail = ex.Message });
             }
 
-            var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
-                ? Guid.NewGuid().ToString("N")
-                : plan.RunIdCandidate;
-            try
-            {
-                EndpointJobLayout.EnsureSafeSegment(runId);
-            }
-            catch (InvalidDataException ex)
-            {
-                return Results.BadRequest(new { error = "unsafe-run-id", detail = ex.Message });
-            }
+            var runId = Guid.NewGuid().ToString("N");
+            var safety = planSafetyGuard.Assess(plan);
+            if (safety.IsBlocked && !request.SafetyOverrideApproved)
+                return Results.BadRequest(new
+                {
+                    error = "suspicious-plan",
+                    findings = safety.Findings
+                });
             var submitRequest = new SubmitRequest
             {
                 RunId = runId,
                 PlanPath = request.PlanPath,
                 EndpointJobsFolder = request.EndpointJobsFolder ?? "",
-                SubmittedAt = clock.UtcNow
+                SubmittedAt = clock.UtcNow,
+                SafetyOverrideApproved = request.SafetyOverrideApproved,
+                JobDefinitionName = request.JobDefinitionName,
+                JobName = request.JobName
             };
-            await SubmitProtocol.WriteAsync(submitRequest, options.SubmitFolder, ct);
+            try
+            {
+                await SubmitProtocol.WriteAsync(submitRequest, options.SubmitFolder, ct);
+            }
+            catch (IOException ex)
+            {
+                return Results.Conflict(new { error = "submit-run-id-collision", runId, detail = ex.Message });
+            }
             var submitFile = Path.Combine(options.SubmitFolder, SubmitProtocol.SubmitFileName(runId));
             return Results.Ok(new SubmitResultDto(runId, submitFile));
+        });
+
+        app.MapPost("/job-groups/submit", async (
+            SubmitGroupDto request,
+            MasterServiceOptions options,
+            ISyncPlanReader planReader,
+            IJobGroupStore groupStore,
+            IPlanSafetyGuard planSafetyGuard,
+            IClock clock,
+            CancellationToken ct) =>
+        {
+            if (request.Plans.Count == 0)
+                return Results.BadRequest(new { error = "plans-required" });
+
+            var children = new List<JobGroupChildRecord>(request.Plans.Count);
+            var submitRequests = new List<SubmitRequest>(request.Plans.Count);
+            var runIds = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var item in request.Plans)
+            {
+                if (string.IsNullOrWhiteSpace(item.PlanPath))
+                    return Results.BadRequest(new { error = "plan-path-required" });
+
+                SyncPlan plan;
+                try
+                {
+                    plan = await planReader.ReadAsync(item.PlanPath, ct);
+                }
+                catch (OperationCanceledException) { throw; }
+                catch (Exception ex)
+                {
+                    return Results.BadRequest(new { error = "plan-read-failed", planPath = item.PlanPath, detail = ex.Message });
+                }
+                var safety = planSafetyGuard.Assess(plan);
+                if (safety.IsBlocked && !item.SafetyOverrideApproved)
+                    return Results.BadRequest(new
+                    {
+                        error = "suspicious-plan",
+                        planPath = item.PlanPath,
+                        findings = safety.Findings
+                    });
+
+                var runId = Guid.NewGuid().ToString("N");
+                if (!runIds.Add(runId))
+                    return Results.BadRequest(new { error = "duplicate-run-id", runId });
+
+                var submitRequest = new SubmitRequest
+                {
+                    RunId = runId,
+                    PlanPath = item.PlanPath,
+                    EndpointJobsFolder = item.EndpointJobsFolder ?? "",
+                    SubmittedAt = clock.UtcNow,
+                    SafetyOverrideApproved = item.SafetyOverrideApproved,
+                    JobDefinitionName = item.JobDefinitionName,
+                    JobName = item.JobName
+                };
+                submitRequests.Add(submitRequest);
+
+                children.Add(new JobGroupChildRecord(
+                    RunId: runId,
+                    PlanPath: item.PlanPath,
+                    EndpointJobsFolder: item.EndpointJobsFolder ?? "",
+                    FolderPairId: item.FolderPairId,
+                    DisplayName: item.DisplayName));
+            }
+
+            var group = await groupStore.CreateAsync(children, ct);
+            var submitResults = new List<SubmitResultDto>(submitRequests.Count);
+            foreach (var submitRequest in submitRequests)
+            {
+                try
+                {
+                    await SubmitProtocol.WriteAsync(submitRequest, options.SubmitFolder, ct);
+                }
+                catch (IOException ex)
+                {
+                    return Results.Conflict(new { error = "submit-run-id-collision", runId = submitRequest.RunId, detail = ex.Message });
+                }
+                submitResults.Add(new SubmitResultDto(
+                    submitRequest.RunId,
+                    Path.Combine(options.SubmitFolder, SubmitProtocol.SubmitFileName(submitRequest.RunId))));
+            }
+
+            return Results.Ok(new SubmitGroupResultDto(group.GroupId, group.GroupFolder, submitResults));
         });
 
         app.MapPost("/jobs/{runId}/cancel", async (
@@ -187,4 +375,96 @@ public static class MasterHttpEndpoints
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
+
+    private static IResult GetHealth(MasterServiceOptions options, WizardWorkspaceOptions workspace) => Results.Ok(new MasterHealth(
+        Status: "ok",
+        Role: "master",
+        Version: DisplayVersion,
+        ReadyMarkerSigningEnabled: options.ReadyMarkerSigningEnabled,
+        MasterId: options.MasterId,
+        EndpointId: options.EndpointId,
+        KeyId: options.KeyId,
+        EndpointJobsFolder: options.EndpointJobsFolder,
+        ServiceConfigPath: options.ServiceConfigPath,
+        ServiceCommandLine: options.ServiceCommandLine,
+        MasterHttpUrl: options.MasterHttpUrl,
+        SubmitFolder: options.SubmitFolder,
+        JobsRoot: options.JobsRoot,
+        ProfilesFolder: options.ProfilesFolder,
+        ScratchFolder: workspace.ResolveScratchFolder(),
+        DeepVerificationRoot: workspace.ResolveDeepVerificationRoot()));
+
+    private static string DisplayVersion =>
+        typeof(MasterHttpEndpoints).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion
+        ?? typeof(MasterHttpEndpoints).Assembly.GetName().Version?.ToString()
+        ?? "0.0.0";
+
+    private static string ShortRunId(string runId) =>
+        runId.Length <= 8 ? runId : runId[..8];
+
+    private static FolderPairDto ToFolderPairDto(SyncPlan plan, string id, string displayName) =>
+        new(
+            Id: id,
+            DisplayName: displayName,
+            IsEnabled: true,
+            LeftPath: plan.LeftRoot,
+            RightPath: plan.RightRoot,
+            LeftEndpointId: null,
+            RightEndpointId: null,
+            SyncMode: plan.SyncMode.ToString(),
+            CompareMode: plan.CompareMode.ToString(),
+            VerificationMode: VerificationMode.ModifiedAndNewFilesOnly.ToString(),
+            DeletePolicy: DeletePolicy.ReportOnly.ToString(),
+            ConflictPolicy: ConflictPolicy.LeaveUnresolved.ToString());
+
+    private static async Task<JobGroupSummaryDto> ToGroupDtoAsync(
+        JobGroupRecord group,
+        IJobStore jobStore,
+        CancellationToken ct)
+    {
+        var children = new List<JobGroupChildDto>(group.Children.Count);
+        string? displayName = null;
+        string? jobDefinitionName = null;
+        foreach (var child in group.Children)
+        {
+            JobStatus status = JobStatus.Created;
+            string? jobFolder = null;
+            DateTimeOffset? lastUpdatedAt = null;
+            try
+            {
+                var job = await jobStore.LoadJobAsync(child.RunId, ct);
+                status = job.Metadata.Status;
+                jobFolder = job.JobFolder;
+                lastUpdatedAt = job.Metadata.LastUpdatedAt;
+                displayName ??= job.Metadata.DisplayName;
+                jobDefinitionName ??= job.Metadata.ProfileId;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // Submit file has been written but the master has not claimed it into a job yet.
+            }
+
+            children.Add(new JobGroupChildDto(
+                RunId: child.RunId,
+                PlanPath: child.PlanPath,
+                EndpointJobsFolder: child.EndpointJobsFolder,
+                FolderPairId: child.FolderPairId,
+                DisplayName: child.DisplayName,
+                Status: status,
+                JobFolder: jobFolder,
+                LastUpdatedAt: lastUpdatedAt));
+        }
+
+        return new JobGroupSummaryDto(
+            GroupId: group.GroupId,
+            CreatedAt: group.CreatedAt,
+            LastUpdatedAt: children.Select(c => c.LastUpdatedAt).Where(d => d is not null).DefaultIfEmpty(group.LastUpdatedAt).Max(),
+            Status: JobGroupStatus.Aggregate(children.Select(c => c.Status)),
+            GroupFolder: group.GroupFolder,
+            Children: children,
+            DisplayName: displayName,
+            JobDefinitionName: jobDefinitionName);
+    }
 }

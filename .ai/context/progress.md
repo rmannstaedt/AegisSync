@@ -2,7 +2,12 @@
 
 ## Current state
 
-AegisSync is post-Phase 8 of the staged implementation plan in `docs/AegisSync-ImplementationPlan.md`.
+AegisSync's engine/service/deep-verification work is implemented through Phase 9 of the staged
+implementation plan in `docs/AegisSync-ImplementationPlan.md`. Phase 8.7's combined
+folder-structured sync-plan review workspace is implemented for the current product surface,
+replacing the serial folder-pair review UX while preserving the internal per-plan artifacts.
+Additional architecture/code-review hardening is applied around execution IDs, wizard tasks, and
+job-detail refresh behaviour.
 The local verified one-way sync engine, the file-based staged transfer protocol, job-level resume,
 the HTTP control channel, the `AegisSync.Presentation` ViewModel layer, and the
 `AegisSync.Presentation.Wpf` desktop client are all implemented end-to-end. The CLI control
@@ -34,16 +39,28 @@ Done (in `master`):
 - **Phase 6** — `AegisSync.Service` as a console-runnable host with role selection
   (`--role master/--role endpoint`), file-based submit queue, CLI `submit`, and CLI `status`.
   The service host is composition-only around Application workflows and Infrastructure adapters.
+- **Phase 8.1** — Closed the GUI gap so the WPF can drive a job end-to-end without the CLI.
+  New HTTP endpoints (ADR-017) on the master service: `POST /scan`, `POST /plan`,
+  `POST /preflight`, `GET /profiles`, `GET /profiles/{name}`, `POST /profiles`. New CLI flags
+  `--profiles-folder` and `--scratch-folder` for the master role. New wizard step ViewModels
+  (`FolderPairsStepViewModel`, `PreflightStepViewModel`, `CompareStepViewModel`,
+  `PlanReviewStepViewModel`); the New-Job wizard now runs scan/preflight/plan in-place and
+  flows the produced plan path into Submit. `ProfileEditorViewModel` lets the user create /
+  edit / save profiles from the GUI. Auto-refresh poll on Jobs + Job Details every 1.5s while
+  non-terminal. Open-folder / Open-report buttons on Job Details + Reports rows
+  (via `IFolderPicker` / `IFileOpener` abstractions with WPF concrete implementations).
+
 - **Phase 8** — WPF control surface. Master service binds an optional loopback HTTP control
   channel (`Microsoft.NET.Sdk.Web` + Kestrel + minimal API) via `--http-port`. New endpoints:
-  `/healthz`, `/jobs`, `/jobs/{runId}`, `/jobs/{runId}/events`, `/jobs/{runId}/report`,
+  `/health`, `/jobs`, `/jobs/{runId}`, `/jobs/{runId}/events`, `/jobs/{runId}/report`,
   `/jobs/submit`, `/jobs/{runId}/cancel|pause|resume`. `IJobPauseController` provides in-process
   pause/cancel request state consulted by the executor between actions (ADR-016, soft pause);
   HTTP cancel does not mark the job terminal before execution has quiesced. `AegisSync.Presentation` (net10.0, no WPF) holds the
   ViewModels (CommunityToolkit.Mvvm); `AegisSync.Presentation.Wpf` (net10.0-windows) is the
-  WinExe with nav rail, service status banner, Jobs / New job / Profiles / Reports pages. The first-cut
-  New job and Profiles pages submit/load existing artifacts; WPF-native scan/compare/full plan review
-  and rich profile editing remain future UI work.
+  WinExe with nav rail, service status banner, Jobs / Drafts / Tasks / Reports pages. The original
+  Phase 8 first cut submitted existing artifacts; Phase 8.1 wires WPF-native scan/plan and profile
+  editing; Phase 8.5 adds durable wizard tasks, multi-pair serial review, per-file approval, and
+  grouped multi-pair submission.
   `tests/AegisSync.Presentation.Tests` covers VM state and command outcomes;
   `AegisSync.Service.Tests` adds HTTP contract tests. Design notes:
   `.ai/context/phase8-ui-control-channel-design.md`, ADR-014, ADR-015, ADR-016.
@@ -57,13 +74,77 @@ Done (in `master`):
   with the marker through folders; `IEndpointOperationRegistry` is runtime truth for "this claim
   is being processed right now"; `EndpointRecoveryService` walks `incoming/`+`working/` on
   startup and transitions everything not freshly resumed to `abandoned/<runId>/<actionId>/`
-  with a structured `AbandonReason`. Reports v3 add an Abandoned section. CLI gains
-  `abandoned list` and `abandoned show`. Design notes: `.ai/context/phase7-resume-design.md`,
+  with a structured `AbandonReason`. Reports v3 added an Abandoned section; current Reports v4
+  also include per-action user approval. CLI gains `abandoned list` and `abandoned show`.
+  Design notes: `.ai/context/phase7-resume-design.md`,
   ADR-013.
+
+Implemented through Phase 8.5:
+
+- Durable wizard scan/preflight/plan tasks with in-session WPF status/cancel, startup cleanup of unfinished job definitions, and job-details inspection of retained preparation records.
+- Serial multi-pair wizard review, required named jobs backed by saved definitions, rerun-from-previous-job loading, per-file `Process`/`Ignore`
+  approval persistence in plan artifacts, executor skip behavior for ignored actions, and Reports v4
+  approval fields.
+- Grouped multi-pair submission: the master writes one group artifact under `_groups/`, one child
+  submit file per reviewed folder pair, and the Jobs page shows the parent group with child run
+  progress streams.
+- The serial review is now implementation history. Phase 8.7 keeps the internal per-folder-pair
+  plan artifacts and grouped submission, but replaces the user review flow with one combined
+  run-level folder-structured review.
+
+Implemented through Phase 8.6 and follow-up hardening:
+
+- Service-host and staged CLI ready markers use HMAC-SHA256 pairing-key signatures, endpoint
+  restricted-path policy is optional, the UI health banner surfaces pairing status, and
+  submit/service paths block suspicious overwrite/new-extension waves before execution.
+- Fresh execution run IDs are minted by `execute`, file-based `submit`, HTTP submit, and grouped
+  submissions. A plan's `runIdCandidate` remains plan identity/provenance; reusing an existing run
+  ID is reserved for recovery/resume paths.
+- Wizard task records reject unsafe task IDs before filesystem access, including cancel/delete
+  operations, and persisted task IDs must match their folder records.
+- Wizard scan/plan/preflight background work is tied to the master-service lifetime and drained on
+  shutdown through `WizardTaskHostedService`.
+- The WPF Jobs page cancels/version-checks detail loads so fast selection changes cannot apply
+  stale job or group details to the current row.
+
+Implemented from Phase 9:
+
+- `DeepVerificationService` hashes all files in enabled profile folder pairs without modifying
+  either side, classifies matched/mismatched/missing-side/unstable/error entries, and produces a
+  deep verification report model.
+- CLI `verify --profile <profile.json> --mode deep-all [--out <folder>]` writes
+  `deep-verification.md` and `deep-verification.json`. Exit code `2` means the audit completed
+  with verification problems.
+- WPF can queue deep verification from the Job definitions page. The master service runs it as a durable
+  `DeepVerification` wizard task, writes the same Markdown/JSON reports, and exposes report paths
+  on the Tasks view.
+- Representative large-sample performance-posture coverage exists behind
+  `AEGISSYNC_RUN_PERF_TESTS=1` so the default test suite remains quick.
+
+Implemented from Phase 8.7:
+
+- WPF Run prepares all enabled folder pairs before review and presents one combined run-level
+  plan-review workspace.
+- The review model preserves plan path, folder-pair identity, action IDs, roots, and approvals so
+  user choices map back to the correct child plan artifact.
+- The review surface supports Grouped by Folder and Folder tree modes, plus a detached large review window, path/type/reason/decision filters,
+  human-friendly filter labels with clearable text search, per-file include/skip choices,
+  deactivated skipped rows, native file icons, explicit `<not present>` markers for missing files
+  and folders, explanatory hover text, keyboard navigation, selected-row decision details, approval
+  summary text, draft save, and a single final `Run` command.
+- Focused Presentation tests cover combined all-pair preparation, row projections, folder-summary
+  aggregates, selection/details behavior, filtering, approval gating, and correct per-plan approval
+  persistence.
 
 Not yet implemented:
 
-- **Phases 9+** — Deep verification, quarantine/rename-incoming policies, right-to-left,
+- **Phase 9.1 live execution progress and ETA** — throttled in-flight byte sampling,
+  Application/master-owned progress snapshots, current and one-minute MB/s, cautious ETA, and WPF
+  display.
+- **Advanced plan-review polish** — click-to-drill folder-summary rows, column customization,
+  pinned/richer hover cards, and richer action categories as later phases introduce quarantine,
+  right-to-left, and two-way conflict choices.
+- **Remaining hardening phases** — quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
 
 Deferred from Phase 7:
@@ -95,11 +176,12 @@ tests/
 
 ## CLI surface today
 
-User-facing CLI reference: `docs/AegisSync-CliReference.md`. Commands as of post-Phase 6:
+User-facing CLI reference: `docs/AegisSync-CliReference.md`. Current commands:
 
 - `scan`, `inspect-file`
 - `compare`, `plan`
 - `profile new|show|validate`, `preflight`
+- `verify` (`--mode deep-all`)
 - `execute` (`--mode local` default, `--mode staged` for the staged path), `report`
 - `master stage-file`, `master read-result`
 - `endpoint process-once`, `endpoint run`
@@ -113,7 +195,7 @@ Service host:
 
 ## Documentation structure
 
-Root files: `README.md`, `AGENTS.md`, `CLAUDE.md`.
+Root files: `README.md`, `AGENTS.md`.
 
 Main docs under `docs/`:
 
@@ -122,8 +204,7 @@ Main docs under `docs/`:
 - `AegisSync-Requirements.md`
 - `AegisSync-ImplementationPlan.md`
 - `AegisSync-SystemArchitecture.md`
-- `AegisSync-CliReference.md` (user-facing CLI/service reference, post-Phase 6)
-- `Claude-Code-Operating-Reference.md`
+- `AegisSync-CliReference.md` (user-facing CLI/service reference, post-Phase 9)
 
 Numbered rule catalogs under `docs/`:
 
@@ -137,8 +218,11 @@ AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onb
 
 ## Recommended next focus
 
-Phase 9 — deep verification (destination-side checksum verification of all files, not just
-modified + new), with plan/executor/report awareness.
+Phase 8.7's core combined folder-structured plan-review workspace is implemented. Next, implement
+Phase 9.1 live execution progress and ETA: throttled byte sampling, UI-neutral progress snapshots,
+current/one-minute MB/s, cautious ETA, and WPF display. After that, resume the remaining hardening
+path: Phase 10 quarantine/rename-incoming policies, then right-to-left, baseline/two-way, and
+operational hardening. Delete-wave safety checks remain tied to future explicit delete actions.
 
 ## Known priority
 

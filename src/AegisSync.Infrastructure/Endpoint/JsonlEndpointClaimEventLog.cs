@@ -47,12 +47,22 @@ public sealed class JsonlEndpointClaimEventLog : IEndpointClaimEventLog
     {
         if (!File.Exists(logFilePath)) yield break;
 
-        using var reader = new StreamReader(logFilePath, Encodings.Utf8NoBom);
+        await using var stream = new FileStream(
+            logFilePath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            options: FileOptions.Asynchronous | FileOptions.SequentialScan);
+        using var reader = new StreamReader(stream, Encodings.Utf8NoBom, leaveOpen: false);
         string? line;
         while ((line = await reader.ReadLineAsync(cancellationToken)) is not null)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
-            using var doc = JsonDocument.Parse(line);
+            using var doc = TryParseEventLine(line);
+            if (doc is null)
+                yield break;
+
             var root = doc.RootElement;
             yield return new EndpointClaimEvent
             {
@@ -70,4 +80,16 @@ public sealed class JsonlEndpointClaimEventLog : IEndpointClaimEventLog
     }
 
     public bool Exists(string logFilePath) => File.Exists(logFilePath);
+
+    private static JsonDocument? TryParseEventLine(string line)
+    {
+        try
+        {
+            return JsonDocument.Parse(line);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 }

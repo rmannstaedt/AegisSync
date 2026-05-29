@@ -38,6 +38,10 @@ The UI controls and observes. The master service executes. The endpoint service 
 Long-running transfer, hashing, verification, finalization, durable execution, and resume logic belong in services and Application workflows,
 not in WPF code-behind or UI ViewModels.
 
+Durable background preparation work follows the same rule: wizard scan/plan/preflight tasks are
+master-service owned, cancellable, and tied to host lifetime so shutdown can cancel and drain active
+work before the process exits.
+
 ## ADR-005 — Endpoint-local verification
 
 For networked folder pairs, destination-side verification should be performed locally by the endpoint service to avoid reading
@@ -51,7 +55,8 @@ Consequences:
 
 - Remote coordination remains inspectable.
 - Job/result artifacts are ordinary files.
-- Endpoint allowlists and ready markers are mandatory safety controls.
+- Trusted-master authorization and ready markers are mandatory safety controls.
+- Optional restricted-path policy remains available when a deployment needs local root scoping.
 
 ## ADR-007 — Destination-volume staging
 
@@ -113,6 +118,54 @@ Pause state is **in-process only**: not durable, not propagated to the endpoint.
 
 Cancel uses the existing `CancellationToken` plumbing — the in-flight action is interrupted; the job stays Running so master-host recovery picks it back up. Cancelling a paused job is allowed and immediately throws `OperationCanceledException` from the pause gate.
 
+## ADR-017 — Engine operations exposed over the same HTTP control channel
+
+Phase 8.1 extends the master service's loopback HTTP channel (ADR-014) with endpoints that drive the engine on behalf of the WPF wizard, so the GUI can run a full job end-to-end without dropping to the CLI.
+
+New surfaces:
+
+- `POST /scan` — runs `ScanService` against a folder; returns a manifest path + counts.
+- `POST /plan` — runs `FastComparer`/`ChecksumComparer` + `OneWayLeftToRightPlanGenerator` against two manifest paths; returns a plan path + summary.
+- `POST /preflight` — runs `PreflightService` against an optional profile + optional plan; returns the issue list.
+- `GET /profiles` — lists `*.profile.json` files in a configured profiles folder.
+- `GET /profiles/{name}` — reads one profile.
+- `POST /profiles` — writes one profile (create-or-update by `name`).
+
+All accept and return JSON. They are still loopback-only and unauthenticated (ADR-014).
+
+Manifests, diffs, and plans produced by the wizard land in a configured **scratch folder** owned by the master service. The wizard refers to them by path through subsequent calls; nothing is hidden behind opaque session ids in this first cut. Garbage-collection of the scratch folder is operator policy (Phase 14); for now it accumulates and the operator can prune manually.
+
+Scope guardrails (preserved):
+
+- The UI never reads or writes files directly. Every engine call goes through HTTP (UI-ROLE-001).
+- Scan/hash work happens **inside the master service process**, not inside the WPF executable. Phase 8.5 switches the WPF path to durable background wizard tasks with polling/cancel/status semantics; unfinished job definitions are intentionally not resumed across WPF restarts. The older synchronous endpoints remain for compatibility.
+- The endpoint role of the service is unchanged.
+
+## ADR-018 — Multi-pair wizard work is serially reviewed, durable, and per-file approvable
+
+Status: superseded for the primary user experience by ADR-022. The durable task, safe task ID,
+service-lifetime draining, per-file approval, and grouped submission parts remain valid. The serial
+per-folder-pair review decision is retained here as implementation history for Phase 8.5.
+
+Profiles can contain multiple folder pairs, but the user should not be forced into a dense or
+ambiguous review surface. The Phase 8.5 UI used `docs/screenshots/FreeFileSync interface.png` as a
+reference for the amount of state users need to inspect and originally walked through consequences
+per folder pair; ADR-022 now supersedes that serial review with one combined run-level review.
+
+Decisions:
+
+- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, startup cleanup of unfinished job definitions, per-file action approval, and grouped multi-pair submission. Its original serial multi-pair review UI is superseded by ADR-022.
+- Wizard task IDs are service-generated filesystem-safe path segments. Any externally supplied task
+  ID must be validated before it is used for record lookup, cancellation, cleanup, or deletion.
+- Active wizard task work is linked to the master-service lifetime so host shutdown cancels and
+  drains scan/plan/preflight tasks.
+- A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc "run only this subset today" toggles.
+- To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. The UI needs a visible copy-job/copy-profile-for-new-job command.
+- Historical Phase 8.5 UI: for N folder pairs, the wizard produced N plan artifacts and reviewed them serially. Current primary UX: ADR-022 combines all folder-pair plans into one review surface.
+- If any folder pair fails preflight or cannot produce a valid plan, no execution submission happens for the current job until the issue is resolved and all job pairs pass preflight.
+- Plan review must support per-file action decisions. Directional copy/update actions need `Process` or `Ignore`; two-way/sync actions need `Ignore`, `Left-to-right`, or `Right-to-left`.
+- Per-file choices are persisted in plan/job artifacts and must appear in reports as user-approved/user-ignored choices, not merely transient UI state.
+
 ## ADR-013 — Endpoint-owned durable state, no time-based stale heuristics
 
 Recovery decisions on the endpoint are driven by explicit durable state, not by inferences from file age, modification timestamps, or any other indirect signal.
@@ -128,3 +181,94 @@ Consequences:
 - Time thresholds, "old enough to be stale" rules, and any similar heuristics are rejected as the basis for safety decisions.
 
 See `.ai/context/phase7-resume-design.md` for the detailed model.
+
+## ADR-019 — Trusted endpoint pairing plus ransomware propagation guard
+
+Mandatory destination allowlists are not the primary safety boundary for the intended
+FIREBIRD-to-AEGIS backup topology because AEGIS may receive data across many drives. The endpoint
+must instead accept work only from its configured trusted/paired master. Optional restricted-path
+mode remains available for deployments that want root scoping.
+
+Implementation: service-host and staged CLI flows use HMAC-SHA256 signed ready markers with a
+shared pairing key plus `masterId`, `endpointId`, and `keyId`. The endpoint verifies the signature
+before claiming work or touching local destination paths. Optional restricted roots are available
+but are not the primary trust boundary.
+
+AegisSync also needs a guard against becoming a ransomware propagation tool. It does not try to
+survive malware that already owns a machine or service account, but before execution the master must
+detect suspicious mass-change plans such as broad overwrite waves, delete waves, extension-change
+waves, or timestamp waves. Suspicious plans are blocked or escalated for explicit
+human/operator approval. Scheduled jobs obey the same guard.
+
+Destructive operations are not forbidden. Deletes and overwrites are allowed when the selected
+sync/copy policy produces explicit plan actions and the user or automation policy accepts that plan.
+The current implementation blocks suspicious overwrite waves, excessive overwrite bytes, same-size
+overwrite waves, and suspicious new-extension waves. Delete-wave checks follow when plans can
+represent explicit delete actions.
+
+## ADR-020 — Generated endpoint setup packages for deployment
+
+Pairing keys are deployment artifacts, not compiled product secrets. The intended deployment model
+is that the Master/UI installer runs locally on the master machine, asks which endpoint machine will
+be installed, and generates endpoint-specific bootstrap material. The endpoint installer executable
+can be static; the generated deployment artifact is a small pairing bundle placed beside or imported
+by that installer. That bundle may contain a per-deployment one-time bootstrap token; the generic
+product installer must not contain a universal bootstrap secret. The endpoint setup wizard may be
+copied manually or placed on a share, but before pairing it is inert: it cannot process ready
+markers, hash payloads, finalize files, or execute jobs.
+
+The bootstrap package exists only to complete pairing and write the endpoint's local service
+configuration with tight ACLs. After pairing, bootstrap mode is disabled and normal endpoint trust
+uses the HMAC ready-marker signing model. AegisSync must not add a general-purpose remote command
+or remote deployment protocol; future convenience can orchestrate generated packages with explicit
+Windows administration tooling.
+
+## ADR-021 — Execution IDs are per execution, not plan identity
+
+`runIdCandidate` in a plan is provenance for the reviewable plan artifact. It must not be reused as
+the durable job ID for every execution of that plan.
+
+Decisions:
+
+- CLI `execute`, CLI `submit`, HTTP submit, and grouped multi-pair submission mint fresh execution
+  run IDs for new work.
+- Existing run IDs are reserved for recovery/resume of already-created durable jobs and claims.
+- Submit/job stores reject duplicate durable execution artifacts rather than silently merging two
+  independent runs into one job folder.
+
+## ADR-022 — Plan review is combined at run level, not serial by folder pair
+
+The primary WPF plan-review experience for a named job with multiple folder pairs is one combined
+run-level review workspace. Users should not be required to review "pair 1", "pair 2", and so on.
+The folder pair remains an internal execution, approval, reporting, and troubleshooting identity,
+but it is not the primary user-facing navigation model.
+
+Decisions:
+
+- The Run flow prepares all enabled folder pairs, then shows one combined plan-review page.
+- The combined review explains what will happen, where it will happen, and why, using folder
+  structure, action filters, summaries, and details rather than internal pair IDs.
+- The review supports Grouped by Folder and Folder tree modes. Folder tree is the preferred large-tree inspection mode because
+  it keeps compact rows while showing current left/right folder paths.
+- Action-first filtering is required review behavior. The retired folder-summary mode is now handled
+  by collapsing folders in Folder tree.
+- Plan approval, save-as-draft, and Run operate on the combined review. There is no separate
+  submit page in the primary flow.
+- The review can be detached into a larger window. The embedded and detached views share the same
+  review model and selection state.
+- Missing files and folders are explicit with `<not present>` markers and explanatory tooltips.
+- Keyboard navigation is part of the plan-review contract: Up/Down move selection, Home/End jump
+  to first/last row, Left collapses the selected folder, and Right expands the selected folder and
+  descendants.
+- The implementation should use a virtualized flattened row projection rather than relying on WPF
+  `TreeView` or heavyweight grouping for large plans.
+- The master service still owns scan, preflight, plan creation, submission, execution, and reports.
+  Presentation owns review state and WPF owns only view mechanics.
+
+Consequences:
+
+- Phase 8.7 supersedes the Phase 8.5 serial folder-pair review UI.
+- ViewModels must map combined rows and user approval choices back to the correct underlying plan
+  artifact and action ID.
+- The UI should avoid exposing internal identifiers such as `pair-1` in primary text, especially in
+  warnings and review rows.

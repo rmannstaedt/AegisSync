@@ -7,12 +7,18 @@ public sealed class MasterStagingService
     private readonly IFileSystem _fs;
     private readonly IReadyMarkerWriter _markerWriter;
     private readonly IClock _clock;
+    private readonly IReadyMarkerTrustService _trustService;
 
-    public MasterStagingService(IFileSystem fs, IReadyMarkerWriter markerWriter, IClock clock)
+    public MasterStagingService(
+        IFileSystem fs,
+        IReadyMarkerWriter markerWriter,
+        IClock clock,
+        IReadyMarkerTrustService? trustService = null)
     {
         _fs = fs;
         _markerWriter = markerWriter;
         _clock = clock;
+        _trustService = trustService ?? UnpairedReadyMarkerTrustService.Instance;
     }
 
     public async Task<StageOutcome> StageFileAsync(
@@ -81,6 +87,7 @@ public sealed class MasterStagingService
             FinalizationMode = finalizationMode,
             WrittenAt = _clock.UtcNow
         };
+        marker = _trustService.Sign(marker);
 
         var markerDir = EndpointJobLayout.Incoming(endpointJobsFolder);
         _fs.EnsureDirectory(markerDir);

@@ -1,6 +1,6 @@
 namespace AegisSync.Infrastructure;
 
-public sealed class MarkdownReportWriter : IMarkdownReportWriter
+public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificationMarkdownReportWriter
 {
     public string Render(RunReport report)
     {
@@ -29,12 +29,12 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter
         sb.AppendLine();
         sb.AppendLine("## Actions");
         sb.AppendLine();
-        sb.AppendLine("| Id | Path | Type | Reason | Final state | Expected hash | Actual hash | Message |");
-        sb.AppendLine("|---|---|---|---|---|---|---|---|");
+        sb.AppendLine("| Id | Path | Type | Reason | Approval | Final state | Expected hash | Actual hash | Message |");
+        sb.AppendLine("|---|---|---|---|---|---|---|---|---|");
         foreach (var a in report.Actions)
         {
             sb.AppendLine(
-                $"| `{a.ActionId}` | `{a.RelativePath}` | {a.Type} | {a.Reason} | {a.FinalState} | " +
+                $"| `{a.ActionId}` | `{a.RelativePath}` | {a.Type} | {a.Reason} | {a.Approval} | {a.FinalState} | " +
                 $"{Short(a.ExpectedChecksum)} | {Short(a.ActualChecksum)} | {Escape(a.Message)} |");
         }
 
@@ -68,6 +68,64 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter
 
         return sb.ToString();
     }
+
+    public string Render(DeepVerificationReport report)
+    {
+        var sb = new StringBuilder();
+
+        sb.AppendLine("# AegisSync deep verification report");
+        sb.AppendLine();
+        sb.AppendLine($"- **Run id**: `{report.RunId}`");
+        sb.AppendLine($"- **Generated**: {report.GeneratedAt:O}");
+        if (!string.IsNullOrWhiteSpace(report.ProfileName))
+            sb.AppendLine($"- **Profile**: {Escape(report.ProfileName)}");
+        if (!string.IsNullOrWhiteSpace(report.ProfileId))
+            sb.AppendLine($"- **Profile id**: `{report.ProfileId}`");
+        sb.AppendLine();
+        AppendDeepSummary(sb, "## Summary", report.Summary);
+
+        foreach (var pair in report.Pairs)
+        {
+            sb.AppendLine();
+            sb.AppendLine($"## Pair `{pair.PairId}`{DisplayNameSuffix(pair.DisplayName)}");
+            sb.AppendLine();
+            sb.AppendLine($"- **Left root**: `{pair.LeftRoot}`");
+            sb.AppendLine($"- **Right root**: `{pair.RightRoot}`");
+            sb.AppendLine();
+            AppendDeepSummary(sb, "### Summary", pair.Summary);
+            sb.AppendLine();
+            sb.AppendLine("| Path | Status | Side | Left hash | Right hash | Message |");
+            sb.AppendLine("|---|---|---|---|---|---|");
+            foreach (var e in pair.Entries)
+            {
+                sb.AppendLine(
+                    $"| `{e.RelativePath}` | {e.Status} | {e.Side?.ToString() ?? ""} | " +
+                    $"{Short(e.LeftChecksum)} | {Short(e.RightChecksum)} | {Escape(e.Message)} |");
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static void AppendDeepSummary(StringBuilder sb, string heading, DeepVerificationSummary summary)
+    {
+        sb.AppendLine(heading);
+        sb.AppendLine();
+        sb.AppendLine("| Metric | Count |");
+        sb.AppendLine("|---|---|");
+        sb.AppendLine($"| Pairs | {summary.PairCount} |");
+        sb.AppendLine($"| Total entries | {summary.TotalEntries} |");
+        sb.AppendLine($"| Matched | {summary.Matched} |");
+        sb.AppendLine($"| Mismatched | {summary.Mismatched} |");
+        sb.AppendLine($"| Only in left | {summary.OnlyInLeft} |");
+        sb.AppendLine($"| Only in right | {summary.OnlyInRight} |");
+        sb.AppendLine($"| Unstable | {summary.Unstable} |");
+        sb.AppendLine($"| Errors | {summary.Errors} |");
+        sb.AppendLine($"| Problems | {summary.Problems} |");
+    }
+
+    private static string DisplayNameSuffix(string displayName) =>
+        string.IsNullOrWhiteSpace(displayName) ? "" : $" - {Escape(displayName)}";
 
     private static string Escape(string? text) =>
         string.IsNullOrEmpty(text) ? "" : text.Replace("|", "\\|").Replace("\n", " ");

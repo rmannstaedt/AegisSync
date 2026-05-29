@@ -1,13 +1,18 @@
 // AegisSync Service Host — master or endpoint role.
 //
 // Usage:
-//   AegisSync.Service --role master   [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
-//   AegisSync.Service --role endpoint  --jobs <folder> --allowlist <root> [<root> ...]
+//   AegisSync.Service [--config <path>] --role master   --pairing-key <key> [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
+//   AegisSync.Service [--config <path>] --role endpoint --pairing-key <key> --jobs <folder> [--allowlist <root> ...]
 
 var roleOption = new Option<string>("--role", [])
 {
     Description = "Service role: 'master' or 'endpoint'.",
-    Required = true
+    Required = false
+};
+
+var configOption = new Option<string?>("--config", [])
+{
+    Description = $"Optional JSON service configuration file. Defaults to {ServiceHostConfig.DefaultPath} when present."
 };
 
 var submitFolderOption = new Option<string?>("--submit-folder", [])
@@ -33,9 +38,29 @@ var jobsFolderOption = new Option<string?>("--jobs", [])
 
 var allowlistOption = new Option<string[]?>("--allowlist", [])
 {
-    Description = "One or more allowed destination roots (endpoint role).",
+    Description = "Optional restricted-mode destination roots (endpoint role).",
     Arity = ArgumentArity.ZeroOrMore,
     AllowMultipleArgumentsPerToken = true
+};
+
+var pairingKeyOption = new Option<string?>("--pairing-key", [])
+{
+    Description = "Shared trusted-pair key used to sign/verify ready markers. Prefix with 'base64:' for base64 input."
+};
+
+var masterIdOption = new Option<string?>("--master-id", [])
+{
+    Description = "Trusted master id for marker signatures. Defaults to 'master'."
+};
+
+var endpointIdOption = new Option<string?>("--endpoint-id", [])
+{
+    Description = "Endpoint id for marker signatures. Defaults to 'endpoint'."
+};
+
+var keyIdOption = new Option<string?>("--key-id", [])
+{
+    Description = "Pairing key id for marker signatures. Defaults to 'default'."
 };
 
 var consoleOption = new Option<bool>("--console", [])
@@ -48,32 +73,80 @@ var httpPortOption = new Option<int?>("--http-port", [])
     Description = "Phase 8: master role only. Bind the loopback HTTP control channel to this port. If omitted, no HTTP server is started."
 };
 
+var profilesFolderOption = new Option<string?>("--profiles-folder", [])
+{
+    Description = "Phase 8.1: master role only. Folder containing *.profile.json files the UI can list / read / write via /profiles. Empty disables the /profiles endpoints."
+};
+
+var scratchFolderOption = new Option<string?>("--scratch-folder", [])
+{
+    Description = "Phase 8.1: master role only. Folder where /scan and /plan write manifests and plan files. Defaults to <jobs-root>/WizardScratch."
+};
+
 var rootCommand = new RootCommand("AegisSync Service Host");
 rootCommand.Add(roleOption);
+rootCommand.Add(configOption);
 rootCommand.Add(submitFolderOption);
 rootCommand.Add(endpointJobsOption);
 rootCommand.Add(jobsRootOption);
 rootCommand.Add(jobsFolderOption);
 rootCommand.Add(allowlistOption);
+rootCommand.Add(pairingKeyOption);
+rootCommand.Add(masterIdOption);
+rootCommand.Add(endpointIdOption);
+rootCommand.Add(keyIdOption);
 rootCommand.Add(consoleOption);
 rootCommand.Add(httpPortOption);
+rootCommand.Add(profilesFolderOption);
+rootCommand.Add(scratchFolderOption);
 
 rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 {
-    var role = pr.GetRequiredValue(roleOption).Trim().ToLowerInvariant();
+    ServiceHostConfig? config;
+    var configPath = pr.GetValue(configOption) ?? ServiceHostConfig.DefaultPath;
+    try
+    {
+        config = ServiceHostConfig.LoadIfExists(configPath);
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"Could not read service configuration: {ex.Message}");
+        return 1;
+    }
+
+    var roleValue = pr.GetValue(roleOption) ?? config?.Role;
+    if (string.IsNullOrWhiteSpace(roleValue))
+    {
+        Console.Error.WriteLine("--role is required unless a service configuration file supplies role.");
+        return 1;
+    }
+
+    var role = roleValue.Trim().ToLowerInvariant();
 
     return role switch
     {
         "master" => await RunMasterAsync(
-            submitFolder: pr.GetValue(submitFolderOption) ?? SubmitProtocol.DefaultSubmitFolder,
-            defaultEndpointJobs: pr.GetValue(endpointJobsOption) ?? "",
-            jobsRoot: pr.GetValue(jobsRootOption) ?? FileSystemJobStore.DefaultRoot,
-            httpPort: pr.GetValue(httpPortOption),
+            submitFolder: pr.GetValue(submitFolderOption) ?? config?.SubmitFolder ?? SubmitProtocol.DefaultSubmitFolder,
+            defaultEndpointJobs: pr.GetValue(endpointJobsOption) ?? config?.EndpointJobs ?? "",
+            jobsRoot: pr.GetValue(jobsRootOption) ?? config?.JobsRoot ?? FileSystemJobStore.DefaultRoot,
+            httpPort: pr.GetValue(httpPortOption) ?? config?.HttpPort,
+            profilesFolder: pr.GetValue(profilesFolderOption) ?? config?.ProfilesFolder ?? "",
+            scratchFolder: pr.GetValue(scratchFolderOption) ?? config?.ScratchFolder ?? "",
+            pairingKey: pr.GetValue(pairingKeyOption) ?? config?.PairingKey,
+            masterId: pr.GetValue(masterIdOption) ?? config?.MasterId ?? "master",
+            endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
+            keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
+            serviceConfigPath: configPath,
+            serviceCommandLine: BuildSanitizedCommandLine(),
             ct),
 
         "endpoint" => await RunEndpointAsync(
-            jobsFolder: pr.GetValue(jobsFolderOption),
-            allowlistRoots: pr.GetValue(allowlistOption),
+            jobsFolder: pr.GetValue(jobsFolderOption) ?? config?.Jobs,
+            allowlistRoots: UseConfiguredAllowlist(pr.GetValue(allowlistOption), config),
+            pairingKey: pr.GetValue(pairingKeyOption) ?? config?.PairingKey,
+            masterId: pr.GetValue(masterIdOption) ?? config?.MasterId ?? "master",
+            endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
+            keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
             ct),
 
         _ => ReportUnknownRole(role)
@@ -89,6 +162,14 @@ static async Task<int> RunMasterAsync(
     string defaultEndpointJobs,
     string jobsRoot,
     int? httpPort,
+    string profilesFolder,
+    string scratchFolder,
+    string? pairingKey,
+    string masterId,
+    string endpointId,
+    string keyId,
+    string serviceConfigPath,
+    string serviceCommandLine,
     CancellationToken ct)
 {
     try
@@ -97,21 +178,40 @@ static async Task<int> RunMasterAsync(
         jobsRoot = DirectoryPathInput.Normalize(jobsRoot);
         if (!string.IsNullOrWhiteSpace(defaultEndpointJobs))
             defaultEndpointJobs = DirectoryPathInput.Normalize(defaultEndpointJobs);
+        if (!string.IsNullOrWhiteSpace(profilesFolder))
+            profilesFolder = DirectoryPathInput.Normalize(profilesFolder);
+        if (!string.IsNullOrWhiteSpace(scratchFolder))
+            scratchFolder = DirectoryPathInput.Normalize(scratchFolder);
     }
     catch (ArgumentException ex)
     {
         Console.Error.WriteLine(ex.Message);
         return 1;
     }
+    if (string.IsNullOrWhiteSpace(pairingKey))
+    {
+        Console.Error.WriteLine("--pairing-key is required for the master role so ready markers can be signed.");
+        return 1;
+    }
 
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
     var jobStore = new FileSystemJobStore(jobsRoot, clock);
+    var jobGroupStore = new FileSystemJobGroupStore(jobsRoot, clock);
     var planReader = new JsonSyncPlanReader();
+    var planWriter = new JsonSyncPlanWriter();
+    var manifestReader = new JsonlManifestReader();
+    var manifestWriter = new JsonlManifestWriter();
+    var profileRepo = new JsonProfileRepository();
+    var hashCalculator = new StreamingSha256HashCalculator();
+    var fileSystemReader = new FileSystemReader();
+    var scanService = new ScanService(fileSystemReader, hashCalculator, manifestWriter, clock);
+    var preflightService = new PreflightService(fs);
     var markerWriter = new JsonReadyMarkerWriter();
+    var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);
     var endpointResultReader = new JsonEndpointResultReader();
     var abandonedReader = new JsonAbandonedRecordReader();
-    var stagingService = new MasterStagingService(fs, markerWriter, clock);
+    var stagingService = new MasterStagingService(fs, markerWriter, clock, markerTrust);
     var pauseController = new InMemoryJobPauseController();
     var innerExecutor = new StagedTransferExecutor(
         fs, stagingService, endpointResultReader, clock,
@@ -121,8 +221,11 @@ static async Task<int> RunMasterAsync(
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();
     var jsonWriter = new JsonReportWriter();
+    var deepVerificationService = new DeepVerificationService(fileSystemReader, hashCalculator, clock);
+    var deepVerificationReportStore = new FileSystemDeepVerificationReportStore();
+    var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard();
     var processor = new MasterPlanSubmissionService(
-        jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter);
+        jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter, planSafetyGuard);
     var reconciliation = new MasterJobReconciliationService(endpointResultReader, abandonedReader, clock);
     var recoveryService = new MasterJobRecoveryService(
         jobStore, executor, reconciliation, reportBuilder, mdWriter, jsonWriter);
@@ -131,8 +234,26 @@ static async Task<int> RunMasterAsync(
     {
         SubmitFolder = submitFolder,
         EndpointJobsFolder = defaultEndpointJobs,
-        JobsRoot = jobsRoot
+        JobsRoot = jobsRoot,
+        ServiceConfigPath = serviceConfigPath,
+        ServiceCommandLine = serviceCommandLine,
+        MasterHttpUrl = httpPort.HasValue ? $"http://127.0.0.1:{httpPort.Value}" : "",
+        ProfilesFolder = profilesFolder,
+        ScratchFolder = scratchFolder,
+        ReadyMarkerSigningEnabled = true,
+        MasterId = masterId,
+        EndpointId = endpointId,
+        KeyId = keyId
     };
+    var wizardWorkspace = new WizardWorkspaceOptions(
+        JobsRoot: jobsRoot,
+        ScratchFolder: scratchFolder,
+        EndpointJobsFolder: defaultEndpointJobs,
+        ProfilesFolder: profilesFolder,
+        DeepVerificationRoot: Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "AegisSync",
+            "DeepVerification"));
     var submitQueue = new FileSubmitQueue(submitFolder);
 
     var builder = WebApplication.CreateBuilder();
@@ -149,19 +270,43 @@ static async Task<int> RunMasterAsync(
 
     builder.Services.AddSingleton<IClock>(clock);
     builder.Services.AddSingleton<IJobStore>(jobStore);
+    builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
+    builder.Services.AddSingleton<IFileSystem>(fs);
     builder.Services.AddSingleton<ISyncPlanReader>(planReader);
+    builder.Services.AddSingleton<ISyncPlanWriter>(planWriter);
+    builder.Services.AddSingleton<IManifestReader>(manifestReader);
+    builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
+    builder.Services.AddSingleton<IProfileRepository>(profileRepo);
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
+    builder.Services.AddSingleton(scanService);
+    builder.Services.AddSingleton(preflightService);
+    builder.Services.AddSingleton(deepVerificationService);
+    builder.Services.AddSingleton<IDeepVerificationMarkdownReportWriter>(mdWriter);
+    builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
+    builder.Services.AddSingleton<IDeepVerificationReportStore>(deepVerificationReportStore);
+    builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
     builder.Services.AddSingleton(options);
+    builder.Services.AddSingleton(wizardWorkspace);
+    builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
+    builder.Services.AddSingleton<WizardEngineService>();
+    builder.Services.AddSingleton<WizardTaskService>();
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(recoveryService);
     builder.Services.AddHostedService<MasterHostedService>();
+    builder.Services.AddHostedService<WizardTaskHostedService>();
 
     var app = builder.Build();
     if (httpPort.HasValue)
     {
         MasterHttpEndpoints.MapAll(app);
+        MasterEngineEndpoints.MapAll(app);
+        MasterSetupEndpoints.MapAll(app);
         Console.WriteLine($"[master] HTTP control channel: http://127.0.0.1:{httpPort.Value}");
+        if (!string.IsNullOrWhiteSpace(profilesFolder))
+            Console.WriteLine($"[master] Profiles folder:       {profilesFolder}");
+        Console.WriteLine($"[master] Wizard scratch folder: " +
+            (string.IsNullOrWhiteSpace(scratchFolder) ? Path.Combine(jobsRoot, "WizardScratch") : scratchFolder));
     }
 
     await app.RunAsync(ct);
@@ -170,20 +315,27 @@ static async Task<int> RunMasterAsync(
 
 // ── endpoint host ─────────────────────────────────────────────────────────────
 
-static async Task<int> RunEndpointAsync(string? jobsFolder, string[]? allowlistRoots, CancellationToken ct)
+static async Task<int> RunEndpointAsync(
+    string? jobsFolder,
+    string[]? allowlistRoots,
+    string? pairingKey,
+    string masterId,
+    string endpointId,
+    string keyId,
+    CancellationToken ct)
 {
     if (string.IsNullOrWhiteSpace(jobsFolder))
     {
         Console.Error.WriteLine("--jobs is required for the endpoint role.");
         return 1;
     }
-
-    var roots = allowlistRoots ?? [];
-    if (roots.Length == 0)
+    if (string.IsNullOrWhiteSpace(pairingKey))
     {
-        Console.Error.WriteLine("--allowlist requires at least one root for the endpoint role.");
+        Console.Error.WriteLine("--pairing-key is required for the endpoint role so ready markers can be verified.");
         return 1;
     }
+
+    var roots = allowlistRoots ?? [];
 
     try
     {
@@ -201,14 +353,16 @@ static async Task<int> RunEndpointAsync(string? jobsFolder, string[]? allowlistR
     var fs = new SystemFileSystem();
     var hashCalculator = new StreamingSha256HashCalculator();
     var markerReader = new JsonReadyMarkerReader();
+    var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);
     var endpointResultWriter = new JsonEndpointResultWriter();
     var claimEventLog = new JsonlEndpointClaimEventLog();
     var registry = new InMemoryEndpointOperationRegistry();
     var abandonedWriter = new JsonAbandonedRecordWriter();
     var endpointService = new EndpointService(
-        fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, registry, clock);
+        fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, registry, clock, markerTrust);
     var recoveryService = new EndpointRecoveryService(
-        fs, markerReader, claimEventLog, abandonedWriter, registry, clock);
+        fs, markerReader, claimEventLog, endpointResultWriter, hashCalculator, abandonedWriter, registry, clock,
+        markerTrust);
     var runner = new EndpointRunner(endpointService);
 
     var options = new EndpointServiceOptions
@@ -234,4 +388,81 @@ static int ReportUnknownRole(string role)
 {
     Console.Error.WriteLine($"Unknown role '{role}'. Supported roles: master, endpoint.");
     return 1;
+}
+
+static string[]? UseConfiguredAllowlist(string[]? commandLineRoots, ServiceHostConfig? config) =>
+    commandLineRoots is { Length: > 0 } ? commandLineRoots : config?.Allowlist;
+
+static IReadyMarkerTrustService CreateMarkerTrust(
+    string pairingKey,
+    string masterId,
+    string endpointId,
+    string keyId)
+{
+    return new HmacReadyMarkerTrustService(masterId, endpointId, keyId, pairingKey);
+}
+
+static string BuildSanitizedCommandLine()
+{
+    var args = Environment.GetCommandLineArgs();
+    for (var i = 0; i < args.Length; i++)
+    {
+        if (args[i].StartsWith("--pairing-key=", StringComparison.OrdinalIgnoreCase))
+        {
+            args[i] = "--pairing-key=<redacted>";
+            continue;
+        }
+
+        if (string.Equals(args[i], "--pairing-key", StringComparison.OrdinalIgnoreCase) &&
+            i + 1 < args.Length)
+        {
+            args[i + 1] = "<redacted>";
+            i++;
+        }
+    }
+
+    return string.Join(" ", args.Select(FormatCommandLineArgument));
+}
+
+static string FormatCommandLineArgument(string value)
+{
+    if (value.Length == 0)
+        return "\"\"";
+
+    var escaped = value.Replace("\"", "\\\"", StringComparison.Ordinal);
+    return escaped.Any(char.IsWhiteSpace) ? $"\"{escaped}\"" : escaped;
+}
+
+public sealed class ServiceHostConfig
+{
+    public static string DefaultPath =>
+        Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "AegisSync", "Config", "service.json");
+
+    public string? Role { get; init; }
+    public string? SubmitFolder { get; init; }
+    public string? EndpointJobs { get; init; }
+    public string? JobsRoot { get; init; }
+    public string? Jobs { get; init; }
+    public string[]? Allowlist { get; init; }
+    public string? PairingKey { get; init; }
+    public string? MasterId { get; init; }
+    public string? EndpointId { get; init; }
+    public string? KeyId { get; init; }
+    public int? HttpPort { get; init; }
+    public string? ProfilesFolder { get; init; }
+    public string? ScratchFolder { get; init; }
+
+    public static ServiceHostConfig? LoadIfExists(string path)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        var json = File.ReadAllText(path);
+        return JsonSerializer.Deserialize<ServiceHostConfig>(json, new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        });
+    }
 }

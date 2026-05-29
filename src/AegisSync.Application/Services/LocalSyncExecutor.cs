@@ -65,10 +65,24 @@ public sealed class LocalSyncExecutor
         {
             case SyncActionType.CopyNew:
             case SyncActionType.CopyOverwrite:
+                if (action.Approval == PlanActionApproval.Ignore)
+                {
+                    await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                        "Skipped by user during plan review.",
+                        new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
+                    return;
+                }
                 await ExecuteCopyAsync(job, action, leftPath, rightPath, recordState, ct);
                 break;
 
             case SyncActionType.Verify:
+                if (action.Approval == PlanActionApproval.Ignore)
+                {
+                    await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                        "Skipped by user during plan review.",
+                        new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
+                    return;
+                }
                 await ExecuteVerifyAsync(job, action, rightPath, recordState, ct);
                 break;
 

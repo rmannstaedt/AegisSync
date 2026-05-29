@@ -19,14 +19,13 @@ long-running operations should live in services rather than the UI, and file-sys
 
 - `README.md`: short repository overview, structure, setup, and build/test commands.
 - `AGENTS.md`: concise entry point for coding agents.
-- `CLAUDE.md`: Claude Code entry point.
-- `docs/Claude-Code-Operating-Reference.md`: extended Claude Code operating reference.
 - `docs/PROJECT-GUIDE.md`: human-facing architecture and workflow guide.
 - `docs/AegisSync-Design.md`: product and design model.
 - `docs/AegisSync-Requirements.md`: functional, GUI, CLI, service, data, safety, and non-functional requirements.
 - `docs/AegisSync-ImplementationPlan.md`: staged implementation plan.
 - `docs/AegisSync-SystemArchitecture.md`: runtime topology, services, communication paths, transfer lifecycle, and resumability.
 - `docs/AegisSync-CliReference.md`: user-facing reference for the current `aegissync` CLI commands, artifacts, and file formats.
+- `docs/AegisSync-Performance-Evaluation-Design.md`: live execution progress, throughput, ETA, and later historical performance design.
 - `docs/AegisSync-NumberedRules-Index.md`: index of numbered rule catalogs.
 - `docs/AegisSync-BusinessRules.md`: stable product and workflow rules.
 - `docs/AegisSync-SafetyRequirements.md`: safety requirements.
@@ -47,15 +46,15 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
-- **UI**: control surface for profiles, folder pairs, compare runs, plan review, job approval, progress, and reports.
+- **UI**: control surface for named jobs, folder pairs, compare runs, plan review, job approval, progress, and reports.
 - **FIREBIRD master service**: durable approved jobs, file transfer, source hash during transfer where practical, coordination, resume, logs, and status.
-- **AEGIS endpoint service**: allowlist enforcement, local hashing, staged payload verification, receiver-side finalization, failed payload handling, and endpoint results.
+- **AEGIS endpoint service**: trusted-pair endpoint authorization, optional restricted-path policy, local hashing, staged payload verification, receiver-side finalization, failed payload handling, and endpoint results.
 
 The UI controls and observes jobs. It must not perform long-running transfer, hashing, verification, endpoint finalization, durable job execution, or resume logic.
 
 ## Current user-facing capabilities
 
-The current implemented solution is a post-Phase-8 command-line, console-service, and first-cut WPF
+The current implemented solution is a core Phase-8.6 command-line, console-service, and WPF
 control-surface system. Phase 7 job-level resume is wired for master and endpoint restart recovery.
 
 You can currently:
@@ -70,17 +69,36 @@ You can currently:
 - Run an endpoint marker-drain loop from the CLI.
 - Run separate console service-host processes for the master and endpoint roles.
 - Submit an approved plan to the master host through an inspectable file-based submit folder.
-- Submit an existing plan through the WPF control surface when the master HTTP channel is enabled.
-- Observe jobs, per-action events, JSON report summaries, and pause/resume/cancel request state in the WPF Jobs page.
+- Reuse plan artifacts safely: new CLI, HTTP, and grouped submissions mint fresh execution run IDs;
+  existing run IDs are reserved for job recovery and resume paths.
+- Use the WPF Run flow to drive scan, preflight, plan creation, combined plan review, and approved execution through the master HTTP channel for a selected named job.
+- Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
+- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, saved jobs always prepare a fresh reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
+- Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can start a Run flow, prepare all enabled folder pairs, review one combined folder-structured action list, switch between Grouped by Folder and Folder tree review modes, filter the per-file action list by path/action/reason/approval, detach the review into a large resizable window, inspect selected folder/file decision details, use keyboard navigation to move and expand/collapse folder rows, view action statistics and run-summary text, and persist per-file `Process` / `Ignore` choices into the correct plan artifact before execution.
+- Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
+- Start reviewed multi-pair work with one user-facing `Run` command. Internally, the master still writes grouped parent job artifacts with child run IDs and per-folder-pair status streams on the Jobs page.
+- Treat the wizard's final `Run` command from the reviewed plan surface as the operator escalation
+  for suspicious-batch findings, while leaving direct/manual submissions blocked unless they have an
+  explicit safety approval.
+- Use the WPF Jobs page as the named-job hub: saved definitions are listed with kind, folder-pair count,
+  latest run, current/latest status, total runs, selected-definition folder pairs, and selected-run history.
+- Select a saved named job in the WPF Jobs page and choose `Run` to begin the prepare/plan-review/submission flow for a fresh execution run.
+- Choose `Add job` to create an empty named job, or `Copy` to clone the selected named job into the editor for copy-and-edit workflows.
+- Edit saved named job definitions from the WPF Jobs page. Use `Delete` to remove the selected saved job definition after confirmation. Profile JSON remains the storage/CLI artifact, not the primary WPF creation flow.
+- Observe jobs, live progress counts, latest activity, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
+- Run a deep verification audit from CLI or the WPF Jobs page; it hashes all files in enabled
+  saved-definition folder pairs and writes Markdown/JSON audit reports.
 
 Still not implemented:
 
-- WPF-native scan, compare, full plan review, and rich profile editing. The first-cut UI submits an existing plan artifact.
+- Advanced plan-review UI polish: click-to-drill folder summary rows, column customization, pinned
+  or richer hover cards, and later action categories as Phases 10-13 introduce quarantine,
+  right-to-left, and two-way choices.
 - Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
-- Two-way sync, right-to-left execution, deep verification orchestration, and quarantine/rename-incoming workflows.
+- Two-way sync, right-to-left execution, and quarantine/rename-incoming workflows.
 
 ## Projects
 
@@ -90,8 +108,9 @@ Suggested projects:
 - `AegisSync.Application`: use-case services, orchestration, abstractions, validation, plan generation, workflow coordination, and application DTOs.
 - `AegisSync.Infrastructure`: file-system scanning/copying, hashing, JSON/JSONL persistence, report writing, service/job-folder implementations, OS abstractions, and external implementation details.
 - `AegisSync.Service`: Windows service host for master and endpoint roles; also runnable as a console host during development.
+- `AegisSync.Service.Endpoint`: Visual Studio launch helper used by `AegisSync.slnLaunch` to start a second service process with endpoint arguments while `AegisSync.Service` starts the master role. It links the shared service-host sources and is not a separate production endpoint architecture.
 - `AegisSync.Cli`: command-line access for development, diagnostics, automation, and isolated engine workflows.
-- `AegisSync.Presentation`: WPF view models, commands, UI state, profile editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency.
+- `AegisSync.Presentation`: WPF view models, commands, UI state, job-definition editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency.
 - `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.
 - `AegisSync.Domain.Tests`, `AegisSync.Application.Tests`, `AegisSync.Infrastructure.Tests`: xUnit test projects, one per implemented production layer. Additional service- and presentation-layer test projects are added as those layers come online.
 
@@ -112,7 +131,8 @@ Presentation view models should depend on Application services and abstractions,
 
 ## Core concepts
 
-- **Sync Profile**: saved configuration containing one or more folder pairs and related settings.
+- **Named Job / Job Definition**: user-facing reusable synchronization definition with a required human-readable name, one or more folder pairs, and zero or more execution runs.
+- **Sync Profile**: JSON storage/CLI artifact containing one or more folder pairs and related settings; in WPF this backs named job definitions rather than appearing as a separate primary creation workflow.
 - **Folder Pair**: 1-to-1 mapping between a left-side root and a right-side root. The internal model uses `Left` and `Right`; UI labels may show source/destination for one-way workflows.
 - **Endpoint**: machine or local execution context responsible for accessing and optionally hashing one side of a folder pair.
 - **Manifest**: durable file-state record, preferably written progressively as JSON Lines.
@@ -121,6 +141,7 @@ Presentation view models should depend on Application services and abstractions,
 - **Action**: per-file operation in a plan/job. Individual file transfers do not need partial resume initially.
 - **Ready Marker**: small JSON file written after a staged payload has been fully transferred and closed.
 - **Report**: human-readable and machine-readable record of what was compared, planned, executed, verified, skipped, failed, and mismatched.
+- **Suspicious batch**: a plan whose delete, overwrite, extension-change, timestamp-change, or changed-byte pattern is unusual enough that AegisSync should stop or escalate before execution.
 
 ## Synchronization modes
 
@@ -154,6 +175,10 @@ Copy completion alone is not proof of success.
 ## Transfer and staging rules
 
 - The FIREBIRD master service performs approved transfers.
+- The FIREBIRD master service evaluates plans for suspicious mass-change patterns before execution,
+  including scheduled jobs. Reviewed WPF wizard submissions may include an explicit safety approval
+  so legitimate first-sync or repair batches can proceed after the user has inspected the plan; direct
+  submissions without that approval remain blocked with concrete findings.
 - Payloads should be staged on the same destination volume as the final destination file.
 - FIREBIRD should not require direct write access to final AEGIS backup folders when receiver-side finalization is available.
 - Staged payloads use AegisSync-specific names and suffixes, not final user filenames.
@@ -161,6 +186,8 @@ Copy completion alone is not proof of success.
 - Endpoint services process ready markers only after payload copy has completed and the marker has been atomically written/renamed into place.
 - Receiver-side finalization occurs only after destination-local hash verification succeeds.
 - Same-volume moves/renames are cheap but can still fail; record finalization failures explicitly.
+- Deletes and overwrites are valid when the selected sync/copy policy planned them, but they must be
+  visible, counted, accepted, and reported.
 
 ## Job-level resumability
 
@@ -236,7 +263,7 @@ Automated tests should focus first on non-UI logic:
 - Streaming hash calculation.
 - Staged copy naming.
 - Ready marker handling.
-- Endpoint allowlist enforcement.
+- Endpoint trust authorization and optional restricted-path enforcement.
 - Receiver-side verification/finalization.
 - Failed payload handling.
 - Job state persistence and resume.
@@ -311,7 +338,8 @@ Use this when you want to exercise endpoint-local verification and finalization,
 Window A, endpoint loop:
 
 ```powershell
-aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --allowlist "D:\AegisDemo\Dest"
+$key = aegissync pairing generate-key
+aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --pairing-key $key
 ```
 
 Window B, master-side execution:
@@ -319,7 +347,8 @@ Window B, master-side execution:
 ```powershell
 aegissync execute --plan "C:\Tmp\AegisDemo\plan.json" `
                   --mode staged `
-                  --endpoint-jobs "D:\AegisDemo\Jobs"
+                  --endpoint-jobs "D:\AegisDemo\Jobs" `
+                  --pairing-key $key
 ```
 
 The master stages payloads on the destination volume, writes ready markers, waits for endpoint result artifacts, updates the job event log, and writes reports.
@@ -327,13 +356,17 @@ The master stages payloads on the destination volume, writes ready markers, wait
 ### Phase 6 service-host workflow
 
 Use this when you want the current target topology: a master host and endpoint host running as separate console processes. For smoke testing, both can run on one machine.
+Both service roles also support `--config <file>`; when omitted, the host reads
+`%ProgramData%\AegisSync\Config\service.json` if present, and command-line options override the
+configuration file.
 
 Window A, endpoint service host:
 
 ```powershell
+$key = aegissync pairing generate-key
 AegisSync.Service --role endpoint --console `
                   --jobs "D:\AegisDemo\Jobs" `
-                  --allowlist "D:\AegisDemo\Dest"
+                  --pairing-key $key
 ```
 
 Window B, master service host:
@@ -342,7 +375,8 @@ Window B, master service host:
 AegisSync.Service --role master --console `
                   --submit-folder "C:\Tmp\AegisDemo\Submit" `
                   --endpoint-jobs "D:\AegisDemo\Jobs" `
-                  --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+                  --jobs-root "C:\Tmp\AegisDemo\MasterJobs" `
+                  --pairing-key $key
 ```
 
 Window C, create and submit work:
@@ -363,7 +397,7 @@ aegissync submit --plan "C:\Tmp\AegisDemo\plan.json" `
 aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
 ```
 
-The submit command writes `<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes the processing file after successful completion or after an operator cancel request has stopped the current service run. Other processing failures leave the claim for inspection; a restart requeues claimed submissions that never created a job.
+The submit command mints a fresh execution run id for each submission, then writes `<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes the processing file after successful completion or after an operator cancel request has stopped the current service run. Other processing failures leave the claim for inspection; a restart requeues claimed submissions that never created a job. Reusing an existing run id is reserved for recovery/resume paths, not new submissions of a plan artifact.
 
 When using a custom `--jobs-root`, inspect the generated report files under that folder directly. The current `aegissync report --job <runId>` command reads the default `%ProgramData%\AegisSync\Jobs` root.
 
@@ -406,8 +440,11 @@ For the full command-by-command reference, see `docs/AegisSync-CliReference.md`.
 - Do not put sync-policy decisions in Infrastructure.
 - Do not put file-system implementation details in Domain.
 - Do not allow endpoint services to execute arbitrary commands.
-- Do not bypass path allowlists on endpoint jobs.
-- Do not delete files by default.
+- Do not accept endpoint work from an untrusted or unpaired master.
+- Do not let an unpaired endpoint perform sync work. Deployment bootstrap mode is pairing-only.
+- Do not bypass optional restricted-path policy when restricted mode is enabled.
+- Do not perform silent destructive operations.
+- Do not let scheduled jobs bypass suspicious-batch safety checks.
 - Do not treat copy completion as verification success.
 - Do not process staged payloads without ready markers.
 - Do not rely solely on `.part` as a state suffix.

@@ -27,6 +27,7 @@ public sealed class FileSystemJobStore : IJobStore
     public async Task<JobHandle> CreateJobAsync(
         SyncPlan plan,
         string? profileId = null,
+        string? displayName = null,
         CancellationToken cancellationToken = default)
     {
         var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
@@ -35,6 +36,9 @@ public sealed class FileSystemJobStore : IJobStore
         EndpointJobLayout.EnsureSafeSegment(runId);
 
         var jobFolder = Path.Combine(_root, runId);
+        if (Directory.Exists(jobFolder))
+            throw new IOException($"Job folder already exists for run id '{runId}'. Use recovery/resume instead of creating a new job with the same run id.");
+
         Directory.CreateDirectory(jobFolder);
         Directory.CreateDirectory(Path.Combine(jobFolder, "logs"));
         Directory.CreateDirectory(Path.Combine(jobFolder, "reports"));
@@ -44,6 +48,7 @@ public sealed class FileSystemJobStore : IJobStore
             RunId = runId,
             CreatedAt = _clock.UtcNow,
             ProfileId = profileId,
+            DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
             Status = JobStatus.Created,
             LastUpdatedAt = _clock.UtcNow
         };
@@ -178,6 +183,7 @@ public sealed class FileSystemJobStore : IJobStore
             runId = metadata.RunId,
             createdAt = metadata.CreatedAt,
             profileId = metadata.ProfileId,
+            displayName = metadata.DisplayName,
             status = metadata.Status.ToString(),
             lastUpdatedAt = metadata.LastUpdatedAt
         };
@@ -202,6 +208,8 @@ public sealed class FileSystemJobStore : IJobStore
             CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset(),
             ProfileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
                 ? pid.GetString() : null,
+            DisplayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
+                ? dn.GetString() : null,
             Status = root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String
                 ? Enum.Parse<JobStatus>(st.GetString()!, ignoreCase: true)
                 : JobStatus.Created,

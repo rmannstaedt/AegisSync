@@ -16,35 +16,67 @@ The UI displays service state but does not become the durable source of job trut
 
 ### UI-ROLE-003 — UI actions map to explicit workflow stages
 
-UI commands should make the current stage clear: preflight, compare, plan review, execution, verification, report, repair/retry.
+UI commands should make the current stage clear: prepare, plan review, execution, verification, report, repair/retry.
 
-## Profile and folder-pair behaviour
+## Named job and folder-pair behaviour
 
-### UI-PROFILE-001 — Profiles are user-visible
+### UI-JOBDEF-001 — Named jobs are user-visible
 
-The UI allows users to create, load, save, rename, and delete profiles.
+The UI presents reusable synchronization definitions as named jobs. A job name is required when
+creating a new job, and that name becomes the saved definition that future runs use.
 
-### UI-PROFILE-002 — Unsaved profile changes are visible
+### UI-JOBDEF-002 — Profile storage is not the primary UI concept
 
-The UI should make unsaved profile/folder-pair changes visible and should not discard them silently.
+The implementation may persist named jobs with profile JSON, but the WPF UI should not require a
+separate "create profile" workflow. Users create a named job, then run it zero or more times.
+
+### UI-JOBDEF-003 — Unsaved definition changes are visible
+
+The UI should make unsaved named-job/folder-pair changes visible and should not discard them silently.
+
+### UI-JOBDEF-004 — New named jobs and copies are explicit
+
+The primary `Add job` action always starts an empty job editor. A selected named job can be cloned
+with an explicit `Copy` command so the user can create a similar job without editing the original.
+A selected named job can be removed with `Delete`, but only after a confirmation prompt.
 
 ### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
 
-The UI lists folder pairs with enabled state, display name, left path, right path, sync mode, compare mode, and verification mode.
+The UI lists folder pairs with left path, right path, sync direction, and compare mode. Internal keys and storage names are not primary user-facing fields.
 
-### UI-FOLDERPAIR-002 — Folder pairs can be enabled or disabled
+### UI-FOLDERPAIR-002 — Saved folder pairs are active
 
-The user can enable or disable each folder pair.
+If a folder pair is saved in a named job, it is active for that job. Removing a pair from the named job is the user-facing way to exclude it.
 
 ### UI-FOLDERPAIR-003 — Direction is explicit
 
 For one-way sync, the UI must make the authoritative side and direction clear.
 
-## Preflight and compare behaviour
+## Prepare-run behaviour
+
+### UI-PREPARE-001 — Preflight and compare can be presented together
+
+The UI may present preflight checks and scan/build-plan progress as one coherent `Prepare run`
+stage. Internally, preflight still runs first and compare must not start while blocking preflight
+errors are present.
+
+If the user navigates Back while scan/build-plan work is still running, the UI should ask whether to
+stop preparation before returning to the previous step. Preparation cancellation stops the temporary
+scan/plan work only; it must not cancel or alter a submitted sync job.
+
+When a run is started from a selected named job, Back from the first Prepare-run screen returns to
+the Jobs page. The older ad-hoc folder-pair entry form is not part of the normal run flow; named job
+creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
+
+When preparation produces proposed actions, the UI should pause on the Prepare-run screen with the
+combined review ready, then let the user explicitly advance to Plan review. This keeps preflight,
+scan, and plan-generation results readable instead of flashing directly into the action grid.
 
 ### UI-PREFLIGHT-001 — Preflight problems are separated by severity
 
-The UI should distinguish blocking errors from warnings.
+The UI should distinguish blocking errors from warnings, but the primary preflight view should use
+plain human-readable status text. Raw codes may exist in artifacts or diagnostics, but they should
+not be the main thing a GUI user sees.
 
 ### UI-PREFLIGHT-002 — Unsafe path relationships are prominent
 
@@ -63,14 +95,26 @@ The UI shows whether a run used fast compare or checksum compare.
 ### UI-PLAN-001 — Plan review is mandatory before execution
 
 The user must be able to review proposed actions before execution.
+For named jobs with multiple folder pairs, the primary review experience should be one combined
+run-level review across all enabled folder pairs, not a serial page-by-page review of internal pair
+IDs. Folder-pair identity may remain available internally and in details where needed for audit,
+execution, or troubleshooting.
+
+When the combined prepared run produces zero proposed actions, the UI should state that no changes
+were found during preparation and may skip the action-review screen.
 
 ### UI-PLAN-002 — Plan summaries are visible
 
-The UI shows action counts, total bytes, conflicts, errors, target-only files, and other important summaries before execution.
+The UI shows action counts, total bytes, conflicts, errors, target-only files, destructive action
+counts, suspicious-batch indicators, and other important summaries before execution. Byte sizes
+should be shown in human-readable units such as KB, MB, or GB.
 
-### UI-PLAN-003 — Plan actions can be filtered
+### UI-PLAN-003 — Plan actions can be filtered and counted
 
-The UI should allow filtering by folder pair, action type, status, conflict state, and error state.
+The UI should allow filtering by action type, folder/location scope, reason, approval/status,
+conflict state, and error state. Filtering by internal folder-pair identity may be available in
+diagnostics or advanced details, but it should not be the primary way a user reviews the plan.
+The UI should show counts and byte totals for the current visible action set.
 
 ### UI-PLAN-004 — Safe action editing only
 
@@ -79,10 +123,30 @@ The UI permits only safe plan edits such as approve, skip, quarantine, rename in
 ### UI-PLAN-005 — Action reasons are visible
 
 Users should be able to see why each action was proposed.
+Reasons should be phrased for users, for example "Only on left" or "Files differ", rather than
+exposing internal enum names.
 
 ### UI-PLAN-006 — Ambiguous keep-both wording is avoided
 
 Use explicit language such as “rename incoming file” or “copy incoming as numbered duplicate.”
+
+### UI-PLAN-007 — Folder context remains visible in large reviews
+
+Combined plan review should offer folder-structured modes that keep file ownership clear without
+making internal folder-pair IDs the primary navigation. The UI should support grouped folder review,
+and Folder tree review. Folder tree views should show current left/right folder paths with folder
+icons, use natural plural text for folder statistics, keep file sizes on the owning side, and show
+missing files or folders explicitly as `<not present>`.
+
+### UI-PLAN-008 — Plan review supports keyboard and large-window inspection
+
+Large plan reviews should be usable without precise mouse clicks. The user should be able to move
+selection with Up/Down, select the first/last row with Home/End, collapse a selected folder row
+with Left Arrow, and expand a selected folder row and its subfolders with Right Arrow. If no row is
+selected, Down Arrow should select the topmost visible row. The review should also be detachable
+into a larger resizable window while preserving the same selection and plan-review state. Folder
+expand/collapse mouse targets should include the icon and nearby leading whitespace, not only the
+exact glyph pixels.
 
 ## Execution control behaviour
 
@@ -102,6 +166,42 @@ The UI thread must remain responsive during scan, compare, copy, hash, verificat
 
 The UI shows whether pause, resume, cancel, and retry are available and what state the job is in.
 
+### UI-EXEC-005 — Wizard task records are temporary
+
+Wizard preflight, scan, and plan tasks are preparation records, not durable job history. They should
+be shown as an in-wizard multiline status/activity field while a new job is being defined, not as a
+separate top-level navigation page. The field is visible only when it has data and is empty when a
+fresh definition begins.
+
+Unfinished job definitions are not resumed across WPF application restarts. On startup, the UI
+requests cleanup of existing wizard task records and resets the local definition state. Within one
+running UI session, unfinished definitions are kept in the current wizard flow. The primary
+left-navigation creation action says `Add job` and opens the named-job editor rather than resuming
+or exposing temporary wizard task records.
+
+Reviewed plans are not persisted as reusable UI state. Returning to a named job later starts a
+fresh prepare/plan-review sequence so file-system changes on either side are recalculated before
+the user can run anything.
+
+After a job is submitted, its retained preparation task records may still be inspected from a
+job-specific command in the Jobs details pane.
+
+### UI-EXEC-006 — Job details follow the current selection
+
+Background refreshes and detail loads must apply only to the job or group that is still selected
+when the data returns. Fast selection changes must not display stale details from a previous row.
+
+### UI-EXEC-007 — Previous jobs can seed a new run
+
+The Jobs details pane should provide a clear "Run again" action for a selected prior run or job
+group. Running again uses the previous run's named job definition to start the prepare/plan-review/
+submission flow; it does not reuse the old execution run ID or expose the old ad-hoc folder-pair
+entry form.
+
+The Jobs page should also provide a clear `Run` action for the selected named job. This starts the
+preflight/compare/plan-review/submission flow for a fresh run; it must not bypass mandatory review
+or submit directly without an approved plan.
+
 ## Progress and status behaviour
 
 ### UI-STATUS-001 — Progress distinguishes workflow stage
@@ -111,6 +211,9 @@ The UI shows whether work is scanning, comparing, awaiting approval, copying, aw
 ### UI-STATUS-002 — Per-action state is visible when useful
 
 For large jobs, users should be able to inspect per-action status.
+The Jobs details pane should also summarize live progress with completed/active/pending counts,
+latest activity, and last update time so users do not need to read console output to understand
+whether a job is moving.
 
 ### UI-STATUS-003 — Endpoint status is visible
 
@@ -146,6 +249,14 @@ Conflicts must remain visible until explicitly resolved or left unresolved.
 
 Files that changed during scan/hash/transfer must be shown as unstable or invalid rather than successful.
 
+### UI-WARN-006 — Suspicious batches require stop-and-review
+
+When a plan triggers the ransomware propagation guard, the UI must show the concrete reason and
+affected counts before the user can change, cancel, or run the plan. A wizard-reviewed plan whose
+final `Run` command is pressed may carry that operator decision to the master as the human escalation
+for the guard; direct/manual submissions remain blocked unless they have an explicit safety approval
+and must surface the concrete guard findings.
+
 ## Report behaviour
 
 ### UI-REPORT-001 — Reports are easy to open
@@ -164,7 +275,7 @@ The UI should not display a job as successfully complete if the report indicates
 
 ### UI-SCOPE-001 — Initial UI may be minimal
 
-The initial UI may be simple as long as it preserves profile/folder-pair management, compare, plan review, approval, status, and report access.
+The initial UI may be simple as long as it preserves named-job/folder-pair management, compare, plan review, approval, status, and report access.
 
 ### UI-SCOPE-002 — Layout is not yet fixed
 
@@ -173,3 +284,9 @@ These rules constrain behaviour, not exact layout, colors, screen structure, or 
 ### UI-SCOPE-003 — ViewModel tests should target behaviour
 
 Early UI tests should focus on ViewModel state and command behaviour rather than brittle visual automation.
+
+### UI-SCOPE-004 — Window and splitter layout is remembered
+
+The desktop UI should remember window size, window position, and user-adjusted splitters between sessions.
+If a saved window rectangle is wholly or partly outside the current virtual screen, the UI should fall back
+to a default centered size and then persist the corrected layout on exit.

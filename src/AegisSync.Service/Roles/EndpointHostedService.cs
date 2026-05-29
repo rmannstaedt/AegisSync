@@ -38,18 +38,22 @@ public sealed class EndpointHostedService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var allowlist = new PathAllowlist(_options.AllowlistRoots);
+        IPathAllowlist pathPolicy = _options.AllowlistRoots.Length == 0
+            ? UnrestrictedEndpointPathPolicy.Instance
+            : new PathAllowlist(_options.AllowlistRoots);
 
         Console.WriteLine("Endpoint service started.");
         Console.WriteLine($"Jobs folder: {_options.JobsFolder}");
-        Console.WriteLine($"Allowlist:   {string.Join(" | ", allowlist.AllowedRoots)}");
+        Console.WriteLine(pathPolicy.RestrictedModeEnabled
+            ? $"Restricted roots: {string.Join(" | ", pathPolicy.AllowedRoots)}"
+            : "Restricted roots: (off)");
 
         // Phase 7: classify any artifacts in incoming/ + working/ left behind by a prior run
         // before the watcher starts draining new markers.
         Console.WriteLine("[endpoint] Running startup recovery ...");
         try
         {
-            var report = await _recoveryService.RecoverAsync(_options.JobsFolder, stoppingToken);
+            var report = await _recoveryService.RecoverAsync(_options.JobsFolder, pathPolicy, stoppingToken);
             if (report.Items.Count == 0)
             {
                 Console.WriteLine("[endpoint] Recovery: no abandoned items.");
@@ -70,7 +74,7 @@ public sealed class EndpointHostedService : BackgroundService
 
         try
         {
-            await _runner.RunAsync(_options.JobsFolder, allowlist, stoppingToken);
+            await _runner.RunAsync(_options.JobsFolder, pathPolicy, stoppingToken);
         }
         catch (OperationCanceledException)
         {

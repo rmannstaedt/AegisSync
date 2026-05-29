@@ -79,6 +79,34 @@ public class LocalSyncExecutorTests
     }
 
     [Fact]
+    public async Task Execute_CopyNew_IgnoredByUser_SkipsWithoutCopy()
+    {
+        var bytes = "hello"u8.ToArray();
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.OnlyInLeft,
+            Approval = PlanActionApproval.Ignore,
+            ExpectedSizeBytes = bytes.Length,
+            ExpectedLastModifiedUtc = T1
+        };
+
+        var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
+        {
+            seed.AddFile(@"C:\Left\a.txt", bytes, T1);
+        });
+
+        await executor.ExecuteAsync(job);
+
+        Assert.False(fs.HasFile(@"C:\Right\a.txt"));
+        var ev = Assert.Single(log.Events);
+        Assert.Equal(ActionState.Skipped, ev.ToState);
+        Assert.Contains("Skipped by user", ev.Message);
+    }
+
+    [Fact]
     public async Task Execute_CopyOverwrite_OverwritesDestination()
     {
         var newBytes = "new-content"u8.ToArray();

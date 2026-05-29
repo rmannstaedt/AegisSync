@@ -36,6 +36,22 @@ public sealed class MasterJobRecoveryServiceTests
     }
 
     [Fact]
+    public async Task RecoverAsync_UserCancelDuringExecution_MarksJobCancelled()
+    {
+        var store = new InMemoryJobStore();
+        var job = await store.SeedJobAsync("run-1", JobStatus.Running, "act-0001");
+        var executor = new UserCancelExecutor();
+        var svc = BuildRecovery(store, executor);
+
+        var report = await svc.RecoverAsync(Jobs);
+
+        var recovered = Assert.Single(report.Jobs);
+        Assert.Equal("run-1", recovered.RunId);
+        Assert.Equal(RecoveryOutcome.Cancelled, recovered.Outcome);
+        Assert.Equal([JobStatus.Cancelled], store.StatusTransitionsFor(job.RunId));
+    }
+
+    [Fact]
     public async Task RecoverAsync_ReconcilesEndpointResultBeforeExecuting()
     {
         var store = new InMemoryJobStore();
@@ -113,6 +129,12 @@ public sealed class MasterJobRecoveryServiceTests
         }
     }
 
+    private sealed class UserCancelExecutor : IStagedPlanExecutor
+    {
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default) =>
+            throw new OperationCanceledException("Cancelled via control channel.");
+    }
+
     private sealed class RecoveryFakeMarkdownReportWriter : IMarkdownReportWriter
     {
         public string Render(RunReport report) => "md";
@@ -167,7 +189,11 @@ public sealed class MasterJobRecoveryServiceTests
         public IReadOnlyDictionary<string, string> ReportsFor(string runId) =>
             _reports.TryGetValue(runId, out var dict) ? dict : new Dictionary<string, string>();
 
-        public Task<JobHandle> CreateJobAsync(SyncPlan plan, string? profileId = null, CancellationToken cancellationToken = default) =>
+        public Task<JobHandle> CreateJobAsync(
+            SyncPlan plan,
+            string? profileId = null,
+            string? displayName = null,
+            CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -179,7 +205,7 @@ public sealed class MasterJobRecoveryServiceTests
 
         public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>(
-                _jobs.Values.Where(j => j.Metadata.Status != JobStatus.Completed)
+                _jobs.Values.Where(j => !JobStatuses.IsTerminal(j.Metadata.Status))
                     .Select(j => new JobSummary(j.RunId, j.Metadata.CreatedAt, j.JobFolder, j.Metadata.Status))
                     .ToList());
 

@@ -67,7 +67,8 @@ Before accepting a change, check:
 - Did Infrastructure start making sync-policy decisions?
 - Did Presentation or WPF code-behind gain transfer, hashing, verification, finalization, persistence, or durable job execution logic?
 - Did a ViewModel start depending directly on concrete Infrastructure?
-- Did endpoint code gain arbitrary command execution or bypass path allowlists?
+- Did endpoint code gain arbitrary command execution, bypass trusted-master authorization, or bypass optional restricted-path policy when enabled?
+- Did master-side planning/submission bypass suspicious-batch safety gates?
 - Did the change preserve the staged workflow and checksum proof model?
 - Did any new abstraction make the code clearer, or only more indirect?
 
@@ -77,6 +78,8 @@ Before accepting a change, check:
 - UI controls; services execute.
 - Copy completion alone is not proof.
 - Destination-local verification before finalization.
-- No deletion by default.
+- No silent destructive operations.
 - Two-way sync requires baseline state.
-- Endpoint services are allowlist-constrained and do not execute arbitrary commands.
+- Endpoint services accept work only from trusted/paired masters and do not execute arbitrary commands.
+- Optional restricted-path policy is available for deployments that need local root scoping.
+- Suspicious mass-change plans are blocked or escalated before execution.

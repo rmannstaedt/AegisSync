@@ -46,7 +46,8 @@ AEGIS
 
 ### AEGIS endpoint service
 
-- Local path allowlist enforcement.
+- Trusted-master authorization.
+- Optional restricted-path enforcement.
 - Staged payload verification.
 - Local hashing.
 - Finalization into destination path.
@@ -61,12 +62,20 @@ The UI communicates with the local master service through a **loopback HTTP + JS
 (Phase 8, ADR-014). When the master is started with `--http-port <port>`, it binds Kestrel on
 `http://127.0.0.1:<port>` and exposes:
 
-- `GET /healthz`, `GET /jobs`, `GET /jobs/{runId}`, `GET /jobs/{runId}/events`, `GET /jobs/{runId}/report`.
+- `GET /health`, `GET /jobs`, `GET /jobs/{runId}`, `GET /jobs/{runId}/events`, `GET /jobs/{runId}/report`.
 - `POST /jobs/submit`, `POST /jobs/{runId}/cancel`, `POST /jobs/{runId}/pause`, `POST /jobs/{runId}/resume`.
+- `POST /scan`, `POST /plan`, `POST /preflight`, and profile endpoints for compatibility with the
+  first wizard integration.
+- Durable wizard task endpoints under `/wizard/tasks` for scan, plan, preflight, status, cancel,
+  and cleanup.
 
 The Phase 6 file-based submit protocol is preserved: `POST /jobs/submit` writes the same
 `*.submit.json` artifact the master watcher already claims. HTTP is added on top for interactive
 status, cancel, pause, and resume.
+
+Wizard scan/plan/preflight tasks are master-owned preparation work, not UI work. Their persisted
+task IDs are constrained to safe filesystem path segments, and active tasks are cancelled/drained
+through the master host lifetime during service shutdown.
 
 ### FIREBIRD master service to AEGIS endpoint service
 
@@ -261,7 +270,10 @@ Endpoint-host startup recovery (Phase 7):
 
 1. Walk `incoming/` and `working/` artifacts.
 2. Classify each against the endpoint's durable state (operation registry + per-claim event log).
-3. Transition anything that does not match a freshly resumed in-process operation to
+3. Validate any marker-referenced endpoint I/O against the same trusted-master authorization,
+   optional restricted-path policy, and destination-volume staging-root policy used by normal
+   marker processing.
+4. Transition anything that does not match a freshly resumed in-process operation to
    `abandoned/<runId>/<actionId>/` with a structured `AbandonReason`. Never delete.
 
 Interrupted individual file transfers are redone from the beginning. There is no time-based
@@ -301,11 +313,21 @@ H:\.AegisSyncStaging\failed\<runId>\<actionId>\
 `failure.json` should include run ID, action ID, relative path, failure stage, expected hash, actual hash if available, expected size,
 actual size if available, and error message.
 
-## 15. Path allowlists
+## 15. Endpoint trust and optional path restrictions
 
-Endpoint services must enforce local allowlists. A job requesting paths outside the allowlist must fail before any file operation.
+Endpoint services must accept work only from the configured trusted/paired master. For broad
+FIREBIRD-to-AEGIS backup scenarios, destination path allowlists are not mandatory because AEGIS may
+receive data across many drives. Optional restricted-mode path policies may be configured for
+deployments that need local root scoping, and those deployments must fail out-of-policy paths before
+destination I/O.
 
-Example:
+In the current service-host implementation, the master signs each ready marker with HMAC-SHA256
+using the configured pairing key and identifiers (`masterId`, `endpointId`, `keyId`). The endpoint
+validates that signature before it claims the marker, hashes a staged payload, or touches the final
+destination, including during endpoint startup recovery. Missing or invalid authorization is
+recorded as `EndpointAuthorizationFailed`.
+
+Optional restricted-path example:
 
 ```json
 {
@@ -318,11 +340,63 @@ Example:
 }
 ```
 
+## 15.1 Generated endpoint setup packages
+
+The intended deployment model is not to compile or ship a universal secret in the generic product
+installer. The endpoint installer executable itself can be static. The Master/UI installation flow
+should generate endpoint-specific bootstrap material for the named endpoint machine, typically as a
+small sidecar pairing bundle placed next to the static endpoint installer. That generated bundle may
+contain its own one-time bootstrap secret; because it is generated per deployment, this is not a
+shared product secret. The bundle contains bootstrap metadata, not normal job authority:
+
+- expected master identity and endpoint identity;
+- a generated one-time bootstrap token or equivalent proof;
+- pairing endpoint location and expiration/usage metadata;
+- enough configuration defaults to install the endpoint service.
+
+The static endpoint setup wizard is inert until pairing completes. Before pairing, it must not
+process ready markers, hash staged payloads, finalize files, or accept sync jobs. Its only bootstrap
+behavior is to read/import the generated pairing bundle and complete pairing with the master that
+can prove the generated bootstrap material. After pairing, it writes local service configuration
+with the real pairing key and tight file permissions, disables bootstrap mode, and starts the normal
+endpoint service.
+
+AegisSync must not implement a general remote command/deployment channel. Later one-machine
+deployment convenience may copy the static endpoint installer plus generated pairing bundle to a
+share, but service installation/startup on the endpoint is performed by the endpoint wizard or by
+explicit Windows administration tooling.
+
 ## 16. Security principles
 
 - Do not execute arbitrary remote commands.
-- Do not allow endpoint jobs outside configured roots.
+- Do not accept endpoint work from untrusted/unpaired masters.
+- Do not let an unpaired endpoint process jobs; bootstrap mode is pairing-only.
+- If optional restricted-mode roots are configured, do not allow endpoint jobs outside those roots.
 - Do not finalize staged files without checksum match.
 - Do not process staged payloads without ready markers.
 - Do not require FIREBIRD to have direct write access to final AEGIS backup folders where staging/finalization can avoid it.
-- Do not delete by default.
+- Do not perform silent destructive operations.
+- Do not let scheduled or automated jobs bypass suspicious-batch safety checks.
+
+## 17. Ransomware propagation guard
+
+AegisSync cannot reliably distinguish every malicious file change from a legitimate user change, and
+it does not try to survive a machine that is already fully compromised. It should, however, avoid
+helping ransomware spread from one machine or backup set to another.
+
+The master service owns this guard because it owns planning, approval, submission, and automation
+policy. Before execution, it should evaluate the approved plan for suspicious patterns:
+
+- unusually high modified-file percentage for a folder pair;
+- unusually high delete count or delete byte count;
+- unusually high overwrite count or overwrite byte count;
+- many files changing extension in one run;
+- broad timestamp waves across otherwise unrelated files.
+
+When triggered, the master blocks or escalates the run before transfer begins. The endpoint still
+verifies trust, hashes, and finalizes; it is not responsible for deciding whether a plan looks like
+ransomware. Scheduled jobs obey the same guard as interactive jobs.
+
+The current guard blocks suspicious overwrite waves, excessive overwrite bytes, same-size overwrite
+waves, and suspicious new-extension waves in the current non-delete plan model. Delete-wave
+detection follows when explicit delete actions are introduced.

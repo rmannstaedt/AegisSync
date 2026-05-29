@@ -2,18 +2,19 @@ namespace AegisSync.Cli.Commands;
 
 public static class EndpointProcessOnceCommand
 {
-    public static Command Build(EndpointService endpoint)
+    public static Command Build(Func<IReadyMarkerTrustService, (EndpointService Endpoint, EndpointRunner Runner)> endpointFactory)
     {
+        var trustOptions = new ReadyMarkerTrustCommandOptions();
         var jobsOption = new Option<string>("--jobs", [])
         {
             Description = "Path to the endpoint AegisSyncJobs folder.",
             Required = true
         };
-        var allowlistOption = new Option<string[]>("--allowlist", [])
+        var allowlistOption = new Option<string[]?>("--allowlist", [])
         {
-            Description = "One or more allowed destination roots.",
-            Required = true,
-            Arity = ArgumentArity.OneOrMore,
+            Description = "Optional restricted-mode destination roots.",
+            Required = false,
+            Arity = ArgumentArity.ZeroOrMore,
             AllowMultipleArgumentsPerToken = true
         };
 
@@ -21,11 +22,12 @@ public static class EndpointProcessOnceCommand
             "Endpoint role: claim and process one waiting ready marker, then exit.");
         cmd.Add(jobsOption);
         cmd.Add(allowlistOption);
+        trustOptions.AddTo(cmd);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
             var jobs = pr.GetRequiredValue(jobsOption);
-            var allowedRoots = pr.GetRequiredValue(allowlistOption);
+            var allowedRoots = pr.GetValue(allowlistOption) ?? [];
 
             string[] normalisedAllowlist;
             try
@@ -39,8 +41,19 @@ public static class EndpointProcessOnceCommand
                 return 1;
             }
 
-            var allowlist = new PathAllowlist(normalisedAllowlist);
-            var outcome = await endpoint.ProcessOneAsync(jobs, allowlist, ct);
+            IReadyMarkerTrustService trust;
+            try { trust = trustOptions.CreateRequired(pr); }
+            catch (InvalidOperationException ex)
+            {
+                Console.Error.WriteLine(ex.Message);
+                return 1;
+            }
+
+            IPathAllowlist pathPolicy = normalisedAllowlist.Length == 0
+                ? UnrestrictedEndpointPathPolicy.Instance
+                : new PathAllowlist(normalisedAllowlist);
+            var (endpoint, _) = endpointFactory(trust);
+            var outcome = await endpoint.ProcessOneAsync(jobs, pathPolicy, ct);
 
             if (outcome is null)
             {

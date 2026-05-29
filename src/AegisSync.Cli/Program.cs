@@ -8,12 +8,17 @@ var planWriter = new JsonSyncPlanWriter();
 var profileRepo = new JsonProfileRepository();
 var fs = new SystemFileSystem();
 var preflightService = new PreflightService(fs);
+var deepVerificationService = new DeepVerificationService(
+    new FileSystemReader(),
+    hashCalculator,
+    clock);
 var jobRoot = FileSystemJobStore.DefaultRoot;
 var jobStore = new FileSystemJobStore(jobRoot, clock);
 var localExecutor = new LocalSyncExecutor(fs, hashCalculator, clock);
 var reportBuilder = new ReportBuilder(clock);
 var mdReportWriter = new MarkdownReportWriter();
 var jsonReportWriter = new JsonReportWriter();
+var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard();
 
 var markerWriter = new JsonReadyMarkerWriter();
 var markerReader = new JsonReadyMarkerReader();
@@ -22,12 +27,6 @@ var endpointResultReader = new JsonEndpointResultReader();
 var abandonedReader = new JsonAbandonedRecordReader();
 var claimEventLog = new JsonlEndpointClaimEventLog();
 var endpointRegistry = new InMemoryEndpointOperationRegistry();
-var masterStaging = new MasterStagingService(fs, markerWriter, clock);
-var endpointService = new EndpointService(
-    fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, endpointRegistry, clock);
-var endpointRunner = new EndpointRunner(endpointService);
-var innerStagedExecutor = new StagedTransferExecutor(fs, masterStaging, endpointResultReader, clock);
-var stagedExecutor = new ResumableStagedExecutor(innerStagedExecutor, clock);
 
 var scanService = new ScanService(
     new FileSystemReader(),
@@ -42,12 +41,32 @@ rootCommand.Add(CompareCommand.Build(manifestReader));
 rootCommand.Add(PlanCommand.Build(manifestReader, planWriter, clock));
 rootCommand.Add(ProfileCommand.Build(profileRepo));
 rootCommand.Add(PreflightCommand.Build(profileRepo, planReader, preflightService, jobRoot));
-rootCommand.Add(ExecuteCommand.Build(planReader, jobStore, localExecutor, stagedExecutor, reportBuilder, mdReportWriter, jsonReportWriter));
+rootCommand.Add(VerifyCommand.Build(profileRepo, deepVerificationService, mdReportWriter, jsonReportWriter));
+rootCommand.Add(ExecuteCommand.Build(
+    planReader,
+    jobStore,
+    localExecutor,
+    trust =>
+    {
+        var staging = new MasterStagingService(fs, markerWriter, clock, trust);
+        var inner = new StagedTransferExecutor(fs, staging, endpointResultReader, clock);
+        return new ResumableStagedExecutor(inner, clock);
+    },
+    reportBuilder,
+    mdReportWriter,
+    jsonReportWriter,
+    planSafetyGuard));
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter));
-rootCommand.Add(MasterCommand.Build(masterStaging));
-rootCommand.Add(EndpointCommand.Build(endpointService, endpointRunner));
-rootCommand.Add(SubmitCommand.Build(planReader));
+rootCommand.Add(MasterCommand.Build(trust => new MasterStagingService(fs, markerWriter, clock, trust)));
+rootCommand.Add(EndpointCommand.Build(trust =>
+{
+    var endpointService = new EndpointService(
+        fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, endpointRegistry, clock, trust);
+    return (endpointService, new EndpointRunner(endpointService));
+}));
+rootCommand.Add(SubmitCommand.Build(planReader, planSafetyGuard));
 rootCommand.Add(StatusCommand.Build(clock));
 rootCommand.Add(AbandonedCommand.Build(abandonedReader));
+rootCommand.Add(PairingCommand.Build());
 
 return await rootCommand.Parse(args).InvokeAsync();

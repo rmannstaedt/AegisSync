@@ -3,8 +3,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:p="clr-namespace:AegisSync.Presentation;assembly=AegisSync.Presentation"
         Title="AegisSync"
+        FontSize="14"
         Height="700" Width="1100"
-        MinHeight="500" MinWidth="800">
+        MinHeight="500" MinWidth="800"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True">
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
@@ -13,38 +16,113 @@
 
         <!-- Service status banner -->
         <Border Grid.Row="0" Background="#202830" Padding="12,8">
-            <StackPanel Orientation="Horizontal" DataContext="{Binding ServiceStatus}">
-                <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
-                <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
-                           Foreground="White" Text="{Binding MasterState}" Margin="0,0,12,0" />
-                <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
-                           Foreground="LightGray" Text="{Binding MasterMessage}" />
-                <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
-                        Margin="20,0,0,0" Content="Refresh" Command="{Binding RefreshCommand}" />
-            </StackPanel>
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowShellChrome}" Value="False">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Grid.Column="0" Orientation="Horizontal">
+                    <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
+                    <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
+                               Foreground="White" Text="{Binding ServiceStatus.MasterState}" Margin="0,0,12,0" />
+                    <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
+                               Foreground="LightGray" Text="{Binding ServiceStatus.MasterMessage}" />
+                    <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
+                            Margin="20,0,0,0" Content="Refresh status"
+                            Padding="10,3" Command="{Binding RefreshStatusCommand}" />
+                </StackPanel>
+
+                <Button x:Name="SettingsMenuButton"
+                        Grid.Column="1"
+                        AutomationProperties.AutomationId="Shell.Settings"
+                        Width="28"
+                        Height="24"
+                        Padding="0"
+                        ToolTip="Settings"
+                        Click="SettingsMenuButton_Click">
+                    <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14" Text="&#xE713;" />
+                    <Button.ContextMenu>
+                        <ContextMenu>
+                            <MenuItem Header="About AegisSync"
+                                      AutomationProperties.AutomationId="Shell.About"
+                                      Click="AboutAegisSync_Click" />
+                            <MenuItem Header="Runtime details"
+                                      AutomationProperties.AutomationId="Shell.RuntimeDetails"
+                                      Click="RuntimeDetails_Click" />
+                            <MenuItem Header="Setup"
+                                      AutomationProperties.AutomationId="Shell.Setup"
+                                      Click="Setup_Click" />
+                        </ContextMenu>
+                    </Button.ContextMenu>
+                </Button>
+            </Grid>
         </Border>
 
         <!-- Nav rail + content -->
         <Grid Grid.Row="1">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="160" />
+                <ColumnDefinition>
+                    <ColumnDefinition.Style>
+                        <Style TargetType="ColumnDefinition">
+                            <Setter Property="Width" Value="160" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowShellChrome}" Value="False">
+                                    <Setter Property="Width" Value="0" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ColumnDefinition.Style>
+                </ColumnDefinition>
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <StackPanel Grid.Column="0" Background="#2A323C" Margin="0">
-                <Button AutomationProperties.AutomationId="Nav.Jobs"
-                        Content="Jobs" Margin="8" Padding="8,6"
-                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Jobs}" />
-                <Button AutomationProperties.AutomationId="Nav.NewJob"
-                        Content="New job" Margin="8" Padding="8,6"
-                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.NewJob}" />
-                <Button AutomationProperties.AutomationId="Nav.Profiles"
-                        Content="Profiles" Margin="8" Padding="8,6"
-                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Profiles}" />
-                <Button AutomationProperties.AutomationId="Nav.Reports"
-                        Content="Reports" Margin="8" Padding="8,6"
-                        Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Reports}" />
-            </StackPanel>
+            <Grid Grid.Column="0" Background="#2A323C" Margin="0">
+                <Grid.Style>
+                    <Style TargetType="Grid">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding ShowShellChrome}" Value="False">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Grid.Style>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <StackPanel Grid.Row="0">
+                    <Button AutomationProperties.AutomationId="Nav.Jobs"
+                            Content="Jobs" Margin="8" Padding="8,6"
+                            Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Jobs}" />
+                    <Button AutomationProperties.AutomationId="Nav.Tasks"
+                            Content="Tasks" Margin="8" Padding="8,6"
+                            Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.WizardTasks}" />
+                    <Button AutomationProperties.AutomationId="Nav.Reports"
+                            Content="Reports" Margin="8" Padding="8,6"
+                            Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Reports}" />
+                </StackPanel>
+
+                <Button Grid.Row="2"
+                        AutomationProperties.AutomationId="Nav.AddJob"
+                        Content="Add job"
+                        Margin="8"
+                        Padding="8,6"
+                        Click="AddJob_Click" />
+            </Grid>
 
             <ContentControl Grid.Column="1" Margin="12">
                 <ContentControl.Style>
@@ -59,6 +137,9 @@
                             </DataTrigger>
                             <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Profiles}">
                                 <Setter Property="Content" Value="{Binding Profiles}" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.WizardTasks}">
+                                <Setter Property="Content" Value="{Binding WizardTasks}" />
                             </DataTrigger>
                             <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Reports}">
                                 <Setter Property="Content" Value="{Binding Reports}" />
