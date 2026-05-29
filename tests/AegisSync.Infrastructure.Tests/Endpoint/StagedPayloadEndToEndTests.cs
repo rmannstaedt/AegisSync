@@ -126,4 +126,38 @@ public sealed class StagedPayloadEndToEndTests : IDisposable
         var outcome = await endpoint.ProcessOneAsync(EndpointJobs, new PathAllowlist([DestRoot]));
         Assert.Null(outcome);
     }
+
+    [Fact]
+    public async Task EndpointClaimLog_ReadAll_AllowsConcurrentWriterAndIgnoresPartialTrailingLine()
+    {
+        var log = new JsonlEndpointClaimEventLog();
+        var logPath = Path.Combine(_dir.Root, "claim-events.jsonl");
+
+        await log.AppendAsync(logPath, new EndpointClaimEvent
+        {
+            RunId = "run-1",
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            Kind = EndpointEventKind.Claimed,
+            Message = "claimed"
+        });
+
+        await using var stream = new FileStream(
+            logPath,
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.Read,
+            bufferSize: 4096,
+            useAsync: true);
+        var partial = Encoding.UTF8.GetBytes("{\"runId\"");
+        await stream.WriteAsync(partial);
+        await stream.FlushAsync();
+
+        var events = new List<EndpointClaimEvent>();
+        await foreach (var ev in log.ReadAllAsync(logPath)) events.Add(ev);
+
+        var single = Assert.Single(events);
+        Assert.Equal("run-1", single.RunId);
+        Assert.Equal(EndpointEventKind.Claimed, single.Kind);
+    }
 }

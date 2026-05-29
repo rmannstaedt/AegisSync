@@ -16,6 +16,7 @@
     <File Path="docs/AegisSync-NumberedRules-Index.md" />
     <File Path="docs/AegisSync-BusinessRules.md" />
     <File Path="docs/AegisSync-SafetyRequirements.md" />
+    <File Path="docs/AegisSync-Performance-Evaluation-Design.md" />
     <File Path="docs/AegisSync-QualityRequirements.md" />
     <File Path="docs/AegisSync-UIBehaviour.md" />
     <File Path="docs/AegisSync-UIConcept.md" />

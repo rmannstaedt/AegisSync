@@ -144,6 +144,7 @@ public sealed class JobsListViewModelTests
 
         await vm.RefreshAsync();
         await WaitUntilAsync(() => details.RunId == "run-1");
+        var selectedRun = vm.SelectedRun;
 
         client.Jobs.Clear();
         client.Jobs.Add(new JobSummaryDto(
@@ -153,6 +154,7 @@ public sealed class JobsListViewModelTests
         await vm.RefreshAsync();
 
         Assert.Equal("photos", vm.SelectedDefinition?.Key);
+        Assert.Same(selectedRun, vm.SelectedRun);
         Assert.Equal("run-1", vm.SelectedRun?.RunId);
         Assert.Equal(JobStatus.Completed, vm.SelectedRun?.Status);
         Assert.Equal("run-1", details.RunId);
@@ -194,6 +196,32 @@ public sealed class JobsListViewModelTests
         await vm.RefreshAsync();
 
         Assert.Same(selectedFolderPair, definition.FolderPairs.Single(p => p.Id == "docs"));
+    }
+
+    [Fact]
+    public async Task Refresh_PreservesRunRows()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        var definition = Assert.Single(vm.JobDefinitions);
+        var selectedRun = Assert.Single(definition.Runs);
+
+        client.Jobs.Clear();
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now.AddMinutes(1), JobStatus.Completed,
+            @"C:\Jobs\run-1", "Photos backup", "photos"));
+
+        await vm.RefreshAsync();
+
+        Assert.Same(selectedRun, Assert.Single(definition.Runs));
+        Assert.Same(selectedRun, vm.SelectedRun);
+        Assert.Equal(JobStatus.Completed, selectedRun.Status);
+        Assert.Equal(Now.AddMinutes(1), selectedRun.LastUpdatedAt);
     }
 
     [Fact]

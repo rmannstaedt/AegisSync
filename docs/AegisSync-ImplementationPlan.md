@@ -158,9 +158,9 @@ AegisSync/
 |       |                             | submit for execution, monitor progress, open reports |                                                    | ongoing                           |
 |       |                             | — all from a WPF window                              |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
-|  9+   | Hardening                   | Deep verify all files, quarantine policy,            | various                                            | Each phase explicitly scoped      |
+|  9+   | Hardening                   | Deep verify all files, live progress/ETA,            | various                                            | Each phase explicitly scoped      |
 |       |                             | right-to-left, baseline-state two-way sync,          |                                                    |                                   |
-|       |                             | operational hardening                                |                                                    |                                   |
+|       |                             | quarantine policy, operational hardening             |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
 
 ### Current implementation status snapshot
@@ -185,6 +185,7 @@ any earlier status snapshot.
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
 | 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; Grouped by Folder and Folder tree modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final run summary; and one Run action for the reviewed combined plan. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
+| 9.1 | Outstanding | Current job status and action-event streams expose counts and per-file state transitions. | Live byte sampling, UI-neutral progress snapshots, current/one-minute MB/s, cautious ETA, WPF execution display, and focused tests. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
 | 12 | Outstanding | No durable baseline implementation found. | Baseline schema/store, init/show/update flows, CLI/WPF surface, and tests. |
@@ -197,8 +198,9 @@ any earlier status snapshot.
 2. **Staged transfer with master and endpoint roles** — Phases 4–7. In-process first; then split across two service-host processes; then resumable.
 3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, 8.6, and 8.7. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, suspicious-plan guards, and the combined folder-structured sync-plan review workspace.
 
-Phase 8.7 is implemented for the current product surface. Phases 10+ are still outstanding advanced
-features and hardening, with a few forward-compatible schema hooks already present.
+Phase 8.7 is implemented for the current product surface. Phase 9.1 and Phases 10+ are still
+outstanding advanced features and hardening, with a few forward-compatible schema hooks already
+present.
 
 ### Current outstanding action order
 
@@ -206,12 +208,14 @@ The implementation plan review on 2026-05-28 leaves the following major outstand
 
 1. Keep the deferred Phase 8.6 safety follow-ups queued until their prerequisite product surfaces
    exist: delete-wave detection and scheduled-job guard coverage.
-2. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
+2. Implement Phase 9.1 live execution progress: throttled byte sampling, progress snapshots,
+   current/one-minute MB/s, cautious ETA, and WPF display.
+3. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
    and tests.
-3. Implement Phase 11 one-way right-to-left planning and execution.
-4. Implement Phase 12 durable baseline state for future two-way sync.
-5. Implement Phase 13 two-way planning, conflict review, execution, and reports.
-6. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
+4. Implement Phase 11 one-way right-to-left planning and execution.
+5. Implement Phase 12 durable baseline state for future two-way sync.
+6. Implement Phase 13 two-way planning, conflict review, execution, and reports.
+7. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
    pairing/setup bundles, ACL/service-account hardening, throttling, retention, and report-history
    polish.
 
@@ -1665,6 +1669,106 @@ Run deep verify against a known-good and a known-bad fixture; observe explicit s
 
 ---
 
+## Phase 9.1 — Live execution progress and ETA
+
+Status: outstanding. The Jobs page currently shows action counts and one live row per file based on
+state-transition events, but it does not expose in-flight byte progress, current throughput,
+rolling speed, or estimated time remaining.
+
+### Purpose
+
+Make long-running execution visibly alive and understandable. Users should be able to see what is
+happening now, how quickly data is moving, the calmer average speed over the last minute, and a
+cautious estimate of time remaining without relying on console logs or interpreting raw state
+names.
+
+### Engineering work
+
+- Add lightweight, throttled byte-sampling hooks to streaming copy/hash paths. Counter updates may
+  happen per buffer, but published progress must be throttled and compact.
+- Add endpoint verification/hash sampling where practical. Until endpoint-side live hash sampling is
+  implemented, verification ETA must be labelled as lower confidence and may use completed-action
+  samples.
+- Add an Application-owned progress snapshot model for action counts, copied/verified bytes,
+  current phase, current MB/s, rolling one-minute MB/s, ETA, and confidence.
+- Expose progress snapshots through the master control surface, either by extending the job-status
+  DTO or by adding a focused progress endpoint.
+- Keep ETA/progress calculation in Application/master-service code. WPF must display the snapshot;
+  it must not parse action-event messages or perform long-running work.
+- Update the WPF run/details surface to show current MB/s, one-minute average MB/s, ETA, and clear
+  `estimating...` states.
+- Keep high-frequency samples out of append-only action-event logs. Durable logs remain for state
+  transitions; progress snapshots may be in-memory and/or coarse persisted state.
+- Use `docs/AegisSync-Performance-Evaluation-Design.md` as the design guide. Historical
+  folder-pair performance and diagnostics are later extensions, not part of this phase.
+
+### User-testable deliverable
+
+While a reviewed run is executing, WPF shows:
+
+- current operation phase;
+- files/actions completed, skipped, failed, pending, copying, and verifying;
+- bytes copied/verified where known;
+- current MB/s for the active phase;
+- average MB/s over the last minute;
+- estimated time remaining, or `estimating...` when the estimate is not yet trustworthy;
+- the existing live one-row-per-file activity view.
+
+### Manual test procedure
+
+1. Create a job with one large file and several small files.
+2. Start a reviewed run from WPF.
+3. During the large file copy, confirm copied bytes and current copy speed update before the file
+   completes.
+4. Confirm the one-minute average stabilizes more slowly than the current speed.
+5. Confirm ETA begins as `estimating...`, then becomes a cautious approximate value only after
+   enough live samples exist.
+6. Confirm endpoint verification is labelled distinctly from copying and does not present copied
+   bytes as verified before checksum verification succeeds.
+7. Pause/resume/cancel while progress is visible and confirm the displayed state remains coherent.
+8. Run a many-small-files job and confirm ETA does not rely only on remaining bytes.
+
+### What this proves
+
+- AegisSync can show real live execution progress without moving transfer, hashing, verification,
+  or ETA ownership into WPF.
+- Live sampling can make a single large in-flight file visibly progress without polluting durable
+  event logs with per-buffer records.
+- ETA is useful but honest: it improves as samples arrive and admits uncertainty when data is thin.
+
+### What is still simulated / not implemented
+
+- Historical per-folder-pair performance is not required in this phase.
+- File-size buckets, anomaly detection, and benchmark commands are later refinements.
+- ETA for endpoint verification may be lower confidence until endpoint-side hash progress is
+  reported live.
+- Throttling/low-priority IO remains Phase 14 operational hardening.
+
+### Automated tests
+
+- Application tests for progress snapshot calculation with:
+  - one large in-flight file;
+  - many small files;
+  - mixed workloads;
+  - insufficient live samples;
+  - skipped and failed actions.
+- Tests proving ETA separates copy and endpoint verification work.
+- Tests proving current speed and one-minute average use throttled samples and do not require one
+  event-log entry per buffer.
+- Service contract tests for the progress snapshot endpoint or extended job-status DTO.
+- Presentation tests for WPF-facing ViewModel text/properties: current MB/s, one-minute average,
+  ETA, `estimating...`, and phase labels.
+
+### Exit criteria
+
+- WPF shows current MB/s, one-minute average MB/s, and ETA during a running job.
+- A single large file visibly advances before it completes.
+- ETA is never displayed with false precision when insufficient data exists.
+- Progress calculation stays outside WPF code-behind/ViewModels except for display projection.
+- Focused Application, Service, and Presentation tests cover the new contracts.
+
+---
+
 ## Phase 10 — Quarantine and rename-incoming policies
 
 Status: outstanding. The domain contains preparatory policy values, but quarantine and
@@ -1844,8 +1948,8 @@ installer/bootstrap tests are not implemented.
 ### Purpose
 
 Production-grade behavior: generated endpoint setup packages, deployment-time pairing,
-throttling, low-priority IO, report history UX, conservative cleanup policy, progress UX polish,
-Windows-service installation, ACLs, and service-account configuration.
+throttling, low-priority IO, report history UX, conservative cleanup policy, operational progress
+polish beyond Phase 9.1, Windows-service installation, ACLs, and service-account configuration.
 
 ### Engineering work
 
@@ -1920,6 +2024,7 @@ confirm UI responsiveness, report history navigation, and conservative cleanup.
 |  7    |           ✓               | ✓ (second practical milestone) |          ✓              |         ✓        |      partial         |
 |  8    |           ✓               | ✓ (third practical milestone)  |          ✓              |         ✓        |         –            |
 |  9    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
+|  9.1  |           ✓               |           ✓                    |          ✓              |         ✓        |         –            |
 | 10    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
 | 11    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
 | 12    |           –               |           ✓                    |          ✓              |         ✓        |         –            |

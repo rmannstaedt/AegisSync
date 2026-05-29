@@ -22,8 +22,12 @@ public partial class JobDetailsViewModel : ObservableObject
     private string? _errorMessage;
 
     public ObservableCollection<ActionEventDto> Events { get; } = [];
+    public ObservableCollection<RunActionEventRowViewModel> LiveFileEvents { get; } = [];
     public ObservableCollection<JobGroupChildRowViewModel> GroupChildren { get; } = [];
     public event EventHandler<string>? RunAgainRequested;
+    public event EventHandler? LiveFileEventsChanged;
+
+    private readonly Dictionary<string, RunActionEventRowViewModel> _liveFileEventsByKey = new(StringComparer.Ordinal);
 
     [ObservableProperty]
     private RunReport? _report;
@@ -47,6 +51,7 @@ public partial class JobDetailsViewModel : ObservableObject
         GroupChildren.Clear();
         _groupLastEventIndexes.Clear();
         Events.Clear();
+        ClearLiveFileEvents();
         LastEventIndex = 0;
         Report = null;
         NotifyStatusProjectionChanged();
@@ -58,6 +63,7 @@ public partial class JobDetailsViewModel : ObservableObject
         RunId = groupId;
         IsGroup = true;
         Events.Clear();
+        ClearLiveFileEvents();
         _groupLastEventIndexes.Clear();
         LastEventIndex = 0;
         Report = null;
@@ -71,6 +77,7 @@ public partial class JobDetailsViewModel : ObservableObject
         Status = null;
         IsGroup = false;
         Events.Clear();
+        ClearLiveFileEvents();
         _groupLastEventIndexes.Clear();
         GroupChildren.Clear();
         LastEventIndex = 0;
@@ -110,7 +117,11 @@ public partial class JobDetailsViewModel : ObservableObject
 
             Status = await _client.GetJobAsync(RunId, ct);
             var newEvents = await _client.GetEventsAsync(RunId, since: LastEventIndex, ct);
-            foreach (var ev in newEvents) Events.Add(ev);
+            foreach (var ev in newEvents)
+            {
+                Events.Add(ev);
+                UpsertLiveFileEvent(RunId, ev);
+            }
             LastEventIndex += newEvents.Count;
             if (newEvents.Count > 0)
                 NotifyStatusProjectionChanged();
@@ -171,6 +182,7 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool IsRunning => Status is { } s && !JobStatuses.IsTerminal(s.Status);
     public bool HasProgress => Status is { TotalActions: > 0 };
     public bool HasEvents => Events.Count > 0;
+    public bool HasLiveFileEvents => LiveFileEvents.Count > 0;
     public int CompletedActions => Status is null
         ? 0
         : Status.Finalized + Status.Skipped + Status.Failed + Status.VerificationFailed;
@@ -187,7 +199,7 @@ public partial class JobDetailsViewModel : ObservableObject
         ? RunId is null
             ? "Status: no job selected"
             : "Status: waiting for master to start this run"
-        : $"Status: {Status.Status}";
+        : $"Status: {DisplayRunOutcome(Status)}";
     public string DisplayNameText => Status is { DisplayName: { Length: > 0 } name }
         ? name
         : RunId is null
@@ -216,7 +228,7 @@ public partial class JobDetailsViewModel : ObservableObject
                 : $"Running={Status.CopyingToStaging:N0}  Complete={Status.Finalized:N0}"
             : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
     public string LatestActivityText => Events.LastOrDefault() is { } latest
-        ? $"Latest: #{latest.Index:N0} {DisplayEventSubject(latest)} {latest.ToState} - {latest.Message}"
+        ? $"Latest: #{latest.Index:N0} {DisplayEventSubject(latest)} {DisplayState(latest.ToState)} - {DisplayMessage(latest.ToState, latest.Message)}"
         : IsGroup
             ? "Latest: folder-pair status is shown below."
             : RunId is null
@@ -324,14 +336,16 @@ public partial class JobDetailsViewModel : ObservableObject
             _groupLastEventIndexes[child.RunId] = since + newEvents.Count;
             foreach (var ev in newEvents)
             {
-                Events.Add(new ActionEventDto(
+                var rowEvent = new ActionEventDto(
                     Events.Count,
                     ev.ActionId,
                     ev.Timestamp,
                     ev.FromState,
                     ev.ToState,
                     PrefixGroupEventMessage(child, ev.Message),
-                    RelativePath: ev.RelativePath));
+                    RelativePath: ev.RelativePath);
+                Events.Add(rowEvent);
+                UpsertLiveFileEvent(child.RunId, rowEvent, DisplayGroupEventLabel(child));
                 hasNewEvents = true;
             }
         }
@@ -374,14 +388,54 @@ public partial class JobDetailsViewModel : ObservableObject
 
     private static string PrefixGroupEventMessage(JobGroupChildDto child, string? message)
     {
-        var label = !string.IsNullOrWhiteSpace(child.DisplayName)
+        var label = DisplayGroupEventLabel(child);
+        return string.IsNullOrWhiteSpace(message)
+            ? $"[{label}]"
+            : $"[{label}] {message}";
+    }
+
+    private static string DisplayGroupEventLabel(JobGroupChildDto child) =>
+        !string.IsNullOrWhiteSpace(child.DisplayName)
             ? child.DisplayName!
             : !string.IsNullOrWhiteSpace(child.FolderPairId)
                 ? child.FolderPairId!
                 : child.RunId;
-        return string.IsNullOrWhiteSpace(message)
-            ? $"[{label}]"
-            : $"[{label}] {message}";
+
+    private void ClearLiveFileEvents()
+    {
+        _liveFileEventsByKey.Clear();
+        LiveFileEvents.Clear();
+        LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void UpsertLiveFileEvent(string runId, ActionEventDto ev, string? scope = null)
+    {
+        var key = BuildLiveFileEventKey(runId, ev);
+        if (!_liveFileEventsByKey.TryGetValue(key, out var row))
+        {
+            row = new RunActionEventRowViewModel(runId, scope, ev);
+            _liveFileEventsByKey[key] = row;
+            LiveFileEvents.Add(row);
+        }
+        else
+        {
+            row.Update(scope, ev);
+            var currentIndex = LiveFileEvents.IndexOf(row);
+            if (currentIndex >= 0 && currentIndex < LiveFileEvents.Count - 1)
+                LiveFileEvents.Move(currentIndex, LiveFileEvents.Count - 1);
+        }
+
+        LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static string BuildLiveFileEventKey(string runId, ActionEventDto ev)
+    {
+        var actionKey = !string.IsNullOrWhiteSpace(ev.RelativePath)
+            ? ev.RelativePath
+            : !string.IsNullOrWhiteSpace(ev.ActionId)
+                ? ev.ActionId
+                : ev.Index.ToString("D8");
+        return $"{runId}\u001F{actionKey}";
     }
 
     private void NotifyStatusProjectionChanged()
@@ -389,6 +443,7 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(HasProgress));
         OnPropertyChanged(nameof(HasEvents));
+        OnPropertyChanged(nameof(HasLiveFileEvents));
         OnPropertyChanged(nameof(CompletedActions));
         OnPropertyChanged(nameof(ActiveActions));
         OnPropertyChanged(nameof(PendingActions));
@@ -407,6 +462,200 @@ public partial class JobDetailsViewModel : ObservableObject
 
     private static string DisplayEventSubject(ActionEventDto ev) =>
         string.IsNullOrWhiteSpace(ev.RelativePath) ? ev.ActionId : ev.RelativePath!;
+
+    internal static string DisplayState(ActionState state) =>
+        state switch
+        {
+            ActionState.Approved => "Queued",
+            ActionState.CopyingToStaging => "Copying",
+            ActionState.CopiedToStaging => "Copied",
+            ActionState.DestinationVerifying => "Verifying",
+            ActionState.DestinationVerificationFailed => "Verification failed",
+            ActionState.Finalizing => "Finishing",
+            ActionState.Finalized => "Done",
+            ActionState.Skipped => "Skipped",
+            ActionState.Failed => "Failed",
+            _ => state.ToString()
+        };
+
+    internal static string DisplayMessage(ActionState state, string? rawMessage)
+    {
+        if (string.IsNullOrWhiteSpace(rawMessage))
+            return state switch
+            {
+                ActionState.Approved => "Waiting to run.",
+                ActionState.CopyingToStaging => "Copying the file.",
+                ActionState.CopiedToStaging => "File copied; waiting for destination verification.",
+                ActionState.DestinationVerifying => "Checking the copied file on the destination.",
+                ActionState.DestinationVerificationFailed => "The destination file did not pass verification.",
+                ActionState.Finalizing => "Putting the verified file into place.",
+                ActionState.Finalized => "File completed and verified.",
+                ActionState.Skipped => "This file was skipped.",
+                ActionState.Failed => "This file failed.",
+                _ => ""
+            };
+
+        if (rawMessage.Equals("Streaming source to destination-volume staging.", StringComparison.Ordinal))
+            return "Copying the file to the destination staging area.";
+        if (rawMessage.StartsWith("Staged ", StringComparison.Ordinal))
+            return ReplaceStagedMessage(rawMessage);
+        if (rawMessage.Equals("Awaiting endpoint result.", StringComparison.Ordinal))
+            return "Waiting for the destination computer to verify and finish the file.";
+        if (rawMessage.Equals("Endpoint finalized.", StringComparison.Ordinal))
+            return "File copied to the destination and verified.";
+        if (rawMessage.StartsWith("Endpoint hash mismatch:", StringComparison.Ordinal))
+            return "Destination verification failed: " + rawMessage["Endpoint hash mismatch:".Length..].TrimStart();
+        if (rawMessage.Equals("Endpoint rejected by policy.", StringComparison.Ordinal))
+            return "The destination computer rejected this file because of its path policy.";
+        if (rawMessage.StartsWith("Endpoint failure:", StringComparison.Ordinal))
+            return "The destination computer reported a failure: " + rawMessage["Endpoint failure:".Length..].TrimStart();
+        if (rawMessage.Equals("Timed out waiting for endpoint result.", StringComparison.Ordinal))
+            return "Timed out while waiting for the destination computer.";
+        if (rawMessage.Equals("Skipped by user during plan review.", StringComparison.Ordinal))
+            return "Skipped by you during plan review.";
+        if (rawMessage.Equals("Source missing at execution time.", StringComparison.Ordinal) ||
+            rawMessage.Equals("Source file missing at execution time.", StringComparison.Ordinal))
+            return "Skipped because the source file was missing when the run reached it.";
+        if (rawMessage.StartsWith("Source drifted from plan", StringComparison.Ordinal) ||
+            rawMessage.StartsWith("Source file drifted from plan", StringComparison.Ordinal))
+            return "Skipped because the source file changed after the plan was prepared.";
+        if (rawMessage.Equals("Source changed during copy (unstable).", StringComparison.Ordinal))
+            return "Skipped because the source file changed while it was being copied.";
+        if (rawMessage.Equals("Destination changed during verify (unstable).", StringComparison.Ordinal))
+            return "Skipped because the destination file changed during verification.";
+        if (rawMessage.Equals("Copying to staging.", StringComparison.Ordinal))
+            return "Copying the file to a temporary destination file.";
+        if (rawMessage.StartsWith("Copied ", StringComparison.Ordinal))
+            return rawMessage.Replace("Copied ", "Copied ", StringComparison.Ordinal);
+        if (rawMessage.Equals("Verifying destination hash.", StringComparison.Ordinal))
+            return "Checking that the copied file matches the plan.";
+        if (rawMessage.Equals("Finalizing (atomic move).", StringComparison.Ordinal))
+            return "Putting the verified file into place.";
+        if (rawMessage.StartsWith("Finalized; hash=", StringComparison.Ordinal))
+            return "File copied to the destination and verified.";
+        if (rawMessage.Equals("Hashing destination.", StringComparison.Ordinal))
+            return "Checking the destination file.";
+        if (rawMessage.StartsWith("Verified; hash=", StringComparison.Ordinal))
+            return "Destination file verified.";
+        if (rawMessage.Equals("Reported; no action taken.", StringComparison.Ordinal))
+            return "Recorded in the report; no file was changed.";
+
+        return rawMessage;
+    }
+
+    private static string ReplaceStagedMessage(string rawMessage)
+    {
+        var hashStart = rawMessage.IndexOf("; hash=", StringComparison.Ordinal);
+        if (hashStart <= 0)
+            return "File copied to staging; waiting for destination verification.";
+
+        var sizeText = rawMessage["Staged ".Length..hashStart].Trim();
+        return $"Copied {sizeText} to staging; waiting for destination verification.";
+    }
+
+    private static string DisplayRunOutcome(JobStatusDto status)
+    {
+        if (HasFailureCounts(status))
+            return "Failed";
+
+        return status.Status switch
+        {
+            JobStatus.Completed => "Succeeded",
+            JobStatus.Cancelled => "Cancelled",
+            var value => value.ToString()
+        };
+    }
+
+    private static bool HasFailureCounts(JobStatusDto status) =>
+        status is { Failed: > 0 } or { VerificationFailed: > 0 };
+}
+
+public partial class RunActionEventRowViewModel : ObservableObject
+{
+    [ObservableProperty]
+    private int _index;
+
+    [ObservableProperty]
+    private string _runId;
+
+    [ObservableProperty]
+    private string _actionId;
+
+    [ObservableProperty]
+    private DateTimeOffset _timestamp;
+
+    [ObservableProperty]
+    private ActionState _fromState;
+
+    [ObservableProperty]
+    private ActionState _toState;
+
+    [ObservableProperty]
+    private string? _message;
+
+    [ObservableProperty]
+    private string? _relativePath;
+
+    [ObservableProperty]
+    private string? _scope;
+
+    public RunActionEventRowViewModel(string runId, string? scope, ActionEventDto ev)
+    {
+        _runId = runId;
+        _actionId = ev.ActionId;
+        _timestamp = ev.Timestamp;
+        _fromState = ev.FromState;
+        _toState = ev.ToState;
+        _message = ev.Message;
+        _relativePath = ev.RelativePath;
+        _scope = scope;
+        _index = ev.Index;
+    }
+
+    public string DisplayPath
+    {
+        get
+        {
+            var subject = string.IsNullOrWhiteSpace(RelativePath) ? ActionId : RelativePath!;
+            if (string.IsNullOrWhiteSpace(Scope) ||
+                subject.StartsWith(Scope + "/", StringComparison.OrdinalIgnoreCase) ||
+                subject.StartsWith(Scope + "\\", StringComparison.OrdinalIgnoreCase))
+            {
+                return subject;
+            }
+
+            return $"{Scope}: {subject}";
+        }
+    }
+
+    public string DisplayState => JobDetailsViewModel.DisplayState(ToState);
+
+    public string DisplayMessage => JobDetailsViewModel.DisplayMessage(ToState, Message);
+
+    public void Update(string? scope, ActionEventDto ev)
+    {
+        Index = ev.Index;
+        ActionId = ev.ActionId;
+        Timestamp = ev.Timestamp;
+        FromState = ev.FromState;
+        ToState = ev.ToState;
+        Message = ev.Message;
+        RelativePath = ev.RelativePath;
+        Scope = scope;
+        OnPropertyChanged(nameof(DisplayPath));
+        OnPropertyChanged(nameof(DisplayState));
+        OnPropertyChanged(nameof(DisplayMessage));
+    }
+
+    partial void OnActionIdChanged(string value) => OnPropertyChanged(nameof(DisplayPath));
+    partial void OnRelativePathChanged(string? value) => OnPropertyChanged(nameof(DisplayPath));
+    partial void OnScopeChanged(string? value) => OnPropertyChanged(nameof(DisplayPath));
+    partial void OnToStateChanged(ActionState value)
+    {
+        OnPropertyChanged(nameof(DisplayState));
+        OnPropertyChanged(nameof(DisplayMessage));
+    }
+    partial void OnMessageChanged(string? value) => OnPropertyChanged(nameof(DisplayMessage));
 }
 
 public sealed class JobGroupChildRowViewModel

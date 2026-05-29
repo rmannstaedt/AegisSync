@@ -25,6 +25,7 @@ long-running operations should live in services rather than the UI, and file-sys
 - `docs/AegisSync-ImplementationPlan.md`: staged implementation plan.
 - `docs/AegisSync-SystemArchitecture.md`: runtime topology, services, communication paths, transfer lifecycle, and resumability.
 - `docs/AegisSync-CliReference.md`: user-facing reference for the current `aegissync` CLI commands, artifacts, and file formats.
+- `docs/AegisSync-Performance-Evaluation-Design.md`: live execution progress, throughput, ETA, and later historical performance design.
 - `docs/AegisSync-NumberedRules-Index.md`: index of numbered rule catalogs.
 - `docs/AegisSync-BusinessRules.md`: stable product and workflow rules.
 - `docs/AegisSync-SafetyRequirements.md`: safety requirements.

@@ -11,6 +11,7 @@ namespace AegisSync.Presentation.Wpf.Views;
 public partial class NewJobView : UserControl
 {
     private readonly DispatcherTimer _runProgressTimer;
+    private JobDetailsViewModel? _subscribedRunDetails;
     private bool _isRefreshingRunProgress;
 
     public NewJobView()
@@ -23,13 +24,19 @@ public partial class NewJobView : UserControl
             new MouseButtonEventHandler(OnPlanReviewRootPreviewMouseDown),
             true);
 
+        DataContextChanged += (_, _) => SubscribeToRunDetails();
         Loaded += async (_, _) =>
         {
+            SubscribeToRunDetails();
             _runProgressTimer.Start();
             if (DataContext is NewJobWizardViewModel vm)
                 await vm.RefreshProfilesAsync();
         };
-        Unloaded += (_, _) => _runProgressTimer.Stop();
+        Unloaded += (_, _) =>
+        {
+            _runProgressTimer.Stop();
+            SubscribeToRunDetails(null);
+        };
     }
 
     private async void OnRunProgressTimerTick(object? sender, EventArgs e)
@@ -53,6 +60,40 @@ public partial class NewJobView : UserControl
         {
             _isRefreshingRunProgress = false;
         }
+    }
+
+    private void SubscribeToRunDetails()
+    {
+        var runDetails = DataContext is NewJobWizardViewModel vm ? vm.RunDetails : null;
+        SubscribeToRunDetails(runDetails);
+    }
+
+    private void SubscribeToRunDetails(JobDetailsViewModel? runDetails)
+    {
+        if (ReferenceEquals(_subscribedRunDetails, runDetails))
+            return;
+
+        if (_subscribedRunDetails is not null)
+            _subscribedRunDetails.LiveFileEventsChanged -= OnLiveFileEventsChanged;
+
+        _subscribedRunDetails = runDetails;
+
+        if (_subscribedRunDetails is not null)
+            _subscribedRunDetails.LiveFileEventsChanged += OnLiveFileEventsChanged;
+    }
+
+    private void OnLiveFileEventsChanged(object? sender, EventArgs e)
+    {
+        if (DataContext is not NewJobWizardViewModel { CurrentStep: WizardStep.Submit } ||
+            sender is not JobDetailsViewModel { LiveFileEvents.Count: > 0 } details)
+        {
+            return;
+        }
+
+        var last = details.LiveFileEvents[details.LiveFileEvents.Count - 1];
+        Dispatcher.BeginInvoke(
+            () => RunProgressEventsGrid.ScrollIntoView(last),
+            DispatcherPriority.Background);
     }
 
     private async void OnBackClick(object sender, RoutedEventArgs e)

@@ -557,7 +557,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
         Status = DetermineStatus(runs);
 
         ApplyFolderPairs(detail?.FolderPairs ?? []);
-        Replace(Runs, runs);
+        ApplyRuns(runs);
     }
 
     private void ApplyFolderPairs(IReadOnlyList<FolderPairDto> pairs)
@@ -594,11 +594,39 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             FolderPairs.RemoveAt(FolderPairs.Count - 1);
     }
 
-    private static void Replace<T>(ObservableCollection<T> target, IEnumerable<T> values)
+    private void ApplyRuns(IReadOnlyList<JobRunRowViewModel> runs)
     {
-        target.Clear();
-        foreach (var value in values)
-            target.Add(value);
+        var ordered = new List<JobRunRowViewModel>(runs.Count);
+        foreach (var run in runs)
+        {
+            var row = Runs.FirstOrDefault(existing =>
+                !ordered.Contains(existing) &&
+                existing.IsGroup == run.IsGroup &&
+                string.Equals(existing.RunId, run.RunId, StringComparison.Ordinal));
+
+            if (row is null)
+            {
+                row = run;
+            }
+            else
+            {
+                row.Update(run);
+            }
+
+            ordered.Add(row);
+        }
+
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var currentIndex = Runs.IndexOf(ordered[i]);
+            if (currentIndex < 0)
+                Runs.Insert(i, ordered[i]);
+            else if (currentIndex != i)
+                Runs.Move(currentIndex, i);
+        }
+
+        while (Runs.Count > ordered.Count)
+            Runs.RemoveAt(Runs.Count - 1);
     }
 
     private static string DetermineKind(IReadOnlyList<FolderPairDto>? pairs)
@@ -721,9 +749,127 @@ public sealed class JobFolderPairRowViewModel : ObservableObject
     }
 }
 
-public sealed class JobRunRowViewModel
+public sealed class JobRunRowViewModel : ObservableObject
 {
+    private string _runId = "";
+    private DateTimeOffset _createdAt;
+    private DateTimeOffset? _lastUpdatedAt;
+    private JobStatus _status;
+    private string _jobFolder = "";
+    private string _displayName = "";
+    private string? _jobDefinitionName;
+    private bool _isGroup;
+    private int _childCount;
+    private bool _hasFailures;
+
     public JobRunRowViewModel(JobSummaryDto summary, JobStatusDto? statusHint = null)
+    {
+        Update(summary, statusHint);
+    }
+
+    public JobRunRowViewModel(
+        JobGroupSummaryDto summary,
+        IReadOnlyDictionary<string, JobStatusDto>? statusHints = null)
+    {
+        Update(summary, statusHints);
+    }
+
+    public string RunId
+    {
+        get => _runId;
+        private set => SetProperty(ref _runId, value);
+    }
+
+    public DateTimeOffset CreatedAt
+    {
+        get => _createdAt;
+        private set => SetProperty(ref _createdAt, value);
+    }
+
+    public DateTimeOffset? LastUpdatedAt
+    {
+        get => _lastUpdatedAt;
+        private set => SetProperty(ref _lastUpdatedAt, value);
+    }
+
+    public JobStatus Status
+    {
+        get => _status;
+        private set
+        {
+            if (SetProperty(ref _status, value))
+                OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
+    public string JobFolder
+    {
+        get => _jobFolder;
+        private set => SetProperty(ref _jobFolder, value);
+    }
+
+    public string DisplayName
+    {
+        get => _displayName;
+        private set => SetProperty(ref _displayName, value);
+    }
+
+    public string? JobDefinitionName
+    {
+        get => _jobDefinitionName;
+        private set => SetProperty(ref _jobDefinitionName, value);
+    }
+
+    public bool IsGroup
+    {
+        get => _isGroup;
+        private set
+        {
+            if (SetProperty(ref _isGroup, value))
+                OnPropertyChanged(nameof(Kind));
+        }
+    }
+
+    public int ChildCount
+    {
+        get => _childCount;
+        private set
+        {
+            if (SetProperty(ref _childCount, value))
+                OnPropertyChanged(nameof(Kind));
+        }
+    }
+
+    public bool HasFailures
+    {
+        get => _hasFailures;
+        private set
+        {
+            if (SetProperty(ref _hasFailures, value))
+                OnPropertyChanged(nameof(StatusText));
+        }
+    }
+
+    public string Kind => IsGroup ? $"Group ({ChildCount})" : "Run";
+    public string StatusText => HasFailures ? "Failed" : Status.ToString();
+
+    public void Update(JobRunRowViewModel source)
+    {
+        RunId = source.RunId;
+        CreatedAt = source.CreatedAt;
+        LastUpdatedAt = source.LastUpdatedAt;
+        Status = source.Status;
+        JobFolder = source.JobFolder;
+        DisplayName = source.DisplayName;
+        JobDefinitionName = source.JobDefinitionName;
+        IsGroup = source.IsGroup;
+        ChildCount = source.ChildCount;
+        HasFailures = source.HasFailures;
+        OnPropertyChanged(nameof(Kind));
+        OnPropertyChanged(nameof(StatusText));
+    }
+
+    private void Update(JobSummaryDto summary, JobStatusDto? statusHint)
     {
         RunId = summary.RunId;
         CreatedAt = summary.CreatedAt;
@@ -732,12 +878,14 @@ public sealed class JobRunRowViewModel
         JobFolder = summary.JobFolder;
         DisplayName = string.IsNullOrWhiteSpace(summary.DisplayName) ? "Run" : summary.DisplayName;
         JobDefinitionName = summary.JobDefinitionName;
+        IsGroup = false;
+        ChildCount = 0;
         HasFailures = HasFailureCounts(statusHint);
     }
 
-    public JobRunRowViewModel(
+    private void Update(
         JobGroupSummaryDto summary,
-        IReadOnlyDictionary<string, JobStatusDto>? statusHints = null)
+        IReadOnlyDictionary<string, JobStatusDto>? statusHints)
     {
         RunId = summary.GroupId;
         CreatedAt = summary.CreatedAt;
@@ -755,19 +903,6 @@ public sealed class JobRunRowViewModel
             statusHints.TryGetValue(c.RunId, out var hint) &&
             HasFailureCounts(hint));
     }
-
-    public string RunId { get; }
-    public DateTimeOffset CreatedAt { get; }
-    public DateTimeOffset? LastUpdatedAt { get; }
-    public JobStatus Status { get; }
-    public string JobFolder { get; }
-    public string DisplayName { get; }
-    public string? JobDefinitionName { get; }
-    public bool IsGroup { get; }
-    public int ChildCount { get; }
-    public string Kind => IsGroup ? $"Group ({ChildCount})" : "Run";
-    public bool HasFailures { get; }
-    public string StatusText => HasFailures ? "Failed" : Status.ToString();
 
     private static bool HasFailureCounts(JobStatusDto? status) =>
         status is { Failed: > 0 } or { VerificationFailed: > 0 };

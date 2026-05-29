@@ -1233,34 +1233,11 @@
                     </Grid.RowDefinitions>
 
                     <Grid Grid.Row="0" Margin="0,0,0,8">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="*" />
-                            <ColumnDefinition Width="Auto" />
-                        </Grid.ColumnDefinitions>
                         <TextBlock AutomationProperties.AutomationId="NewJob.RunProgressTitle"
                                    Text="{Binding DataContext.RunProgressTitle, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                    FontWeight="Bold"
                                    VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" />
-                        <StackPanel Grid.Column="1"
-                                    Orientation="Horizontal"
-                                    HorizontalAlignment="Right">
-                            <Button Content="Refresh"
-                                    Command="{Binding RefreshCommand}"
-                                    Margin="0,0,8,0"
-                                    Padding="10,3" />
-                            <Button Content="Pause"
-                                    Command="{Binding PauseCommand}"
-                                    Margin="0,0,8,0"
-                                    Padding="10,3" />
-                            <Button Content="Resume"
-                                    Command="{Binding ResumeCommand}"
-                                    Margin="0,0,8,0"
-                                    Padding="10,3" />
-                            <Button Content="Cancel"
-                                    Command="{Binding CancelCommand}"
-                                    Padding="10,3" />
-                        </StackPanel>
                     </Grid>
 
                     <Border Grid.Row="1"
@@ -1317,19 +1294,19 @@
                         </Grid>
                     </Border>
 
-                    <DataGrid AutomationProperties.AutomationId="NewJob.RunProgressEvents"
+                    <DataGrid x:Name="RunProgressEventsGrid"
+                              AutomationProperties.AutomationId="NewJob.RunProgressEvents"
                               Grid.Row="2"
-                              ItemsSource="{Binding Events}"
+                              ItemsSource="{Binding LiveFileEvents}"
                               AutoGenerateColumns="False"
                               IsReadOnly="True"
                               HeadersVisibility="Column"
                               MinHeight="260">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="55" />
                             <DataGridTextColumn Header="Time" Binding="{Binding Timestamp.LocalDateTime}" Width="145" />
-                            <DataGridTextColumn Header="File" Binding="{Binding RelativePath}" Width="2*" />
-                            <DataGridTextColumn Header="State" Binding="{Binding ToState}" Width="150" />
-                            <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="3*" />
+                            <DataGridTextColumn Header="File" Binding="{Binding DisplayPath}" Width="2*" />
+                            <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150" />
+                            <DataGridTextColumn Header="Message" Binding="{Binding DisplayMessage}" Width="3*" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </Grid>
@@ -1455,6 +1432,35 @@
                         </Style>
                     </Button.Style>
                 </Button>
+
+                <StackPanel Grid.Column="2"
+                            Orientation="Horizontal"
+                            HorizontalAlignment="Right">
+                    <StackPanel.Style>
+                        <Style TargetType="StackPanel">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </StackPanel.Style>
+                    <Button Content="Pause"
+                            Command="{Binding RunDetails.PauseCommand}"
+                            Margin="0,0,8,0"
+                            Padding="14,4"
+                            VerticalAlignment="Center" />
+                    <Button Content="Resume"
+                            Command="{Binding RunDetails.ResumeCommand}"
+                            Margin="0,0,8,0"
+                            Padding="14,4"
+                            VerticalAlignment="Center" />
+                    <Button Content="Cancel"
+                            Command="{Binding RunDetails.CancelCommand}"
+                            Padding="14,4"
+                            VerticalAlignment="Center" />
+                </StackPanel>
             </Grid>
     </Grid>
 </UserControl>

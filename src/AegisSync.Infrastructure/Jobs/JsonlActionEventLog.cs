@@ -40,12 +40,22 @@ public sealed class JsonlActionEventLog : IActionEventLog
     {
         if (!File.Exists(_path)) yield break;
 
-        using var reader = new StreamReader(_path, Encodings.Utf8NoBom);
+        await using var stream = new FileStream(
+            _path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            options: FileOptions.Asynchronous | FileOptions.SequentialScan);
+        using var reader = new StreamReader(stream, Encodings.Utf8NoBom, leaveOpen: false);
         string? line;
         while ((line = await reader.ReadLineAsync(cancellationToken)) is not null)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
-            using var doc = JsonDocument.Parse(line);
+            using var doc = TryParseEventLine(line);
+            if (doc is null)
+                yield break;
+
             var root = doc.RootElement;
             yield return new ActionEvent
             {
@@ -58,6 +68,18 @@ public sealed class JsonlActionEventLog : IActionEventLog
                 Details = root.TryGetProperty("details", out var d) && d.ValueKind == JsonValueKind.Object
                     ? ReadDetails(d) : null
             };
+        }
+    }
+
+    private static JsonDocument? TryParseEventLine(string line)
+    {
+        try
+        {
+            return JsonDocument.Parse(line);
+        }
+        catch (JsonException)
+        {
+            return null;
         }
     }
 

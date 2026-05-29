@@ -23,6 +23,7 @@ public sealed class JobDetailsViewModelTests
 
         Assert.Equal(JobStatus.Completed, vm.Status?.Status);
         Assert.Single(vm.Events);
+        Assert.Single(vm.LiveFileEvents);
         Assert.NotNull(vm.Report);
     }
 
@@ -39,13 +40,110 @@ public sealed class JobDetailsViewModelTests
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
         Assert.Single(vm.Events);
+        Assert.Single(vm.LiveFileEvents);
 
         client.EventsByRun["run-1"].Add(
             new ActionEventDto(1, "act-0001", Now, ActionState.CopyingToStaging, ActionState.Finalized, "b"));
 
         await vm.RefreshAsync();
         Assert.Equal(2, vm.Events.Count);
-        Assert.Contains("Finalized", vm.LatestActivityText);
+        Assert.Single(vm.LiveFileEvents);
+        Assert.Equal(ActionState.Finalized, vm.LiveFileEvents[0].ToState);
+        Assert.Equal("b", vm.LiveFileEvents[0].Message);
+        Assert.Contains("Done", vm.LatestActivityText);
+    }
+
+    [Fact]
+    public async Task Refresh_UpdatesLiveFileRowsByFileAndMovesLatestToTail()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Running);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.CopyingToStaging, "copy a", "a.jpg"),
+            new ActionEventDto(1, "act-0002", Now, ActionState.Approved, ActionState.CopyingToStaging, "copy b", "b.jpg")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal(["a.jpg", "b.jpg"], vm.LiveFileEvents.Select(e => e.DisplayPath));
+
+        client.EventsByRun["run-1"].Add(
+            new ActionEventDto(2, "act-0001", Now.AddSeconds(1), ActionState.CopyingToStaging, ActionState.Finalized, "done a", "a.jpg"));
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(3, vm.Events.Count);
+        Assert.Equal(2, vm.LiveFileEvents.Count);
+        Assert.Equal(["b.jpg", "a.jpg"], vm.LiveFileEvents.Select(e => e.DisplayPath));
+        Assert.Equal(ActionState.Finalized, vm.LiveFileEvents[1].ToState);
+        Assert.Equal("done a", vm.LiveFileEvents[1].Message);
+    }
+
+    [Fact]
+    public async Task Load_UsesPlainLanguageForLiveFileRows()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(
+                0,
+                "act-0001",
+                Now,
+                ActionState.DestinationVerifying,
+                ActionState.Finalized,
+                "Endpoint finalized.",
+                "photo.jpg")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        var row = Assert.Single(vm.LiveFileEvents);
+        Assert.Equal("Done", row.DisplayState);
+        Assert.Equal("File copied to the destination and verified.", row.DisplayMessage);
+        Assert.Contains("File copied to the destination and verified.", vm.LatestActivityText);
+    }
+
+    [Fact]
+    public async Task Load_DisplaysFailedOutcomeWhenCompletedRunHasFailedActions()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Completed,
+            Now,
+            Now,
+            TotalActions: 205,
+            Approved: 0,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 204,
+            Skipped: 0,
+            Failed: 1,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal("Status: Failed", vm.StatusText);
+        Assert.Contains("Failed=1", vm.PipelineText);
+    }
+
+    [Fact]
+    public async Task Load_DisplaysSucceededOutcomeForCompletedRunWithoutFailures()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal("Status: Succeeded", vm.StatusText);
     }
 
     [Fact]
@@ -89,8 +187,11 @@ public sealed class JobDetailsViewModelTests
         Assert.Contains("68 of 205", vm.ProgressText);
         Assert.Contains("Copying=1", vm.PipelineText);
         Assert.Contains("Brugge/photo.jpg", vm.LatestActivityText);
+        Assert.Single(vm.LiveFileEvents);
+        Assert.Equal("Brugge/photo.jpg", vm.LiveFileEvents[0].DisplayPath);
         Assert.True(vm.HasProgress);
         Assert.True(vm.HasEvents);
+        Assert.True(vm.HasLiveFileEvents);
     }
 
     [Fact]
@@ -151,6 +252,8 @@ public sealed class JobDetailsViewModelTests
         Assert.Contains("Copying=1", vm.PipelineText);
         Assert.Contains("Photos/a.jpg", vm.LatestActivityText);
         Assert.Contains("[Photos] copying", vm.LatestActivityText);
+        Assert.Single(vm.LiveFileEvents);
+        Assert.Equal("Photos/a.jpg", vm.LiveFileEvents[0].DisplayPath);
 
         client.EventsByRun["child-1"].Add(
             new ActionEventDto(1, "act-0001", Now, ActionState.CopyingToStaging, ActionState.Finalized, "done", "Photos/a.jpg"));
@@ -158,7 +261,59 @@ public sealed class JobDetailsViewModelTests
         await vm.RefreshAsync();
 
         Assert.Equal(2, vm.Events.Count);
+        Assert.Single(vm.LiveFileEvents);
+        Assert.Equal(ActionState.Finalized, vm.LiveFileEvents[0].ToState);
         Assert.Contains("[Photos] done", vm.LatestActivityText);
+    }
+
+    [Fact]
+    public async Task LoadGroup_TracksSameRelativePathSeparatelyPerChildRun()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Running, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", @"H:\Jobs", "archive", "Archive", JobStatus.Running, null, Now)
+            ]));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.JobStatuses["child-2"] = new JobStatusDto(
+            "child-2", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.EventsByRun["child-1"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.CopyingToStaging, "copying photos", "shared.jpg")
+        ];
+        client.EventsByRun["child-2"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.CopyingToStaging, "copying archive", "shared.jpg")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group-1");
+
+        Assert.Equal(2, vm.LiveFileEvents.Count);
+        Assert.Equal(["Photos: shared.jpg", "Archive: shared.jpg"], vm.LiveFileEvents.Select(e => e.DisplayPath));
+
+        client.EventsByRun["child-1"].Add(
+            new ActionEventDto(1, "act-0001", Now.AddSeconds(1), ActionState.CopyingToStaging, ActionState.Finalized, "photos done", "shared.jpg"));
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(2, vm.LiveFileEvents.Count);
+        Assert.Equal(["Archive: shared.jpg", "Photos: shared.jpg"], vm.LiveFileEvents.Select(e => e.DisplayPath));
+        Assert.Equal(ActionState.Finalized, vm.LiveFileEvents[1].ToState);
+        Assert.Equal(ActionState.CopyingToStaging, vm.LiveFileEvents[0].ToState);
     }
 
     [Fact]

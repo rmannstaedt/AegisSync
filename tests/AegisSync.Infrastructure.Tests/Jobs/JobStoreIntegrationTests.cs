@@ -83,6 +83,41 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task EventLog_ReadAll_AllowsConcurrentWriterAndIgnoresPartialTrailingLine()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-live-read"));
+        var eventLogPath = Path.Combine(job.JobFolder, "action-events.jsonl");
+
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "first"
+        });
+
+        await using var stream = new FileStream(
+            eventLogPath,
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.Read,
+            bufferSize: 4096,
+            useAsync: true);
+        var partial = System.Text.Encoding.UTF8.GetBytes("{\"actionId\"");
+        await stream.WriteAsync(partial);
+        await stream.FlushAsync();
+
+        var events = new List<ActionEvent>();
+        await foreach (var e in job.EventLog.ReadAllAsync()) events.Add(e);
+
+        var ev = Assert.Single(events);
+        Assert.Equal("act-0001", ev.ActionId);
+        Assert.Equal(ActionState.CopyingToStaging, ev.ToState);
+    }
+
+    [Fact]
     public async Task WriteCurrentState_WritesValidJson()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
