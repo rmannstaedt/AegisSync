@@ -64,6 +64,29 @@ public partial class JobsView : UserControl
     private async void OnEditDefinitionClick(object sender, RoutedEventArgs e) =>
         await OpenSelectedDefinitionEditorAsync();
 
+    private async void OnCopyDefinitionClick(object sender, RoutedEventArgs e) =>
+        await OpenSelectedDefinitionCopyEditorAsync();
+
+    private async void OnDeleteDefinitionClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not JobsListViewModel { SelectedDefinition: { } selected } vm)
+            return;
+
+        var owner = Window.GetWindow(this);
+        var confirmed = MessageBox.Show(
+            owner,
+            $"Delete job '{selected.Name}'?\n\nThis removes the saved job definition. Existing run history is not deleted.",
+            "Delete job",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+
+        if (confirmed != MessageBoxResult.Yes)
+            return;
+
+        await vm.DeleteSelectedDefinitionAsync();
+    }
+
     private async void OnDefinitionGridMouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         if (sender is DataGrid { SelectedItem: JobDefinitionRowViewModel })
@@ -84,10 +107,29 @@ public partial class JobsView : UserControl
         if (!await vm.LoadSelectedDefinitionForEditingAsync())
             return;
 
+        OpenDefinitionEditorWindow(vm, editor, "Edit job definition");
+    }
+
+    private async Task OpenSelectedDefinitionCopyEditorAsync()
+    {
+        if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
+            return;
+
+        if (!await vm.PrepareSelectedDefinitionCopyForEditingAsync())
+            return;
+
+        OpenDefinitionEditorWindow(vm, editor, "Copy job");
+    }
+
+    private void OpenDefinitionEditorWindow(
+        JobsListViewModel vm,
+        ProfileEditorViewModel editor,
+        string title)
+    {
         var owner = Window.GetWindow(this);
         var window = new Window
         {
-            Title = "Edit job definition",
+            Title = title,
             Owner = owner,
             FontSize = 14,
             Width = 1050,

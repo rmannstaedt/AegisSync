@@ -17,7 +17,7 @@ public partial class SetupWindow : Window
 
         var confirmed = MessageBox.Show(
             this,
-            "Clear all AegisSync jobs, profiles, drafts, and run data? This does not delete your source or destination folders.",
+            "Clear all AegisSync jobs, profiles, and run data? This does not delete your source or destination folders.",
             "Clear all data",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,

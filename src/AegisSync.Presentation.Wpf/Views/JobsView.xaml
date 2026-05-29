@@ -121,22 +121,29 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Grid.Column="0" Grid.ColumnSpan="3" Orientation="Horizontal" Margin="0,0,0,8">
+        <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Margin="0,0,8,8">
             <TextBlock Text="Jobs" FontSize="22" FontWeight="Bold" />
-            <Button AutomationProperties.AutomationId="Jobs.Refresh"
-                    Content="Refresh" Command="{Binding RefreshCommand}" Margin="16,0,0,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.Run"
-                    Content="Run" Command="{Binding RunCommand}" Margin="8,0,0,0" Padding="10,3" />
-            <Button AutomationProperties.AutomationId="Jobs.EditDefinition"
-                    Content="Edit" Click="OnEditDefinitionClick" IsEnabled="{Binding CanEditDefinition}"
-                    Margin="8,0,0,0" Padding="10,3" />
+                    Content="Run" Command="{Binding RunCommand}" Margin="16,0,0,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.DeepVerify"
                     Content="Deep verify" Command="{Binding StartDeepVerificationCommand}"
                     Margin="8,0,0,0" Padding="10,3" />
             <TextBlock AutomationProperties.AutomationId="Jobs.StatusMessage"
-                       Margin="20,0,0,0" Foreground="DarkGreen" Text="{Binding StatusMessage}" />
+                       Margin="16,0,0,0" Foreground="DarkGreen" Text="{Binding StatusMessage}" />
             <TextBlock AutomationProperties.AutomationId="Jobs.ErrorMessage"
-                       Margin="20,0,0,0" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
+                       Margin="16,0,0,0" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Margin="0,0,0,8" HorizontalAlignment="Right">
+            <Button AutomationProperties.AutomationId="Jobs.EditDefinition"
+                    Content="Edit" Click="OnEditDefinitionClick" IsEnabled="{Binding CanEditDefinition}"
+                    Margin="0,0,8,0" Padding="10,3" />
+            <Button AutomationProperties.AutomationId="Jobs.CopyDefinition"
+                    Content="Copy" Click="OnCopyDefinitionClick" IsEnabled="{Binding CanCopyDefinition}"
+                    Margin="0,0,8,0" Padding="10,3" />
+            <Button AutomationProperties.AutomationId="Jobs.DeleteDefinition"
+                    Content="Delete" Click="OnDeleteDefinitionClick" IsEnabled="{Binding CanDeleteDefinition}"
+                    Padding="10,3" />
         </StackPanel>
 
         <GroupBox Grid.Row="1" Grid.Column="0" Header="Named jobs" Margin="0,0,8,0">

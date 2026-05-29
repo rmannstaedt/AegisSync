@@ -44,7 +44,7 @@ plan-review step:
 Create job  ->  Prepare run  ->  Plan review  ->  Run  ->  Status
 ```
 
-In the UI, saved named jobs start a **Run** flow whose last step is plan approval. The final
+In the UI, saved named jobs start a **Run** flow whose last step is reviewing the generated plan. The final
 user-facing command is **Run**; internal submit artifacts remain an implementation detail of the
 master service.
 
@@ -82,7 +82,7 @@ content area fills the rest.
 Nav destinations:
 
 - **Jobs** — default landing. Running jobs + recent jobs.
-- **Add job** — editor to create a new named job, optionally copied from the selected job.
+- **Add job** — editor to create a new named job. Use the Jobs-page `Copy` command to clone a selected job.
 - **Profiles** — saved folder-pair sets.
 - **Reports** — full history of reports, independent of any single job's details page.
 
@@ -128,7 +128,8 @@ split by severity (`UI-PREFLIGHT-001`):
 scan + compare runs on the master service in the same screen. Live progress shows the current stage
 and which compare mode is being used (`UI-COMPARE-002`). If the user goes Back while scan/plan work
 is still running, the UI asks whether to stop preparation and return. The result is either a
-proposed plan (advance to plan review) or an explainable failure (`UI-COMPARE-001`).
+proposed plan that pauses on the Prepare-run screen until the user chooses to review it, or an
+explainable failure (`UI-COMPARE-001`).
 
 ### 5.4 Step 3 — Plan review
 
@@ -150,7 +151,7 @@ The heart of the wizard.
 | ...                                                                            |
 +--------------------------------------------------------------------------------+
 
-[ Back ]     [ Save as draft ]                                      [ Run ]
+[ Back ]                                                            [ Run ]
 ```
 
 Required behaviours:
@@ -197,9 +198,9 @@ There is no plain "Keep both" option. Numbered-duplicate wording is explicit (`U
 ### 5.5 Execution handoff
 
 There is no separate user-facing Submit page in the primary WPF flow. The plan review page is the
-final review surface. Once the plan is approved, the `Run` command:
+final review surface. Pressing `Run` from that reviewed plan surface:
 
-1. Posts the approved plan to the master service over the control channel (`UI-EXEC-001`,
+1. Posts the reviewed plan to the master service over the control channel (`UI-EXEC-001`,
    `UI-EXEC-002`).
 2. Navigates to **Jobs** and selects the newly created running job.
 
@@ -329,7 +330,7 @@ source job. This is `UI-REPORT-002` — report history is browseable.
 
 | Trigger                          | UI treatment                                                                                                           |
 |----------------------------------|------------------------------------------------------------------------------------------------------------------------|
-| Deletion actions present         | Inline red banner: "This reviewed plan will delete files or folders. Nothing is deleted until you approve the plan." (`UI-WARN-001`) |
+| Deletion actions present         | Inline red banner: "This reviewed plan will delete files or folders. Nothing is deleted unless you press Run." (`UI-WARN-001`) |
 | Verification set to None         | Persistent red banner on plan review and on job details (`UI-WARN-003`)                                                |
 | Source-changed file detected     | Action badged `Unstable` and counted separately (`UI-WARN-005`)                                                        |
 | Unresolved conflicts present     | Approve disabled with tooltip (`UI-WARN-004`)                                                                          |

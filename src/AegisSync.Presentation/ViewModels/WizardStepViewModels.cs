@@ -176,7 +176,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
         OnPropertyChanged(nameof(IsReady));
     }
 
-    public void LoadDraftPairs(IReadOnlyList<WizardPair> pairs)
+    public void LoadPairs(IReadOnlyList<WizardPair> pairs)
     {
         Reset();
         if (pairs.Count == 0)
@@ -315,7 +315,7 @@ public partial class PreflightStepViewModel : ObservableObject
                     ? "OK to proceed, with one warning to review."
                     : $"OK to proceed, with {WarningCount:N0} warnings to review.";
 
-            return "OK to proceed.";
+            return "Preflight passed.";
         }
     }
 
@@ -338,7 +338,7 @@ public partial class PreflightStepViewModel : ObservableObject
             if (WarningCount > 0)
                 return "You can continue, but review the warning below before approving the plan.";
 
-            return "No blocking problems were found.";
+            return "No blocking preflight problems were found.";
         }
     }
 
@@ -452,7 +452,7 @@ public partial class CompareStepViewModel : ObservableObject
         ? ""
         : HasNoActions
             ? "No changes found."
-            : $"Plan ready: {PlanResult.TotalActions:N0} action(s).";
+            : $"Plan ready: {FormatCount(PlanResult.TotalActions, "action", "actions")}.";
     public string PlanGuidanceText => PlanResult is null
         ? ""
         : HasNoActions
@@ -492,27 +492,25 @@ public partial class CompareStepViewModel : ObservableObject
             // Tests can drive non-hash mode by setting pair.CompareMode = Fast.
             var hash = pair.CompareMode == CompareMode.Checksum;
 
-            StatusMessage = "Scanning left side...";
-            var leftTask = await _client.StartScanTaskAsync(new ScanRequestDto(pair.LeftPath, hash), ct);
-            LeftManifest = (await WaitForTaskAsync(leftTask, "Scanning left side...", ct)).ScanResult
-                ?? throw new InvalidOperationException("Left scan completed without a result.");
+            LeftManifest = await RunScanStepAsync(
+                "Source scan",
+                pair.LeftPath,
+                hash,
+                allowMissingAsEmpty: false,
+                "Scanning left side...",
+                ct);
 
-            StatusMessage = "Scanning right side...";
-            var rightTask = await _client.StartScanTaskAsync(
-                new ScanRequestDto(pair.RightPath, hash, AllowMissingAsEmpty: true), ct);
-            RightManifest = (await WaitForTaskAsync(rightTask, "Scanning right side...", ct)).ScanResult
-                ?? throw new InvalidOperationException("Right scan completed without a result.");
+            RightManifest = await RunScanStepAsync(
+                "Destination scan",
+                pair.RightPath,
+                hash,
+                allowMissingAsEmpty: true,
+                "Scanning right side...",
+                ct);
 
-            StatusMessage = "Building plan...";
-            var planTask = await _client.StartPlanTaskAsync(new PlanRequestDto(
-                LeftManifestPath: LeftManifest.ManifestPath,
-                RightManifestPath: RightManifest.ManifestPath,
-                SyncMode: pair.SyncMode.ToString(),
-                CompareMode: pair.CompareMode.ToString()), ct);
-            PlanResult = (await WaitForTaskAsync(planTask, "Building plan...", ct)).PlanResult
-                ?? throw new InvalidOperationException("Plan task completed without a result.");
+            PlanResult = await RunPlanStepAsync(pair, LeftManifest, RightManifest, ct);
 
-            StatusMessage = $"Plan ready: {PlanResult.TotalActions} action(s).";
+            StatusMessage = $"Plan ready: {FormatCount(PlanResult.TotalActions, "action", "actions")}.";
         }
         catch (OperationCanceledException)
         {
@@ -536,6 +534,74 @@ public partial class CompareStepViewModel : ObservableObject
             OnPropertyChanged(nameof(CanCancel));
             CancelCommand.NotifyCanExecuteChanged();
         }
+    }
+
+    private static string FormatCount(long count, string singular, string plural) =>
+        $"{count:N0} {(count == 1 ? singular : plural)}";
+
+    private async Task<ScanResultDto> RunScanStepAsync(
+        string operation,
+        string folder,
+        bool hash,
+        bool allowMissingAsEmpty,
+        string status,
+        CancellationToken ct)
+    {
+        try
+        {
+            StatusMessage = status;
+            var task = await _client.StartScanTaskAsync(
+                new ScanRequestDto(folder, hash, allowMissingAsEmpty),
+                ct);
+            return (await WaitForTaskAsync(task, status, ct)).ScanResult
+                ?? throw new InvalidOperationException($"{operation} completed without a result.");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(FormatStepFailure(operation, folder, ex), ex);
+        }
+    }
+
+    private async Task<PlanResultDto> RunPlanStepAsync(
+        WizardPair pair,
+        ScanResultDto leftManifest,
+        ScanResultDto rightManifest,
+        CancellationToken ct)
+    {
+        const string operation = "Plan build";
+        var subject = $"{pair.LeftPath} -> {pair.RightPath}";
+
+        try
+        {
+            StatusMessage = "Building plan...";
+            var task = await _client.StartPlanTaskAsync(new PlanRequestDto(
+                LeftManifestPath: leftManifest.ManifestPath,
+                RightManifestPath: rightManifest.ManifestPath,
+                SyncMode: pair.SyncMode.ToString(),
+                CompareMode: pair.CompareMode.ToString()), ct);
+            return (await WaitForTaskAsync(task, "Building plan...", ct)).PlanResult
+                ?? throw new InvalidOperationException("Plan task completed without a result.");
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(FormatStepFailure(operation, subject, ex), ex);
+        }
+    }
+
+    private static string FormatStepFailure(string operation, string subject, Exception ex)
+    {
+        var message = ex.Message;
+        return string.IsNullOrWhiteSpace(subject)
+            ? $"{operation} failed.{Environment.NewLine}{message}"
+            : $"{operation} failed for {subject}.{Environment.NewLine}{message}";
     }
 
     private async Task<WizardTaskDto> WaitForTaskAsync(
@@ -575,7 +641,10 @@ public partial class CompareStepViewModel : ObservableObject
         var stage = string.IsNullOrWhiteSpace(progress.Stage) ? fallbackStage : progress.Stage;
         if (progress.FilesProcessed > 0 || progress.BytesProcessed > 0 || progress.ErrorCount > 0)
         {
-            StatusMessage = $"{stage} {progress.FilesProcessed:N0} file(s), {progress.BytesProcessed:N0} byte(s), {progress.ErrorCount:N0} error(s)";
+            StatusMessage =
+                $"{stage} {FormatCount(progress.FilesProcessed, "file", "files")}, " +
+                $"{FormatCount(progress.BytesProcessed, "byte", "bytes")}, " +
+                $"{FormatCount(progress.ErrorCount, "error", "errors")}";
         }
         else
         {
@@ -622,9 +691,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     [ObservableProperty]
     private string? _reasonFilter;
-
-    [ObservableProperty]
-    private bool _isApproved;
 
     [ObservableProperty]
     private string? _safetyWarningText;
@@ -681,7 +747,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = "All";
         ReasonFilter = "All";
         SelectedViewMode = SyncPlanViewMode.GroupedByFolder;
-        IsApproved = false;
         SafetyWarningText = BuildSafetyWarning(sources);
         ApplyFilters();
         NotifyPlanStatsChanged();
@@ -703,7 +768,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = null;
         ReasonFilter = null;
         SelectedViewMode = SyncPlanViewMode.GroupedByFolder;
-        IsApproved = false;
         SafetyWarningText = null;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
@@ -712,7 +776,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public bool HasPlan => Review.HasPlan;
     public bool HasActions => Actions.Count > 0;
     public bool HasNoActions => HasPlan && Actions.Count == 0;
-    public bool CanAdvance => HasNoActions || IsApproved;
+    public bool CanAdvance => HasPlan;
     public bool HasSafetyWarning => !string.IsNullOrWhiteSpace(SafetyWarningText);
     public string PlanPath => Review.PlanPathDisplay;
     public string ReviewStatusText => !HasPlan
@@ -723,12 +787,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public string ReviewGuidanceText => !HasPlan
         ? ""
         : HasNoActions
-            ? "This run is already up to date. There is nothing to approve or run."
-            : "Choose which actions to include, then approve the reviewed plan before continuing.";
-    public string ApprovalHeading => HasNoActions ? "No approval needed" : "Plan approval";
-    public string ApprovalHelpText => HasNoActions
-        ? "There are no planned actions for this run."
-        : "Approve the reviewed plan before continuing.";
+            ? "This run is already up to date. There is nothing to change or run."
+            : "Choose which actions to include, then press Run to start.";
     public string RunDirectionText => Review.RunDirectionText;
     public PlanApprovalRequestDto? ToApprovalRequest() => Plan is null
         ? null
@@ -755,7 +815,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ? ""
         : HasNoActions
             ? "0 actions · no changes found"
-        : $"{Review.Summary.TotalActions:N0} action(s)  ·  Copy new={Review.Summary.CopyNew:N0}  ·  Overwrite={Review.Summary.CopyOverwrite:N0}  ·  Verify={Review.Summary.Verify:N0}  ·  Report={Review.Summary.Report:N0}  ·  data≈{FormatDisplayBytes(Review.Summary.TotalCopyBytes)}";
+        : $"{FormatCount(Review.Summary.TotalActions, "action", "actions")}  ·  Copy new={Review.Summary.CopyNew:N0}  ·  Overwrite={Review.Summary.CopyOverwrite:N0}  ·  Verify={Review.Summary.Verify:N0}  ·  Report={Review.Summary.Report:N0}  ·  data≈{FormatDisplayBytes(Review.Summary.TotalCopyBytes)}";
 
     public int AllCount => Actions.Count;
     public int CopyNewCount => CountType("CopyNew");
@@ -773,12 +833,12 @@ public partial class PlanReviewStepViewModel : ObservableObject
         .Sum(a => a.ExpectedSizeBytes ?? 0);
     public string Statistics => !HasPlan
         ? ""
-        : $"Showing {FilteredCount:N0} of {AllCount:N0} action(s)  ·  data≈{FormatDisplayBytes(FilteredBytes)}  ·  include={ProcessCount:N0}  ·  skip={IgnoreCount:N0}";
+        : $"Showing {FilteredCount:N0} of {FormatCount(AllCount, "action", "actions")}  ·  data≈{FormatDisplayBytes(FilteredBytes)}  ·  include={ProcessCount:N0}  ·  skip={IgnoreCount:N0}";
     public string ExecutionSummary => !HasPlan
         ? ""
         : HasNoActions
             ? "Nothing will be run because no changes were found."
-            : $"Ready to run: {IncludedActionCount:N0} included action(s), {SkippedActionCount:N0} skipped, data≈{FormatDisplayBytes(IncludedBytes)}.";
+            : $"Ready to run: {FormatCount(IncludedActionCount, "included action", "included actions")}, {FormatCount(SkippedActionCount, "skipped action", "skipped actions")}, data≈{FormatDisplayBytes(IncludedBytes)}.";
     public string CurrentReviewContextText => SelectedViewMode == SyncPlanViewMode.TreeWithFilePath
         ? GetViewportFolderPathText(ViewportReviewRow ?? SelectedReviewRow ?? ReviewRows.FirstOrDefault())
         : SelectedDetails?.ContextText ?? "Select a row to see its folder context.";
@@ -847,7 +907,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
     partial void OnTypeFilterChanged(string? value) => ApplyFilters();
     partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
     partial void OnReasonFilterChanged(string? value) => ApplyFilters();
-    partial void OnIsApprovedChanged(bool value) => OnPropertyChanged(nameof(CanAdvance));
     partial void OnSafetyWarningTextChanged(string? value) => OnPropertyChanged(nameof(HasSafetyWarning));
     partial void OnSelectedViewModeChanged(SyncPlanViewMode value)
     {
@@ -1324,6 +1383,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
         return bytes == 0 ? "0 KB" : "<1 KB";
     }
 
+    private static string FormatCount(long count, string singular, string plural) =>
+        $"{count:N0} {(count == 1 ? singular : plural)}";
+
     private void NotifyPlanStatsChanged()
     {
         OnPropertyChanged(nameof(HasPlan));
@@ -1333,13 +1395,10 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSafetyWarning));
         OnPropertyChanged(nameof(Review));
         OnPropertyChanged(nameof(PlanPath));
-        OnPropertyChanged(nameof(IsApproved));
         OnPropertyChanged(nameof(SafetyWarningText));
         OnPropertyChanged(nameof(ReviewStatusText));
         OnPropertyChanged(nameof(ReviewGuidanceText));
         OnPropertyChanged(nameof(RunDirectionText));
-        OnPropertyChanged(nameof(ApprovalHeading));
-        OnPropertyChanged(nameof(ApprovalHelpText));
         OnPropertyChanged(nameof(Summary));
         OnPropertyChanged(nameof(AllCount));
         OnPropertyChanged(nameof(CopyNewCount));

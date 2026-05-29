@@ -37,8 +37,8 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(0, vm.ErrorCount);
         Assert.Equal(1, vm.InfoCount);
         Assert.True(vm.HasIssues);
-        Assert.Equal("OK to proceed.", vm.PreflightStatusText);
-        Assert.Equal("No blocking problems were found.", vm.PreflightGuidanceText);
+        Assert.Equal("Preflight passed.", vm.PreflightStatusText);
+        Assert.Equal("No blocking preflight problems were found.", vm.PreflightGuidanceText);
     }
 
     [Fact]
@@ -109,6 +109,30 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public async Task CompareStep_Run_SourceScanFailure_SurfacesOperationAndPath()
+    {
+        var client = new FakeMasterControlClient
+        {
+            ScanResultFactory = _ => throw new UnauthorizedAccessException("Access to the path is denied.")
+        };
+        var vm = new CompareStepViewModel(client);
+
+        await vm.RunAsync(new WizardPair
+        {
+            LeftPath = @"C:\L",
+            RightPath = @"D:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum
+        });
+
+        Assert.False(vm.HasResult);
+        Assert.NotNull(vm.ErrorMessage);
+        Assert.Contains("Source scan failed", vm.ErrorMessage);
+        Assert.Contains(@"C:\L", vm.ErrorMessage);
+        Assert.Contains("Access to the path is denied.", vm.ErrorMessage);
+    }
+
+    [Fact]
     public void PlanReviewStep_Load_PopulatesActionsAndSummary()
     {
         var vm = new PlanReviewStepViewModel();
@@ -135,17 +159,11 @@ public sealed class WizardStepViewModelsTests
         Assert.Contains("include=2", vm.Statistics);
         Assert.Contains(vm.DecisionFilters, d => d.Value == "Process" && d.Label.Contains("Include"));
         Assert.False(vm.HasSafetyWarning);
-        Assert.False(vm.IsApproved);
         Assert.True(vm.HasActions);
         Assert.False(vm.HasNoActions);
-        Assert.False(vm.CanAdvance);
+        Assert.True(vm.CanAdvance);
         Assert.Contains("left to right", vm.RunDirectionText);
         Assert.Contains("not a two-way", vm.RunDirectionText);
-
-        vm.IsApproved = true;
-
-        Assert.True(vm.IsApproved);
-        Assert.True(vm.CanAdvance);
     }
 
     [Fact]
@@ -531,10 +549,8 @@ public sealed class WizardStepViewModelsTests
         Assert.False(vm.HasActions);
         Assert.True(vm.HasNoActions);
         Assert.True(vm.CanAdvance);
-        Assert.False(vm.IsApproved);
         Assert.Equal("No changes found.", vm.ReviewStatusText);
-        Assert.Contains("nothing to approve", vm.ReviewGuidanceText);
-        Assert.Equal("No approval needed", vm.ApprovalHeading);
+        Assert.Contains("nothing to change", vm.ReviewGuidanceText);
     }
 
     [Fact]
@@ -558,6 +574,53 @@ public sealed class WizardStepViewModelsTests
 
         Assert.True(vm.HasSafetyWarning);
         Assert.Contains("SUSPICIOUS_NEW_EXTENSION_WAVE", vm.SafetyWarningText);
+    }
+
+    [Fact]
+    public void PlanReviewStep_LoadCombined_UsesPathsForGenericPairWarningLabels()
+    {
+        var vm = new PlanReviewStepViewModel();
+        var suspicious = new PlanResultDto(
+            PlanPath: "p1", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 5000,
+            Actions: Enumerable.Range(1, 50)
+                .Select(i => new PlanActionDto(
+                    $"act-{i:0000}",
+                    $"photos/photo-{i:0000}.jpg",
+                    "CopyNew",
+                    "OnlyInLeft",
+                    100))
+                .ToArray());
+        var quiet = new PlanResultDto(
+            PlanPath: "p2", LeftRoot: @"D:\Docs", RightRoot: @"H:\Docs",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 100,
+            Actions: [new PlanActionDto("act-quiet", "docs/readme.txt", "CopyNew", "OnlyInLeft", 100)]);
+
+        vm.LoadCombined(
+        [
+            SyncPlanReviewSource.FromPair(0, new WizardPair
+            {
+                Id = "pair-1",
+                DisplayName = "Pair 1",
+                LeftPath = @"D:\Photos",
+                RightPath = @"H:\Photos"
+            }, suspicious),
+            SyncPlanReviewSource.FromPair(1, new WizardPair
+            {
+                Id = "docs",
+                DisplayName = "Documents",
+                LeftPath = @"D:\Docs",
+                RightPath = @"H:\Docs"
+            }, quiet)
+        ]);
+
+        Assert.True(vm.HasSafetyWarning);
+        Assert.Contains(@"D:\Photos -> H:\Photos", vm.SafetyWarningText);
+        Assert.DoesNotContain("Pair 1:", vm.SafetyWarningText);
     }
 
     [Fact]

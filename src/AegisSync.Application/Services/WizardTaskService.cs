@@ -238,7 +238,7 @@ public sealed class WizardTaskService
                 {
                     Status = "Failed",
                     CompletedAt = _clock.UtcNow,
-                    ErrorMessage = ex.Message,
+                    ErrorMessage = FormatTaskFailure(ex, current),
                     Progress = current.Progress with { Stage = "Failed." }
                 });
             }
@@ -432,6 +432,34 @@ public sealed class WizardTaskService
 
     private static bool IsTerminal(string status) =>
         status is "Succeeded" or "Failed" or "Cancelled";
+
+    private static string FormatTaskFailure(Exception ex, WizardTaskDto task)
+    {
+        var kind = string.IsNullOrWhiteSpace(task.Kind) ? "Wizard task" : task.Kind;
+        var lines = new List<string> { $"{kind} failed." };
+
+        if (!string.IsNullOrWhiteSpace(task.Progress.Stage))
+            lines.Add($"Stage: {task.Progress.Stage}");
+
+        if (!string.IsNullOrWhiteSpace(task.Progress.CurrentPath))
+            lines.Add($"Current item: {task.Progress.CurrentPath}");
+
+        if (task.Progress.FilesProcessed > 0 ||
+            task.Progress.ErrorCount > 0 ||
+            task.Progress.BytesProcessed > 0)
+        {
+            lines.Add(
+                $"Progress: {FormatCount(task.Progress.FilesProcessed, "file", "files")}, " +
+                $"{FormatCount(task.Progress.ErrorCount, "error", "errors")}, " +
+                $"{FormatCount(task.Progress.BytesProcessed, "byte", "bytes")}.");
+        }
+
+        lines.Add($"{ex.GetType().Name}: {ex.Message}");
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string FormatCount(long count, string singular, string plural) =>
+        $"{count:N0} {(count == 1 ? singular : plural)}";
 
     private static DeepVerificationResultDto ToDeepVerificationResult(
         DeepVerificationReport report,

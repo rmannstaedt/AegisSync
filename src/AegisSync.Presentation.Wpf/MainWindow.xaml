@@ -22,15 +22,15 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Orientation="Horizontal" DataContext="{Binding ServiceStatus}">
+                <StackPanel Grid.Column="0" Orientation="Horizontal">
                     <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
                     <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
-                               Foreground="White" Text="{Binding MasterState}" Margin="0,0,12,0" />
+                               Foreground="White" Text="{Binding ServiceStatus.MasterState}" Margin="0,0,12,0" />
                     <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
-                               Foreground="LightGray" Text="{Binding MasterMessage}" />
+                               Foreground="LightGray" Text="{Binding ServiceStatus.MasterMessage}" />
                     <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
                             Margin="20,0,0,0" Content="Refresh status"
-                            Padding="10,3" Command="{Binding RefreshCommand}" />
+                            Padding="10,3" Command="{Binding RefreshStatusCommand}" />
                 </StackPanel>
 
                 <Button x:Name="SettingsMenuButton"
@@ -74,9 +74,6 @@
                     <Button AutomationProperties.AutomationId="Nav.Jobs"
                             Content="Jobs" Margin="8" Padding="8,6"
                             Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Jobs}" />
-                    <Button AutomationProperties.AutomationId="Nav.Drafts"
-                            Content="Drafts" Margin="8" Padding="8,6"
-                            Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.Drafts}" />
                     <Button AutomationProperties.AutomationId="Nav.Tasks"
                             Content="Tasks" Margin="8" Padding="8,6"
                             Command="{Binding NavigateToCommand}" CommandParameter="{x:Static p:AppPage.WizardTasks}" />
@@ -103,9 +100,6 @@
                             </DataTrigger>
                             <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.NewJob}">
                                 <Setter Property="Content" Value="{Binding NewJob}" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Drafts}">
-                                <Setter Property="Content" Value="{Binding Drafts}" />
                             </DataTrigger>
                             <DataTrigger Binding="{Binding CurrentPage}" Value="{x:Static p:AppPage.Profiles}">
                                 <Setter Property="Content" Value="{Binding Profiles}" />

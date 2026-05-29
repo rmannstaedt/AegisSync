@@ -55,18 +55,18 @@ public sealed class WpfSmokeTests
             Click(window, "Nav.Jobs");
             WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
             Click(window, "Jobs.Run");
-            WaitUntil(() => WaitForElement(window, "NewJob.PlanApproved").IsEnabled,
-                "preparation to finish and plan review to appear");
-            Check(window, "NewJob.PlanApproved");
+            WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
+                "preparation to finish and review-plan button to enable");
+            Click(window, "NewJob.Next");
             WaitUntil(() => WaitForElement(window, "NewJob.Run").IsEnabled,
-                "approved plan to enable Run");
+                "plan review to enable Run");
 
             Click(window, "NewJob.Run");
 
             var submittedRunId = "";
             WaitUntil(() =>
                 {
-                    var text = WaitForElement(window, "NewJob.WizardStatus").Name;
+                    var text = WaitForElement(window, "NewJob.SubmitMessage").Name;
                     const string prefix = "Run started: ";
                     var start = text.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
                     if (start < 0) return false;

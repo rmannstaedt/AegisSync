@@ -12,7 +12,6 @@ public partial class MainWindowViewModel : ObservableObject
     public JobsListViewModel JobsList { get; }
     public JobDetailsViewModel JobDetails { get; }
     public NewJobWizardViewModel NewJob { get; }
-    public DraftsViewModel Drafts { get; }
     public WizardTasksViewModel WizardTasks { get; }
     public ProfilesViewModel Profiles { get; }
     public ReportsListViewModel Reports { get; }
@@ -23,7 +22,6 @@ public partial class MainWindowViewModel : ObservableObject
         JobsListViewModel jobsList,
         JobDetailsViewModel jobDetails,
         NewJobWizardViewModel newJob,
-        DraftsViewModel drafts,
         WizardTasksViewModel wizardTasks,
         ProfilesViewModel profiles,
         ReportsListViewModel reports,
@@ -33,16 +31,10 @@ public partial class MainWindowViewModel : ObservableObject
         JobsList = jobsList;
         JobDetails = jobDetails;
         NewJob = newJob;
-        Drafts = drafts;
         WizardTasks = wizardTasks;
         Profiles = profiles;
         Reports = reports;
         Settings = settings;
-        Drafts.DraftLoaded += (_, _) =>
-        {
-            _newJobReturnPage = AppPage.Drafts;
-            CurrentPage = AppPage.NewJob;
-        };
         JobsList.RunRequested += OnRunRequested;
         NewJob.JobDefinitionSaved += OnJobDefinitionSaved;
         NewJob.ReturnToJobsRequested += (_, _) => CurrentPage = _newJobReturnPage;
@@ -57,6 +49,28 @@ public partial class MainWindowViewModel : ObservableObject
             NewJob.BeginFreshDefinition();
 
         CurrentPage = page;
+    }
+
+    [RelayCommand]
+    public async Task RefreshStatusAsync()
+    {
+        await ServiceStatus.RefreshAsync();
+
+        switch (CurrentPage)
+        {
+            case AppPage.Jobs:
+                await JobsList.RefreshAsync();
+                break;
+            case AppPage.WizardTasks:
+                await WizardTasks.RefreshAsync();
+                break;
+            case AppPage.Profiles:
+                await Profiles.RefreshAsync();
+                break;
+            case AppPage.Reports:
+                await Reports.RefreshAsync();
+                break;
+        }
     }
 
     private async void OnRunAgainRequested(object? sender, string runId)
@@ -86,7 +100,6 @@ public partial class MainWindowViewModel : ObservableObject
     private async void OnDataCleared(object? sender, EventArgs e)
     {
         await JobsList.RefreshAsync();
-        await Drafts.RefreshAsync();
         await Profiles.RefreshAsync();
         await Reports.RefreshAsync();
         CurrentPage = AppPage.Jobs;

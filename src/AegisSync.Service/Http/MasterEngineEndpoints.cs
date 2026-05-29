@@ -261,6 +261,25 @@ public static class MasterEngineEndpoints
             return Results.Ok(ProfileToDto(profile));
         });
 
+        app.MapDelete("/profiles/{name}", (
+            string name,
+            MasterServiceOptions options,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(options.ProfilesFolder))
+                return Results.BadRequest(new { error = "profiles-folder-not-configured" });
+            if (!IsSafeProfileName(name))
+                return Results.BadRequest(new { error = "unsafe-profile-name", name });
+
+            var path = Path.Combine(options.ProfilesFolder, name + ".profile.json");
+            if (!File.Exists(path))
+                return Results.NotFound(new { error = "profile-not-found", name });
+
+            ct.ThrowIfCancellationRequested();
+            File.Delete(path);
+            return Results.Ok(new { name });
+        });
+
         app.MapPost("/profiles", async (
             SaveProfileRequestDto request,
             MasterServiceOptions options,

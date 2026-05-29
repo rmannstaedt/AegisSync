@@ -32,13 +32,11 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         services.AddSingleton<IFolderPicker, WpfFolderPicker>();
         services.AddSingleton<IFileOpener, WpfFileOpener>();
-        services.AddSingleton<IJobDraftStore, JsonJobDraftStore>();
 
         services.AddSingleton<ServiceStatusViewModel>();
         services.AddSingleton<JobsListViewModel>();
         services.AddSingleton<JobDetailsViewModel>();
         services.AddSingleton<NewJobWizardViewModel>();
-        services.AddSingleton<DraftsViewModel>();
         services.AddSingleton<WizardTasksViewModel>();
         services.AddSingleton<ProfilesViewModel>();
         services.AddSingleton<ProfileEditorViewModel>();

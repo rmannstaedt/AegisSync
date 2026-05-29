@@ -6,7 +6,6 @@ public enum AppPage
 {
     Jobs,
     NewJob,
-    Drafts,
     WizardTasks,
     Profiles,
     Reports

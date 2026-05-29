@@ -135,7 +135,7 @@ public partial class MainWindow : Window
     {
         if (DataContext is not MainWindowViewModel vm ||
             vm.JobsList.DefinitionEditor is null ||
-            !await vm.JobsList.PrepareNewDefinitionForEditingAsync())
+            !await vm.JobsList.PrepareEmptyDefinitionForEditingAsync())
         {
             return;
         }

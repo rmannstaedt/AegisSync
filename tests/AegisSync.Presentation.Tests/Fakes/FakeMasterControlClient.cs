@@ -155,6 +155,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<ProfileSummaryDto> Profiles { get; } = [];
     public Dictionary<string, ProfileDto> ProfilesByName { get; } = new(StringComparer.Ordinal);
     public List<SaveProfileRequestDto> SaveProfileCalls { get; } = [];
+    public List<string> DeleteProfileCalls { get; } = [];
     public TaskCompletionSource? ListProfilesDelayGate { get; set; }
     public TaskCompletionSource? ListProfilesRequestedSignal { get; set; }
 
@@ -373,6 +374,14 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             request.Profile.Id,
             request.Profile.Name,
             request.Profile.FolderPairs.Count));
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        DeleteProfileCalls.Add(name);
+        ProfilesByName.Remove(name);
+        Profiles.RemoveAll(p => string.Equals(p.Name, name, StringComparison.Ordinal));
         return Task.CompletedTask;
     }
 }

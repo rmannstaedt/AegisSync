@@ -314,13 +314,15 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task PrepareNewDefinitionForEditing_WithoutSelection_StartsEmptyEditor()
+    public async Task PrepareEmptyDefinitionForEditing_WithSelection_StartsEmptyEditor()
     {
         var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
         var editor = new ProfileEditorViewModel(client);
         var vm = new JobsListViewModel(client, definitionEditor: editor);
 
-        var prepared = await vm.PrepareNewDefinitionForEditingAsync();
+        await vm.RefreshAsync();
+        var prepared = await vm.PrepareEmptyDefinitionForEditingAsync();
 
         Assert.True(prepared);
         Assert.Null(editor.ProfileDisplayName);
@@ -329,7 +331,7 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task PrepareNewDefinitionForEditing_WithSelection_LoadsUnsavedCopy()
+    public async Task PrepareSelectedDefinitionCopyForEditing_WithSelection_LoadsUnsavedCopy()
     {
         var client = new FakeMasterControlClient();
         SeedDefinition(client, "photos", "Photos backup");
@@ -337,7 +339,7 @@ public sealed class JobsListViewModelTests
         var vm = new JobsListViewModel(client, definitionEditor: editor);
 
         await vm.RefreshAsync();
-        var prepared = await vm.PrepareNewDefinitionForEditingAsync();
+        var prepared = await vm.PrepareSelectedDefinitionCopyForEditingAsync();
 
         Assert.True(prepared);
         Assert.Equal("Photos backup copy", editor.ProfileDisplayName);
@@ -359,6 +361,26 @@ public sealed class JobsListViewModelTests
         Assert.True(loaded);
         Assert.Equal("photos", editor.ProfileName);
         Assert.Equal("Photos backup", editor.ProfileDisplayName);
+    }
+
+    [Fact]
+    public async Task DeleteSelectedDefinition_DeletesProfileAndRefreshes()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        SeedDefinition(client, "docs", "Docs backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "photos");
+        await vm.DeleteSelectedDefinitionAsync();
+
+        Assert.Equal(["photos"], client.DeleteProfileCalls);
+        Assert.DoesNotContain(vm.JobDefinitions, d => d.Key == "photos");
+        Assert.Contains(vm.JobDefinitions, d => d.Key == "docs");
+        Assert.Equal("docs", vm.SelectedDefinition?.Key);
+        Assert.Contains("Deleted job 'Photos backup'", vm.StatusMessage);
+        Assert.Null(vm.ErrorMessage);
     }
 
     [Fact]

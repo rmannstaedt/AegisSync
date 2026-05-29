@@ -92,7 +92,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task NextAsync_FromPairs_RunsPreflightThenCompare_AndAdvancesPlanPath()
+    public async Task NextAsync_FromPairs_RunsPreflightThenCompare_AndWaitsBeforePlanReview()
     {
         var client = new FakeMasterControlClient
         {
@@ -115,10 +115,11 @@ public sealed class NewJobWizardViewModelTests
         vm.PairsStep.LeftPath = @"C:\Source";
         vm.PairsStep.RightPath = @"H:\Dest";
 
-        await vm.NextAsync();   // prepare run: preflight, compare, then combined review
-        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
-        Assert.Equal("Plan review", vm.CurrentStepLabel);
-        Assert.False(vm.CanGoNext);
+        await vm.NextAsync();   // prepare run: preflight, compare, then wait before combined review
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Equal("Prepare", vm.CurrentStepLabel);
+        Assert.True(vm.CanGoNext);
+        Assert.Equal("Review plan", vm.NextButtonText);
         Assert.True(vm.HasWizardStatus);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Equal(2, client.ScanCalls.Count);
@@ -127,10 +128,17 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(3, vm.PlanReviewStep.Actions.Count);
         Assert.Equal(3, vm.PlanReviewStep.Review.Summary.TotalActions);
         Assert.Contains("Plan ready", vm.WizardStatusText);
+        Assert.Contains("Preparation complete", vm.WizardStatusText);
+
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal("Plan review", vm.CurrentStepLabel);
+        Assert.False(vm.CanGoNext);
     }
 
     [Fact]
-    public void FinalPlanReview_ApprovalEnablesRun()
+    public void FinalPlanReview_RunIsEnabledWithoutSeparateApproval()
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
         {
@@ -145,10 +153,6 @@ public sealed class NewJobWizardViewModelTests
             TotalCopyBytes: 10,
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
 
-        Assert.False(vm.CanGoNext);
-        Assert.False(vm.CanSubmit);
-
-        vm.PlanReviewStep.IsApproved = true;
         Assert.False(vm.CanGoNext);
         Assert.True(vm.CanSubmit);
         Assert.True(vm.ShowRunButton);
@@ -170,14 +174,13 @@ public sealed class NewJobWizardViewModelTests
             TotalCopyBytes: 0,
             Actions: []));
 
-        Assert.False(vm.PlanReviewStep.IsApproved);
         Assert.False(vm.CanGoNext);
         Assert.False(vm.CanSubmit);
         Assert.False(vm.ShowRunButton);
     }
 
     [Fact]
-    public async Task NextAsync_FromPairs_PreparesAllPairsBeforeCombinedReview()
+    public async Task NextAsync_FromPairs_PreparesAllPairsThenWaitsBeforeCombinedReview()
     {
         var client = new FakeMasterControlClient
         {
@@ -217,16 +220,27 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync();
 
-        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.True(vm.CanGoNext);
+        Assert.True(vm.ShowNextButton);
+        Assert.False(vm.ShowRunButton);
+        Assert.Equal("Review plan", vm.NextButtonText);
         Assert.Equal(2, client.PreflightCalls.Count);
         Assert.Equal(4, client.ScanCalls.Count);
         Assert.Equal(2, client.PlanCalls.Count);
         Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
         Assert.DoesNotContain("plan review skipped", vm.WizardStatusText);
+        Assert.Contains("Preparation complete", vm.WizardStatusText);
         Assert.Equal("2 plan artifacts prepared", vm.PlanPath);
         Assert.Single(vm.PlanReviewStep.Actions);
         Assert.Equal("docs", Assert.Single(vm.PlanReviewStep.Actions).FolderPairId);
         Assert.Equal(1, vm.PlanReviewStep.Review.Summary.TotalActions);
+
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.False(vm.ShowNextButton);
+        Assert.True(vm.ShowRunButton);
     }
 
     [Fact]
@@ -321,8 +335,6 @@ public sealed class NewJobWizardViewModelTests
             TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
             TotalCopyBytes: 10,
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
-        vm.PlanReviewStep.IsApproved = true;
-
         await vm.SubmitAsync();
 
         var sent = Assert.Single(client.Submissions);
@@ -438,81 +450,6 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task SaveDraft_PersistsCurrentPlanReviewChoices()
-    {
-        var drafts = new MemoryJobDraftStore();
-        var vm = new NewJobWizardViewModel(
-            new FakeMasterControlClient(),
-            draftStore: drafts,
-            clock: new FixedClock(new DateTimeOffset(2026, 5, 26, 8, 0, 0, TimeSpan.Zero)));
-        vm.JobName = "Photos backup";
-        vm.PairsStep.LeftPath = @"D:\Photos";
-        vm.PairsStep.RightPath = @"H:\Photos";
-        vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
-        vm.PlanReviewStep.Load(new PlanResultDto(
-            PlanPath: @"C:\scratch\plan.json",
-            LeftRoot: "L", RightRoot: "R",
-            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
-            TotalCopyBytes: 100,
-            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 100)]));
-        vm.PlanReviewStep.Actions.Single().IsSkipped = true;
-
-        await vm.SaveDraftAsync();
-
-        var draft = Assert.Single(drafts.Saved.Values);
-        Assert.Equal(@"H:\AegisSyncJobs", draft.EndpointJobsFolder);
-        Assert.Equal("Photos backup", draft.JobName);
-        Assert.Equal("Ignore", Assert.Single(Assert.Single(draft.Plans).Actions).Approval);
-        Assert.Contains("Saved draft", vm.DraftMessage);
-    }
-
-    [Fact]
-    public async Task LoadDraft_RestoresPlanReviewDefinition()
-    {
-        var drafts = new MemoryJobDraftStore();
-        var draft = new JobDraftDto(
-            "draft-1",
-            "Photos draft",
-            DateTimeOffset.UtcNow,
-            @"H:\AegisSyncJobs",
-            CurrentPairIndex: 0,
-            Pairs:
-            [
-                new WizardPairDraftDto(
-                    "photos", "Photos",
-                    @"D:\Photos", @"H:\Photos",
-                    "OneWayLeftToRight", "Checksum", null)
-            ],
-            Plans:
-            [
-                new PlanResultDto(
-                    PlanPath: @"C:\scratch\plan.json",
-                    LeftRoot: "L", RightRoot: "R",
-                    SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
-                    TotalCopyBytes: 100,
-                    Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 100, "Ignore")])
-            ]);
-        await drafts.SaveAsync(draft);
-        var vm = new NewJobWizardViewModel(new FakeMasterControlClient(), draftStore: drafts);
-        var returnedFromRun = false;
-        vm.ReturnToJobsRequested += (_, _) => returnedFromRun = true;
-
-        await vm.LoadDraftAsync("draft-1");
-
-        Assert.Equal("Photos", vm.JobName);
-        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
-        Assert.Equal(@"H:\AegisSyncJobs", vm.EndpointJobsFolder);
-        Assert.Equal("Photos", vm.CurrentPairLabel);
-        Assert.Equal("Ignore", Assert.Single(vm.PlanReviewStep.Actions).Approval);
-        Assert.False(vm.PlanReviewStep.IsApproved);
-
-        vm.Back();
-        Assert.True(returnedFromRun);
-    }
-
-    [Fact]
     public async Task ApplyProfile_LoadsFirstPairIntoPairsStep()
     {
         var client = new FakeMasterControlClient();
@@ -566,6 +503,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Single(client.PreflightCalls);
         Assert.Equal(2, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
+        Assert.Equal(1, client.ClearCompletedWizardTaskCalls);
         Assert.Empty(client.SaveProfileCalls);
         Assert.Equal("Backup", vm.JobName);
         Assert.Equal("Run: Backup", vm.PageTitle);
@@ -699,7 +637,14 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(2, vm.PairsStep.JobPairs.Count);
 
-        await vm.NextAsync(); // prepare both pairs, then show one combined review
+        await vm.NextAsync(); // prepare both pairs, then wait before showing the combined review
+
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.True(vm.CanGoNext);
+        Assert.Equal("Review plan", vm.NextButtonText);
+        Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
+
+        await vm.NextAsync();
 
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.False(vm.ShowNextButton);
@@ -713,8 +658,6 @@ public sealed class NewJobWizardViewModelTests
 
         var firstAction = vm.PlanReviewStep.Actions.First(a => a.FolderPairId == "photos");
         firstAction.Approval = "Ignore";
-        vm.PlanReviewStep.IsApproved = true;
-
         vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
         await vm.SubmitAsync();
 
@@ -766,46 +709,4 @@ public sealed class NewJobWizardViewModelTests
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
             "ReportOnly", "LeaveUnresolved");
 
-    private sealed class MemoryJobDraftStore : IJobDraftStore
-    {
-        public Dictionary<string, JobDraftDto> Saved { get; } = new(StringComparer.Ordinal);
-
-        public Task SaveAsync(JobDraftDto draft, CancellationToken cancellationToken = default)
-        {
-            Saved[draft.DraftId] = draft;
-            return Task.CompletedTask;
-        }
-
-        public Task<IReadOnlyList<JobDraftSummaryDto>> ListAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult<IReadOnlyList<JobDraftSummaryDto>>(Saved.Values
-                .Select(d => new JobDraftSummaryDto(
-                    d.DraftId,
-                    d.DisplayName,
-                    d.SavedAt,
-                    d.Plans.Count,
-                    d.Plans.Sum(p => p.TotalActions),
-                    d.EndpointJobsFolder))
-                .ToArray());
-
-        public Task<JobDraftDto?> LoadAsync(string draftId, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Saved.GetValueOrDefault(draftId));
-
-        public Task DeleteAsync(string draftId, CancellationToken cancellationToken = default)
-        {
-            Saved.Remove(draftId);
-            return Task.CompletedTask;
-        }
-
-        public Task<int> ClearAllAsync(CancellationToken cancellationToken = default)
-        {
-            var count = Saved.Count;
-            Saved.Clear();
-            return Task.FromResult(count);
-        }
-    }
-
-    private sealed class FixedClock(DateTimeOffset now) : IClock
-    {
-        public DateTimeOffset UtcNow => now;
-    }
 }

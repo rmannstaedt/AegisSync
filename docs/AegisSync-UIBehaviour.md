@@ -34,10 +34,11 @@ separate "create profile" workflow. Users create a named job, then run it zero o
 
 The UI should make unsaved named-job/folder-pair changes visible and should not discard them silently.
 
-### UI-JOBDEF-004 — New named jobs can start blank or from a selected job
+### UI-JOBDEF-004 — New named jobs and copies are explicit
 
-The primary `Add job` action starts an empty job editor when no named job is selected. When a named job
-is selected, it opens an unsaved copy so the user can create a similar job without editing the original.
+The primary `Add job` action always starts an empty job editor. A selected named job can be cloned
+with an explicit `Copy` command so the user can create a similar job without editing the original.
+A selected named job can be removed with `Delete`, but only after a confirmation prompt.
 
 ### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
 
@@ -66,6 +67,10 @@ scan/plan work only; it must not cancel or alter a submitted sync job.
 When a run is started from a selected named job, Back from the first Prepare-run screen returns to
 the Jobs page. The older ad-hoc folder-pair entry form is not part of the normal run flow; named job
 creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
+
+When preparation produces proposed actions, the UI should pause on the Prepare-run screen with the
+combined review ready, then let the user explicitly advance to Plan review. This keeps preflight,
+scan, and plan-generation results readable instead of flashing directly into the action grid.
 
 ### UI-PREFLIGHT-001 — Preflight problems are separated by severity
 
@@ -174,9 +179,9 @@ running UI session, unfinished definitions are kept in the current wizard flow. 
 left-navigation creation action says `Add job` and opens the named-job editor rather than resuming
 or exposing temporary wizard task records.
 
-The user can save an in-progress reviewed plan definition as a draft and load it later from the
-Drafts page. Drafts preserve the reviewed plan data and per-action include/skip choices, but they
-do not create or start a durable execution job.
+Reviewed plans are not persisted as reusable UI state. Returning to a named job later starts a
+fresh prepare/plan-review sequence so file-system changes on either side are recalculated before
+the user can run anything.
 
 After a job is submitted, its retained preparation task records may still be inspected from a
 job-specific command in the Jobs details pane.
@@ -247,10 +252,10 @@ Files that changed during scan/hash/transfer must be shown as unstable or invali
 ### UI-WARN-006 — Suspicious batches require stop-and-review
 
 When a plan triggers the ransomware propagation guard, the UI must show the concrete reason and
-affected counts before the user can approve, change, or cancel the run. A wizard-reviewed plan
-whose `Plan approved` checkbox is set may carry that explicit approval to the master as the
-human/operator escalation for the guard; unapproved or manual submissions remain blocked and must
-surface the concrete guard findings.
+affected counts before the user can change, cancel, or run the plan. A wizard-reviewed plan whose
+final `Run` command is pressed may carry that operator decision to the master as the human escalation
+for the guard; direct/manual submissions remain blocked unless they have an explicit safety approval
+and must surface the concrete guard findings.
 
 ## Report behaviour
 

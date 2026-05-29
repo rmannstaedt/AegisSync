@@ -286,8 +286,41 @@ public sealed record SyncPlanReviewSource(
         new(
             planIndex,
             pair?.Id,
-            string.IsNullOrWhiteSpace(pair?.DisplayName) ? $"Folder pair {planIndex + 1}" : pair.DisplayName,
+            BuildFolderPairDisplayName(planIndex, pair, plan),
             plan);
+
+    private static string BuildFolderPairDisplayName(int planIndex, WizardPair? pair, PlanResultDto plan)
+    {
+        var displayName = pair?.DisplayName?.Trim();
+        if (!string.IsNullOrWhiteSpace(displayName) &&
+            !IsGenericPairName(displayName, pair?.Id))
+        {
+            return displayName;
+        }
+
+        var left = string.IsNullOrWhiteSpace(pair?.LeftPath) ? plan.LeftRoot : pair.LeftPath;
+        var right = string.IsNullOrWhiteSpace(pair?.RightPath) ? plan.RightRoot : pair.RightPath;
+        if (!string.IsNullOrWhiteSpace(left) && !string.IsNullOrWhiteSpace(right))
+            return $"{left} -> {right}";
+
+        return $"Folder pair {planIndex + 1}";
+    }
+
+    private static bool IsGenericPairName(string displayName, string? id)
+    {
+        if (!string.IsNullOrWhiteSpace(id) &&
+            string.Equals(displayName, id, StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return HasNumberedPrefix(displayName, "Pair ") ||
+            HasNumberedPrefix(displayName, "Folder pair ");
+    }
+
+    private static bool HasNumberedPrefix(string value, string prefix) =>
+        value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+        int.TryParse(value[prefix.Length..].Trim(), out _);
 }
 
 public sealed record SyncPlanActionIdentity(

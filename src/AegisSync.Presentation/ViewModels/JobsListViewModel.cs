@@ -141,6 +141,8 @@ public partial class JobsListViewModel : ObservableObject
 
     public bool CanRun => SelectedDefinition is not null;
     public bool CanEditDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
+    public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
+    public bool CanDeleteDefinition => SelectedDefinition is not null;
     public bool CanDeepVerify => SelectedDefinition is not null;
 
     public async Task<bool> LoadSelectedDefinitionForEditingAsync(CancellationToken ct = default)
@@ -152,18 +154,46 @@ public partial class JobsListViewModel : ObservableObject
         return true;
     }
 
-    public async Task<bool> PrepareNewDefinitionForEditingAsync(CancellationToken ct = default)
+    public Task<bool> PrepareEmptyDefinitionForEditingAsync(CancellationToken ct = default)
     {
         if (DefinitionEditor is null)
+            return Task.FromResult(false);
+
+        DefinitionEditor.NewProfile();
+        return Task.FromResult(true);
+    }
+
+    public async Task<bool> PrepareSelectedDefinitionCopyForEditingAsync(CancellationToken ct = default)
+    {
+        if (SelectedDefinition is null || DefinitionEditor is null)
             return false;
 
-        if (SelectedDefinition is null)
-        {
-            DefinitionEditor.NewProfile();
-            return true;
-        }
-
         return await DefinitionEditor.LoadCopyAsync(SelectedDefinition.Key, ct);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanDeleteDefinition))]
+    public async Task DeleteSelectedDefinitionAsync(CancellationToken ct = default)
+    {
+        if (SelectedDefinition is null)
+            return;
+
+        var key = SelectedDefinition.Key;
+        var displayName = SelectedDefinition.Name;
+        ErrorMessage = null;
+        StatusMessage = null;
+
+        try
+        {
+            await _client.DeleteProfileAsync(key, ct);
+            StatusMessage = $"Deleted job '{displayName}'.";
+            await RefreshAsync(ct);
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            StatusMessage = null;
+            ErrorMessage = ex.Message;
+        }
     }
 
     [RelayCommand(CanExecute = nameof(CanDeepVerify))]
@@ -198,9 +228,12 @@ public partial class JobsListViewModel : ObservableObject
             _selectionChangeVersion++;
 
         RunCommand.NotifyCanExecuteChanged();
+        DeleteSelectedDefinitionCommand.NotifyCanExecuteChanged();
         StartDeepVerificationCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRun));
         OnPropertyChanged(nameof(CanEditDefinition));
+        OnPropertyChanged(nameof(CanCopyDefinition));
+        OnPropertyChanged(nameof(CanDeleteDefinition));
         OnPropertyChanged(nameof(CanDeepVerify));
 
         if (_isRefreshingRows)
@@ -208,7 +241,6 @@ public partial class JobsListViewModel : ObservableObject
 
         SelectedRun = value?.Runs.FirstOrDefault();
     }
-
     partial void OnSelectedRunChanged(JobRunRowViewModel? value)
     {
         if (!_isRefreshingRows)

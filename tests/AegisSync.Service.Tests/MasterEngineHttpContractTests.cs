@@ -335,6 +335,35 @@ public sealed class MasterEngineHttpContractTests
     }
 
     [Fact]
+    public async Task Profiles_Delete_RemovesSavedProfile()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var dto = new ProfileDto(
+            SchemaVersion: "1",
+            Id: "delete-me",
+            Name: "Delete Me",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "Pair 1", true,
+                    @"C:\Source", @"H:\Dest",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+
+        await client.SaveProfileAsync(new SaveProfileRequestDto("delete-me", dto));
+        await client.DeleteProfileAsync("delete-me");
+
+        Assert.Null(await client.GetProfileAsync("delete-me"));
+        Assert.DoesNotContain(await client.ListProfilesAsync(), p => p.Name == "delete-me");
+        Assert.False(File.Exists(Path.Combine(host.ProfilesFolder, "delete-me.profile.json")));
+    }
+
+    [Fact]
     public async Task Profiles_SaveInvalidProfile_Returns400()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

@@ -197,8 +197,8 @@ public partial class JobDetailsViewModel : ObservableObject
     public string ProgressText => Status is null
         ? ""
         : IsGroup
-            ? $"{Status.Finalized:N0} of {Status.TotalActions:N0} folder-pair run(s) complete"
-            : $"{CompletedActions:N0} of {Status.TotalActions:N0} action(s) complete ({ProgressPercent:N0}%)";
+            ? $"{Status.Finalized:N0} of {FormatCount(Status.TotalActions, "folder-pair run", "folder-pair runs")} complete"
+            : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "action", "actions")} complete ({ProgressPercent:N0}%)";
     public string PipelineText => Status is null
         ? ""
         : IsGroup
@@ -302,6 +302,9 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(PipelineText));
         OnPropertyChanged(nameof(LatestActivityText));
     }
+
+    private static string FormatCount(long count, string singular, string plural) =>
+        $"{count:N0} {(count == 1 ? singular : plural)}";
 }
 
 public sealed class JobGroupChildRowViewModel

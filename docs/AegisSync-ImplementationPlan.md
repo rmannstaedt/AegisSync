@@ -181,9 +181,9 @@ any earlier status snapshot.
 | 7 | Implemented | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Master-side stale staged payload reaper is deferred until the reverse-direction staging model in Phase 11. |
 | 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/job-definitions pages, pause/resume/cancel. | Production deployment polish remains Phase 14. |
 | 8.1 | Implemented | Wizard scan/plan/preflight/profile-backed definition endpoints and WPF wizard/definition editing integration. | Older synchronous endpoints remain for compatibility. |
-| 8.5 | Implemented for the current product surface | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection, required named jobs, and rerun-from-previous-job loading. Follow-up hardening added safe task IDs and service-lifetime task draining. | The serial folder-pair review flow is intentionally superseded by the combined folder-structured review workspace in Phase 8.7. Long-term scratch/report retention remains Phase 14. |
+| 8.5 | Implemented for the current product surface | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, grouped submission, retained task inspection, required named jobs, and rerun-from-previous-job loading. Follow-up hardening added safe task IDs and service-lifetime task draining. | The serial folder-pair review flow is intentionally superseded by the combined folder-structured review workspace in Phase 8.7. Long-term scratch/report retention remains Phase 14. |
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
-| 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; Grouped by Folder and Folder tree modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final approval/run summary; draft save; and one Run action for the approved combined review. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
+| 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; Grouped by Folder and Folder tree modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final run summary; and one Run action for the reviewed combined plan. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -1214,9 +1214,10 @@ Progress and cancellation UX:
 - Show progress separately for each folder pair and each side being scanned: current stage, files processed, bytes processed, error count, and current path where practical.
 - Add a visible Cancel command for in-progress pre-execution tasks. Cancellation records a durable cancelled state and leaves partial artifacts clearly marked for review/cleanup.
 - UI closure cancels the in-memory job-definition workflow. On next startup, WPF clears unfinished wizard preparation state and begins with an empty New Job definition.
-- The left-nav action says `Add job`. It opens an empty named-job editor when no job is selected,
-  or an unsaved copy of the selected job when one is selected.
-- Reviewed plan definitions can be saved as drafts and loaded later from the Drafts page without creating or starting an execution job.
+- The left-nav action says `Add job` and always opens an empty named-job editor. The Jobs page exposes
+  explicit `Copy` and `Delete` commands for the selected saved job definition.
+- Reviewed plan definitions are not saved as reusable plan-review state. Returning to a job later starts a fresh
+  prepare/plan-review sequence.
 - Wizard task/progress details appear as a multiline status field below the New Job pages only when there is data. Submitted jobs expose retained preparation task details through a `Wizard tasks` command in the Jobs details pane.
 
 Multi-pair workflow:
@@ -1345,7 +1346,7 @@ executing a plan that suddenly overwrites, deletes, or renames a large portion o
   - plan summaries must count deletes, overwrites, extension changes, and total changed bytes;
   - suspicious overwrite waves, excessive overwrite bytes, same-size overwrite waves, and
     suspicious new-extension waves are blocked before execution in the current plan model;
-  - WPF wizard submissions may carry explicit plan approval as the human/operator escalation for
+  - WPF wizard submissions may carry the reviewed `Run` decision as the human/operator escalation for
     reviewed suspicious batches;
   - large delete waves are blocked or escalated once explicit delete actions exist;
   - scheduled/automation jobs obey the same guard and cannot silently bypass it.
@@ -1433,7 +1434,7 @@ workflow prepares all folder pairs before review, preserves the hidden per-plan/
 needed for execution, presents one combined folder-structured review, provides grouped-folder,
 and Folder tree projections, supports detached
 large review, human-readable filters, explicit missing-side markers, native file icons, explanatory
-hover text, keyboard navigation, selected-row details, and final approval/run summary text before
+hover text, keyboard navigation, selected-row details, and final run summary text before
 the combined `Run` command. Remaining Phase 8.7 work is iterative polish only: click-to-drill
 folder summaries, column customization, pinned/richer hover cards, and richer future action classes
 as later phases introduce them.
@@ -1496,8 +1497,8 @@ WPF view:
 - Provide a search box that combines with the active action filter and folder scope.
 - Provide a stable details pane explaining the selected folder or file: decision, reason, source
   details, target details, warnings, and errors.
-- Keep `Plan approved`, `Save as draft`, and the final `Run` command in the bottom action area.
-  The run starts from this approved combined review; there is no separate submit page.
+- Keep the final `Run` command in the bottom action area.
+  The run starts from this reviewed combined plan; there is no separate submit page or separate approval checkbox.
 
 Required view modes:
 
@@ -1537,30 +1538,31 @@ Performance and architecture:
 ### User-testable deliverable
 
 The user can select a named job with multiple folder pairs, choose `Run`, wait for one combined
-prepare step, then review all proposed actions in one folder-structured workspace. The user can
+prepare step, explicitly advance from the completed Prepare screen to Plan review, then review all
+proposed actions in one folder-structured workspace. The user can
 switch between Grouped by Folder and Folder tree modes; open a detached large review window; filter by action category; select any row to see a
 plain-language explanation; use keyboard navigation to move selection and expand/collapse folders;
-skip selected actions; save a draft; approve the combined plan; and start the run with one `Run`
-command.
+skip selected actions; save a review; and start the reviewed combined plan with one `Run` command.
 
 ### Manual test procedure
 
 1. Create a named job with at least two folder pairs, including one pair with no changes and one pair
    with several new files in nested folders.
 2. Choose `Run` from the Jobs page.
-3. Confirm the Prepare page runs all enabled folder pairs and shows a single run-level outcome.
+3. Confirm the Prepare page runs all enabled folder pairs, shows a single run-level outcome, and
+   waits for the user before opening Plan review.
 4. Confirm missing destination folders or other warnings are written in user language using the
    folder path, not internal names such as `pair-1`.
-5. Confirm the plan-review page shows one combined action set and does not require clicking through
+5. Advance to Plan review and confirm the page shows one combined action set and does not require clicking through
    "pair 1", "pair 2", and so on.
 6. Switch between Grouped by Folder and Folder tree modes, then open the large review window and
    confirm it preserves the same review state.
 7. Filter to `Will copy`, search for a filename, select a file row, and confirm the details pane
    explains why the file is included and what will happen.
 8. Use Up/Down/Home/End and Left/Right Arrow on folder rows to confirm keyboard navigation works.
-9. Skip one file, confirm the whole row deactivates visually, save as draft, reload the draft, and
+9. Skip one file, confirm the whole row deactivates visually, save the review, reload it, and
    confirm the skip choice remains.
-10. Approve the combined plan and choose `Run`.
+10. Choose `Run` from the reviewed combined plan.
 11. Confirm the Jobs page shows one named-job run/group while reports preserve per-action choices and
     the internal folder-pair/action mapping.
 
@@ -1595,9 +1597,9 @@ command.
 - Presentation tests for filter/search composition and summary-card click filtering.
 - Presentation tests proving approval/skip choices map back to the correct plan action even when
   multiple folder pairs contain the same relative path.
-- Presentation tests proving a combined review cannot run before approval and cannot run when a
-  blocking preflight error exists.
-- WPF smoke coverage for a small combined multi-pair review, mode switch, skip action, draft save/load,
+- Presentation tests proving a combined review cannot run before the reviewed plan is available and
+  cannot run when a blocking preflight error exists.
+- WPF smoke coverage for a small combined multi-pair review, mode switch, skip action,
   and final Run command.
 - WPF smoke or focused view-mechanics coverage for detached large review and review-grid keyboard
   navigation where practical.
@@ -1608,7 +1610,7 @@ command.
 - A multi-pair named job is prepared and reviewed as one combined run-level plan.
 - Grouped by Folder and Folder tree modes are implemented.
 - Folder summaries, action filters, search, details pane, detached review, keyboard navigation,
-  draft save/load, approval, and Run are all available in the combined review.
+  and Run are all available in the combined review.
 - User-facing text avoids internal identifiers unless the user opens diagnostic/internal details.
 - All changed ViewModels are covered by focused Presentation tests, and relevant WPF smoke tests are
   updated.

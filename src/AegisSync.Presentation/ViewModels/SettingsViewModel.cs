@@ -3,7 +3,6 @@ namespace AegisSync.Presentation;
 public partial class SettingsViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
-    private readonly IJobDraftStore _draftStore;
 
     [ObservableProperty]
     private bool _isBusy;
@@ -14,10 +13,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public SettingsViewModel(IMasterControlClient client, IJobDraftStore draftStore)
+    public SettingsViewModel(IMasterControlClient client)
     {
         _client = client;
-        _draftStore = draftStore;
     }
 
     public event EventHandler? DataCleared;
@@ -34,9 +32,8 @@ public partial class SettingsViewModel : ObservableObject
         try
         {
             var serviceResult = await _client.ClearAllDataAsync(ct);
-            var localDrafts = await _draftStore.ClearAllAsync(ct);
             var serviceEntries = serviceResult.Paths.Sum(p => p.DeletedEntries);
-            StatusMessage = $"Clear complete. Removed {serviceEntries} service item(s) and {localDrafts} draft(s).";
+            StatusMessage = $"Clear complete. Removed {FormatCount(serviceEntries, "service item", "service items")}.";
             DataCleared?.Invoke(this, EventArgs.Empty);
         }
         catch (OperationCanceledException) { throw; }
@@ -58,4 +55,7 @@ public partial class SettingsViewModel : ObservableObject
         ClearAllCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanClearAll));
     }
+
+    private static string FormatCount(long count, string singular, string plural) =>
+        $"{count:N0} {(count == 1 ? singular : plural)}";
 }

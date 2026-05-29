@@ -41,6 +41,7 @@ public interface IMasterControlClient
     Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default);
     Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default);
     Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default);
+    Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default);
 }
 
 public sealed record MasterHealth(

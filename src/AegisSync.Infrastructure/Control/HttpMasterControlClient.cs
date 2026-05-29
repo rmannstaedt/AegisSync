@@ -272,6 +272,12 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
     }
 
+    public async Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var response = await _http.DeleteAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+    }
+
     private static async Task EnsureSuccessStatusCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken)
     {
         if (response.IsSuccessStatusCode)

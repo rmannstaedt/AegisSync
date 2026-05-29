@@ -26,6 +26,28 @@ public sealed class WizardTaskServiceTests
         Assert.True(reader.CancellationObserved.Task.IsCompleted);
     }
 
+    [Fact]
+    public async Task FailedTaskError_IncludesTaskProgressAndExceptionDetails()
+    {
+        var reader = new ThrowingAfterEntryFileSystemReader();
+        var store = new InMemoryWizardTaskStore();
+        var service = CreateService(reader, store);
+
+        var task = service.StartScan(new ScanRequestDto(@"C:\Data", Hash: false));
+
+        await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Failed");
+
+        var stored = store.Read(task.TaskId);
+        Assert.NotNull(stored);
+        Assert.Equal("Failed", stored!.Status);
+        Assert.Contains("Scan failed.", stored.ErrorMessage);
+        Assert.Contains("Stage: Scanning...", stored.ErrorMessage);
+        Assert.Contains("Current item: done.txt", stored.ErrorMessage);
+        Assert.Contains("Progress: 1 file", stored.ErrorMessage);
+        Assert.Contains("UnauthorizedAccessException", stored.ErrorMessage);
+        Assert.Contains("Access to the path is denied.", stored.ErrorMessage);
+    }
+
     private static WizardTaskService CreateService(
         IFileSystemReader reader,
         IWizardTaskStore store)
@@ -84,25 +106,78 @@ public sealed class WizardTaskServiceTests
         }
     }
 
+    private sealed class ThrowingAfterEntryFileSystemReader : IFileSystemReader
+    {
+        public async IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
+            string rootPath,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            yield return new FileSystemEntry(
+                RelativeFilePath.Parse("done.txt"),
+                Path.Combine(rootPath, "done.txt"),
+                10,
+                DateTimeOffset.UtcNow);
+
+            await Task.Yield();
+            throw new UnauthorizedAccessException("Access to the path is denied.");
+        }
+    }
+
     private sealed class InMemoryWizardTaskStore : IWizardTaskStore
     {
+        private readonly object _gate = new();
         private readonly Dictionary<string, WizardTaskDto> _tasks = new(StringComparer.OrdinalIgnoreCase);
 
-        public WizardTaskDto? Read(string taskId) =>
-            _tasks.TryGetValue(taskId, out var task) ? task : null;
+        public WizardTaskDto? Read(string taskId)
+        {
+            lock (_gate)
+            {
+                return _tasks.TryGetValue(taskId, out var task) ? task : null;
+            }
+        }
 
-        public IReadOnlyList<WizardTaskDto> List() => _tasks.Values.ToArray();
+        public IReadOnlyList<WizardTaskDto> List()
+        {
+            lock (_gate)
+            {
+                return _tasks.Values.ToArray();
+            }
+        }
 
-        public void Save(WizardTaskDto task) => _tasks[task.TaskId] = task;
+        public void Save(WizardTaskDto task)
+        {
+            lock (_gate)
+            {
+                _tasks[task.TaskId] = task;
+            }
+        }
 
-        public bool Delete(string taskId) => _tasks.Remove(taskId);
+        public bool Delete(string taskId)
+        {
+            lock (_gate)
+            {
+                return _tasks.Remove(taskId);
+            }
+        }
 
         public int DeleteAll()
         {
-            var count = _tasks.Count;
-            _tasks.Clear();
-            return count;
+            lock (_gate)
+            {
+                var count = _tasks.Count;
+                _tasks.Clear();
+                return count;
+            }
         }
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(2);
+        while (!condition() && DateTimeOffset.UtcNow < deadline)
+            await Task.Delay(10);
+
+        Assert.True(condition());
     }
 
     private sealed class EmptyManifestReader : IManifestReader
