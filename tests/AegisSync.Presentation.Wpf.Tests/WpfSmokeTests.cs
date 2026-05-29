@@ -90,6 +90,8 @@ public sealed class WpfSmokeTests
             return null;
 
         return Directory.EnumerateDirectories(jobsRoot)
+            .Where(path => File.Exists(Path.Combine(path, "job.json")))
+            .OrderByDescending(Directory.GetCreationTimeUtc)
             .Select(Path.GetFileName)
             .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name) && !name.StartsWith("_", StringComparison.Ordinal));
     }

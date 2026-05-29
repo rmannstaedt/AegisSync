@@ -116,6 +116,12 @@ public partial class JobDetailsViewModel : ObservableObject
             }
 
             Status = await _client.GetJobAsync(RunId, ct);
+            if (Status is null)
+            {
+                Report = null;
+                return;
+            }
+
             var newEvents = await _client.GetEventsAsync(RunId, since: LastEventIndex, ct);
             foreach (var ev in newEvents)
             {

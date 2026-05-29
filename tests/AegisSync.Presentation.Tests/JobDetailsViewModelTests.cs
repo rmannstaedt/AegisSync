@@ -28,6 +28,25 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_SkipsEvents_WhenStatusIsNotYetAvailable()
+    {
+        var client = new FakeMasterControlClient();
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.Finalized, "done")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Null(vm.Status);
+        Assert.Empty(vm.Events);
+        Assert.Empty(vm.LiveFileEvents);
+        Assert.Empty(client.EventRequests);
+        Assert.Null(vm.ErrorMessage);
+    }
+
+    [Fact]
     public async Task Refresh_AppendsNewEvents_WithoutRefetchingOldOnes()
     {
         var client = new FakeMasterControlClient();

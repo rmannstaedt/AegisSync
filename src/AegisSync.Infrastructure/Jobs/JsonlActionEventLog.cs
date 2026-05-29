@@ -49,15 +49,30 @@ public sealed class JsonlActionEventLog : IActionEventLog
             options: FileOptions.Asynchronous | FileOptions.SequentialScan);
         using var reader = new StreamReader(stream, Encodings.Utf8NoBom, leaveOpen: false);
         string? line;
+        var lineNumber = 0;
         while ((line = await reader.ReadLineAsync(cancellationToken)) is not null)
         {
+            lineNumber++;
             if (string.IsNullOrWhiteSpace(line)) continue;
             using var doc = TryParseEventLine(line);
             if (doc is null)
-                yield break;
+            {
+                if (IsTrailingPartialLine(reader))
+                    yield break;
 
-            var root = doc.RootElement;
-            yield return new ActionEvent
+                throw new InvalidDataException(
+                    $"Malformed action event log line {lineNumber} in '{_path}'.");
+            }
+
+            yield return ReadEvent(doc.RootElement, lineNumber);
+        }
+    }
+
+    private ActionEvent ReadEvent(JsonElement root, int lineNumber)
+    {
+        try
+        {
+            return new ActionEvent
             {
                 ActionId = root.GetProperty("actionId").GetString()!,
                 Timestamp = root.GetProperty("timestamp").GetDateTimeOffset(),
@@ -68,6 +83,11 @@ public sealed class JsonlActionEventLog : IActionEventLog
                 Details = root.TryGetProperty("details", out var d) && d.ValueKind == JsonValueKind.Object
                     ? ReadDetails(d) : null
             };
+        }
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
+        {
+            throw new InvalidDataException(
+                $"Malformed action event log line {lineNumber} in '{_path}'.", ex);
         }
     }
 
@@ -82,6 +102,8 @@ public sealed class JsonlActionEventLog : IActionEventLog
             return null;
         }
     }
+
+    private static bool IsTrailingPartialLine(StreamReader reader) => reader.Peek() < 0;
 
     private static IReadOnlyDictionary<string, string> ReadDetails(JsonElement el)
     {

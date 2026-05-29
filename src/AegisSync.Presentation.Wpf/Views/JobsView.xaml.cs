@@ -12,6 +12,7 @@ public partial class JobsView : UserControl
 {
     private readonly DispatcherTimer _timer;
     private bool _layoutApplied;
+    private bool _isRefreshing;
     private Window? _ownerWindow;
 
     public JobsView()
@@ -29,8 +30,7 @@ public partial class JobsView : UserControl
         ApplySavedLayout();
         AttachOwnerWindow();
         _timer.Start();
-        if (DataContext is JobsListViewModel vm)
-            await vm.RefreshAsync();
+        await RefreshJobsViewAsync();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -192,7 +192,16 @@ public partial class JobsView : UserControl
 
     private async void OnTimerTick(object? sender, EventArgs e)
     {
+        await RefreshJobsViewAsync();
+    }
+
+    private async Task RefreshJobsViewAsync()
+    {
+        if (_isRefreshing)
+            return;
+
         if (DataContext is not JobsListViewModel vm) return;
+        _isRefreshing = true;
         try
         {
             await vm.RefreshAsync();
@@ -202,6 +211,10 @@ public partial class JobsView : UserControl
         catch
         {
             // Auto-refresh errors are surfaced via vm.ErrorMessage / details.ErrorMessage.
+        }
+        finally
+        {
+            _isRefreshing = false;
         }
     }
 

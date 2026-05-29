@@ -118,6 +118,41 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task EventLog_ReadAll_ReportsMalformedMiddleLine()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-corrupt-log"));
+        var eventLogPath = Path.Combine(job.JobFolder, "action-events.jsonl");
+
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "first"
+        });
+        await File.AppendAllTextAsync(eventLogPath, "{\"actionId\"\n");
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0002",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 1, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.Finalized,
+            Message = "second"
+        });
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            await foreach (var _ in job.EventLog.ReadAllAsync())
+            {
+            }
+        });
+        Assert.Contains("line 2", ex.Message);
+        Assert.Contains("action-events.jsonl", ex.Message);
+    }
+
+    [Fact]
     public async Task WriteCurrentState_WritesValidJson()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
