@@ -20,7 +20,7 @@ public class RunReportTests
             }
         };
         // Reports v4 (Phase 8.5): adds per-action plan approval.
-        Assert.Equal("4", report.SchemaVersion);
+        Assert.Equal("5", report.SchemaVersion);
         Assert.Empty(report.Actions);
     }
 }

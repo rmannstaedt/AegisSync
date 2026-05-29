@@ -173,6 +173,31 @@ public sealed class MasterPlanSubmissionServiceTests
             configuredEndpointJobsFolder: ""));
 
         Assert.Equal([JobStatus.Running, JobStatus.Cancelled], store.StatusTransitions);
+        Assert.Single(store.WrittenStates);
+        Assert.Contains("report.md", store.Reports.Keys);
+        Assert.Contains("report.json", store.Reports.Keys);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_UserCancellation_WritesPartialStateAndReports()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(TwoActionPlan()), new PartiallyFinalizingCancelExecutor());
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-cancel",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: ""));
+
+        Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Finalized);
+        Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0002" && s.State == ActionState.Approved);
+        Assert.Contains("finalized=1", store.Reports["report.md"]);
+        Assert.Contains("planned=2", store.Reports["report.json"]);
     }
 
     private static MasterPlanSubmissionService BuildService(
@@ -200,6 +225,27 @@ public sealed class MasterPlanSubmissionServiceTests
             {
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("file.txt"),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft
+            }
+        ]
+    };
+
+    private static SyncPlan TwoActionPlan() => Plan() with
+    {
+        Actions =
+        [
+            new SyncAction
+            {
+                ActionId = "act-0001",
+                RelativePath = RelativeFilePath.Parse("done.txt"),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft
+            },
+            new SyncAction
+            {
+                ActionId = "act-0002",
+                RelativePath = RelativeFilePath.Parse("not-started.txt"),
                 Type = SyncActionType.CopyNew,
                 Reason = ActionReason.OnlyInLeft
             }
@@ -245,14 +291,36 @@ public sealed class MasterPlanSubmissionServiceTests
             throw new OperationCanceledException("Cancelled via control channel.");
     }
 
+    private sealed class PartiallyFinalizingCancelExecutor : IStagedPlanExecutor
+    {
+        public async Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default)
+        {
+            await job.EventLog.AppendAsync(new ActionEvent
+            {
+                ActionId = "act-0001",
+                Timestamp = Now,
+                FromState = ActionState.Approved,
+                ToState = ActionState.Finalized,
+                Message = "Done."
+            }, cancellationToken);
+
+            throw new OperationCanceledException("Cancelled via control channel.");
+        }
+    }
+
     private sealed class FakeMarkdownReportWriter : IMarkdownReportWriter
     {
-        public string Render(RunReport report) => "markdown";
+        public string Render(RunReport report) =>
+            $"planned={report.Summary.Planned}; finalized={report.Summary.Finalized}";
     }
 
     private sealed class FakeJsonReportWriter : IJsonReportWriter
     {
-        public string Render(RunReport report) => "json";
+        public string Render(RunReport report) =>
+            $"planned={report.Summary.Planned}; finalized={report.Summary.Finalized}";
     }
 
     private sealed class FakeJobStore : IJobStore

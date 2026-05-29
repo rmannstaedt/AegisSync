@@ -108,10 +108,12 @@ public sealed class MasterEngineHttpContractTests
 
         var started = await client.StartDeepVerificationTaskAsync(new DeepVerificationRequestDto("verify-profile"));
         Assert.Equal("DeepVerification", started.Kind);
+        Assert.Equal("verify-profile", started.JobDefinitionName);
 
         var completed = await WaitForWizardTaskAsync(client, started.TaskId);
 
         Assert.Equal("Succeeded", completed.Status);
+        Assert.Equal("verify-profile", completed.JobDefinitionName);
         Assert.NotNull(completed.DeepVerificationResult);
         Assert.Equal(1, completed.DeepVerificationResult!.Problems);
         Assert.True(File.Exists(completed.DeepVerificationResult.MarkdownReportPath));

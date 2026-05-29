@@ -83,13 +83,7 @@ public sealed class MasterPlanSubmissionService
         {
             await _executor.ExecuteAsync(job, endpointJobsFolder, cancellationToken);
 
-            var states = await CurrentStateReplay.ReplayAsync(plan, job.EventLog, cancellationToken);
-            await _jobStore.WriteCurrentStateAsync(job, states, cancellationToken);
-
-            var report = await _reportBuilder.BuildAsync(job, cancellationToken);
-            await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
-            await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
-
+            var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
             await _jobStore.UpdateStatusAsync(job, JobStatus.Completed, cancellationToken);
             return MasterPlanSubmissionResult.Success(job, report);
         }
@@ -97,7 +91,14 @@ public sealed class MasterPlanSubmissionService
         {
             // User cancellation is an explicit terminal job outcome. Host shutdown still
             // propagates below so recovery can resume the in-flight job later.
-            await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
+            try
+            {
+                await WriteCurrentStateAndReportsAsync(job, CancellationToken.None);
+            }
+            finally
+            {
+                await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
+            }
             throw;
         }
         catch (OperationCanceledException)
@@ -111,5 +112,19 @@ public sealed class MasterPlanSubmissionService
             // operator intervention will eventually be required.
             return MasterPlanSubmissionResult.Failure(job.RunId, ex.Message, job.JobFolder);
         }
+    }
+
+    private async Task<RunReport> WriteCurrentStateAndReportsAsync(
+        JobHandle job,
+        CancellationToken cancellationToken)
+    {
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
+        await _jobStore.WriteCurrentStateAsync(job, states, cancellationToken);
+
+        var report = await _reportBuilder.BuildAsync(job, cancellationToken);
+        await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
+        await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
+
+        return report;
     }
 }

@@ -64,6 +64,32 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_ShowsDeepVerificationTasksAsRunsForDefinition()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Succeeded",
+            problems: 0,
+            outputFolder: @"C:\Verify\verify-1"));
+
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal("Verified", definition.Status);
+        var row = Assert.Single(definition.Runs);
+        Assert.Equal("verify-1", row.RunId);
+        Assert.Equal("Deep verify", row.Kind);
+        Assert.Equal("Verified", row.StatusText);
+        Assert.Equal(@"C:\Verify\verify-1", row.JobFolder);
+        Assert.Equal("photos", row.JobDefinitionName);
+        Assert.Equal(row, vm.SelectedRun);
+    }
+
+    [Fact]
     public async Task Refresh_MarksLatestCompletedRunWithFailedActionsAsFailed()
     {
         var client = new FakeMasterControlClient();
@@ -98,6 +124,36 @@ public sealed class JobsListViewModelTests
         await WaitUntilAsync(() => details.Status is not null);
         Assert.Equal("run-1", details.RunId);
         Assert.Equal(JobStatus.Running, details.Status?.Status);
+    }
+
+    [Fact]
+    public async Task CreateDetachedDetails_LoadsSelectedRunWithoutFollowingLaterSelection()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now.AddMinutes(2), Now.AddMinutes(2), JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.Jobs.Add(new JobSummaryDto(
+            "run-2", Now, Now, JobStatus.Completed, @"C:\Jobs\run-2", "Photos backup", "photos"));
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1", JobStatus.Completed, Now.AddMinutes(2), Now.AddMinutes(2), 1, 1, 0, 0, 1, 0, 0, 0, false, false);
+        client.JobStatuses["run-2"] = new JobStatusDto(
+            "run-2", JobStatus.Completed, Now, Now, 1, 1, 0, 0, 1, 0, 0, 0, false, false);
+        var mainDetails = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, mainDetails);
+
+        await vm.RefreshAsync();
+        await WaitUntilAsync(() => mainDetails.RunId == "run-1");
+
+        var detached = await vm.CreateDetachedDetailsAsync();
+        Assert.NotNull(detached);
+        Assert.NotSame(mainDetails, detached);
+        Assert.Equal("run-1", detached!.RunId);
+
+        vm.SelectedRun = vm.SelectedDefinition!.Runs.First(r => r.RunId == "run-2");
+        await WaitUntilAsync(() => mainDetails.RunId == "run-2");
+
+        Assert.Equal("run-1", detached.RunId);
     }
 
     [Fact]
@@ -474,8 +530,36 @@ public sealed class JobsListViewModelTests
 
         var request = Assert.Single(client.DeepVerificationCalls);
         Assert.Equal("photos", request.ProfileName);
-        Assert.Contains("queued", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("deep verification", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
         Assert.Single(tasks.Tasks);
+        var run = Assert.Single(vm.SelectedDefinition!.Runs);
+        Assert.Equal("Deep verify", run.Kind);
+        Assert.Equal(run, vm.SelectedRun);
+    }
+
+    [Fact]
+    public async Task SelectingDeepVerification_LoadsTaskDetails()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Succeeded",
+            problems: 2,
+            outputFolder: @"C:\Verify\verify-1"));
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+
+        Assert.Equal("Problems found", vm.SelectedDefinition!.Status);
+        await WaitUntilAsync(() => details.IsDeepVerification && details.DeepVerificationTask is not null);
+        Assert.Equal("verify-1", details.RunId);
+        Assert.Equal("Status: Problems found", details.StatusText);
+        Assert.Contains("2 problems", details.ProgressText);
+        Assert.Equal(@"C:\Verify\verify-1", details.JobFolder);
+        Assert.Equal(@"C:\Verify\verify-1\deep-verification.md", details.ReportFilePath);
     }
 
     private static void SeedDefinition(
@@ -505,6 +589,47 @@ public sealed class JobsListViewModelTests
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
             "ReportOnly", "LeaveUnresolved");
+
+    private static WizardTaskDto DeepVerificationTask(
+        string taskId,
+        string jobDefinitionName,
+        string status,
+        int problems,
+        string outputFolder) =>
+        new(
+            TaskId: taskId,
+            Kind: "DeepVerification",
+            Status: status,
+            CreatedAt: Now,
+            StartedAt: Now,
+            CompletedAt: status is "Queued" or "Running" or "Cancelling" ? null : Now.AddMinutes(1),
+            Progress: new WizardTaskProgressDto(
+                status == "Succeeded" ? "Deep verification complete." : "Deep verifying...",
+                FilesProcessed: 12,
+                ErrorCount: 1,
+                BytesProcessed: 4096,
+                CurrentPath: null),
+            ScanResult: null,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: status == "Failed" ? "Deep verification failed." : null,
+            DeepVerificationResult: status == "Succeeded"
+                ? new DeepVerificationResultDto(
+                    RunId: taskId,
+                    OutputFolder: outputFolder,
+                    MarkdownReportPath: Path.Combine(outputFolder, "deep-verification.md"),
+                    JsonReportPath: Path.Combine(outputFolder, "deep-verification.json"),
+                    PairCount: 1,
+                    TotalEntries: 12,
+                    Matched: Math.Max(0, 12 - problems),
+                    Mismatched: problems,
+                    OnlyInLeft: 0,
+                    OnlyInRight: 0,
+                    Unstable: 0,
+                    Errors: 1,
+                    Problems: problems)
+                : null,
+            JobDefinitionName: jobDefinitionName);
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

@@ -123,8 +123,11 @@
 
         <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Margin="0,0,8,8">
             <TextBlock Text="Jobs" FontSize="22" FontWeight="Bold" />
+            <Button AutomationProperties.AutomationId="Jobs.AddDefinition"
+                    Content="Add job" Click="OnAddDefinitionClick"
+                    Margin="16,0,0,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.Run"
-                    Content="Run" Command="{Binding RunCommand}" Margin="16,0,0,0" Padding="10,3" />
+                    Content="Run" Command="{Binding RunCommand}" Margin="8,0,0,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.DeepVerify"
                     Content="Deep verify" Command="{Binding StartDeepVerificationCommand}"
                     Margin="8,0,0,0" Padding="10,3" />
@@ -335,6 +338,12 @@
                                     Content="Open folder" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.OpenReport"
                                     Content="Open report" Command="{Binding OpenReportFileCommand}" Margin="0,0,8,0" Padding="10,4" />
+                            <Button AutomationProperties.AutomationId="JobDetails.Detach"
+                                    Content="Detach"
+                                    IsEnabled="{Binding HasRunId}"
+                                    Click="OnDetachRunDetailsClick"
+                                    Margin="0,0,8,0"
+                                    Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.WizardTasks"
                                     Content="Wizard tasks"
                                     IsEnabled="{Binding HasRunId}"
@@ -342,8 +351,9 @@
                                     Padding="10,4" />
                         </StackPanel>
 
-                        <DataGrid AutomationProperties.AutomationId="JobDetails.EventsGrid"
-                                  Grid.Row="2" ItemsSource="{Binding Events}" AutoGenerateColumns="False"
+                        <DataGrid x:Name="JobDetailsEventsGrid"
+                                  AutomationProperties.AutomationId="JobDetails.EventsGrid"
+                                  Grid.Row="2" ItemsSource="{Binding LiveFileEvents}" AutoGenerateColumns="False"
                                   IsReadOnly="True" HeadersVisibility="Column">
                             <DataGrid.Style>
                                 <Style TargetType="DataGrid">
@@ -356,11 +366,10 @@
                                 </Style>
                             </DataGrid.Style>
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="45" />
-                                <DataGridTextColumn Header="Action" Binding="{Binding ActionId}" Width="110" />
-                                <DataGridTextColumn Header="From" Binding="{Binding FromState}" Width="130" />
-                                <DataGridTextColumn Header="To" Binding="{Binding ToState}" Width="130" />
-                                <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="*" />
+                                <DataGridTextColumn Header="Time" Binding="{Binding Timestamp.LocalDateTime}" Width="145" />
+                                <DataGridTextColumn Header="File" Binding="{Binding DisplayPath}" Width="2*" />
+                                <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150" />
+                                <DataGridTextColumn Header="Message" Binding="{Binding DisplayMessage}" Width="3*" />
                             </DataGrid.Columns>
                         </DataGrid>
 

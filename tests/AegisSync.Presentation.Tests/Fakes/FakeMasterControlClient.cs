@@ -286,7 +286,10 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             Unstable: 0,
             Errors: 0,
             Problems: 0);
-        var task = CompletedTask("DeepVerification", deepVerificationResult: result);
+        var task = CompletedTask("DeepVerification", deepVerificationResult: result) with
+        {
+            JobDefinitionName = request.ProfileName
+        };
         WizardTasks.Insert(0, task);
         return Task.FromResult(task);
     }

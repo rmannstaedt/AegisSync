@@ -14,6 +14,7 @@ public partial class JobsView : UserControl
     private bool _layoutApplied;
     private bool _isRefreshing;
     private Window? _ownerWindow;
+    private JobDetailsViewModel? _subscribedRunDetails;
 
     public JobsView()
     {
@@ -21,6 +22,7 @@ public partial class JobsView : UserControl
         // Auto-refresh the named job list + selected run details while the view is loaded.
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _timer.Tick += OnTimerTick;
+        DataContextChanged += (_, _) => SubscribeToRunDetails();
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -29,6 +31,7 @@ public partial class JobsView : UserControl
     {
         ApplySavedLayout();
         AttachOwnerWindow();
+        SubscribeToRunDetails();
         _timer.Start();
         await RefreshJobsViewAsync();
     }
@@ -42,6 +45,7 @@ public partial class JobsView : UserControl
             _ownerWindow.Closing -= OnOwnerWindowClosing;
             _ownerWindow = null;
         }
+        SubscribeToRunDetails(null);
     }
 
     private void AttachOwnerWindow()
@@ -60,6 +64,40 @@ public partial class JobsView : UserControl
     private void OnOwnerWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e) => SaveLayout();
 
     private void OnSplitterDragCompleted(object sender, DragCompletedEventArgs e) => SaveLayout();
+
+    private void SubscribeToRunDetails()
+    {
+        var details = DataContext is JobsListViewModel vm ? vm.Details : null;
+        SubscribeToRunDetails(details);
+    }
+
+    private void SubscribeToRunDetails(JobDetailsViewModel? details)
+    {
+        if (ReferenceEquals(_subscribedRunDetails, details))
+            return;
+
+        if (_subscribedRunDetails is not null)
+            _subscribedRunDetails.LiveFileEventsChanged -= OnLiveFileEventsChanged;
+
+        _subscribedRunDetails = details;
+
+        if (_subscribedRunDetails is not null)
+            _subscribedRunDetails.LiveFileEventsChanged += OnLiveFileEventsChanged;
+    }
+
+    private void OnLiveFileEventsChanged(object? sender, EventArgs e)
+    {
+        if (sender is not JobDetailsViewModel { IsRunning: true, LiveFileEvents.Count: > 0 } details)
+            return;
+
+        var last = details.LiveFileEvents[details.LiveFileEvents.Count - 1];
+        Dispatcher.BeginInvoke(
+            () => JobDetailsEventsGrid.ScrollIntoView(last),
+            DispatcherPriority.Background);
+    }
+
+    private async void OnAddDefinitionClick(object sender, RoutedEventArgs e) =>
+        await OpenNewDefinitionEditorAsync();
 
     private async void OnEditDefinitionClick(object sender, RoutedEventArgs e) =>
         await OpenSelectedDefinitionEditorAsync();
@@ -121,10 +159,22 @@ public partial class JobsView : UserControl
         OpenDefinitionEditorWindow(vm, editor, "Copy job");
     }
 
+    private async Task OpenNewDefinitionEditorAsync()
+    {
+        if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
+            return;
+
+        if (!await vm.PrepareEmptyDefinitionForEditingAsync())
+            return;
+
+        OpenDefinitionEditorWindow(vm, editor, "Add job", selectSavedDefinition: true);
+    }
+
     private void OpenDefinitionEditorWindow(
         JobsListViewModel vm,
         ProfileEditorViewModel editor,
-        string title)
+        string title,
+        bool selectSavedDefinition = false)
     {
         var owner = Window.GetWindow(this);
         var window = new Window
@@ -145,15 +195,81 @@ public partial class JobsView : UserControl
         };
         window.Closed += async (_, _) =>
         {
+            var savedName = selectSavedDefinition ? editor.ProfileName : null;
             try { await vm.RefreshAsync(); }
             catch
             {
                 // Refresh errors are surfaced through the view model on the next explicit refresh.
             }
+
+            if (!string.IsNullOrWhiteSpace(savedName))
+            {
+                vm.SelectedDefinition = vm.JobDefinitions.FirstOrDefault(
+                    d => string.Equals(d.Key, savedName, StringComparison.OrdinalIgnoreCase));
+            }
         };
 
         window.Show();
     }
+
+    private async void OnDetachRunDetailsClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not JobsListViewModel vm)
+            return;
+
+        JobDetailsViewModel? details;
+        try
+        {
+            details = await vm.CreateDetachedDetailsAsync();
+        }
+        catch (Exception ex)
+        {
+            vm.ErrorMessage = ex.Message;
+            return;
+        }
+
+        if (details is null)
+            return;
+
+        var owner = Window.GetWindow(this);
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        var window = new Window
+        {
+            Title = BuildDetachedRunDetailsTitle(details),
+            Owner = owner,
+            FontSize = 14,
+            Width = 1050,
+            Height = 620,
+            MinWidth = 760,
+            MinHeight = 420,
+            SnapsToDevicePixels = true,
+            UseLayoutRounding = true,
+            WindowStartupLocation = owner is null
+                ? WindowStartupLocation.CenterScreen
+                : WindowStartupLocation.CenterOwner,
+            Content = new RunDetailsView { DataContext = details }
+        };
+
+        timer.Tick += async (_, _) =>
+        {
+            if (!details.IsRunning)
+                return;
+
+            try { await details.RefreshAsync(); }
+            catch
+            {
+                // Auto-refresh errors are surfaced inside the detached details view model.
+            }
+        };
+        window.Closed += (_, _) => timer.Stop();
+        window.Show();
+        timer.Start();
+    }
+
+    private static string BuildDetachedRunDetailsTitle(JobDetailsViewModel details) =>
+        string.IsNullOrWhiteSpace(details.DisplayNameText)
+            ? "Run details"
+            : $"Run details - {details.DisplayNameText}";
 
     private async void OnOpenWizardTasksClick(object sender, RoutedEventArgs e)
     {

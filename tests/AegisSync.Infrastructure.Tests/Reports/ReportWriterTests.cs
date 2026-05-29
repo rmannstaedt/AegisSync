@@ -20,37 +20,44 @@ public class ReportWriterTests
             new ActionReportEntry
             {
                 ActionId = "act-0001",
+                Timestamp = new DateTimeOffset(2025, 6, 1, 12, 5, 0, TimeSpan.Zero),
                 RelativePath = "a.txt",
                 Type = SyncActionType.CopyNew,
                 Reason = ActionReason.OnlyInLeft,
                 FinalState = ActionState.Finalized,
-                Message = "Finalized; hash=abc.",
-                ExpectedChecksum = "abc",
-                ActualChecksum = "abc"
+                Message = "Endpoint finalized.",
+                ExpectedChecksum = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
+                ActualChecksum = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789"
             }
         ]
     };
 
     [Fact]
-    public void Markdown_IncludesRunIdAndSummaryTable()
+    public void Markdown_IncludesRunIdReadableSummaryAndActionLogColumns()
     {
         var md = new MarkdownReportWriter().Render(SampleReport());
         Assert.Contains("Run id", md);
         Assert.Contains("`r1`", md);
-        Assert.Contains("| Planned | 3 |", md);
-        Assert.Contains("| Finalized | 2 |", md);
+        Assert.Contains("Planned: 3", md);
+        Assert.Contains("Finalized: 2", md);
+        Assert.Contains("| Time | File | State | Message | Expected hash | Actual hash | Action |", md);
         Assert.Contains("`a.txt`", md);
+        Assert.Contains("Done", md);
+        Assert.Contains("File copied to the destination and verified.", md);
+        Assert.Contains("`abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789`", md);
+        Assert.DoesNotContain("abcdef012345…", md);
     }
 
     [Fact]
     public void Json_IncludesSchemaVersionAndSummary()
     {
         var json = new JsonReportWriter().Render(SampleReport());
-        Assert.Contains("\"schemaVersion\": \"4\"", json);
+        Assert.Contains("\"schemaVersion\": \"5\"", json);
         Assert.Contains("\"planned\": 3", json);
         Assert.Contains("\"finalized\": 2", json);
         Assert.Contains("\"abandoned\": 0", json);
         Assert.Contains("\"approval\": \"Process\"", json);
+        Assert.Contains("\"timestamp\": \"2025-06-01T12:05:00+00:00\"", json);
         Assert.Contains("\"act-0001\"", json);
         Assert.Contains("\"OneWayLeftToRight\"", json);
     }
@@ -99,7 +106,7 @@ public class ReportWriterTests
         Assert.Contains("## Abandoned", md);
         Assert.Contains("EndpointRestartedWithClaimedMarker", md);
         Assert.Contains("MarkerReferencesMissingPayload", md);
-        Assert.Contains("| Abandoned | 2 |", md);
+        Assert.Contains("Abandoned: 2", md);
     }
 
     [Fact]
@@ -108,8 +115,8 @@ public class ReportWriterTests
         var md = new MarkdownReportWriter().Render(SampleDeepVerificationReport());
 
         Assert.Contains("deep verification report", md);
-        Assert.Contains("| Matched | 1 |", md);
-        Assert.Contains("| Problems | 1 |", md);
+        Assert.Contains("Matched: 1", md);
+        Assert.Contains("Problems: 1", md);
         Assert.Contains("`different.txt`", md);
     }
 

@@ -28,102 +28,130 @@ AEGIS
 
 ## Restart handoff — 2026-05-29
 
-The current UI/design thread grew very long. The project owner asked to prepare handover to a new
-thread and said "I think we have to start over." Treat that as a request to restart the discussion
-cleanly, not as permission to discard work. Do not run `git reset`, `git checkout --`, or delete
-working files unless the owner explicitly asks for that destructive cleanup.
+This section is the current restart point for a new AI-assisted thread. Treat the current worktree
+as the source of truth; do not rely on older status snapshots from previous long conversations.
 
 ### Immediate state
 
-- The worktree is dirty and not committed.
-- Most changed files are Phase 8.7 WPF plan-review UI and documentation work:
-  - `.ai/context/HANDOFF.md`
-  - `.ai/context/decisions.md`
-  - `.ai/context/progress.md`
-  - `docs/AegisSync-ImplementationPlan.md`
-  - `docs/AegisSync-UIConcept.md`
-  - `docs/AegisSync-UIDesignGuide-SyncFolderViews.md`
-  - `docs/PROJECT-GUIDE.md`
-  - `src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml`
-  - `src/AegisSync.Presentation.Wpf/Views/PlanReviewLargeView.xaml`
-  - `src/AegisSync.Presentation/ViewModels/NewJobWizardViewModel.cs`
-  - `src/AegisSync.Presentation/ViewModels/SyncPlanReviewViewModel.cs`
-  - `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
-  - `tests/AegisSync.Presentation.Tests/NewJobWizardViewModelTests.cs`
-  - `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
-- Latest `git diff --stat` before this handoff update showed 14 changed files, about 257 insertions
-  and 519 deletions. Re-run `git status --short` and `git diff --stat` in the new thread.
-- Latest verification before this handoff update passed:
-  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -p:OutDir=C:\Tmp\AegisSyncPresentationTests\ -p:UseSharedCompilation=false -nodeReuse:false`
-  - `dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -p:OutDir=C:\Tmp\AegisSyncWpfTests\ -p:UseSharedCompilation=false -nodeReuse:false` (2 WPF smoke tests skipped by design)
-  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -nodeReuse:false`
+- Before this handoff update, `git status --short` was clean.
+- The current source already includes the recent GUI, architecture-review, code-review, and
+  hardening work. There are no known uncommitted source changes to preserve apart from this handoff
+  file once it is edited.
+- The next likely product task is **Phase 9.1 — live execution progress and ETA**, not another
+  broad GUI cleanup pass unless the owner asks for one.
 
-### Most recent fix
+### Recent completed work
 
-The owner found that pressing `Run` on a saved job opened an empty `Pairs` page, then pressing
-`Next` flashed through step 1 into step 2. The latest code fix changes saved-job run startup so it
-enters preparation directly instead of parking on the obsolete empty `Pairs` step:
+- The WPF Run flow now prepares all enabled folder pairs, pauses at Step 1 so preparation output can
+  be read, then moves to a single combined Step 2 plan-review page.
+- Step 2 was simplified heavily: no main app chrome in the run pages, no approval checkbox, no saved
+  review/draft flow, no detach button, folder tree is the review mode, and `Run` means the operator
+  has approved the reviewed plan.
+- Plan-review rows support multi-select approval changes: if selected action rows include the row
+  whose Copy/Ignore button is clicked, the same decision applies to all selected action rows.
+- Top action statistics and folder summaries update dynamically as rows are included or skipped.
+- The Jobs page now focuses named job actions (`Run`, `Deep verify`) near the page title and
+  definition actions (`Edit`, `Copy`, `Delete`) near the selected-job area. Delete confirms before
+  removing the saved job definition.
+- Saved reviews/drafts were removed. Starting a fresh run is the correct way to recalculate plans
+  when files may have changed.
+- Runtime details were expanded from the settings button so testers can inspect server IDs,
+  endpoint jobs path, process/config paths, launch arguments, and related runtime setup details.
+- The run-progress view now shows live per-file rows as one row per file/action, updating the row as
+  state changes and tailing recent activity instead of staying at the top.
+- User-facing event text is friendlier; for example `Endpoint finalized` is displayed as a plain
+  copied-and-verified completion message.
+- Cancel during startup recovery is treated as cancellation rather than an unhandled
+  `OperationCanceledException`.
 
-- `NewJobWizardViewModel.StartRunFromProfileAsync(...)` now sets `CurrentStep = Preflight`,
-  loads the saved job, and calls `StartPreparedRunAsync(saveDefinition: false, ...)` when the
-  loaded job has valid folder pairs.
-- `LoadJobDefinitionAsync(...)` similarly enters preparation directly for rerun-from-run cases.
-- `NextAsync` from `Pairs` now saves a job definition only when `_currentJobDefinitionName` is
-  empty, avoiding duplicate saves for loaded definitions.
-- Tests in `NewJobWizardViewModelTests` cover saved-job run preparation, no duplicate profile save,
-  back-to-jobs behavior, and previous-run rerun preparation.
+### Most recent code-review fixes
 
-This has passed automated tests, but the owner has not yet user-tested it in the running WPF app.
+The complete solution code review found no Critical/High issues. The follow-up fixes are now in the
+current tree:
 
-### Current UI/design direction
+- `src/AegisSync.Presentation.Wpf/Views/JobsView.xaml.cs`
+  - Added a non-reentrant Jobs-page auto-refresh guard to prevent overlapping timer ticks from
+    racing selection/details updates.
+- `src/AegisSync.Presentation/ViewModels/JobDetailsViewModel.cs`
+  - Skips event fetching when a selected run's status is not available yet, avoiding a normal
+    not-yet-created/deleted run state turning into an event-log error.
+- `src/AegisSync.Infrastructure/Jobs/JsonlActionEventLog.cs`
+  - Tolerates a malformed trailing JSONL line as an in-flight/partial write, but throws a clear
+    `InvalidDataException` for malformed middle lines with the line number and path.
+- `tests/AegisSync.Presentation.Wpf.Tests/AegisSyncProcessHarness.cs`
+  - Captures endpoint/master stdout/stderr tails and includes them in timeout diagnostics.
+- `tests/AegisSync.Presentation.Wpf.Tests/WpfSmokeTests.cs`
+  - Fixed submitted-run discovery so scratch folders are not mistaken for real claimed job folders.
 
-The owner and assistant iterated heavily on the Phase 8.7 plan-review UI. Current durable
-decisions:
+### Latest verification
 
-- The old serial folder-pair review is superseded. A run prepares all enabled folder pairs, then
-  reviews one combined run-level plan.
-- The preferred review mode is now `Folder tree` (formerly `Tree with filepath`). The older
-  `Tree with files` option was removed.
-- `Grouped by folder` remains as a collapsed/folder-summary style view, but it is very similar to
-  a fully collapsed `Folder tree`; be open to simplifying or removing it if the owner chooses.
-- The embedded plan review can detach into a larger window for laptop/small-screen usability.
-- Folder/file rows use Windows/native file icons, explicit `<not present>` markers for missing
-  files/folders, faint folder-colored header/context rows, selected-row details, human-friendly
-  filters, and keyboard navigation:
-  - Up/Down move selection; Down selects the topmost visible row when nothing is selected.
-  - Home/End jump to first/last row, even if currently invisible.
-  - Left collapses the selected folder.
-  - Right expands the selected folder and descendants.
-- The review has one final `Run` command after `Plan approved`; the old separate Submit page was
-  removed from the primary flow.
-- The owner values clarity over preserving the current implementation. If a simpler redesign is
-  better, choose it, but keep MVVM and service-owned execution boundaries intact.
+Commands actually run after the code-review fixes:
+
+```powershell
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -nodeReuse:false
+$env:AEGISSYNC_RUN_UI_TESTS='1'; dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -p:UseSharedCompilation=false -nodeReuse:false; Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
+dotnet test AegisSync.slnx -nodeReuse:false
+```
+
+Results:
+
+- Presentation tests: 109 passed.
+- Infrastructure tests: 82 passed, 1 skipped.
+- Full build: passed, 0 warnings/errors.
+- Opt-in WPF smoke tests: 2 passed.
+- Full default solution tests: 525 passed, 3 skipped.
+
+### Phase 9.1 context
+
+The owner asked for current MB/s, average speed for the last minute, and estimated time to
+completion. After reviewing `docs/AegisSync-Performance-Evaluation-Design.md`, the design direction
+is:
+
+- keep progress/ETA calculation in Application/master-service code, not WPF;
+- add throttled live byte sampling from copy/hash loops;
+- keep high-frequency samples out of append-only action-event logs;
+- expose a UI-neutral progress snapshot through master status/control surfaces;
+- display current MB/s, rolling one-minute MB/s, cautious ETA, and honest `estimating...` states;
+- separate copy and endpoint verification work conceptually, even if endpoint verification progress
+  begins at lower confidence until endpoint-side byte samples exist.
+
+`docs/AegisSync-Performance-Evaluation-Design.md` and `docs/AegisSync-ImplementationPlan.md` already
+contain Phase 9.1 guidance and acceptance criteria.
 
 ### Known risks / open questions
 
-- The WPF plan-review layout has been user-tested interactively through many small iterations, but
-  it may still contain layout regressions at small widths and tall/large trees. Re-test manually in
-  the app before declaring Phase 8.7 polished.
-- The user has signaled a possible "start over" on the current UI approach. First clarify whether
-  that means:
-  - restart the conversation and continue from the current working tree;
-  - design a cleaner replacement for the current plan-review UI while keeping the working code; or
-  - explicitly revert some or all Phase 8.7 UI changes. Do not infer permission to revert.
-- The "Grouped by folder" view may be redundant with a fully collapsed `Folder tree`.
-- Check docs for consistency if the view names or view modes change again.
+- Phase 9.1 must not make WPF parse action-event message strings to infer byte progress.
+- ETA must avoid false precision. Prefer `estimating...` or low-confidence text until enough
+  samples exist.
+- In-flight byte sampling should be throttled and compact; it should not write one JSONL event per
+  buffer.
+- Endpoint verification ETA may initially be less precise unless/until endpoint-side hash progress
+  is sampled or reported.
+- The WPF layout has had substantial manual testing through screenshots and interactive feedback,
+  but new progress/ETA widgets should still be checked at small and large window sizes.
 
 ### Recommended first step in the next thread
 
-Start by reading this section, then run:
+Start by reading this handoff and the required docs below, then run:
 
 ```powershell
 git status --short
 git diff --stat
 ```
 
-Then ask/confirm the intended meaning of "start over" before destructive cleanup. If continuing
-from the current worktree, launch or manually exercise the WPF app and verify the saved-job `Run`
-flow no longer displays the empty `Pairs` page.
+If the owner wants to continue with Phase 9.1, inspect the current run-status/event/progress paths:
+
+- `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
+- `src/AegisSync.Application/Services/ResumableStagedExecutor.cs`
+- `src/AegisSync.Application/Services/MasterJobRecoveryService.cs`
+- `src/AegisSync.Infrastructure/Jobs/FileSystemJobStore.cs`
+- `src/AegisSync.Service/Http/MasterHttpEndpoints.cs`
+- `src/AegisSync.Presentation/ViewModels/JobDetailsViewModel.cs`
+- WPF run details views under `src/AegisSync.Presentation.Wpf/Views/`
+
+Then propose a small implementation slice for live progress snapshots before editing.
 
 ## Implementation status
 
@@ -265,13 +293,13 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Immediate next step: follow the restart handoff section above. Clarify whether "start over" means
-conversation restart, UI redesign, or an explicit revert request; then manually verify the saved-job
-`Run` flow in WPF before continuing UI work.
+Immediate next step: follow the restart handoff section above. If the owner wants to continue the
+planned path, implement Phase 9.1 live execution progress and ETA in a small, reviewable slice:
+Application/master-owned progress sampling and snapshot model first, then HTTP/ViewModel exposure,
+then WPF display.
 
-After the Phase 8.7 UI direction is accepted or intentionally reset, return to the planned
-hardening path: Phase 10 quarantine/rename-incoming policies, then right-to-left, baseline/two-way,
-and operational hardening.
+After Phase 9.1, return to the planned hardening path: Phase 10 quarantine/rename-incoming
+policies, then right-to-left, baseline/two-way, and operational hardening.
 
 ## Session completion checklist
 

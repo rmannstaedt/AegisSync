@@ -6,7 +6,8 @@ namespace AegisSync.Application;
 //      actions and emits a "Resumed" event for mid-flight ones.
 //   3. Replay the event log, write current-state.json and reports.
 //   4. Mark the job Completed.
-// User-requested cancellation during recovery is terminal and marks the job Cancelled.
+// User-requested cancellation during recovery is terminal, writes partial artifacts, and
+// marks the job Cancelled.
 //
 // Recovery is idempotent: a job that has nothing left to do after reconciliation finishes
 // immediately and is marked Completed.
@@ -73,13 +74,7 @@ public sealed class MasterJobRecoveryService
             {
                 await _executor.ExecuteAsync(job, endpointJobsFolder, cancellationToken);
 
-                var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
-                await _jobStore.WriteCurrentStateAsync(job, states, cancellationToken);
-
-                var report = await _reportBuilder.BuildAsync(job, cancellationToken);
-                await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
-                await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
-
+                await WriteCurrentStateAndReportsAsync(job, cancellationToken);
                 await _jobStore.UpdateStatusAsync(job, JobStatus.Completed, cancellationToken);
 
                 recovered.Add(new RecoveredJob(
@@ -89,7 +84,14 @@ public sealed class MasterJobRecoveryService
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
-                await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
+                try
+                {
+                    await WriteCurrentStateAndReportsAsync(job, CancellationToken.None);
+                }
+                finally
+                {
+                    await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
+                }
                 recovered.Add(new RecoveredJob(
                     summary.RunId,
                     RecoveryOutcome.Cancelled,
@@ -103,6 +105,16 @@ public sealed class MasterJobRecoveryService
         }
 
         return new MasterRecoveryReport(recovered);
+    }
+
+    private async Task WriteCurrentStateAndReportsAsync(JobHandle job, CancellationToken cancellationToken)
+    {
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
+        await _jobStore.WriteCurrentStateAsync(job, states, cancellationToken);
+
+        var report = await _reportBuilder.BuildAsync(job, cancellationToken);
+        await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
+        await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
     }
 }
 

@@ -52,7 +52,6 @@ public sealed class WpfSmokeTests
                     StringComparison.OrdinalIgnoreCase),
                 "master service status to become Ok");
 
-            Click(window, "Nav.Jobs");
             WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
             Click(window, "Jobs.Run");
             WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,

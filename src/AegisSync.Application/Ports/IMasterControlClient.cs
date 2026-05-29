@@ -175,7 +175,8 @@ public sealed record WizardTaskDto(
     PlanResultDto? PlanResult,
     PreflightResultDto? PreflightResult,
     string? ErrorMessage,
-    DeepVerificationResultDto? DeepVerificationResult = null);
+    DeepVerificationResultDto? DeepVerificationResult = null,
+    string? JobDefinitionName = null);
 
 public sealed record WizardTaskProgressDto(
     string? Stage,

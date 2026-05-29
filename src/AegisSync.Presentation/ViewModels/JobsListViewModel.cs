@@ -5,6 +5,7 @@ namespace AegisSync.Presentation;
 public partial class JobsListViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
+    private readonly IFileOpener? _fileOpener;
     private int _selectionLoadVersion;
     private int _selectionChangeVersion;
     private CancellationTokenSource? _selectionLoadCts;
@@ -37,9 +38,11 @@ public partial class JobsListViewModel : ObservableObject
         IMasterControlClient client,
         JobDetailsViewModel? details = null,
         WizardTasksViewModel? wizardTasks = null,
-        ProfileEditorViewModel? definitionEditor = null)
+        ProfileEditorViewModel? definitionEditor = null,
+        IFileOpener? fileOpener = null)
     {
         _client = client;
+        _fileOpener = fileOpener;
         Details = details;
         WizardTasks = wizardTasks;
         DefinitionEditor = definitionEditor;
@@ -60,12 +63,13 @@ public partial class JobsListViewModel : ObservableObject
             var profiles = await _client.ListProfilesAsync(ct);
             var jobs = await _client.ListJobsAsync(ct);
             var groups = await _client.ListJobGroupsAsync(ct);
+            var wizardTasks = await _client.ListWizardTasksAsync(ct);
             var profileDetails = await LoadProfileDetailsAsync(profiles, ct);
             var groupedRunIds = groups
                 .SelectMany(g => g.Children.Select(c => c.RunId))
                 .ToHashSet(StringComparer.Ordinal);
             var statusHints = await LoadRunStatusHintsAsync(jobs, groups, ct);
-            var runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints);
+            var runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints, wizardTasks);
             var selectionChangedDuringRefresh = selectionVersion != _selectionChangeVersion;
             var pendingRunSelection = _pendingRunSelection;
             var desiredDefinitionKey = pendingRunSelection?.JobDefinitionName ??
@@ -123,7 +127,10 @@ public partial class JobsListViewModel : ObservableObject
                     string.Equals(selected.RunId, pending.RunId, StringComparison.Ordinal))
                 {
                     _pendingRunSelection = null;
-                    StatusMessage = $"Showing live progress for '{selected.DisplayName}'.";
+                    var selectedDisplayName = DisplayNameForRunDetails(selected);
+                    StatusMessage = selected.IsDeepVerification
+                        ? $"Showing deep verification for '{selectedDisplayName}'."
+                        : $"Showing live progress for '{selectedDisplayName}'.";
                 }
             }
             finally
@@ -243,17 +250,25 @@ public partial class JobsListViewModel : ObservableObject
         if (SelectedDefinition is null)
             return;
 
+        var definitionKey = SelectedDefinition.Key;
+        var displayName = SelectedDefinition.Name;
         ErrorMessage = null;
         StatusMessage = "Starting deep verification...";
         try
         {
             var task = await _client.StartDeepVerificationTaskAsync(
-                new DeepVerificationRequestDto(SelectedDefinition.Key),
+                new DeepVerificationRequestDto(definitionKey),
                 ct);
             StatusMessage = $"Deep verification queued: {task.TaskId}";
+            _pendingRunSelection = new PendingRunSelection(
+                task.TaskId,
+                IsGroup: false,
+                definitionKey,
+                displayName);
 
             if (WizardTasks is not null)
                 await WizardTasks.RefreshAsync(ct);
+            await RefreshAsync(ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -302,6 +317,27 @@ public partial class JobsListViewModel : ObservableObject
         BeginSelectedRunLoad(value);
     }
 
+    public async Task<JobDetailsViewModel?> CreateDetachedDetailsAsync(CancellationToken ct = default)
+    {
+        if (SelectedRun is not { } selected)
+            return null;
+
+        var details = new JobDetailsViewModel(_client, _fileOpener);
+        var selectedDisplayName = DisplayNameForRunDetails(selected);
+
+        if (selected.IsDeepVerification)
+            await details.LoadDeepVerificationAsync(selected.RunId, selectedDisplayName, ct);
+        else if (selected.IsGroup)
+            await details.LoadGroupAsync(selected.RunId, ct);
+        else
+            await details.LoadAsync(selected.RunId, ct);
+
+        if (!string.IsNullOrWhiteSpace(selected.JobFolder))
+            details.JobFolder = selected.JobFolder;
+
+        return details;
+    }
+
     private void EnsureSelectedRunDetailsLoaded()
     {
         if (Details is null)
@@ -336,7 +372,10 @@ public partial class JobsListViewModel : ObservableObject
     {
         try
         {
-            if (selected.IsGroup)
+            var selectedDisplayName = DisplayNameForRunDetails(selected);
+            if (selected.IsDeepVerification)
+                await Details!.LoadDeepVerificationAsync(selected.RunId, selectedDisplayName, cts.Token);
+            else if (selected.IsGroup)
                 await Details!.LoadGroupAsync(selected.RunId, cts.Token);
             else
                 await Details!.LoadAsync(selected.RunId, cts.Token);
@@ -356,6 +395,14 @@ public partial class JobsListViewModel : ObservableObject
                 _selectionLoadCts = null;
             cts.Dispose();
         }
+    }
+
+    private string DisplayNameForRunDetails(JobRunRowViewModel run)
+    {
+        if (run.IsDeepVerification && SelectedDefinition is { } definition)
+            return definition.Name;
+
+        return string.IsNullOrWhiteSpace(run.DisplayName) ? run.RunId : run.DisplayName;
     }
 
     private bool IsCurrentSelection(JobRunRowViewModel selected, int version) =>
@@ -433,7 +480,8 @@ public partial class JobsListViewModel : ObservableObject
         IReadOnlyList<JobSummaryDto> jobs,
         IReadOnlyList<JobGroupSummaryDto> groups,
         HashSet<string> groupedRunIds,
-        IReadOnlyDictionary<string, JobStatusDto> statusHints)
+        IReadOnlyDictionary<string, JobStatusDto> statusHints,
+        IReadOnlyList<WizardTaskDto> wizardTasks)
     {
         var runs = new List<JobRunRowViewModel>();
         runs.AddRange(groups.Select(g => new JobRunRowViewModel(g, statusHints)));
@@ -442,6 +490,11 @@ public partial class JobsListViewModel : ObservableObject
             .Select(j => new JobRunRowViewModel(
                 j,
                 statusHints.TryGetValue(j.RunId, out var hint) ? hint : null)));
+        runs.AddRange(wizardTasks
+            .Where(t =>
+                string.Equals(t.Kind, "DeepVerification", StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(t.JobDefinitionName))
+            .Select(t => new JobRunRowViewModel(t)));
         return runs;
     }
 
@@ -602,6 +655,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             var row = Runs.FirstOrDefault(existing =>
                 !ordered.Contains(existing) &&
                 existing.IsGroup == run.IsGroup &&
+                existing.IsDeepVerification == run.IsDeepVerification &&
                 string.Equals(existing.RunId, run.RunId, StringComparison.Ordinal));
 
             if (row is null)
@@ -657,9 +711,17 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             .OrderByDescending(r => r.CreatedAt)
             .FirstOrDefault();
         if (active is not null)
+        {
+            if (active.IsDeepVerification)
+                return active.StatusText;
+
             return active.Status == JobStatus.Running ? "Running" : active.Status.ToString();
+        }
 
         var latest = runs.OrderByDescending(r => r.CreatedAt).First();
+        if (latest.IsDeepVerification)
+            return latest.StatusText;
+
         if (latest.HasFailures)
             return "Failed";
 
@@ -759,8 +821,10 @@ public sealed class JobRunRowViewModel : ObservableObject
     private string _displayName = "";
     private string? _jobDefinitionName;
     private bool _isGroup;
+    private bool _isDeepVerification;
     private int _childCount;
     private bool _hasFailures;
+    private string? _statusTextOverride;
 
     public JobRunRowViewModel(JobSummaryDto summary, JobStatusDto? statusHint = null)
     {
@@ -772,6 +836,11 @@ public sealed class JobRunRowViewModel : ObservableObject
         IReadOnlyDictionary<string, JobStatusDto>? statusHints = null)
     {
         Update(summary, statusHints);
+    }
+
+    public JobRunRowViewModel(WizardTaskDto task)
+    {
+        Update(task);
     }
 
     public string RunId
@@ -830,6 +899,16 @@ public sealed class JobRunRowViewModel : ObservableObject
         }
     }
 
+    public bool IsDeepVerification
+    {
+        get => _isDeepVerification;
+        private set
+        {
+            if (SetProperty(ref _isDeepVerification, value))
+                OnPropertyChanged(nameof(Kind));
+        }
+    }
+
     public int ChildCount
     {
         get => _childCount;
@@ -850,8 +929,8 @@ public sealed class JobRunRowViewModel : ObservableObject
         }
     }
 
-    public string Kind => IsGroup ? $"Group ({ChildCount})" : "Run";
-    public string StatusText => HasFailures ? "Failed" : Status.ToString();
+    public string Kind => IsDeepVerification ? "Deep verify" : IsGroup ? $"Group ({ChildCount})" : "Run";
+    public string StatusText => _statusTextOverride ?? (HasFailures ? "Failed" : Status.ToString());
 
     public void Update(JobRunRowViewModel source)
     {
@@ -863,8 +942,10 @@ public sealed class JobRunRowViewModel : ObservableObject
         DisplayName = source.DisplayName;
         JobDefinitionName = source.JobDefinitionName;
         IsGroup = source.IsGroup;
+        IsDeepVerification = source.IsDeepVerification;
         ChildCount = source.ChildCount;
         HasFailures = source.HasFailures;
+        _statusTextOverride = source._statusTextOverride;
         OnPropertyChanged(nameof(Kind));
         OnPropertyChanged(nameof(StatusText));
     }
@@ -879,8 +960,10 @@ public sealed class JobRunRowViewModel : ObservableObject
         DisplayName = string.IsNullOrWhiteSpace(summary.DisplayName) ? "Run" : summary.DisplayName;
         JobDefinitionName = summary.JobDefinitionName;
         IsGroup = false;
+        IsDeepVerification = false;
         ChildCount = 0;
         HasFailures = HasFailureCounts(statusHint);
+        _statusTextOverride = null;
     }
 
     private void Update(
@@ -893,6 +976,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         Status = summary.Status;
         JobFolder = summary.GroupFolder;
         IsGroup = true;
+        IsDeepVerification = false;
         ChildCount = summary.Children.Count;
         DisplayName = string.IsNullOrWhiteSpace(summary.DisplayName)
             ? $"Job group ({ChildCount})"
@@ -902,8 +986,56 @@ public sealed class JobRunRowViewModel : ObservableObject
             statusHints is not null &&
             statusHints.TryGetValue(c.RunId, out var hint) &&
             HasFailureCounts(hint));
+        _statusTextOverride = null;
+    }
+
+    private void Update(WizardTaskDto task)
+    {
+        RunId = task.TaskId;
+        CreatedAt = task.CreatedAt;
+        LastUpdatedAt = task.CompletedAt ?? task.StartedAt ?? task.CreatedAt;
+        Status = ToJobStatus(task.Status);
+        JobFolder = task.DeepVerificationResult?.OutputFolder ?? "";
+        DisplayName = "Deep verification";
+        JobDefinitionName = task.JobDefinitionName;
+        IsGroup = false;
+        IsDeepVerification = true;
+        ChildCount = 0;
+        HasFailures = string.Equals(task.Status, "Failed", StringComparison.OrdinalIgnoreCase) ||
+            task.DeepVerificationResult is { Problems: > 0 };
+        _statusTextOverride = ToDeepVerificationStatusText(task);
+        OnPropertyChanged(nameof(StatusText));
     }
 
     private static bool HasFailureCounts(JobStatusDto? status) =>
         status is { Failed: > 0 } or { VerificationFailed: > 0 };
+
+    private static JobStatus ToJobStatus(string status) =>
+        status switch
+        {
+            "Queued" => JobStatus.Created,
+            "Running" or "Cancelling" => JobStatus.Running,
+            "Cancelled" => JobStatus.Cancelled,
+            _ => JobStatus.Completed
+        };
+
+    private static string ToDeepVerificationStatusText(WizardTaskDto task)
+    {
+        if (string.Equals(task.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+        {
+            return task.DeepVerificationResult is { Problems: > 0 }
+                ? "Problems found"
+                : "Verified";
+        }
+
+        return task.Status switch
+        {
+            "Queued" => "Queued",
+            "Running" => "Running",
+            "Cancelling" => "Cancelling",
+            "Cancelled" => "Cancelled",
+            "Failed" => "Failed",
+            _ => task.Status
+        };
+    }
 }

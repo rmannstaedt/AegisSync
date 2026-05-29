@@ -32,6 +32,7 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
             actions = report.Actions.Select(a => new
             {
                 actionId = a.ActionId,
+                timestamp = a.Timestamp,
                 relativePath = a.RelativePath,
                 type = a.Type.ToString(),
                 reason = a.Reason.ToString(),
