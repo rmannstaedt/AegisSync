@@ -26,6 +26,105 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
+## Restart handoff — 2026-05-29
+
+The current UI/design thread grew very long. The project owner asked to prepare handover to a new
+thread and said "I think we have to start over." Treat that as a request to restart the discussion
+cleanly, not as permission to discard work. Do not run `git reset`, `git checkout --`, or delete
+working files unless the owner explicitly asks for that destructive cleanup.
+
+### Immediate state
+
+- The worktree is dirty and not committed.
+- Most changed files are Phase 8.7 WPF plan-review UI and documentation work:
+  - `.ai/context/HANDOFF.md`
+  - `.ai/context/decisions.md`
+  - `.ai/context/progress.md`
+  - `docs/AegisSync-ImplementationPlan.md`
+  - `docs/AegisSync-UIConcept.md`
+  - `docs/AegisSync-UIDesignGuide-SyncFolderViews.md`
+  - `docs/PROJECT-GUIDE.md`
+  - `src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml`
+  - `src/AegisSync.Presentation.Wpf/Views/PlanReviewLargeView.xaml`
+  - `src/AegisSync.Presentation/ViewModels/NewJobWizardViewModel.cs`
+  - `src/AegisSync.Presentation/ViewModels/SyncPlanReviewViewModel.cs`
+  - `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+  - `tests/AegisSync.Presentation.Tests/NewJobWizardViewModelTests.cs`
+  - `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
+- Latest `git diff --stat` before this handoff update showed 14 changed files, about 257 insertions
+  and 519 deletions. Re-run `git status --short` and `git diff --stat` in the new thread.
+- Latest verification before this handoff update passed:
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -p:OutDir=C:\Tmp\AegisSyncPresentationTests\ -p:UseSharedCompilation=false -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -p:OutDir=C:\Tmp\AegisSyncWpfTests\ -p:UseSharedCompilation=false -nodeReuse:false` (2 WPF smoke tests skipped by design)
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -nodeReuse:false`
+
+### Most recent fix
+
+The owner found that pressing `Run` on a saved job opened an empty `Pairs` page, then pressing
+`Next` flashed through step 1 into step 2. The latest code fix changes saved-job run startup so it
+enters preparation directly instead of parking on the obsolete empty `Pairs` step:
+
+- `NewJobWizardViewModel.StartRunFromProfileAsync(...)` now sets `CurrentStep = Preflight`,
+  loads the saved job, and calls `StartPreparedRunAsync(saveDefinition: false, ...)` when the
+  loaded job has valid folder pairs.
+- `LoadJobDefinitionAsync(...)` similarly enters preparation directly for rerun-from-run cases.
+- `NextAsync` from `Pairs` now saves a job definition only when `_currentJobDefinitionName` is
+  empty, avoiding duplicate saves for loaded definitions.
+- Tests in `NewJobWizardViewModelTests` cover saved-job run preparation, no duplicate profile save,
+  back-to-jobs behavior, and previous-run rerun preparation.
+
+This has passed automated tests, but the owner has not yet user-tested it in the running WPF app.
+
+### Current UI/design direction
+
+The owner and assistant iterated heavily on the Phase 8.7 plan-review UI. Current durable
+decisions:
+
+- The old serial folder-pair review is superseded. A run prepares all enabled folder pairs, then
+  reviews one combined run-level plan.
+- The preferred review mode is now `Folder tree` (formerly `Tree with filepath`). The older
+  `Tree with files` option was removed.
+- `Grouped by folder` remains as a collapsed/folder-summary style view, but it is very similar to
+  a fully collapsed `Folder tree`; be open to simplifying or removing it if the owner chooses.
+- The embedded plan review can detach into a larger window for laptop/small-screen usability.
+- Folder/file rows use Windows/native file icons, explicit `<not present>` markers for missing
+  files/folders, faint folder-colored header/context rows, selected-row details, human-friendly
+  filters, and keyboard navigation:
+  - Up/Down move selection; Down selects the topmost visible row when nothing is selected.
+  - Home/End jump to first/last row, even if currently invisible.
+  - Left collapses the selected folder.
+  - Right expands the selected folder and descendants.
+- The review has one final `Run` command after `Plan approved`; the old separate Submit page was
+  removed from the primary flow.
+- The owner values clarity over preserving the current implementation. If a simpler redesign is
+  better, choose it, but keep MVVM and service-owned execution boundaries intact.
+
+### Known risks / open questions
+
+- The WPF plan-review layout has been user-tested interactively through many small iterations, but
+  it may still contain layout regressions at small widths and tall/large trees. Re-test manually in
+  the app before declaring Phase 8.7 polished.
+- The user has signaled a possible "start over" on the current UI approach. First clarify whether
+  that means:
+  - restart the conversation and continue from the current working tree;
+  - design a cleaner replacement for the current plan-review UI while keeping the working code; or
+  - explicitly revert some or all Phase 8.7 UI changes. Do not infer permission to revert.
+- The "Grouped by folder" view may be redundant with a fully collapsed `Folder tree`.
+- Check docs for consistency if the view names or view modes change again.
+
+### Recommended first step in the next thread
+
+Start by reading this section, then run:
+
+```powershell
+git status --short
+git diff --stat
+```
+
+Then ask/confirm the intended meaning of "start over" before destructive cleanup. If continuing
+from the current worktree, launch or manually exercise the WPF app and verify the saved-job `Run`
+flow no longer displays the empty `Pairs` page.
+
 ## Implementation status
 
 The engine/service/deep-verification path through Phase 9 of
@@ -89,7 +188,7 @@ Implemented through Phase 8.5:
   progress streams.
 - The serial review is now implementation history. Phase 8.7 keeps the internal child
   plan/group submission model but presents one combined run-level folder-structured plan review to
-  the user, with Grouped by Folder, Tree with Files Inline, Tree with Filepath, and Folder Summary
+  the user, with Grouped by Folder and Folder tree
   modes; a detached large review window; explicit missing-file/folder markers; explanatory hover
   text; keyboard navigation; selected-row decision details; approval/run-summary text; draft save;
   and one final `Run` command.
@@ -166,10 +265,13 @@ Not yet implemented:
 
 ## Current recommended next step
 
-Next recommended step: return to the planned hardening path: Phase 10 quarantine/rename-incoming
-policies, then right-to-left, baseline/two-way, and operational hardening. Phase 9 deep
-verification is available from CLI and WPF; Phase 8.7's core combined plan-review workspace is in
-place, with only iterative UI polish remaining.
+Immediate next step: follow the restart handoff section above. Clarify whether "start over" means
+conversation restart, UI redesign, or an explicit revert request; then manually verify the saved-job
+`Run` flow in WPF before continuing UI work.
+
+After the Phase 8.7 UI direction is accepted or intentionally reset, return to the planned
+hardening path: Phase 10 quarantine/rename-incoming policies, then right-to-left, baseline/two-way,
+and operational hardening.
 
 ## Session completion checklist
 

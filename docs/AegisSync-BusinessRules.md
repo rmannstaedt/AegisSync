@@ -194,7 +194,7 @@ Endpoint services write durable completed or failed result artifacts.
 
 ### BR-DELETE-001 — Deletion is never default
 
-AegisSync must not delete files by default.
+AegisSync must not delete files or folders by default.
 
 ### BR-DELETE-002 — Deletion requires explicit action or configuration
 

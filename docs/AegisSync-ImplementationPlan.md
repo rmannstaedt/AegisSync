@@ -165,9 +165,9 @@ AegisSync/
 
 ### Current implementation status snapshot
 
-Verified on 2026-05-27 by scanning the current source, test projects, CLI/service surfaces, and
-project context documents. This table is a status overlay on the staged plan; it does not change the
-original phase ordering.
+This table is a current status overlay on the staged plan; it does not change the original phase
+ordering. When the worktree is dirty, the current worktree and `.ai/context/HANDOFF.md` supersede
+any earlier status snapshot.
 
 | Phase | Status | Verified implemented | Still outstanding |
 |-------|--------|----------------------|-------------------|
@@ -183,7 +183,7 @@ original phase ordering.
 | 8.1 | Implemented | Wizard scan/plan/preflight/profile-backed definition endpoints and WPF wizard/definition editing integration. | Older synchronous endpoints remain for compatibility. |
 | 8.5 | Implemented for the current product surface | Durable wizard tasks, startup cleanup, task cancellation/status, multi-pair serial review, per-file approval, saved plan-review drafts, grouped submission, retained task inspection, required named jobs, and rerun-from-previous-job loading. Follow-up hardening added safe task IDs and service-lifetime task draining. | The serial folder-pair review flow is intentionally superseded by the combined folder-structured review workspace in Phase 8.7. Long-term scratch/report retention remains Phase 14. |
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
-| 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; grouped-folder, tree-with-inline-files, tree-with-filepath, and folder-summary modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final approval/run summary; draft save; and one Run action for the approved combined review. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
+| 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; Grouped by Folder and Folder tree modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final approval/run summary; draft save; and one Run action for the approved combined review. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -1431,7 +1431,7 @@ Track this as a Phase 8.6 completion follow-up once the prerequisite product sur
 Status: implemented for the current product surface. Slices 1-6 are implemented: the WPF Run
 workflow prepares all folder pairs before review, preserves the hidden per-plan/action identity
 needed for execution, presents one combined folder-structured review, provides grouped-folder,
-tree-with-files-inline, tree-with-filepath, and folder-summary projections, supports detached
+and Folder tree projections, supports detached
 large review, human-readable filters, explicit missing-side markers, native file icons, explanatory
 hover text, keyboard navigation, selected-row details, and final approval/run summary text before
 the combined `Run` command. Remaining Phase 8.7 work is iterative polish only: click-to-drill
@@ -1473,11 +1473,8 @@ Presentation model:
   - `SyncPlanActionFilterViewModel`;
   - `SyncPlanViewMode`;
   - `SyncPlanRowViewModel`;
-  - `FolderGroupRowViewModel`;
   - `FolderTreeHeaderRowViewModel`;
-  - `DirectChildrenLabelRowViewModel`;
   - `FileSyncRowViewModel`;
-  - `FolderSummaryRowViewModel`;
   - `SyncDecisionDetailsViewModel`.
 - Add an adapter from the current list of `PlanResultDto` artifacts into a normalized review model
   that can aggregate actions across all folder pairs.
@@ -1504,19 +1501,14 @@ WPF view:
 
 Required view modes:
 
-- **Grouped by Folder** is the default. It shows folder group headers plus file rows so the user can
-  understand which files belong to which folders while still focusing on the proposed actions.
-- **Tree with Files Inline Under Folders** must be implemented, not left as a design note. Use
-  visible folder blocks, direct-children labels, guide rails or equivalent ownership cues, and
-  hover/selection behavior that makes the containing folder clear without relying on indentation
-  alone.
-- **Tree with Filepath** is the preferred large-tree inspection mode. It keeps a compact file list
+- **Grouped by Folder** is the default. It uses collapsible folder rows with an expand/collapse
+  icon, folder icon, and root-prefixed folder path. File rows are indented beneath their containing
+  folder, direct files appear before child folders, and folder statistics remain secondary to the
+  folder path.
+- **Folder tree** is the preferred large-tree inspection mode. It keeps a compact file list
   while showing the current visible left and right folder paths in the side headers. Folder paths
   are more important than folder statistics when space is tight; path truncation should preserve
   the final path segments.
-- **Folder Summary** shows folder-level aggregate rows with counts, action categories, child folder
-  counts, included/skipped totals, and included bytes. Future polish can make those rows drill into
-  scoped file lists.
 - **Action-first filtering** is available through summary/filter controls and combines with the
   selected structural mode.
 
@@ -1546,8 +1538,7 @@ Performance and architecture:
 
 The user can select a named job with multiple folder pairs, choose `Run`, wait for one combined
 prepare step, then review all proposed actions in one folder-structured workspace. The user can
-switch between Grouped by Folder, Tree with Files Inline, Tree with Filepath, and Folder Summary
-modes; open a detached large review window; filter by action category; select any row to see a
+switch between Grouped by Folder and Folder tree modes; open a detached large review window; filter by action category; select any row to see a
 plain-language explanation; use keyboard navigation to move selection and expand/collapse folders;
 skip selected actions; save a draft; approve the combined plan; and start the run with one `Run`
 command.
@@ -1562,8 +1553,8 @@ command.
    folder path, not internal names such as `pair-1`.
 5. Confirm the plan-review page shows one combined action set and does not require clicking through
    "pair 1", "pair 2", and so on.
-6. Switch between Grouped by Folder, Tree with Files Inline, Tree with Filepath, and Folder Summary
-   modes, then open the large review window and confirm it preserves the same review state.
+6. Switch between Grouped by Folder and Folder tree modes, then open the large review window and
+   confirm it preserves the same review state.
 7. Filter to `Will copy`, search for a filename, select a file row, and confirm the details pane
    explains why the file is included and what will happen.
 8. Use Up/Down/Home/End and Left/Right Arrow on folder rows to confirm keyboard navigation works.
@@ -1600,9 +1591,7 @@ command.
   labels, human-readable byte sizes, and details-pane content.
 - Presentation tests for each view mode projection:
   - Grouped by Folder;
-  - Tree with Files Inline Under Folders, including direct-children labels;
-  - Tree with Filepath, including visible left/right folder-path headers;
-  - Folder Summary.
+  - Folder tree, including visible left/right folder-path headers.
 - Presentation tests for filter/search composition and summary-card click filtering.
 - Presentation tests proving approval/skip choices map back to the correct plan action even when
   multiple folder pairs contain the same relative path.
@@ -1617,8 +1606,7 @@ command.
 
 - The WPF Run flow no longer exposes serial folder-pair review pages.
 - A multi-pair named job is prepared and reviewed as one combined run-level plan.
-- Grouped by Folder, Tree with Files Inline, Tree with Filepath, and Folder Summary modes are
-  implemented.
+- Grouped by Folder and Folder tree modes are implemented.
 - Folder summaries, action filters, search, details pane, detached review, keyboard navigation,
   draft save/load, approval, and Run are all available in the combined review.
 - User-facing text avoids internal identifiers unless the user opens diagnostic/internal details.

@@ -226,20 +226,22 @@ public sealed class WizardStepViewModelsTests
 
         Assert.Equal(5, vm.ReviewRows.Count);
 
-        var rootGroup = Assert.IsType<FolderGroupRowViewModel>(vm.ReviewRows[0]);
-        Assert.Equal("Root folder", rootGroup.FolderDisplayName);
-        Assert.Equal(1, rootGroup.TotalFiles);
+        var rootGroup = Assert.IsType<FolderTreeHeaderRowViewModel>(vm.ReviewRows[0]);
+        Assert.Equal("Source", rootGroup.FolderDisplayName);
+        Assert.Equal(1, rootGroup.Summary.DirectFiles);
+        Assert.Equal(3, rootGroup.Summary.TotalFiles);
         Assert.Contains(@"D:\Source", rootGroup.FolderContextText);
         Assert.Contains(@"H:\Target", rootGroup.FolderContextText);
 
         var rootFile = Assert.IsType<FileSyncRowViewModel>(vm.ReviewRows[1]);
         Assert.Equal("root.txt", rootFile.RelativePath);
+        Assert.True(rootFile.IndentWidth >= 28);
 
-        var docsGroup = Assert.IsType<FolderGroupRowViewModel>(vm.ReviewRows[2]);
-        Assert.Equal("docs", docsGroup.FolderDisplayName);
-        Assert.Equal(2, docsGroup.TotalFiles);
-        Assert.Equal(2, docsGroup.IncludedFiles);
-        Assert.Equal(0, docsGroup.SkippedFiles);
+        var docsGroup = Assert.IsType<FolderTreeHeaderRowViewModel>(vm.ReviewRows[2]);
+        Assert.Equal(Path.Combine("Source", "docs"), docsGroup.FolderDisplayName);
+        Assert.Equal(2, docsGroup.Summary.TotalFiles);
+        Assert.Equal(2, docsGroup.Summary.IncludedFiles);
+        Assert.Equal(0, docsGroup.Summary.SkippedFiles);
         Assert.Contains("<1 KB", docsGroup.GroupSummaryText);
     }
 
@@ -255,17 +257,19 @@ public sealed class WizardStepViewModelsTests
             TotalCopyBytes: 100,
             Actions: [new PlanActionDto("act-0001", "docs/a.bin", "CopyNew", "OnlyInLeft", 100)]));
 
-        var fileRow = Assert.IsType<FileSyncRowViewModel>(vm.ReviewRows[1]);
+        var fileRow = vm.ReviewRows.OfType<FileSyncRowViewModel>().Single();
         fileRow.IsSkipped = true;
 
-        var group = Assert.IsType<FolderGroupRowViewModel>(vm.ReviewRows[0]);
-        Assert.Equal(0, group.IncludedFiles);
-        Assert.Equal(1, group.SkippedFiles);
+        var group = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.RelativePath == "docs");
+        Assert.Equal(0, group.Summary.IncludedFiles);
+        Assert.Equal(1, group.Summary.SkippedFiles);
         Assert.Equal("Ignore", Assert.Single(vm.Actions).Approval);
     }
 
     [Fact]
-    public void PlanReviewStep_TreeMode_BuildsIndentedFolderHeadersAndFileRows()
+    public void PlanReviewStep_GroupedMode_BuildsRootPrefixedFolderHeadersAndFileRows()
     {
         var vm = new PlanReviewStepViewModel();
 
@@ -281,32 +285,32 @@ public sealed class WizardStepViewModelsTests
                 new PlanActionDto("act-0003", "Brugge/upload/org/nested.jpg", "CopyNew", "OnlyInLeft", 300)
             ]));
 
-        vm.SelectedViewMode = SyncPlanViewMode.TreeWithFilesInline;
+        vm.SelectedViewMode = SyncPlanViewMode.GroupedByFolder;
 
-        Assert.Contains(vm.ViewModeOptions, option => option.Value == SyncPlanViewMode.TreeWithFilesInline);
-        Assert.Equal(SyncPlanViewMode.TreeWithFilesInline, vm.Review.ViewMode);
+        Assert.Equal(
+            ["Grouped by folder", "Folder tree"],
+            vm.ViewModeOptions.Select(option => option.Label).ToArray());
+        Assert.Equal(SyncPlanViewMode.GroupedByFolder, vm.Review.ViewMode);
 
         var headers = vm.ReviewRows.OfType<FolderTreeHeaderRowViewModel>().ToArray();
         Assert.Contains(headers, row => row.FolderDisplayName == "Photos" && row.Depth == 0);
-        Assert.Contains(headers, row => row.FolderDisplayName == "Brugge" && row.Depth == 1);
-        Assert.Contains(headers, row => row.FolderDisplayName == "upload" && row.Depth == 2);
-        Assert.Contains(headers, row => row.FolderDisplayName == "org" && row.Depth == 3);
+        Assert.Contains(headers, row => row.FolderDisplayName == Path.Combine("Photos", "Brugge") && row.Depth == 1);
+        Assert.Contains(headers, row => row.FolderDisplayName == Path.Combine("Photos", "Brugge", "upload") && row.Depth == 2);
+        Assert.Contains(headers, row => row.FolderDisplayName == Path.Combine("Photos", "Brugge", "upload", "org") && row.Depth == 3);
 
-        var brugesHeader = headers.Single(row => row.FolderDisplayName == "Brugge");
+        var brugesHeader = headers.Single(row => row.RelativePath == "Brugge");
         Assert.True(brugesHeader.IsFolderMissingOnRight);
         Assert.Equal("<not present>", brugesHeader.RightFolderPresenceText);
         Assert.Contains("No matching folder or files were found", brugesHeader.RightFolderHoverInfoText);
         Assert.Contains(Path.Combine("Photos", "Brugge"), brugesHeader.RightFolderHoverInfoText);
 
-        Assert.DoesNotContain(vm.ReviewRows, row => row is DirectChildrenLabelRowViewModel);
-
         var rootFile = vm.ReviewRows
             .OfType<FileSyncRowViewModel>()
             .Single(row => row.RelativePath == "Brugge/root.jpg");
-        Assert.Equal("Brugge", rootFile.ContainingFolderDisplayName);
+        Assert.Equal(Path.Combine("Photos", "Brugge"), rootFile.ContainingFolderDisplayName);
         Assert.Equal(2, rootFile.Depth);
-        Assert.True(rootFile.IndentWidth > headers.Single(row => row.FolderDisplayName == "Brugge").IndentWidth);
-        Assert.Contains("Containing folder: Brugge", rootFile.HoverInfoText);
+        Assert.True(rootFile.IndentWidth > headers.Single(row => row.RelativePath == "Brugge").IndentWidth);
+        Assert.Contains($"Containing folder: {Path.Combine("Photos", "Brugge")}", rootFile.HoverInfoText);
         Assert.Contains("Decision: Included", rootFile.HoverInfoText);
         Assert.Contains("Source: D:", rootFile.HoverInfoText);
     }
@@ -428,10 +432,10 @@ public sealed class WizardStepViewModelsTests
                 new PlanActionDto("act-0002", "Brugge/b.jpg", "CopyNew", "OnlyInLeft", 100)
             ]));
 
-        vm.SelectedViewMode = SyncPlanViewMode.TreeWithFilesInline;
+        vm.SelectedViewMode = SyncPlanViewMode.GroupedByFolder;
         var bruges = vm.ReviewRows
             .OfType<FolderTreeHeaderRowViewModel>()
-            .Single(row => row.FolderDisplayName == "Brugge");
+            .Single(row => row.RelativePath == "Brugge");
 
         bruges.ToggleExpandedCommand.Execute(null);
 
@@ -478,49 +482,6 @@ public sealed class WizardStepViewModelsTests
         Assert.Contains(vm.ReviewRows.OfType<FileSyncRowViewModel>(), row => row.RelativePath == "Brugge/root.jpg");
         Assert.Contains(vm.ReviewRows.OfType<FileSyncRowViewModel>(), row => row.RelativePath == "Brugge/upload/direct.jpg");
         Assert.Contains(vm.ReviewRows.OfType<FileSyncRowViewModel>(), row => row.RelativePath == "Brugge/upload/org/nested.jpg");
-    }
-
-    [Fact]
-    public void PlanReviewStep_FolderSummaryMode_BuildsFolderAggregateRows()
-    {
-        var vm = new PlanReviewStepViewModel();
-
-        vm.Load(new PlanResultDto(
-            PlanPath: "p", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
-            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
-            TotalActions: 4, CopyNew: 2, CopyOverwrite: 1, Verify: 1, Report: 0,
-            TotalCopyBytes: 6_291_456,
-            Actions:
-            [
-                new PlanActionDto("act-0001", "Brugge/root.jpg", "CopyNew", "OnlyInLeft", 1_048_576),
-                new PlanActionDto("act-0002", "Brugge/upload/direct.jpg", "CopyOverwrite", "Different", 2_097_152),
-                new PlanActionDto("act-0003", "Brugge/upload/org/nested.jpg", "CopyNew", "OnlyInLeft", 3_145_728),
-                new PlanActionDto("act-0004", "Notes/readme.txt", "Verify", "Same", 100)
-            ]));
-
-        vm.SelectedViewMode = SyncPlanViewMode.FolderSummary;
-
-        Assert.Contains(vm.ViewModeOptions, option => option.Value == SyncPlanViewMode.FolderSummary);
-        Assert.Equal(SyncPlanViewMode.FolderSummary, vm.Review.ViewMode);
-
-        var summaries = vm.ReviewRows.OfType<FolderSummaryRowViewModel>().ToArray();
-        Assert.Contains(summaries, row => row.FolderDisplayName == "Photos" && row.Summary.TotalFiles == 4);
-        Assert.Contains(summaries, row => row.FolderDisplayName == "Brugge" && row.Summary.TotalFiles == 3);
-        Assert.Contains(summaries, row => row.FolderDisplayName == "upload" && row.Summary.TotalFiles == 2);
-        Assert.Contains(summaries, row => row.FolderDisplayName == "org" && row.Summary.TotalFiles == 1);
-
-        var bruges = summaries.Single(row => row.FolderDisplayName == "Brugge");
-        Assert.Equal(1, bruges.Summary.DirectFiles);
-        Assert.Equal(1, bruges.Summary.ChildFolders);
-        Assert.Equal(2, bruges.Summary.CopyNew);
-        Assert.Equal(1, bruges.Summary.CopyOverwrite);
-        Assert.Contains("6 MB", bruges.GroupSummaryText);
-        Assert.False(bruges.IsFolderMissingOnRight);
-
-        var org = summaries.Single(row => row.FolderDisplayName == "org");
-        Assert.True(org.IsFolderMissingOnRight);
-        Assert.Equal("<not present>", org.RightFolderPresenceText);
-        Assert.Contains(Path.Combine("Photos", "Brugge", "upload", "org"), org.RightFolderHoverInfoText);
     }
 
     [Fact]
@@ -697,9 +658,10 @@ public sealed class WizardStepViewModelsTests
 
         vm.FilterText = "docs";
         Assert.Equal("act-0002", Assert.Single(vm.FilteredActions).ActionId);
-        Assert.Equal(2, vm.ReviewRows.Count);
-        Assert.IsType<FolderGroupRowViewModel>(vm.ReviewRows[0]);
-        Assert.IsType<FileSyncRowViewModel>(vm.ReviewRows[1]);
+        Assert.Equal(3, vm.ReviewRows.Count);
+        Assert.IsType<FolderTreeHeaderRowViewModel>(vm.ReviewRows[0]);
+        Assert.IsType<FolderTreeHeaderRowViewModel>(vm.ReviewRows[1]);
+        Assert.IsType<FileSyncRowViewModel>(vm.ReviewRows[2]);
 
         vm.ClearFilterCommand.Execute(null);
         Assert.Null(vm.FilterText);

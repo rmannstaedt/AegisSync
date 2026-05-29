@@ -1,9 +1,12 @@
 # Phase 7 — Job-level resume: design notes
 
-Status: design (pre-implementation).
+Status: implemented.
 Companion ADR: `ADR-013 — Endpoint-owned durable state, no time-based stale heuristics` in `decisions.md`.
 
-These notes are the design substrate for Phase 7 of `docs/AegisSync-ImplementationPlan.md`. They are intentionally precise about endpoint state, recovery decisions, and artifact layout so the implementation does not slide into folder-scan inference.
+These notes began as the design substrate for Phase 7 of `docs/AegisSync-ImplementationPlan.md`
+and now document the implemented recovery model. They remain intentionally precise about endpoint
+state, recovery decisions, and artifact layout so the implementation does not slide into folder-scan
+inference.
 
 ## 1. Scope
 
@@ -187,14 +190,18 @@ Phase 7 contains **no** logic that asks "is this older than N seconds/hours/days
 
 If a future operational-hardening phase introduces a time-based policy (e.g. "auto-prune `abandoned/` entries older than 90 days"), that policy applies to **disposal of terminal data**, never to **classification of in-flight state**. The distinction is load-bearing.
 
-## 10. Open implementation items
+## 10. Implementation status
 
-To resolve during 7a–7e, not blocking on this design note:
+Phase 7 is implemented for the current FIREBIRD-to-AEGIS topology.
 
-- Exact JSON schema (and reader/writer placement) for `endpoint-events.jsonl` — Infrastructure adapter under `Endpoint/`, with Domain owning the event record types.
-- `IMasterOperationRegistry` exact naming and whether it shares an interface with `IEndpointOperationRegistry` or remains parallel-but-separate.
-- Whether `synthesized` events from endpoint reconciliation carry a distinct event kind or reuse the existing per-action event kinds with a `source: "endpoint"` field. Lean toward distinct kinds for clarity.
-- CLI surface for inspecting `abandoned/`: minimum is `aegissync abandoned list <endpointJobsFolder>` and `aegissync abandoned show <runId> <actionId>`. Confirm naming during 7e.
+- Endpoint claim events are persisted as JSON Lines with Domain-owned event vocabulary and
+  Infrastructure-owned file adapters.
+- The runtime endpoint operation registry is implemented and remains separate from durable truth.
+- Master startup recovery reconciles endpoint `completed/`, `failed/`, and `abandoned/` artifacts
+  into the master event stream before resuming non-terminal work.
+- Master-side staging reaping remains intentionally deferred until Phase 11 because the current
+  FIREBIRD-to-AEGIS path stages on AEGIS-owned volumes.
+- CLI inspection exists through `aegissync abandoned list` and `aegissync abandoned show`.
 
 ## 11. Cross-references
 

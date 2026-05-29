@@ -10,9 +10,9 @@ In one-way synchronization, the authoritative side must not be modified.
 
 ### SR-FILE-002 — No silent deletion
 
-Files must not be deleted without explicit user configuration or user action. A delete is valid only
-when the selected sync/copy policy produced a specific planned delete action and that plan was
-accepted.
+Files or folders must not be deleted without explicit user configuration or user action. A delete is
+valid only when the selected sync/copy policy produced a specific planned delete action and that
+plan was accepted.
 
 ### SR-FILE-003 — Source changes invalidate trust
 

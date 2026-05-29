@@ -129,10 +129,9 @@ Use explicit language such as “rename incoming file” or “copy incoming as 
 
 Combined plan review should offer folder-structured modes that keep file ownership clear without
 making internal folder-pair IDs the primary navigation. The UI should support grouped folder review,
-tree-with-files review, a tree-with-filepath mode for large/nested trees, and folder summaries.
-Tree-with-filepath views should show current left/right folder paths with folder icons, use
-natural plural text for folder statistics, keep file sizes on the owning side, and show missing
-files or folders explicitly as `<not present>`.
+and Folder tree review. Folder tree views should show current left/right folder paths with folder
+icons, use natural plural text for folder statistics, keep file sizes on the owning side, and show
+missing files or folders explicitly as `<not present>`.
 
 ### UI-PLAN-008 — Plan review supports keyboard and large-window inspection
 

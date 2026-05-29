@@ -152,7 +152,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         switch (CurrentStep)
         {
             case WizardStep.Pairs:
-                await StartPreparedRunAsync(saveDefinition: true, ct);
+                await StartPreparedRunAsync(
+                    saveDefinition: string.IsNullOrWhiteSpace(_currentJobDefinitionName),
+                    ct);
                 return;
 
             case WizardStep.Preflight:
@@ -607,10 +609,20 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         BeginFreshDefinition();
         _backFromFirstPrepareReturnsToJobs = true;
+        CurrentStep = WizardStep.Preflight;
+        WizardStatusText = $"Loading job '{summary.DisplayName}'...";
+        NotifyAllCanExecute();
+
         await RefreshProfilesAsync(ct);
         await ApplyProfileAsync(summary, ct);
-        if (CanGoNext)
+        if (PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName))
+        {
             await StartPreparedRunAsync(saveDefinition: false, ct);
+            return;
+        }
+
+        WizardStatusText = PairsStep.ProfileErrorMessage ??
+            $"Could not load job '{summary.DisplayName}' for run.";
     }
 
     public void BeginFreshDefinition()
@@ -653,6 +665,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     public async Task LoadJobDefinitionAsync(string runId, CancellationToken ct = default)
     {
         BeginFreshDefinition();
+        CurrentStep = WizardStep.Preflight;
+        WizardStatusText = $"Loading run '{runId}'...";
+        NotifyAllCanExecute();
 
         try
         {
@@ -679,7 +694,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             }
 
             PairsStep.LoadDraftPairs(pairs);
-            WizardStatusText = $"Loaded job '{definition.DisplayName}' from run {runId}.";
             _backFromFirstPrepareReturnsToJobs = true;
             await StartPreparedRunAsync(saveDefinition: false, ct);
         }

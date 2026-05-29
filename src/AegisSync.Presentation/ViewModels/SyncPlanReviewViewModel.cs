@@ -3,32 +3,24 @@ namespace AegisSync.Presentation;
 public enum SyncPlanViewMode
 {
     GroupedByFolder,
-    TreeWithFilesInline,
-    TreeWithFilePath,
-    FolderSummary
+    TreeWithFilePath
 }
 
 public sealed record SyncPlanViewModeOption(SyncPlanViewMode Value, string Label);
 
 public enum SyncPlanRowKind
 {
-    FolderGroup,
     File,
-    FolderTreeHeader,
-    DirectChildrenLabel,
-    FolderSummary
+    FolderTreeHeader
 }
 
 public abstract partial class SyncPlanRowViewModel : ObservableObject
 {
     public abstract SyncPlanRowKind Kind { get; }
 
-    public bool IsFolderGroup => Kind == SyncPlanRowKind.FolderGroup;
     public bool IsFile => Kind == SyncPlanRowKind.File;
     public bool IsFolderTreeHeader => Kind == SyncPlanRowKind.FolderTreeHeader;
-    public bool IsDirectChildrenLabel => Kind == SyncPlanRowKind.DirectChildrenLabel;
-    public bool IsFolderSummary => Kind == SyncPlanRowKind.FolderSummary;
-    public bool IsStructuralRow => IsFolderGroup || IsFolderTreeHeader || IsDirectChildrenLabel || IsFolderSummary;
+    public bool IsStructuralRow => IsFolderTreeHeader;
     public virtual PlanActionReviewViewModel? Action => null;
     public virtual string RelativePath => "";
     public virtual string FolderDisplayName => "";
@@ -36,9 +28,8 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string GroupSummaryText => "";
     public virtual string TreePrefix => "";
     public virtual string TreeToggleGlyph => "";
-    public virtual string DirectChildrenLabelText => "";
     public virtual int Depth => 0;
-    public int IndentWidth => Math.Max(0, Depth) * 22;
+    public int IndentWidth => Math.Max(0, Depth) * 28;
     public int ExpanderHitWidth => IndentWidth + 23;
     public virtual string FolderPathLabel => "";
     public virtual string ReviewFolderPathText => "";
@@ -165,101 +156,6 @@ public sealed class FolderSummary
     }
 }
 
-public sealed class FolderSummaryRowViewModel : SyncPlanRowViewModel
-{
-    public FolderSummaryRowViewModel(
-        string relativeFolderPath,
-        string folderDisplayName,
-        string folderContextText,
-        string reviewFolderPathText,
-        string reviewRightFolderPathText,
-        int depth,
-        FolderSummary summary)
-    {
-        RelativeFolderPath = relativeFolderPath;
-        FolderDisplayName = folderDisplayName;
-        FolderContextText = folderContextText;
-        ReviewFolderPathText = reviewFolderPathText;
-        ReviewRightFolderPathText = reviewRightFolderPathText;
-        Depth = depth;
-        Summary = summary;
-    }
-
-    public override SyncPlanRowKind Kind => SyncPlanRowKind.FolderSummary;
-    public string RelativeFolderPath { get; }
-    public override int Depth { get; }
-    public FolderSummary Summary { get; }
-    public override string RelativePath => RelativeFolderPath;
-    public override string FolderDisplayName { get; }
-    public override string FolderContextText { get; }
-    public override string FolderPathLabel => FolderContextText;
-    public override string ReviewFolderPathText { get; }
-    public override string ReviewRightFolderPathText { get; }
-    public override string TreePrefix => FolderTreeHeaderRowViewModel.BuildTreePrefix(Depth);
-    public override string GroupSummaryText => Summary.ToDisplayText();
-    public override string ReasonLabel => GroupSummaryText;
-    public override bool IsFolderMissingOnRight => Summary.TotalFiles > 0 && !Summary.HasRightSideEntries;
-    public override string HoverInfoText =>
-        $"{FolderDisplayName}{Environment.NewLine}{FolderContextText}{Environment.NewLine}{Summary.ToDetailedText()}";
-}
-
-public sealed class FolderGroupRowViewModel : SyncPlanRowViewModel
-{
-    public FolderGroupRowViewModel(
-        string relativeFolderPath,
-        string folderDisplayName,
-        string folderContextText,
-        string reviewFolderPathText,
-        string reviewRightFolderPathText,
-        IReadOnlyCollection<PlanActionReviewViewModel> actions)
-    {
-        RelativeFolderPath = relativeFolderPath;
-        FolderDisplayName = folderDisplayName;
-        FolderContextText = folderContextText;
-        ReviewFolderPathText = reviewFolderPathText;
-        ReviewRightFolderPathText = reviewRightFolderPathText;
-        TotalFiles = actions.Count;
-        IncludedFiles = actions.Count(a => a.IsIncluded);
-        SkippedFiles = actions.Count(a => a.IsSkipped);
-        IncludedBytes = actions
-            .Where(a => a.IsIncluded)
-            .Sum(a => a.ExpectedSizeBytes ?? 0);
-        HasRightSideEntries = actions.Any(a => a.RightFileExists);
-    }
-
-    public override SyncPlanRowKind Kind => SyncPlanRowKind.FolderGroup;
-    public string RelativeFolderPath { get; }
-    public int TotalFiles { get; }
-    public int IncludedFiles { get; }
-    public int SkippedFiles { get; }
-    public long IncludedBytes { get; }
-    public bool HasRightSideEntries { get; }
-    public override string RelativePath => RelativeFolderPath;
-    public override string FolderDisplayName { get; }
-    public override string FolderContextText { get; }
-    public override string FolderPathLabel => FolderContextText;
-    public override string ReviewFolderPathText { get; }
-    public override string ReviewRightFolderPathText { get; }
-    public override string GroupSummaryText =>
-        $"{TotalFiles:N0} action(s) · {IncludedFiles:N0} included · {SkippedFiles:N0} skipped · {FormatDisplayBytes(IncludedBytes)}";
-    public override string ReasonLabel => GroupSummaryText;
-    public override bool IsFolderMissingOnRight => TotalFiles > 0 && !HasRightSideEntries;
-    public override string HoverInfoText =>
-        $"{FolderDisplayName}{Environment.NewLine}{FolderContextText}{Environment.NewLine}{GroupSummaryText}";
-
-    private static string FormatDisplayBytes(long bytes)
-    {
-        const long KB = 1024;
-        const long MB = 1024 * KB;
-        const long GB = 1024 * MB;
-
-        if (bytes >= GB) return $"{bytes / (double)GB:0.##} GB";
-        if (bytes >= MB) return $"{bytes / (double)MB:0.##} MB";
-        if (bytes >= KB) return $"{bytes / (double)KB:0.##} KB";
-        return bytes == 0 ? "0 KB" : "<1 KB";
-    }
-}
-
 public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
 {
     public FolderTreeHeaderRowViewModel(
@@ -309,35 +205,6 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
 
     internal static string BuildTreePrefix(int depth) =>
         depth <= 0 ? "" : string.Concat(Enumerable.Repeat("|  ", depth));
-}
-
-public sealed class DirectChildrenLabelRowViewModel : SyncPlanRowViewModel
-{
-    public DirectChildrenLabelRowViewModel(
-        string folderDisplayName,
-        string folderContextText,
-        string reviewFolderPathText,
-        string reviewRightFolderPathText,
-        int depth)
-    {
-        FolderDisplayName = folderDisplayName;
-        FolderContextText = folderContextText;
-        ReviewFolderPathText = reviewFolderPathText;
-        ReviewRightFolderPathText = reviewRightFolderPathText;
-        Depth = depth;
-    }
-
-    public override SyncPlanRowKind Kind => SyncPlanRowKind.DirectChildrenLabel;
-    public override int Depth { get; }
-    public override string FolderDisplayName { get; }
-    public override string FolderContextText { get; }
-    public override string FolderPathLabel => FolderContextText;
-    public override string ReviewFolderPathText { get; }
-    public override string ReviewRightFolderPathText { get; }
-    public override string TreePrefix => FolderTreeHeaderRowViewModel.BuildTreePrefix(Depth);
-    public override string DirectChildrenLabelText => $"Files directly in: {FolderDisplayName}";
-    public override string HoverInfoText =>
-        $"{DirectChildrenLabelText}{Environment.NewLine}{FolderContextText}";
 }
 
 public partial class FileSyncRowViewModel : SyncPlanRowViewModel
@@ -722,17 +589,17 @@ public sealed class SyncDecisionDetailsViewModel
                 action.RightFullPath);
         }
 
-        var title = !string.IsNullOrWhiteSpace(row.FolderDisplayName)
-            ? row.FolderDisplayName
-            : row.DirectChildrenLabelText;
+        var title = string.IsNullOrWhiteSpace(row.FolderDisplayName)
+            ? "Folder"
+            : row.FolderDisplayName;
         var context = !string.IsNullOrWhiteSpace(row.FolderContextText)
             ? row.FolderContextText
             : row.RelativePath;
 
         return new SyncDecisionDetailsViewModel(
             title,
-            "Folder summary",
-            row.IsDirectChildrenLabel ? "Direct files in this folder" : "Folder-level review",
+            "Folder-level review",
+            "Folder-level review",
             row.GroupSummaryText,
             context,
             "",

@@ -248,10 +248,10 @@ Decisions:
 - The Run flow prepares all enabled folder pairs, then shows one combined plan-review page.
 - The combined review explains what will happen, where it will happen, and why, using folder
   structure, action filters, summaries, and details rather than internal pair IDs.
-- The review supports Grouped by Folder, Tree with Files Inline Under Folders, Tree with Filepath,
-  and Folder Summary modes. Tree with Filepath is the preferred large-tree inspection mode because
+- The review supports Grouped by Folder and Folder tree modes. Folder tree is the preferred large-tree inspection mode because
   it keeps compact rows while showing current left/right folder paths.
-- Folder Summary and action-first filtering are required review modes/behaviors.
+- Action-first filtering is required review behavior. The retired folder-summary mode is now handled
+  by collapsing folders in Folder tree.
 - Plan approval, save-as-draft, and Run operate on the combined review. There is no separate
   submit page in the primary flow.
 - The review can be detached into a larger window. The embedded and detached views share the same

@@ -652,9 +652,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public IReadOnlyList<SyncPlanViewModeOption> ViewModeOptions { get; } =
     [
         new(SyncPlanViewMode.GroupedByFolder, "Grouped by folder"),
-        new(SyncPlanViewMode.TreeWithFilesInline, "Tree with files"),
-        new(SyncPlanViewMode.TreeWithFilePath, "Tree with filepath"),
-        new(SyncPlanViewMode.FolderSummary, "Folder summary")
+        new(SyncPlanViewMode.TreeWithFilePath, "Folder tree")
     ];
     public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } =
     [
@@ -1058,13 +1056,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
         var selectedKey = ReviewRowSelectionKey.From(SelectedReviewRow);
         ReviewRows.Clear();
 
-        if (SelectedViewMode is SyncPlanViewMode.TreeWithFilesInline or SyncPlanViewMode.TreeWithFilePath)
+        if (SelectedViewMode == SyncPlanViewMode.TreeWithFilePath)
         {
             RebuildTreeRows(actions);
-        }
-        else if (SelectedViewMode == SyncPlanViewMode.FolderSummary)
-        {
-            RebuildFolderSummaryRows(actions);
         }
         else
         {
@@ -1077,25 +1071,12 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     private void RebuildGroupedRows(IReadOnlyList<PlanActionReviewViewModel> actions)
     {
-        foreach (var group in actions
-            .GroupBy(a => new FolderGroupKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot, a.ParentPath))
-            .OrderBy(g => g.Key.PlanIndex)
-            .ThenBy(g => g.Key.RelativeFolderPath, StringComparer.OrdinalIgnoreCase))
+        foreach (var planActions in actions
+            .GroupBy(a => new PlanTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot))
+            .OrderBy(g => g.Key.PlanIndex))
         {
-            var groupActions = group
-                .OrderBy(a => a.RelativePath, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-
-            ReviewRows.Add(new FolderGroupRowViewModel(
-                group.Key.RelativeFolderPath,
-                FormatFolderDisplayName(group.Key.RelativeFolderPath),
-                FormatFolderContextText(group.Key.LeftRoot, group.Key.RightRoot, group.Key.RelativeFolderPath),
-                FormatReviewFolderPathText(group.Key.LeftRoot, group.Key.RelativeFolderPath),
-                FormatReviewFolderPathText(group.Key.RightRoot, group.Key.RelativeFolderPath),
-                groupActions));
-
-            foreach (var action in groupActions)
-                ReviewRows.Add(new FileSyncRowViewModel(action));
+            var root = BuildTree(planActions.Key, planActions);
+            AddGroupedNodeRows(root);
         }
     }
 
@@ -1107,17 +1088,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         {
             var root = BuildTree(planActions.Key, planActions);
             AddTreeNodeRows(root);
-        }
-    }
-
-    private void RebuildFolderSummaryRows(IReadOnlyList<PlanActionReviewViewModel> actions)
-    {
-        foreach (var planActions in actions
-            .GroupBy(a => new PlanTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot))
-            .OrderBy(g => g.Key.PlanIndex))
-        {
-            var root = BuildTree(planActions.Key, planActions);
-            AddFolderSummaryRows(root);
         }
     }
 
@@ -1177,15 +1147,50 @@ public partial class PlanReviewStepViewModel : ObservableObject
         if (!isExpanded)
             return;
 
-        if (SelectedViewMode == SyncPlanViewMode.TreeWithFilePath)
-        {
-            AddDirectFileRows(node, displayName);
-            AddChildFolderRows(node);
-            return;
-        }
-
-        AddChildFolderRows(node);
         AddDirectFileRows(node, displayName);
+        AddChildFolderRows(node);
+    }
+
+    private void AddGroupedNodeRows(TreeFolderNode node)
+    {
+        var descendants = node.AllActions().ToArray();
+        var isExpanded = !_collapsedTreeFolders.Contains(node.FolderKey);
+        var displayName = FormatReviewFolderPathText(node.PlanKey.LeftRoot, node.RelativeFolderPath);
+        var contextText = FormatFolderContextText(node.PlanKey.LeftRoot, node.PlanKey.RightRoot, node.RelativeFolderPath);
+
+        ReviewRows.Add(new FolderTreeHeaderRowViewModel(
+            node.FolderKey,
+            node.RelativeFolderPath,
+            displayName,
+            contextText,
+            FormatReviewFolderPathText(node.PlanKey.LeftRoot, node.RelativeFolderPath),
+            FormatReviewFolderPathText(node.PlanKey.RightRoot, node.RelativeFolderPath),
+            node.Depth,
+            isExpanded,
+            new FolderSummary(node.DirectActions, descendants, node.Children.Count),
+            ToggleTreeFolder));
+
+        if (!isExpanded)
+            return;
+
+        AddGroupedDirectFileRows(node, displayName);
+        AddGroupedChildFolderRows(node);
+    }
+
+    private void AddGroupedChildFolderRows(TreeFolderNode node)
+    {
+        foreach (var child in node.Children.OrderBy(c => c.RelativeFolderPath, StringComparer.OrdinalIgnoreCase))
+            AddGroupedNodeRows(child);
+    }
+
+    private void AddGroupedDirectFileRows(TreeFolderNode node, string containingFolderDisplayName)
+    {
+        foreach (var action in node.DirectActions.OrderBy(a => a.FileName, StringComparer.OrdinalIgnoreCase))
+            ReviewRows.Add(new FileSyncRowViewModel(
+                action,
+                containingFolderDisplayName,
+                node.Depth + 1,
+                false));
     }
 
     private void AddChildFolderRows(TreeFolderNode node)
@@ -1204,25 +1209,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
                 SelectedViewMode == SyncPlanViewMode.TreeWithFilePath));
     }
 
-    private void AddFolderSummaryRows(TreeFolderNode node)
-    {
-        var descendants = node.AllActions().ToArray();
-        if (descendants.Length > 0)
-        {
-            ReviewRows.Add(new FolderSummaryRowViewModel(
-                node.RelativeFolderPath,
-                FormatTreeFolderDisplayName(node),
-                FormatFolderContextText(node.PlanKey.LeftRoot, node.PlanKey.RightRoot, node.RelativeFolderPath),
-                FormatReviewFolderPathText(node.PlanKey.LeftRoot, node.RelativeFolderPath),
-                FormatReviewFolderPathText(node.PlanKey.RightRoot, node.RelativeFolderPath),
-                node.Depth,
-                new FolderSummary(node.DirectActions, descendants, node.Children.Count)));
-        }
-
-        foreach (var child in node.Children.OrderBy(c => c.RelativeFolderPath, StringComparer.OrdinalIgnoreCase))
-            AddFolderSummaryRows(child);
-    }
-
     private readonly HashSet<string> _collapsedTreeFolders = new(StringComparer.OrdinalIgnoreCase);
 
     private void ToggleTreeFolder(string folderKey)
@@ -1234,7 +1220,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     }
 
     private bool IsTreeViewMode =>
-        SelectedViewMode is SyncPlanViewMode.TreeWithFilesInline or SyncPlanViewMode.TreeWithFilePath;
+        SelectedViewMode is SyncPlanViewMode.GroupedByFolder or SyncPlanViewMode.TreeWithFilePath;
 
     private static bool IsSameOrDescendantFolderKey(FolderTreeHeaderRowViewModel header, string folderKey)
     {
@@ -1379,13 +1365,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(LeftReviewHeaderText));
         OnPropertyChanged(nameof(RightReviewHeaderText));
     }
-
-    private sealed record FolderGroupKey(
-        int PlanIndex,
-        string PlanPath,
-        string LeftRoot,
-        string RightRoot,
-        string RelativeFolderPath);
 
     private sealed record PlanTreeKey(
         int PlanIndex,

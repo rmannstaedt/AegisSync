@@ -50,8 +50,9 @@ master service.
 
 ### 3.2 "Mirror"
 
-By "mirror" is understood the enforcement of byte-for-byte identity between two folders. Files in the
-destination folder are updated, renamed, and deleted to match the source folder.
+By "mirror" is understood the enforcement of byte-for-byte identity between two folders. Files and
+folders in the destination are updated, renamed, created, or deleted to match the source folder, but
+deletion happens only as an explicit planned action after the user has reviewed and approved it.
 
 ### 3.3 "Synchronize" is two-way sync and requires baseline state
 
@@ -139,7 +140,7 @@ The heart of the wizard.
 |  Total: 482 GB                              Compare mode: Fast       |
 +----------------------------------------------------------------------+
 
-[ View: Tree with filepath v ] [ Filter ] [ action v ] [ reason v ] [ decision v ]
+[ View: Folder tree v ] [ Filter ] [ action v ] [ reason v ] [ decision v ]
 
 +--------------------------------------------------------------------------------+
 | Left file                  Action        Right file                 Reason      |
@@ -162,8 +163,8 @@ Required behaviours:
 - Filtering by folder/location, action type, decision state, conflict state, and error state
   (`UI-PLAN-003`). Internal folder-pair identity may be available in details, but it is not the
   main review axis.
-- The combined review supports Grouped by Folder, Tree with Files, Tree with Filepath, and Folder
-  Summary modes. Tree with Filepath uses current left/right folder-path headers for large trees
+- The combined review supports Grouped by Folder and Folder tree modes. Folder tree uses current
+  left/right folder-path headers for large trees
   (`UI-PLAN-007`).
 - The review can be detached into a large resizable window. Folder rows support keyboard
   selection, collapse, and expand (`UI-PLAN-008`).
@@ -328,7 +329,7 @@ source job. This is `UI-REPORT-002` — report history is browseable.
 
 | Trigger                          | UI treatment                                                                                                           |
 |----------------------------------|------------------------------------------------------------------------------------------------------------------------|
-| Missing files detected           | Inline red banner: "Files only on the other side will be permanently removed. Confirm in plan review." (`UI-WARN-001`) |
+| Deletion actions present         | Inline red banner: "This reviewed plan will delete files or folders. Nothing is deleted until you approve the plan." (`UI-WARN-001`) |
 | Verification set to None         | Persistent red banner on plan review and on job details (`UI-WARN-003`)                                                |
 | Source-changed file detected     | Action badged `Unstable` and counted separately (`UI-WARN-005`)                                                        |
 | Unresolved conflicts present     | Approve disabled with tooltip (`UI-WARN-004`)                                                                          |

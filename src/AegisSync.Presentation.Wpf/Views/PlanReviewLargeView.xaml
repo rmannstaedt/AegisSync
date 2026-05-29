@@ -145,14 +145,6 @@
                     <Setter Property="Background" Value="#F6F8FA" />
                     <Setter Property="FontWeight" Value="SemiBold" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding IsFolderGroup}" Value="True">
-                    <Setter Property="Background" Value="#F6F8FA" />
-                    <Setter Property="FontWeight" Value="SemiBold" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsFolderSummary}" Value="True">
-                    <Setter Property="Background" Value="#F6F8FA" />
-                    <Setter Property="FontWeight" Value="SemiBold" />
-                </DataTrigger>
                 <DataTrigger Binding="{Binding IsIncluded}" Value="False">
                     <Setter Property="Opacity" Value="0.52" />
                     <Setter Property="Foreground" Value="#6E7781" />
@@ -229,27 +221,6 @@
             <TextBlock Text="{Binding Statistics}" VerticalAlignment="Center" Margin="8,0,0,4" />
         </WrapPanel>
 
-        <Border Grid.Row="1"
-                BorderBrush="#D0D7DE"
-                BorderThickness="1"
-                Background="#F6F8FA"
-                Padding="8,5"
-                Margin="0,0,0,6">
-            <Border.Style>
-                <Style TargetType="Border">
-                    <Setter Property="Visibility" Value="Visible" />
-                    <Style.Triggers>
-                        <DataTrigger Binding="{Binding UsesViewportPathHeaders}" Value="True">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                        </DataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </Border.Style>
-            <TextBlock Text="{Binding CurrentReviewContextText}"
-                       Foreground="#57606A"
-                       TextTrimming="CharacterEllipsis" />
-        </Border>
-
         <DataGrid x:Name="LargePlanReviewGrid"
                   Grid.Row="2"
                   ItemsSource="{Binding ReviewRows}"
@@ -289,7 +260,18 @@
                                    VerticalAlignment="Center"
                                    Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
                                    SnapsToDevicePixels="True"
-                                   RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                   RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                <Image.Style>
+                                    <Style TargetType="Image">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Data.UsesViewportPathHeaders, Source={StaticResource PlanReviewBindingProxy}}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Image.Style>
+                            </Image>
                             <TextBlock x:Name="LargeLeftReviewHeaderText"
                                        Grid.Column="1"
                                        TextTrimming="CharacterEllipsis">
@@ -323,6 +305,7 @@
                                       HorizontalAlignment="Stretch">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" />
                                     </Grid.ColumnDefinitions>
                                     <Button Grid.Column="0"
@@ -331,8 +314,16 @@
                                             Command="{Binding ToggleExpandedCommand}"
                                             Style="{StaticResource CompactTreeExpanderButtonStyle}"
                                             ToolTip="Show or hide this folder's contents." />
+                                    <Image Grid.Column="1"
+                                           Width="16"
+                                           Height="16"
+                                           Margin="0,0,7,0"
+                                           VerticalAlignment="Center"
+                                           Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
+                                           SnapsToDevicePixels="True"
+                                           RenderOptions.BitmapScalingMode="NearestNeighbor" />
                                     <Grid x:Name="FolderContentHost"
-                                          Grid.Column="1"
+                                          Grid.Column="2"
                                           VerticalAlignment="Center">
                                         <DockPanel LastChildFill="True">
                                             <TextBlock DockPanel.Dock="Right"
@@ -533,7 +524,18 @@
                                    VerticalAlignment="Center"
                                    Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
                                    SnapsToDevicePixels="True"
-                                   RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                   RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                <Image.Style>
+                                    <Style TargetType="Image">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Data.UsesViewportPathHeaders, Source={StaticResource PlanReviewBindingProxy}}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Image.Style>
+                            </Image>
                             <TextBlock x:Name="LargeRightReviewHeaderText"
                                        Grid.Column="1"
                                        TextTrimming="CharacterEllipsis">

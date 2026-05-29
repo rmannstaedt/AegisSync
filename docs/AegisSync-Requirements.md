@@ -158,14 +158,15 @@ rather than relying on plain `.part` semantics.
 
 ### FR-024 — Quarantine
 
-AegisSync shall support moving files to quarantine instead of deleting them. Quarantine shall preserve enough path information
-to identify the original location.
+AegisSync shall support moving files or folders to quarantine instead of deleting them. Quarantine
+shall preserve enough path information to identify the original location.
 
 ### FR-025 — Delete safety
 
-AegisSync shall not delete files by default. Deletion of files that exist only on the non-authoritative side shall require explicit
-user configuration or action. When deletion is enabled by a chosen sync/copy policy, each delete
-shall still be represented as a specific planned action and reviewed or accepted according to policy.
+AegisSync shall not delete files or folders by default. Deletion of files or folders that exist only
+on the non-authoritative side shall require explicit user configuration or action. When deletion is
+enabled by a chosen sync/copy policy, each delete shall still be represented as a specific planned
+action and reviewed or accepted according to policy.
 
 ### FR-026 — Verification stage
 
@@ -387,7 +388,7 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 
 - **SR-001** — Endpoint service shall not execute arbitrary files or commands supplied by another machine.
 - **SR-002** — Endpoint service shall reject work that is not authorized by the configured trusted master/pairing mechanism.
-- **SR-003** — Files shall not be deleted without explicit user configuration or user action.
+- **SR-003** — Files or folders shall not be deleted without explicit user configuration or user action.
 - **SR-004** — In one-way sync, the authoritative side shall not be modified.
 - **SR-005** — Conflicts shall be surfaced and not silently resolved in two-way mode.
 - **SR-006** — Files that change during scan, hash, or copy shall not be treated as verified.

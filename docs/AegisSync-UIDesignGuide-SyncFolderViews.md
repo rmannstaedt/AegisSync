@@ -41,8 +41,9 @@ The current WPF plan-review implementation follows these concrete decisions:
 * Review is combined across all prepared folder pairs for the selected named job. The user should not review and approve one folder pair at a time.
 * The plan-review page is the final review surface before execution. After approval, a prominent `Run` command starts the reviewed work; there is no separate user-facing submit page.
 * The review grid is side-by-side: left item, planned action, right item, and reason.
-* Supported review modes are `Grouped by folder`, `Tree with files`, `Tree with filepath`, and `Folder summary`.
-* `Tree with filepath` is the preferred inspection mode for large trees because the left and right column headers show the current visible folder path with folder icons.
+* Supported review modes are `Grouped by folder` and `Folder tree`.
+* `Folder tree` is the preferred inspection mode for large trees because the left and right column headers show the current visible folder path with folder icons.
+* `Grouped by folder` uses collapsible folder rows with the expand/collapse icon first, then a folder icon, then the root-prefixed folder path. File rows are indented beneath the folder row, and direct files are listed before child folders.
 * The review can be detached into a large resizable window. The detached view uses the same view model and selection state as the embedded view.
 * File rows are compact. Native Windows file-type icons are used where possible, file sizes are right-aligned in the relevant side column, and row height should be kept low enough for laptop screens.
 * Folder/path header rows use a very faint folder-yellow tint, a normal grid border, and folder icons so they are visually distinct without becoming decorative.
@@ -146,7 +147,7 @@ For files, it should expose enough information to drive all views:
 * Decision reason
 * Error/warning/conflict information
 
-### 5.3 Folder Summary
+### 5.3 Folder Summary Data
 
 A `FolderSummary` represents aggregated information for a folder.
 
@@ -239,9 +240,8 @@ The proposed primary layout is:
 │ Main content area                                                           │
 │                                                                            │
 │ Depending on selected mode:                                                 │
-│ - Tree with files inline under folders                                      │
-│ - Grouped flat list by folder                                               │
-│ - Folder summary mode                                                       │
+│ - Grouped by folder                                                        │
+│ - Folder tree                                                             │
 │ - Action-first filtered mode                                                │
 ├────────────────────────────────────────────────────────────────────────────┤
 │ Details pane: Why is this included? / Why this action?                      │
@@ -266,11 +266,11 @@ The following modes should be supported conceptually. Codex may propose an MVP s
 
 ---
 
-## 7.1 View Mode: Tree with Files Inline Under Folders
+## 7.1 Retired Inline Tree Concept
 
 ### Purpose
 
-This mode shows folders and files together in a single hierarchical view.
+This retired concept showed folders and files together in a single hierarchical view.
 
 It is useful when the user wants to inspect the exact physical folder structure and see files directly beneath their containing folders.
 
@@ -671,13 +671,14 @@ Files directly in: upload to flickr & 500px
     file4.jpg
 ```
 
-This is a core rule for the inline tree mode.
+This was a core rule for the inline tree concept.
 
 ---
 
-## 7.1.12 Recommended MVP for This Mode
+## 7.1.12 Retired MVP Notes
 
-For the first implementation of Tree with Files Inline Under Folders, include:
+This concept has been retired in favor of `Grouped by folder` and `Folder tree`. If it is
+ever revisited, it should include:
 
 1. Folder header rows with counts and size.
 2. Direct-children labels:
@@ -788,7 +789,7 @@ abstract class SyncPlanRowViewModel
     public abstract SyncPlanRowKind Kind { get; }
 }
 
-sealed class FolderGroupRowViewModel : SyncPlanRowViewModel
+sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
 {
     public string RelativeFolderPath { get; }
     public int TotalFiles { get; }
@@ -889,13 +890,15 @@ This combines action-first filtering with folder-aware display.
 
 ---
 
-# 7.4 View Mode: Folder Group / Folder Summary Mode
+# 7.4 Retired Folder-Level Summary Concept
 
 ## Purpose
 
-This mode shows folders only, with aggregate counts.
+This retired concept showed folders only, with aggregate counts.
 
-It is designed for massive sync plans where showing individual files first would be overwhelming.
+The current implementation does not expose this as a separate view mode. Folder-level summaries are
+available on collapsible folder rows in `Grouped by folder` and `Folder tree`, so a fully collapsed
+tree gives the same overview without a separate mode.
 
 Example:
 
@@ -924,9 +927,9 @@ Columns should include:
 * Included size
 * Changed/copied size, if useful
 
-## Interactions
+## Historical Interactions
 
-Clicking a folder row should switch to Grouped Flat List mode or filter the file list to that folder.
+Clicking a folder row would have switched to Grouped Flat List mode or filtered the file list to that folder.
 
 Clicking a number should filter the file list to that category within that folder.
 
@@ -1250,9 +1253,10 @@ Issue
 
 In grouped-by-folder mode, the `Relative Folder` column may be hidden because the folder group header already provides it.
 
-### 11.2 Folder Summary View
+### 11.2 Folder-Level Summary Data
 
-Recommended folder row columns:
+Folder rows should expose these summary values through row text, hover text, and details panes where
+space allows:
 
 ```text
 Folder
@@ -1328,9 +1332,9 @@ Excluded: 714
 
 Then clicking `714` or the whole `Excluded` card should show those excluded files.
 
-### 13.2 Folder Rows Drill Down
+### 13.2 Folder Rows Expand and Collapse
 
-In Folder Summary mode, clicking a folder should show that folder’s files.
+Clicking a folder row should expand or collapse that folder’s files.
 
 ### 13.3 File Rows Explain Themselves
 
@@ -1372,7 +1376,6 @@ public sealed class SyncPlanViewModel
 
     public SyncPlanSummaryViewModel Summary { get; }
 
-    public IReadOnlyList<FolderSummaryViewModel> FolderSummaries { get; }
     public IReadOnlyList<SyncItemViewModel> Items { get; }
 
     public IReadOnlyList<SyncPlanRowViewModel> CurrentRows { get; }
@@ -1395,18 +1398,18 @@ public abstract class SyncPlanRowViewModel
 
 public enum SyncPlanRowKind
 {
-    FolderGroup,
-    File,
-    FolderSummary
+    FolderTreeHeader,
+    File
 }
 ```
 
-Folder group row:
+Folder row:
 
 ```csharp
-public sealed class FolderGroupRowViewModel : SyncPlanRowViewModel
+public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
 {
     public string RelativeFolderPath { get; }
+    public string FolderDisplayName { get; }
     public int TotalFiles { get; }
     public int IncludedFiles { get; }
     public int ExcludedFiles { get; }
@@ -1440,24 +1443,8 @@ public sealed class FileSyncRowViewModel : SyncPlanRowViewModel
 }
 ```
 
-Folder summary row:
-
-```csharp
-public sealed class FolderSummaryRowViewModel : SyncPlanRowViewModel
-{
-    public string RelativeFolderPath { get; }
-    public int TotalFiles { get; }
-    public int IncludedFiles { get; }
-    public int NewFiles { get; }
-    public int ChangedFiles { get; }
-    public int TargetOnlyFiles { get; }
-    public int ExcludedFiles { get; }
-    public int ConflictCount { get; }
-    public int ErrorCount { get; }
-    public int WarningCount { get; }
-    public long IncludedBytes { get; }
-}
-```
+Folder rows carry folder-level summary data directly; there is no separate folder-summary row type in
+the current implementation.
 
 Decision details:
 
@@ -1524,17 +1511,16 @@ Recommended MVP:
 1. Sync Plan Summary
 2. Action filters
 3. Grouped Flat List by Folder
-4. Folder Summary View
+4. Folder tree with collapsible folder rows
 5. Details Pane explaining selected item
 6. Final confirmation summary before execution
 
 ### Optional for MVP
 
-1. Tree with files inline under folders
-2. Advanced search
-3. Side-by-side compare view
-4. Column customization
-5. Export report
+1. Advanced search
+2. Side-by-side compare view
+3. Column customization
+4. Export report
 
 The most important MVP view is:
 
@@ -1561,7 +1547,7 @@ This combination solves the central problem:
    * Excluded
    * Errors
    * Conflicts
-6. User can switch to Folder Summary mode to inspect folder-level totals.
+6. User can switch to Folder tree or collapse folders to inspect folder-level totals.
 7. User selects any file or folder to see the explanation pane.
 8. User clicks `Start Synchronization`.
 9. A final confirmation summary appears.
@@ -1620,7 +1606,8 @@ Codex should propose answers to the following:
 
 1. Should the default main content control be a `DataGrid`, `ListView`, or custom virtualized control?
 2. How should grouped rows be represented efficiently in WPF?
-3. Should the tree-with-files-inline mode be part of the first implementation, or deferred?
+3. Should `Grouped by folder` remain as a separate mode if a fully collapsed `Folder tree` covers
+   the same inspection need?
 4. How should the UI avoid expensive regrouping when filters change?
 5. What is the cleanest separation between sync engine models and UI view models?
 6. How should click-to-filter summary cards be implemented?

@@ -127,8 +127,7 @@ Implemented from Phase 8.7:
   plan-review workspace.
 - The review model preserves plan path, folder-pair identity, action IDs, roots, and approvals so
   user choices map back to the correct child plan artifact.
-- The review surface supports Grouped by Folder, Tree with Files Inline, Tree with Filepath, and
-  Folder Summary modes, plus a detached large review window, path/type/reason/decision filters,
+- The review surface supports Grouped by Folder and Folder tree modes, plus a detached large review window, path/type/reason/decision filters,
   human-friendly filter labels with clearable text search, per-file include/skip choices,
   deactivated skipped rows, native file icons, explicit `<not present>` markers for missing files
   and folders, explanatory hover text, keyboard navigation, selected-row decision details, approval

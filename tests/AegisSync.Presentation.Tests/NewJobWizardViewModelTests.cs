@@ -574,6 +574,38 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task NextAfterApplyProfile_PreparesRunWithoutSavingDuplicateDefinition()
+    {
+        var client = new FakeMasterControlClient();
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
+        client.Profiles.Add(summary);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "First", true,
+                    @"D:\Photos", @"H:\Backup\Photos",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+
+        var vm = new NewJobWizardViewModel(client);
+        await vm.ApplyProfileAsync(summary);
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Single(client.PreflightCalls);
+        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.Single(client.PlanCalls);
+        Assert.Empty(client.SaveProfileCalls);
+        Assert.Contains("Preflight complete", vm.WizardStatusText);
+        Assert.Contains("Plan ready", vm.WizardStatusText);
+    }
+
+    [Fact]
     public async Task BackFromProfileRunPrepare_ReturnsToJobsInsteadOfPairsForm()
     {
         var client = new FakeMasterControlClient();
@@ -722,7 +754,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Single(client.PreflightCalls);
         Assert.Equal(2, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
-        Assert.Contains("Loaded job 'Photos'", vm.WizardStatusText);
+        Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
     }
 

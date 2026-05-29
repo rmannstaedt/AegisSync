@@ -1,7 +1,6 @@
 <Solution>
   <Folder Name="/Solution Items/">
     <File Path="AGENTS.md" />
-    <File Path="CLAUDE.md" />
     <File Path="Directory.Build.props" />
     <File Path="README.md" />
     <File Path="AegisSync.slnLaunch" />
@@ -21,7 +20,6 @@
     <File Path="docs/AegisSync-UIBehaviour.md" />
     <File Path="docs/AegisSync-UIConcept.md" />
     <File Path="docs/AegisSync-UIDesignGuide-SyncFolderViews.md" />
-    <File Path="docs/Claude-Code-Operating-Reference.md" />
   </Folder>
   <Folder Name="/.ai/" />
 

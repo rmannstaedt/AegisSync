@@ -280,10 +280,10 @@ current-state file.
 
 ## 13. Deletion, quarantine, and rename semantics
 
-AegisSync does not delete files by default.
+AegisSync does not delete files or folders by default.
 
-For non-authoritative-side-only files in one-way sync, available policies should include report only,
-ignore, move to quarantine, and explicit advanced delete.
+For non-authoritative-side-only files or folders in one-way sync, available policies should include
+report only, ignore, move to quarantine, and explicit advanced delete.
 
 When the selected sync/copy policy permits delete or overwrite work, those operations must appear as
 specific planned actions with reasons and counts. AegisSync should block or escalate suspicious

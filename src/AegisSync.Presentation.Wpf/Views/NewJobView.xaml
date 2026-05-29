@@ -147,22 +147,9 @@
                 <DataTrigger Binding="{Binding UseCompactPathRow}" Value="True">
                     <Setter Property="Height" Value="28" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding IsFolderGroup}" Value="True">
-                    <Setter Property="Background" Value="#F6F8FA" />
-                    <Setter Property="FontWeight" Value="SemiBold" />
-                </DataTrigger>
                 <DataTrigger Binding="{Binding IsFolderTreeHeader}" Value="True">
                     <Setter Property="Background" Value="#F6F8FA" />
                     <Setter Property="FontWeight" Value="SemiBold" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsFolderSummary}" Value="True">
-                    <Setter Property="Background" Value="#F6F8FA" />
-                    <Setter Property="FontWeight" Value="SemiBold" />
-                </DataTrigger>
-                <DataTrigger Binding="{Binding IsDirectChildrenLabel}" Value="True">
-                    <Setter Property="Background" Value="#FAFBFC" />
-                    <Setter Property="Foreground" Value="#57606A" />
-                    <Setter Property="FontStyle" Value="Italic" />
                 </DataTrigger>
                 <DataTrigger Binding="{Binding IsIncluded}" Value="False">
                     <Setter Property="Opacity" Value="0.52" />
@@ -602,30 +589,6 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Grid.Row="4"
-                            BorderBrush="#D0D7DE"
-                            BorderThickness="1"
-                            Background="#F6F8FA"
-                            Padding="8,5"
-                            Margin="0,0,0,4">
-                        <Border.Style>
-                            <Style TargetType="Border">
-                                <Setter Property="Visibility" Value="Visible" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasActions}" Value="False">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding UsesViewportPathHeaders}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Border.Style>
-                        <TextBlock Text="{Binding CurrentReviewContextText}"
-                                   Foreground="#57606A"
-                                   TextTrimming="CharacterEllipsis" />
-                    </Border>
-
                     <DataGrid x:Name="PlanReviewGrid"
                               Grid.Row="5"
                               ItemsSource="{Binding ReviewRows}"
@@ -675,7 +638,18 @@
                                                VerticalAlignment="Center"
                                                Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
                                                SnapsToDevicePixels="True"
-                                               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                            <Image.Style>
+                                                <Style TargetType="Image">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Data.UsesViewportPathHeaders, Source={StaticResource PlanReviewBindingProxy}}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Image.Style>
+                                        </Image>
                                         <TextBlock x:Name="EmbeddedLeftReviewHeaderText"
                                                    Grid.Column="1"
                                                    TextTrimming="CharacterEllipsis">
@@ -703,19 +677,6 @@
                                         <Grid Margin="2,1"
                                               HorizontalAlignment="Stretch"
                                               ToolTip="{Binding HoverInfoText}">
-                                            <StackPanel x:Name="FolderGroupPanel"
-                                                        Visibility="Collapsed"
-                                                        VerticalAlignment="Center"
-                                                        Margin="2,0,0,0">
-                                                <TextBlock Text="{Binding FolderDisplayName}"
-                                                           FontWeight="SemiBold"
-                                                           TextTrimming="CharacterEllipsis" />
-                                                <TextBlock Text="{Binding FolderContextText}"
-                                                           FontSize="13"
-                                                           Foreground="#57606A"
-                                                           TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
-
                                             <Grid x:Name="TreeHeaderPanel"
                                                   Visibility="Collapsed"
                                                   VerticalAlignment="Center"
@@ -815,57 +776,6 @@
                                                 </Grid>
                                             </Grid>
 
-                                            <StackPanel x:Name="DirectChildrenPanel"
-                                                        Visibility="Collapsed"
-                                                        Orientation="Horizontal"
-                                                        VerticalAlignment="Center"
-                                                        Margin="2,0,0,0">
-                                                <Border Width="{Binding IndentWidth}" />
-                                                <TextBlock Text="{Binding DirectChildrenLabelText}"
-                                                           Foreground="#57606A"
-                                                           TextTrimming="CharacterEllipsis"
-                                                           VerticalAlignment="Center" />
-                                            </StackPanel>
-
-                                            <StackPanel x:Name="FolderSummaryPanel"
-                                                        Visibility="Collapsed"
-                                                        VerticalAlignment="Center"
-                                                        Margin="2,0,0,0">
-                                                <StackPanel Orientation="Horizontal">
-                                                    <Border Width="{Binding IndentWidth}" />
-                                                    <Grid Width="22"
-                                                          Height="18"
-                                                          Margin="0,0,7,0"
-                                                          VerticalAlignment="Center"
-                                                          SnapsToDevicePixels="True"
-                                                          UseLayoutRounding="True">
-                                                        <Border Width="17"
-                                                                Height="11"
-                                                                Margin="3,6,0,1"
-                                                                Background="#FDDC78"
-                                                                BorderBrush="#C48A24"
-                                                                BorderThickness="1"
-                                                                CornerRadius="1" />
-                                                        <Border Width="10"
-                                                                Height="5"
-                                                                Margin="3,3,0,0"
-                                                                HorizontalAlignment="Left"
-                                                                VerticalAlignment="Top"
-                                                                Background="#FFE8A3"
-                                                                BorderBrush="#C48A24"
-                                                                BorderThickness="1"
-                                                                CornerRadius="1" />
-                                                    </Grid>
-                                                    <TextBlock Text="{Binding FolderDisplayName}"
-                                                               FontWeight="SemiBold"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                                <TextBlock Text="{Binding GroupSummaryText}"
-                                                           FontSize="13"
-                                                           Foreground="#57606A"
-                                                           TextTrimming="CharacterEllipsis" />
-                                            </StackPanel>
-
                                             <Grid x:Name="FilePanel">
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="Auto" />
@@ -937,20 +847,8 @@
                                                 <Setter TargetName="LeftSubtextText" Property="Visibility" Value="Collapsed" />
                                                 <Setter TargetName="LeftInlineSizeText" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
-                                            <DataTrigger Binding="{Binding IsFolderGroup}" Value="True">
-                                                <Setter TargetName="FolderGroupPanel" Property="Visibility" Value="Visible" />
-                                                <Setter TargetName="FilePanel" Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsFolderTreeHeader}" Value="True">
                                                 <Setter TargetName="TreeHeaderPanel" Property="Visibility" Value="Visible" />
-                                                <Setter TargetName="FilePanel" Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding IsDirectChildrenLabel}" Value="True">
-                                                <Setter TargetName="DirectChildrenPanel" Property="Visibility" Value="Visible" />
-                                                <Setter TargetName="FilePanel" Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding IsFolderSummary}" Value="True">
-                                                <Setter TargetName="FolderSummaryPanel" Property="Visibility" Value="Visible" />
                                                 <Setter TargetName="FilePanel" Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                         </DataTemplate.Triggers>
@@ -1055,7 +953,18 @@
                                                VerticalAlignment="Center"
                                                Source="{Binding Converter={StaticResource FileTypeIconConverter}, ConverterParameter=Folder}"
                                                SnapsToDevicePixels="True"
-                                               RenderOptions.BitmapScalingMode="NearestNeighbor" />
+                                               RenderOptions.BitmapScalingMode="NearestNeighbor">
+                                            <Image.Style>
+                                                <Style TargetType="Image">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Data.UsesViewportPathHeaders, Source={StaticResource PlanReviewBindingProxy}}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Image.Style>
+                                        </Image>
                                         <TextBlock x:Name="EmbeddedRightReviewHeaderText"
                                                    Grid.Column="1"
                                                    TextTrimming="CharacterEllipsis">
