@@ -77,6 +77,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         {
             SubmitFolder = submitFolder,
             JobsRoot = jobsRoot,
+            ServiceConfigPath = Path.Combine(tmp.Root, "service.json"),
+            ServiceCommandLine = "AegisSync.Service --role master --pairing-key <redacted>",
+            MasterHttpUrl = "http://127.0.0.1:0",
             EndpointJobsFolder = endpointJobs,
             ProfilesFolder = profilesFolder,
             ScratchFolder = scratchFolder,

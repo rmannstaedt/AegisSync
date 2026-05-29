@@ -131,6 +131,19 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
+    private void RuntimeDetails_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        var window = new RuntimeDetailsWindow
+        {
+            Owner = this,
+            DataContext = vm.Settings
+        };
+        window.ShowDialog();
+    }
+
     private async void AddJob_Click(object sender, RoutedEventArgs e)
     {
         if (DataContext is not MainWindowViewModel vm ||

@@ -4,6 +4,9 @@ public sealed class MasterServiceOptions
 {
     public required string SubmitFolder { get; init; }
     public required string JobsRoot { get; init; }
+    public string ServiceConfigPath { get; init; } = "";
+    public string ServiceCommandLine { get; init; } = "";
+    public string MasterHttpUrl { get; init; } = "";
 
     /// <summary>
     /// Default endpoint jobs folder used when the submit request does not specify one.

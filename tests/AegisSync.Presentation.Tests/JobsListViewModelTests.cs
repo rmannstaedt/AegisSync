@@ -299,6 +299,56 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task TrackSubmittedRun_WaitsForRunThenSelectsIt()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "old-run", Now.AddHours(-1), Now.AddMinutes(-45), JobStatus.Completed,
+            @"C:\Jobs\old-run", "Photos backup", "photos"));
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+        await WaitUntilAsync(() => details.RunId == "old-run");
+
+        vm.TrackSubmittedRun(new SubmittedRunEventArgs(
+            "group-1",
+            isGroup: true,
+            jobDefinitionName: "photos",
+            displayName: "Photos backup"));
+
+        Assert.Null(vm.SelectedRun);
+        Assert.Contains("Waiting for live status", vm.StatusMessage);
+
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan.json",
+                    @"H:\Jobs",
+                    "photos",
+                    "Photos",
+                    JobStatus.Running,
+                    @"C:\Jobs\child-1",
+                    Now)
+            ],
+            DisplayName: "Photos backup",
+            JobDefinitionName: "photos"));
+
+        await vm.RefreshAsync();
+
+        Assert.Equal("group-1", vm.SelectedRun?.RunId);
+        Assert.True(vm.SelectedRun?.IsGroup);
+        await WaitUntilAsync(() => details.RunId == "group-1");
+    }
+
+    [Fact]
     public async Task Run_RaisesSelectedDefinition()
     {
         var client = new FakeMasterControlClient();

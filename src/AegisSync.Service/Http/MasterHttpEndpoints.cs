@@ -155,6 +155,10 @@ public static class MasterHttpEndpoints
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var skip = since.GetValueOrDefault(0);
+            var pathByActionId = job.Plan.Actions.ToDictionary(
+                action => action.ActionId,
+                action => action.RelativePath.Value,
+                StringComparer.Ordinal);
             var events = new List<ActionEventDto>();
             var idx = 0;
             await foreach (var ev in job.EventLog.ReadAllAsync(ct))
@@ -167,7 +171,8 @@ public static class MasterHttpEndpoints
                         Timestamp: ev.Timestamp,
                         FromState: ev.FromState,
                         ToState: ev.ToState,
-                        Message: ev.Message));
+                        Message: ev.Message,
+                        RelativePath: pathByActionId.GetValueOrDefault(ev.ActionId)));
                 }
                 idx++;
             }
@@ -371,7 +376,7 @@ public static class MasterHttpEndpoints
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
-    private static IResult GetHealth(MasterServiceOptions options) => Results.Ok(new MasterHealth(
+    private static IResult GetHealth(MasterServiceOptions options, WizardWorkspaceOptions workspace) => Results.Ok(new MasterHealth(
         Status: "ok",
         Role: "master",
         Version: DisplayVersion,
@@ -379,7 +384,15 @@ public static class MasterHttpEndpoints
         MasterId: options.MasterId,
         EndpointId: options.EndpointId,
         KeyId: options.KeyId,
-        EndpointJobsFolder: options.EndpointJobsFolder));
+        EndpointJobsFolder: options.EndpointJobsFolder,
+        ServiceConfigPath: options.ServiceConfigPath,
+        ServiceCommandLine: options.ServiceCommandLine,
+        MasterHttpUrl: options.MasterHttpUrl,
+        SubmitFolder: options.SubmitFolder,
+        JobsRoot: options.JobsRoot,
+        ProfilesFolder: options.ProfilesFolder,
+        ScratchFolder: workspace.ResolveScratchFolder(),
+        DeepVerificationRoot: workspace.ResolveDeepVerificationRoot()));
 
     private static string DisplayVersion =>
         typeof(MasterHttpEndpoints).Assembly

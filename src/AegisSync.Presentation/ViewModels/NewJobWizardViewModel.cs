@@ -9,6 +9,26 @@ public enum WizardStep
     Submit
 }
 
+public sealed class SubmittedRunEventArgs : EventArgs
+{
+    public SubmittedRunEventArgs(
+        string runId,
+        bool isGroup,
+        string? jobDefinitionName,
+        string? displayName)
+    {
+        RunId = runId;
+        IsGroup = isGroup;
+        JobDefinitionName = jobDefinitionName;
+        DisplayName = displayName;
+    }
+
+    public string RunId { get; }
+    public bool IsGroup { get; }
+    public string? JobDefinitionName { get; }
+    public string? DisplayName { get; }
+}
+
 // Run-preparation flow (UIConcept §5).
 // Phase 8.1 wires real per-step ViewModels so the UI drives the engine end-to-end
 // through the master service's HTTP control channel — no CLI fallback.
@@ -32,6 +52,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     public PreflightStepViewModel PreflightStep { get; }
     public CompareStepViewModel CompareStep { get; }
     public PlanReviewStepViewModel PlanReviewStep { get; }
+    public JobDetailsViewModel RunDetails { get; }
 
     [ObservableProperty]
     private WizardStep _currentStep = WizardStep.Pairs;
@@ -80,10 +101,19 @@ public partial class NewJobWizardViewModel : ObservableObject
         ? "Run job"
         : $"Run: {JobName}";
 
+    public string PlanReviewTitle => string.IsNullOrWhiteSpace(JobName)
+        ? "Step 2 - Plan review"
+        : $"Step 2 - Plan review: {JobName}";
+
+    public string RunProgressTitle => string.IsNullOrWhiteSpace(JobName)
+        ? "Step 3 - Run"
+        : $"Step 3 - Run: {JobName}";
+
     public string CurrentStepLabel => CurrentStep switch
     {
         WizardStep.Preflight or WizardStep.Compare => "Prepare",
         WizardStep.PlanReview => "Plan review",
+        WizardStep.Submit => "Run",
         _ => CurrentStep.ToString()
     };
 
@@ -95,6 +125,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public event EventHandler<string>? JobDefinitionSaved;
     public event EventHandler? ReturnToJobsRequested;
+    public event EventHandler<SubmittedRunEventArgs>? RunSubmitted;
 
     public string CurrentPairLabel
     {
@@ -116,7 +147,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     }
 
     public bool IsFinalPlanReview => CurrentStep == WizardStep.PlanReview;
-    public bool ShowNextButton => CurrentStep != WizardStep.PlanReview;
+    public bool UseFocusedRunShell => CurrentStep is WizardStep.Preflight or WizardStep.Compare or WizardStep.PlanReview or WizardStep.Submit;
+    public bool ShowNextButton => CurrentStep is not (WizardStep.PlanReview or WizardStep.Submit);
     public string NextButtonText => IsPrepareStep ? "Review plan" : "Next";
     public bool ShowRunButton => IsFinalPlanReview && PlanReviewStep.HasActions && !_definitionSubmitted;
     public bool HasPreparedPlanResult =>
@@ -161,6 +193,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         PreflightStep = new PreflightStepViewModel(client);
         CompareStep = new CompareStepViewModel(client);
         PlanReviewStep = new PlanReviewStepViewModel();
+        RunDetails = new JobDetailsViewModel(client);
         PairsStep.PropertyChanged += OnPairsStepPropertyChanged;
         CompareStep.PropertyChanged += OnCompareStepPropertyChanged;
         PlanReviewStep.PropertyChanged += OnPlanReviewStepPropertyChanged;
@@ -216,7 +249,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                 CurrentStep = WizardStep.Compare;
                 break;
             case WizardStep.Submit:
-                CurrentStep = WizardStep.PlanReview; break;
+                ReturnToJobsOrPairs();
+                break;
         }
         NotifyAllCanExecute();
     }
@@ -259,6 +293,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 ? reviewedPlansToSubmit.Select(p => p.Plan.PlanPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
                 : [PlanPath!];
             var safetyOverrideApproved = CurrentStep == WizardStep.PlanReview && PlanReviewStep.HasActions;
+            var submittedRunIsGroup = false;
 
             if (planPaths.Length == 1)
             {
@@ -289,14 +324,31 @@ public partial class NewJobWizardViewModel : ObservableObject
 
                 var group = await _client.SubmitGroupAsync(new SubmitGroupDto(plans), ct);
                 LastSubmittedRunId = group.GroupId;
+                submittedRunIsGroup = true;
                 SubmitMessage =
                     $"Run group started: {group.GroupId} with {group.Children.Count} folder-pair runs: " +
                     $"{string.Join(", ", group.Children.Select(c => c.RunId))}.";
                 AppendWizardStatus(SubmitMessage);
             }
             _definitionSubmitted = true;
+            CurrentStep = WizardStep.Submit;
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
+            if (!string.IsNullOrWhiteSpace(LastSubmittedRunId))
+            {
+                if (submittedRunIsGroup)
+                    await RunDetails.LoadGroupAsync(LastSubmittedRunId, ct);
+                else
+                    await RunDetails.LoadAsync(LastSubmittedRunId, ct);
+
+                RunSubmitted?.Invoke(
+                    this,
+                    new SubmittedRunEventArgs(
+                        LastSubmittedRunId,
+                        submittedRunIsGroup,
+                        _currentJobDefinitionName,
+                        JobName));
+            }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -400,6 +452,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         NotifyAllCanExecute();
         OnPropertyChanged(nameof(PageTitle));
+        OnPropertyChanged(nameof(PlanReviewTitle));
+        OnPropertyChanged(nameof(RunProgressTitle));
+        OnPropertyChanged(nameof(UseFocusedRunShell));
         NotifyDefinitionStateChanged();
     }
 
@@ -410,6 +465,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         NotifyAllCanExecute();
         OnPropertyChanged(nameof(PageTitle));
+        OnPropertyChanged(nameof(PlanReviewTitle));
+        OnPropertyChanged(nameof(RunProgressTitle));
         NotifyDefinitionStateChanged();
     }
     partial void OnWizardStatusTextChanged(string? value)
@@ -437,9 +494,11 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(WorkflowLabel));
         OnPropertyChanged(nameof(IsPrepareStep));
         OnPropertyChanged(nameof(IsFinalPlanReview));
+        OnPropertyChanged(nameof(UseFocusedRunShell));
         OnPropertyChanged(nameof(ShowNextButton));
         OnPropertyChanged(nameof(NextButtonText));
         OnPropertyChanged(nameof(ShowRunButton));
+        OnPropertyChanged(nameof(RunProgressTitle));
         OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
     }
 
@@ -530,6 +589,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         SubmitMessage = null;
         LastSubmittedRunId = null;
         WizardStatusText = null;
+        RunDetails.Clear();
         CurrentStep = WizardStep.Pairs;
         NotifyAllCanExecute();
         NotifyDefinitionStateChanged();

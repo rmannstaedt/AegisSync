@@ -1,13 +1,5 @@
 namespace AegisSync.Presentation;
 
-public enum SyncPlanViewMode
-{
-    GroupedByFolder,
-    TreeWithFilePath
-}
-
-public sealed record SyncPlanViewModeOption(SyncPlanViewMode Value, string Label);
-
 public enum SyncPlanRowKind
 {
     File,
@@ -428,9 +420,6 @@ public partial class SyncPlanReviewViewModel : ObservableObject
     [ObservableProperty]
     private SyncPlanSummaryViewModel _summary = SyncPlanSummaryViewModel.Empty;
 
-    [ObservableProperty]
-    private SyncPlanViewMode _viewMode = SyncPlanViewMode.GroupedByFolder;
-
     public IReadOnlyList<SyncPlanReviewPlanViewModel> Plans => _plans;
     public bool HasPlan => _plans.Count > 0;
     public bool HasActions => Actions.Count > 0;
@@ -513,7 +502,6 @@ public partial class SyncPlanReviewViewModel : ObservableObject
         Filters.TypeFilter = "All";
         Filters.ApprovalFilter = "All";
         Filters.ReasonFilter = "All";
-        ViewMode = SyncPlanViewMode.GroupedByFolder;
         OnPropertyChanged(nameof(Plans));
         NotifyStateChanged();
     }

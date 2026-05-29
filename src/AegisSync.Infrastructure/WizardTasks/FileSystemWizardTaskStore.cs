@@ -71,9 +71,7 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
         {
             var path = TaskPath(task.TaskId);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temp = path + ".tmp";
-            File.WriteAllText(temp, JsonSerializer.Serialize(task, JsonOptions));
-            File.Move(temp, path, overwrite: true);
+            WriteTaskFile(path, JsonSerializer.Serialize(task, JsonOptions));
         }
     }
 
@@ -162,6 +160,48 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
         if (!IsUnderTasksRoot(directory))
             throw new InvalidDataException($"Wizard task id '{taskId}' resolves outside the task root.");
         return directory;
+    }
+
+    private static void WriteTaskFile(string path, string json)
+    {
+        const int MaxAttempts = 5;
+
+        for (var attempt = 1; ; attempt++)
+        {
+            var temp = $"{path}.{Guid.NewGuid():N}.tmp";
+            try
+            {
+                File.WriteAllText(temp, json);
+                File.Move(temp, path, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (IsTransientWriteFailure(ex) && attempt < MaxAttempts)
+            {
+                TryDelete(temp);
+                Thread.Sleep(TimeSpan.FromMilliseconds(25 * attempt));
+            }
+            catch
+            {
+                TryDelete(temp);
+                throw;
+            }
+        }
+    }
+
+    private static bool IsTransientWriteFailure(Exception ex) =>
+        ex is IOException or UnauthorizedAccessException;
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch
+        {
+            // Best effort cleanup; the next successful save uses a unique temporary file.
+        }
     }
 
     private bool IsUnderTasksRoot(string directory)

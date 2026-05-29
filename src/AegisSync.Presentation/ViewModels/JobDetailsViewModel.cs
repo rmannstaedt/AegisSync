@@ -7,6 +7,7 @@ public partial class JobDetailsViewModel : ObservableObject
 {
     private readonly IMasterControlClient _client;
     private readonly IFileOpener? _fileOpener;
+    private readonly Dictionary<string, int> _groupLastEventIndexes = new(StringComparer.Ordinal);
 
     [ObservableProperty]
     private string? _runId;
@@ -44,6 +45,7 @@ public partial class JobDetailsViewModel : ObservableObject
         RunId = runId;
         IsGroup = false;
         GroupChildren.Clear();
+        _groupLastEventIndexes.Clear();
         Events.Clear();
         LastEventIndex = 0;
         Report = null;
@@ -56,6 +58,7 @@ public partial class JobDetailsViewModel : ObservableObject
         RunId = groupId;
         IsGroup = true;
         Events.Clear();
+        _groupLastEventIndexes.Clear();
         LastEventIndex = 0;
         Report = null;
         NotifyStatusProjectionChanged();
@@ -68,6 +71,7 @@ public partial class JobDetailsViewModel : ObservableObject
         Status = null;
         IsGroup = false;
         Events.Clear();
+        _groupLastEventIndexes.Clear();
         GroupChildren.Clear();
         LastEventIndex = 0;
         Report = null;
@@ -97,7 +101,8 @@ public partial class JobDetailsViewModel : ObservableObject
                 {
                     foreach (var child in group.Children)
                         GroupChildren.Add(new JobGroupChildRowViewModel(child));
-                    Status = ToStatus(group);
+                    var childStatuses = await RefreshGroupChildrenAsync(group, ct);
+                    Status = ToStatus(group, childStatuses);
                     JobFolder = group.GroupFolder;
                 }
                 return;
@@ -179,7 +184,9 @@ public partial class JobDetailsViewModel : ObservableObject
         ? 0
         : Math.Clamp(CompletedActions / (double)status.TotalActions * 100.0, 0.0, 100.0);
     public string StatusText => Status is null
-        ? "Status: no job selected"
+        ? RunId is null
+            ? "Status: no job selected"
+            : "Status: waiting for master to start this run"
         : $"Status: {Status.Status}";
     public string DisplayNameText => Status is { DisplayName: { Length: > 0 } name }
         ? name
@@ -195,20 +202,32 @@ public partial class JobDetailsViewModel : ObservableObject
         ? $"Updated: {updated.LocalDateTime:G}"
         : "";
     public string ProgressText => Status is null
-        ? ""
+        ? RunId is null ? "" : "Waiting for live run status..."
         : IsGroup
-            ? $"{Status.Finalized:N0} of {FormatCount(Status.TotalActions, "folder-pair run", "folder-pair runs")} complete"
+            ? HasGroupActionProgress
+                ? $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "action", "actions")} complete across {FormatCount(GroupChildren.Count, "folder-pair run", "folder-pair runs")}"
+                : $"{Status.Finalized:N0} of {FormatCount(Status.TotalActions, "folder-pair run", "folder-pair runs")} complete"
             : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "action", "actions")} complete ({ProgressPercent:N0}%)";
     public string PipelineText => Status is null
         ? ""
         : IsGroup
-            ? $"Running={Status.CopyingToStaging:N0}  Complete={Status.Finalized:N0}"
+            ? HasGroupActionProgress
+                ? $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}"
+                : $"Running={Status.CopyingToStaging:N0}  Complete={Status.Finalized:N0}"
             : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
     public string LatestActivityText => Events.LastOrDefault() is { } latest
-        ? $"Latest: #{latest.Index:N0} {latest.ActionId} {latest.ToState} - {latest.Message}"
+        ? $"Latest: #{latest.Index:N0} {DisplayEventSubject(latest)} {latest.ToState} - {latest.Message}"
         : IsGroup
             ? "Latest: folder-pair status is shown below."
-            : "Latest: no action events yet.";
+            : RunId is null
+                ? "Latest: no action events yet."
+                : "Latest: waiting for file activity...";
+
+    private bool HasGroupActionProgress =>
+        IsGroup &&
+        GroupChildren.Count > 0 &&
+        Status is { TotalActions: > 0 } &&
+        Status.TotalActions != GroupChildren.Count;
 
     [RelayCommand(CanExecute = nameof(CanRunAgain))]
     public void RunAgain()
@@ -285,6 +304,86 @@ public partial class JobDetailsViewModel : ObservableObject
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName);
 
+    private async Task<IReadOnlyList<JobStatusDto>> RefreshGroupChildrenAsync(
+        JobGroupSummaryDto group,
+        CancellationToken ct)
+    {
+        var statuses = new List<JobStatusDto>(group.Children.Count);
+        var hasNewEvents = false;
+
+        foreach (var child in group.Children)
+        {
+            var status = await _client.GetJobAsync(child.RunId, ct);
+            if (status is null)
+                continue;
+
+            statuses.Add(status);
+
+            var since = _groupLastEventIndexes.GetValueOrDefault(child.RunId);
+            var newEvents = await _client.GetEventsAsync(child.RunId, since, ct);
+            _groupLastEventIndexes[child.RunId] = since + newEvents.Count;
+            foreach (var ev in newEvents)
+            {
+                Events.Add(new ActionEventDto(
+                    Events.Count,
+                    ev.ActionId,
+                    ev.Timestamp,
+                    ev.FromState,
+                    ev.ToState,
+                    PrefixGroupEventMessage(child, ev.Message),
+                    RelativePath: ev.RelativePath));
+                hasNewEvents = true;
+            }
+        }
+
+        if (hasNewEvents)
+            NotifyStatusProjectionChanged();
+
+        return statuses;
+    }
+
+    private static JobStatusDto ToStatus(
+        JobGroupSummaryDto group,
+        IReadOnlyList<JobStatusDto> childStatuses)
+    {
+        if (childStatuses.Count == 0)
+            return ToStatus(group);
+
+        return new JobStatusDto(
+            RunId: group.GroupId,
+            Status: group.Status,
+            CreatedAt: group.CreatedAt,
+            LastUpdatedAt: childStatuses
+                .Select(s => s.LastUpdatedAt)
+                .Where(d => d is not null)
+                .DefaultIfEmpty(group.LastUpdatedAt)
+                .Max(),
+            TotalActions: childStatuses.Sum(s => s.TotalActions),
+            Approved: childStatuses.Sum(s => s.Approved),
+            CopyingToStaging: childStatuses.Sum(s => s.CopyingToStaging),
+            DestinationVerifying: childStatuses.Sum(s => s.DestinationVerifying),
+            Finalized: childStatuses.Sum(s => s.Finalized),
+            Skipped: childStatuses.Sum(s => s.Skipped),
+            Failed: childStatuses.Sum(s => s.Failed),
+            VerificationFailed: childStatuses.Sum(s => s.VerificationFailed),
+            IsPaused: childStatuses.All(s => s.IsPaused),
+            IsCancelRequested: childStatuses.Any(s => s.IsCancelRequested),
+            DisplayName: group.DisplayName,
+            JobDefinitionName: group.JobDefinitionName);
+    }
+
+    private static string PrefixGroupEventMessage(JobGroupChildDto child, string? message)
+    {
+        var label = !string.IsNullOrWhiteSpace(child.DisplayName)
+            ? child.DisplayName!
+            : !string.IsNullOrWhiteSpace(child.FolderPairId)
+                ? child.FolderPairId!
+                : child.RunId;
+        return string.IsNullOrWhiteSpace(message)
+            ? $"[{label}]"
+            : $"[{label}] {message}";
+    }
+
     private void NotifyStatusProjectionChanged()
     {
         OnPropertyChanged(nameof(IsRunning));
@@ -305,6 +404,9 @@ public partial class JobDetailsViewModel : ObservableObject
 
     private static string FormatCount(long count, string singular, string plural) =>
         $"{count:N0} {(count == 1 ? singular : plural)}";
+
+    private static string DisplayEventSubject(ActionEventDto ev) =>
+        string.IsNullOrWhiteSpace(ev.RelativePath) ? ev.ActionId : ev.RelativePath!;
 }
 
 public sealed class JobGroupChildRowViewModel

@@ -62,30 +62,36 @@ public sealed class WpfSmokeTests
                 "plan review to enable Run");
 
             Click(window, "NewJob.Run");
+            WaitUntil(() => WaitForElement(window, "NewJob.RunProgressStatus").Name.Contains("Status:",
+                    StringComparison.OrdinalIgnoreCase),
+                "live run progress view to appear");
 
             var submittedRunId = "";
             WaitUntil(() =>
                 {
-                    var text = WaitForElement(window, "NewJob.SubmitMessage").Name;
-                    const string prefix = "Run started: ";
-                    var start = text.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
-                    if (start < 0) return false;
-                    var end = text.IndexOfAny(['.', '\r', '\n'], start + prefix.Length);
-                    submittedRunId = end < 0
-                        ? text[(start + prefix.Length)..].Trim()
-                        : text.Substring(start + prefix.Length, end - start - prefix.Length).Trim();
+                    submittedRunId = FirstClaimedRunId(harness.MasterJobs) ?? "";
                     return submittedRunId.Length > 0;
                 },
-                "submitted run id to appear");
+                "master to claim submitted run");
             await harness.WaitForJobAsync(submittedRunId, AegisSync.Domain.JobStatus.Completed);
 
-            Click(window, "Nav.Jobs");
-            WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted job to appear in the jobs page");
+            WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted run id to appear in the live run view");
+            WaitUntil(() => WindowContainsText(window, "hello.txt"), "live file activity to be visible");
         }
         finally
         {
             CloseWpf(app);
         }
+    }
+
+    private static string? FirstClaimedRunId(string jobsRoot)
+    {
+        if (!Directory.Exists(jobsRoot))
+            return null;
+
+        return Directory.EnumerateDirectories(jobsRoot)
+            .Select(Path.GetFileName)
+            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name) && !name.StartsWith("_", StringComparison.Ordinal));
     }
 
     private static async Task SaveSmokeProfileAsync(AegisSyncProcessHarness harness)

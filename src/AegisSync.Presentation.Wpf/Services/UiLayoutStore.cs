@@ -12,11 +12,13 @@ internal sealed class UiLayoutStore
 
     public static UiLayoutStore Shared { get; } = new();
 
+    public static string DefaultPath => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        "AegisSync",
+        "ui-layout.json");
+
     public UiLayoutStore()
-        : this(Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-            "AegisSync",
-            "ui-layout.json"))
+        : this(DefaultPath)
     {
     }
 

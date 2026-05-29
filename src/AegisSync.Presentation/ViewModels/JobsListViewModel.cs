@@ -9,6 +9,7 @@ public partial class JobsListViewModel : ObservableObject
     private int _selectionChangeVersion;
     private CancellationTokenSource? _selectionLoadCts;
     private bool _isRefreshingRows;
+    private PendingRunSelection? _pendingRunSelection;
 
     public JobDetailsViewModel? Details { get; }
     public WizardTasksViewModel? WizardTasks { get; }
@@ -66,15 +67,19 @@ public partial class JobsListViewModel : ObservableObject
             var statusHints = await LoadRunStatusHintsAsync(jobs, groups, ct);
             var runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints);
             var selectionChangedDuringRefresh = selectionVersion != _selectionChangeVersion;
-            var desiredDefinitionKey = selectionChangedDuringRefresh
+            var pendingRunSelection = _pendingRunSelection;
+            var desiredDefinitionKey = pendingRunSelection?.JobDefinitionName ??
+                (selectionChangedDuringRefresh
                 ? SelectedDefinition?.Key
-                : selectedDefinitionKey;
-            var desiredRunId = selectionChangedDuringRefresh
+                : selectedDefinitionKey);
+            var desiredRunId = pendingRunSelection?.RunId ??
+                (selectionChangedDuringRefresh
                 ? SelectedRun?.RunId
-                : selectedRunId;
-            var desiredRunIsGroup = selectionChangedDuringRefresh
+                : selectedRunId);
+            var desiredRunIsGroup = pendingRunSelection?.IsGroup ??
+                (selectionChangedDuringRefresh
                 ? SelectedRun?.IsGroup
-                : selectedRunIsGroup;
+                : selectedRunIsGroup);
 
             _isRefreshingRows = true;
             try
@@ -108,8 +113,17 @@ public partial class JobsListViewModel : ObservableObject
                             r.IsGroup == desiredRunIsGroup.Value &&
                             string.Equals(r.RunId, desiredRunId, StringComparison.Ordinal))
                         : null;
-                    SelectedRun ??=
-                        SelectedDefinition.Runs.FirstOrDefault();
+                    if (pendingRunSelection is null)
+                        SelectedRun ??= SelectedDefinition.Runs.FirstOrDefault();
+                }
+
+                if (_pendingRunSelection is { } pending &&
+                    SelectedRun is { } selected &&
+                    selected.IsGroup == pending.IsGroup &&
+                    string.Equals(selected.RunId, pending.RunId, StringComparison.Ordinal))
+                {
+                    _pendingRunSelection = null;
+                    StatusMessage = $"Showing live progress for '{selected.DisplayName}'.";
                 }
             }
             finally
@@ -144,6 +158,33 @@ public partial class JobsListViewModel : ObservableObject
     public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanDeleteDefinition => SelectedDefinition is not null;
     public bool CanDeepVerify => SelectedDefinition is not null;
+
+    public void TrackSubmittedRun(SubmittedRunEventArgs run)
+    {
+        _pendingRunSelection = new PendingRunSelection(
+            run.RunId,
+            run.IsGroup,
+            run.JobDefinitionName,
+            run.DisplayName);
+        ErrorMessage = null;
+        StatusMessage = run.IsGroup
+            ? $"Run group started for '{run.DisplayName ?? run.RunId}'. Waiting for live status..."
+            : $"Run started for '{run.DisplayName ?? run.RunId}'. Waiting for live status...";
+
+        if (!string.IsNullOrWhiteSpace(run.JobDefinitionName))
+        {
+            SelectedDefinition = JobDefinitions.FirstOrDefault(d =>
+                string.Equals(d.Key, run.JobDefinitionName, StringComparison.OrdinalIgnoreCase)) ??
+                SelectedDefinition;
+        }
+
+        if (SelectedDefinition is not null)
+        {
+            SelectedRun = SelectedDefinition.Runs.FirstOrDefault(r =>
+                r.IsGroup == run.IsGroup &&
+                string.Equals(r.RunId, run.RunId, StringComparison.Ordinal));
+        }
+    }
 
     public async Task<bool> LoadSelectedDefinitionForEditingAsync(CancellationToken ct = default)
     {
@@ -408,6 +449,12 @@ public partial class JobsListViewModel : ObservableObject
         ProfileSummaryDto Summary,
         ProfileDto? Detail,
         IReadOnlyList<JobRunRowViewModel> Runs);
+
+    private sealed record PendingRunSelection(
+        string RunId,
+        bool IsGroup,
+        string? JobDefinitionName,
+        string? DisplayName);
 }
 
 public sealed class JobDefinitionRowViewModel : ObservableObject

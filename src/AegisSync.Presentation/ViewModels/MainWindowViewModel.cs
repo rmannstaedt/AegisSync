@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace AegisSync.Presentation;
 
 // Application root VM. Owns the navigation state and exposes sub-VMs for each page.
@@ -38,9 +40,13 @@ public partial class MainWindowViewModel : ObservableObject
         JobsList.RunRequested += OnRunRequested;
         NewJob.JobDefinitionSaved += OnJobDefinitionSaved;
         NewJob.ReturnToJobsRequested += (_, _) => CurrentPage = _newJobReturnPage;
+        NewJob.RunSubmitted += OnRunSubmitted;
+        NewJob.PropertyChanged += OnNewJobPropertyChanged;
         JobDetails.RunAgainRequested += OnRunAgainRequested;
         Settings.DataCleared += OnDataCleared;
     }
+
+    public bool ShowShellChrome => CurrentPage != AppPage.NewJob || !NewJob.UseFocusedRunShell;
 
     [RelayCommand]
     public void NavigateTo(AppPage page)
@@ -87,6 +93,18 @@ public partial class MainWindowViewModel : ObservableObject
         await NewJob.StartRunFromProfileAsync(definition);
     }
 
+    private async void OnRunSubmitted(object? sender, SubmittedRunEventArgs run)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        JobsList.TrackSubmittedRun(run);
+
+        try { await JobsList.RefreshAsync(); }
+        catch
+        {
+            // Refresh errors are surfaced in the Jobs page view model.
+        }
+    }
+
     private async void OnJobDefinitionSaved(object? sender, string definitionName)
     {
         await Profiles.RefreshAsync();
@@ -103,5 +121,14 @@ public partial class MainWindowViewModel : ObservableObject
         await Profiles.RefreshAsync();
         await Reports.RefreshAsync();
         CurrentPage = AppPage.Jobs;
+    }
+
+    partial void OnCurrentPageChanged(AppPage value) =>
+        OnPropertyChanged(nameof(ShowShellChrome));
+
+    private void OnNewJobPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(NewJobWizardViewModel.UseFocusedRunShell) or nameof(NewJobWizardViewModel.CurrentStep))
+            OnPropertyChanged(nameof(ShowShellChrome));
     }
 }

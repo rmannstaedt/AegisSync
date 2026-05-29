@@ -448,6 +448,11 @@ public partial class CompareStepViewModel : ObservableObject
     public bool HasResult => PlanResult is not null;
     public bool HasNoActions => PlanResult is not null && PlanResult.TotalActions == 0;
     public bool HasPlannedActions => PlanResult is not null && PlanResult.TotalActions > 0;
+    public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
+    public string DisplayStatusText => HasErrorMessage
+        ? "Scan and build plan stopped."
+        : StatusMessage ?? "Waiting for preflight to complete...";
+    public string ErrorSummaryText => BuildErrorSummary(ErrorMessage);
     public string PlanStatusText => PlanResult is null
         ? ""
         : HasNoActions
@@ -604,6 +609,43 @@ public partial class CompareStepViewModel : ObservableObject
             : $"{operation} failed for {subject}.{Environment.NewLine}{message}";
     }
 
+    private static string BuildErrorSummary(string? errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(errorMessage))
+            return "";
+
+        var lines = errorMessage
+            .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length == 0)
+            return "";
+
+        var summary = new List<string> { lines[0] };
+
+        var currentItem = lines.FirstOrDefault(line => line.StartsWith("Current item:", StringComparison.Ordinal));
+        if (!string.IsNullOrWhiteSpace(currentItem))
+            summary.Add(currentItem);
+
+        var progress = lines.FirstOrDefault(line => line.StartsWith("Progress:", StringComparison.Ordinal));
+        if (!string.IsNullOrWhiteSpace(progress))
+            summary.Add(progress);
+
+        var reason = lines.LastOrDefault(line => line.Contains("Exception:", StringComparison.Ordinal));
+        if (!string.IsNullOrWhiteSpace(reason))
+        {
+            var separator = reason.IndexOf(": ", StringComparison.Ordinal);
+            if (separator >= 0 && separator + 2 < reason.Length)
+                summary.Add($"Reason: {reason[(separator + 2)..]}");
+            else
+                summary.Add(reason);
+        }
+        else if (lines.Length > 1)
+        {
+            summary.Add($"Reason: {lines[1]}");
+        }
+
+        return string.Join(Environment.NewLine, summary);
+    }
+
     private async Task<WizardTaskDto> WaitForTaskAsync(
         WizardTaskDto task,
         string fallbackStage,
@@ -652,6 +694,16 @@ public partial class CompareStepViewModel : ObservableObject
         }
     }
 
+    partial void OnStatusMessageChanged(string? value) =>
+        OnPropertyChanged(nameof(DisplayStatusText));
+
+    partial void OnErrorMessageChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasErrorMessage));
+        OnPropertyChanged(nameof(DisplayStatusText));
+        OnPropertyChanged(nameof(ErrorSummaryText));
+    }
+
     public void Reset()
     {
         LeftManifest = null;
@@ -670,6 +722,7 @@ public partial class CompareStepViewModel : ObservableObject
 public partial class PlanReviewStepViewModel : ObservableObject
 {
     private static readonly IPlanSafetyGuard SafetyGuard = new SuspiciousBatchPlanSafetyGuard();
+    private bool _suspendActionFilterRefresh;
 
     public SyncPlanReviewViewModel Review { get; } = new();
 
@@ -696,9 +749,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private string? _safetyWarningText;
 
     [ObservableProperty]
-    private SyncPlanViewMode _selectedViewMode = SyncPlanViewMode.GroupedByFolder;
-
-    [ObservableProperty]
     private SyncPlanRowViewModel? _selectedReviewRow;
 
     [ObservableProperty]
@@ -714,11 +764,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         new("CopyOverwrite", "Overwrite"),
         new("Verify", "Verify"),
         new("Report", "Report only")
-    ];
-    public IReadOnlyList<SyncPlanViewModeOption> ViewModeOptions { get; } =
-    [
-        new(SyncPlanViewMode.GroupedByFolder, "Grouped by folder"),
-        new(SyncPlanViewMode.TreeWithFilePath, "Folder tree")
     ];
     public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } =
     [
@@ -746,7 +791,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         TypeFilter = "All";
         ApprovalFilter = "All";
         ReasonFilter = "All";
-        SelectedViewMode = SyncPlanViewMode.GroupedByFolder;
         SafetyWarningText = BuildSafetyWarning(sources);
         ApplyFilters();
         NotifyPlanStatsChanged();
@@ -767,7 +811,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         TypeFilter = null;
         ApprovalFilter = null;
         ReasonFilter = null;
-        SelectedViewMode = SyncPlanViewMode.GroupedByFolder;
         SafetyWarningText = null;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
@@ -815,7 +858,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ? ""
         : HasNoActions
             ? "0 actions · no changes found"
-        : $"{FormatCount(Review.Summary.TotalActions, "action", "actions")}  ·  Copy new={Review.Summary.CopyNew:N0}  ·  Overwrite={Review.Summary.CopyOverwrite:N0}  ·  Verify={Review.Summary.Verify:N0}  ·  Report={Review.Summary.Report:N0}  ·  data≈{FormatDisplayBytes(Review.Summary.TotalCopyBytes)}";
+            : BuildSummaryText();
 
     public int AllCount => Actions.Count;
     public int CopyNewCount => CountType("CopyNew");
@@ -839,16 +882,13 @@ public partial class PlanReviewStepViewModel : ObservableObject
         : HasNoActions
             ? "Nothing will be run because no changes were found."
             : $"Ready to run: {FormatCount(IncludedActionCount, "included action", "included actions")}, {FormatCount(SkippedActionCount, "skipped action", "skipped actions")}, data≈{FormatDisplayBytes(IncludedBytes)}.";
-    public string CurrentReviewContextText => SelectedViewMode == SyncPlanViewMode.TreeWithFilePath
-        ? GetViewportFolderPathText(ViewportReviewRow ?? SelectedReviewRow ?? ReviewRows.FirstOrDefault())
-        : SelectedDetails?.ContextText ?? "Select a row to see its folder context.";
-    public bool UsesViewportPathHeaders => SelectedViewMode == SyncPlanViewMode.TreeWithFilePath;
-    public string LeftReviewHeaderText => UsesViewportPathHeaders
-        ? GetViewportLeftFolderPathText(ViewportReviewRow ?? SelectedReviewRow ?? ReviewRows.FirstOrDefault())
-        : "Left";
-    public string RightReviewHeaderText => UsesViewportPathHeaders
-        ? GetViewportRightFolderPathText(ViewportReviewRow ?? SelectedReviewRow ?? ReviewRows.FirstOrDefault())
-        : "Right";
+    public string CurrentReviewContextText =>
+        GetViewportFolderPathText(ViewportReviewRow ?? SelectedReviewRow ?? ReviewRows.FirstOrDefault());
+    public bool UsesViewportPathHeaders => true;
+    public string LeftReviewHeaderText =>
+        GetViewportLeftFolderPathText(ViewportReviewRow ?? SelectedReviewRow ?? ReviewRows.FirstOrDefault());
+    public string RightReviewHeaderText =>
+        GetViewportRightFolderPathText(ViewportReviewRow ?? SelectedReviewRow ?? ReviewRows.FirstOrDefault());
 
     public void SetViewportReviewRow(SyncPlanRowViewModel? row)
     {
@@ -864,7 +904,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     public bool CollapseSelectedFolder()
     {
-        if (SelectedReviewRow is not FolderTreeHeaderRowViewModel header || !IsTreeViewMode)
+        if (SelectedReviewRow is not FolderTreeHeaderRowViewModel header)
             return false;
 
         if (!header.IsExpanded)
@@ -877,7 +917,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     public bool ExpandSelectedFolderAndDescendants()
     {
-        if (SelectedReviewRow is not FolderTreeHeaderRowViewModel header || !IsTreeViewMode)
+        if (SelectedReviewRow is not FolderTreeHeaderRowViewModel header)
             return false;
 
         var changed = false;
@@ -903,20 +943,43 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [RelayCommand]
     public void ClearFilter() => FilterText = null;
 
+    public void ApplyApprovalToRows(IEnumerable<SyncPlanRowViewModel> rows, string approval)
+    {
+        if (string.IsNullOrWhiteSpace(approval))
+            return;
+
+        var normalizedApproval = string.Equals(approval, "Ignore", StringComparison.OrdinalIgnoreCase)
+            ? "Ignore"
+            : "Process";
+        var actions = rows
+            .Select(row => row.Action)
+            .Where(action => action is not null)
+            .Cast<PlanActionReviewViewModel>()
+            .Distinct()
+            .ToArray();
+
+        if (actions.Length == 0)
+            return;
+
+        _suspendActionFilterRefresh = true;
+        try
+        {
+            foreach (var action in actions)
+                action.Approval = normalizedApproval;
+        }
+        finally
+        {
+            _suspendActionFilterRefresh = false;
+        }
+
+        ApplyFilters();
+    }
+
     partial void OnFilterTextChanged(string? value) => ApplyFilters();
     partial void OnTypeFilterChanged(string? value) => ApplyFilters();
     partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
     partial void OnReasonFilterChanged(string? value) => ApplyFilters();
     partial void OnSafetyWarningTextChanged(string? value) => OnPropertyChanged(nameof(HasSafetyWarning));
-    partial void OnSelectedViewModeChanged(SyncPlanViewMode value)
-    {
-        Review.ViewMode = value;
-        ApplyFilters();
-        UpdateDefaultViewportReviewRow();
-        OnPropertyChanged(nameof(CurrentReviewContextText));
-        OnPropertyChanged(nameof(UsesViewportPathHeaders));
-        NotifyViewportHeaderPropertiesChanged();
-    }
 
     partial void OnSelectedReviewRowChanged(SyncPlanRowViewModel? value)
     {
@@ -933,9 +996,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     private void UpdateDefaultViewportReviewRow()
     {
-        if (SelectedViewMode != SyncPlanViewMode.TreeWithFilePath)
-            return;
-
         if (ViewportReviewRow is not null && ReviewRows.Contains(ViewportReviewRow))
             return;
 
@@ -1063,7 +1123,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(PlanActionReviewViewModel.Approval))
+        if (e.PropertyName == nameof(PlanActionReviewViewModel.Approval) && !_suspendActionFilterRefresh)
             ApplyFilters();
     }
 
@@ -1115,28 +1175,10 @@ public partial class PlanReviewStepViewModel : ObservableObject
         var selectedKey = ReviewRowSelectionKey.From(SelectedReviewRow);
         ReviewRows.Clear();
 
-        if (SelectedViewMode == SyncPlanViewMode.TreeWithFilePath)
-        {
-            RebuildTreeRows(actions);
-        }
-        else
-        {
-            RebuildGroupedRows(actions);
-        }
+        RebuildTreeRows(actions);
 
         SelectedReviewRow = selectedKey?.Find(ReviewRows);
         UpdateDefaultViewportReviewRow();
-    }
-
-    private void RebuildGroupedRows(IReadOnlyList<PlanActionReviewViewModel> actions)
-    {
-        foreach (var planActions in actions
-            .GroupBy(a => new PlanTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot))
-            .OrderBy(g => g.Key.PlanIndex))
-        {
-            var root = BuildTree(planActions.Key, planActions);
-            AddGroupedNodeRows(root);
-        }
     }
 
     private void RebuildTreeRows(IReadOnlyList<PlanActionReviewViewModel> actions)
@@ -1210,48 +1252,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         AddChildFolderRows(node);
     }
 
-    private void AddGroupedNodeRows(TreeFolderNode node)
-    {
-        var descendants = node.AllActions().ToArray();
-        var isExpanded = !_collapsedTreeFolders.Contains(node.FolderKey);
-        var displayName = FormatReviewFolderPathText(node.PlanKey.LeftRoot, node.RelativeFolderPath);
-        var contextText = FormatFolderContextText(node.PlanKey.LeftRoot, node.PlanKey.RightRoot, node.RelativeFolderPath);
-
-        ReviewRows.Add(new FolderTreeHeaderRowViewModel(
-            node.FolderKey,
-            node.RelativeFolderPath,
-            displayName,
-            contextText,
-            FormatReviewFolderPathText(node.PlanKey.LeftRoot, node.RelativeFolderPath),
-            FormatReviewFolderPathText(node.PlanKey.RightRoot, node.RelativeFolderPath),
-            node.Depth,
-            isExpanded,
-            new FolderSummary(node.DirectActions, descendants, node.Children.Count),
-            ToggleTreeFolder));
-
-        if (!isExpanded)
-            return;
-
-        AddGroupedDirectFileRows(node, displayName);
-        AddGroupedChildFolderRows(node);
-    }
-
-    private void AddGroupedChildFolderRows(TreeFolderNode node)
-    {
-        foreach (var child in node.Children.OrderBy(c => c.RelativeFolderPath, StringComparer.OrdinalIgnoreCase))
-            AddGroupedNodeRows(child);
-    }
-
-    private void AddGroupedDirectFileRows(TreeFolderNode node, string containingFolderDisplayName)
-    {
-        foreach (var action in node.DirectActions.OrderBy(a => a.FileName, StringComparer.OrdinalIgnoreCase))
-            ReviewRows.Add(new FileSyncRowViewModel(
-                action,
-                containingFolderDisplayName,
-                node.Depth + 1,
-                false));
-    }
-
     private void AddChildFolderRows(TreeFolderNode node)
     {
         foreach (var child in node.Children.OrderBy(c => c.RelativeFolderPath, StringComparer.OrdinalIgnoreCase))
@@ -1265,7 +1265,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
                 action,
                 containingFolderDisplayName,
                 node.Depth + 1,
-                SelectedViewMode == SyncPlanViewMode.TreeWithFilePath));
+                true));
     }
 
     private readonly HashSet<string> _collapsedTreeFolders = new(StringComparer.OrdinalIgnoreCase);
@@ -1277,9 +1277,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
         RebuildReviewRows(FilteredActions.ToArray());
     }
-
-    private bool IsTreeViewMode =>
-        SelectedViewMode is SyncPlanViewMode.GroupedByFolder or SyncPlanViewMode.TreeWithFilePath;
 
     private static bool IsSameOrDescendantFolderKey(FolderTreeHeaderRowViewModel header, string folderKey)
     {
@@ -1371,6 +1368,23 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private int CountType(string type) =>
         Actions.Count(a => string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
 
+    private int CountIncludedType(string type) =>
+        Actions.Count(a => a.IsIncluded && string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
+
+    private string BuildSummaryText()
+    {
+        var decisionText = SkippedActionCount > 0
+            ? $"  ·  {IncludedActionCount:N0} included  ·  {SkippedActionCount:N0} skipped"
+            : "";
+
+        return $"{FormatCount(AllCount, "action", "actions")}{decisionText}  ·  " +
+            $"Copy new={CountIncludedType("CopyNew"):N0}  ·  " +
+            $"Overwrite={CountIncludedType("CopyOverwrite"):N0}  ·  " +
+            $"Verify={CountIncludedType("Verify"):N0}  ·  " +
+            $"Report={CountIncludedType("Report"):N0}  ·  " +
+            $"data≈{FormatDisplayBytes(IncludedBytes)}";
+    }
+
     private static string FormatDisplayBytes(long bytes)
     {
         const long KB = 1024;
@@ -1405,8 +1419,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(CopyOverwriteCount));
         OnPropertyChanged(nameof(VerifyCount));
         OnPropertyChanged(nameof(ReportCount));
-        OnPropertyChanged(nameof(SelectedViewMode));
-        OnPropertyChanged(nameof(ViewModeOptions));
         OnPropertyChanged(nameof(FilteredCount));
         OnPropertyChanged(nameof(FilteredBytes));
         OnPropertyChanged(nameof(ProcessCount));

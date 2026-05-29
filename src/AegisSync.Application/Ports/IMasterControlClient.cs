@@ -52,7 +52,15 @@ public sealed record MasterHealth(
     string? MasterId = null,
     string? EndpointId = null,
     string? KeyId = null,
-    string? EndpointJobsFolder = null);
+    string? EndpointJobsFolder = null,
+    string? ServiceConfigPath = null,
+    string? ServiceCommandLine = null,
+    string? MasterHttpUrl = null,
+    string? SubmitFolder = null,
+    string? JobsRoot = null,
+    string? ProfilesFolder = null,
+    string? ScratchFolder = null,
+    string? DeepVerificationRoot = null);
 
 public sealed record JobSummaryDto(
     string RunId,
@@ -113,7 +121,8 @@ public sealed record ActionEventDto(
     DateTimeOffset Timestamp,
     ActionState FromState,
     ActionState ToState,
-    string? Message);
+    string? Message,
+    string? RelativePath = null);
 
 public sealed record SubmitDto(
     string PlanPath,

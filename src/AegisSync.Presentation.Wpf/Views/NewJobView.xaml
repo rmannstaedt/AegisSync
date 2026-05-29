@@ -178,7 +178,25 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="{Binding PageTitle}" FontSize="22" FontWeight="Bold" Margin="0,0,0,8" />
+        <TextBlock Grid.Row="0"
+                   Text="{Binding PageTitle}"
+                   FontSize="22"
+                   FontWeight="Bold"
+                   Margin="0,0,0,8">
+            <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </TextBlock.Style>
+        </TextBlock>
 
             <!-- Step 1: Prepare run -->
             <Border Grid.Row="2">
@@ -204,7 +222,6 @@
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" MinHeight="90" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
                     <TextBlock Grid.Row="0" Text="Step 1 — Prepare run" FontWeight="Bold" Margin="0,0,0,10" />
@@ -323,19 +340,37 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0"
                                        Margin="0,0,0,8"
-                                       Text="{Binding StatusMessage, TargetNullValue='Waiting for preflight to complete...'}" />
+                                       Text="{Binding DisplayStatusText}" />
 
-                            <TextBlock Grid.Row="1" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
+                            <TextBlock Grid.Row="1"
+                                       Foreground="DarkRed"
+                                       Text="{Binding ErrorSummaryText}"
+                                       TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasErrorMessage}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
 
                             <StackPanel Grid.Row="2" Margin="0,8,0,0">
                                 <StackPanel.Style>
                                     <Style TargetType="StackPanel">
                                         <Setter Property="Visibility" Value="Visible" />
                                         <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasErrorMessage}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding DataContext.HasPreparedPlanResult, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
@@ -417,39 +452,6 @@
                                  VerticalScrollBarVisibility="Auto" />
                     </Border>
 
-                    <Expander Grid.Row="4"
-                              Header="Internal job functional information"
-                              IsExpanded="False"
-                              Margin="0,0,0,12">
-                        <Border BorderBrush="#D0D7DE"
-                                BorderThickness="1"
-                                Padding="10"
-                                Margin="0,6,0,0">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <TextBlock Grid.Row="0"
-                                           Text="Plan artifact path:"
-                                           Margin="0,0,0,3" />
-                                <TextBox Grid.Row="1"
-                                         AutomationProperties.AutomationId="NewJob.InternalPlanPath"
-                                         Text="{Binding PlanPath}"
-                                         IsReadOnly="True"
-                                         Margin="0,0,0,8" />
-                                <TextBlock Grid.Row="2"
-                                           Text="Endpoint jobs folder:"
-                                           Margin="0,0,0,3" />
-                                <TextBox Grid.Row="3"
-                                         AutomationProperties.AutomationId="NewJob.InternalEndpointJobsFolder"
-                                         Text="{Binding EndpointJobsFolder}"
-                                         IsReadOnly="True" />
-                            </Grid>
-                        </Border>
-                    </Expander>
                     </Grid>
                 </ScrollViewer>
             </Border>
@@ -458,6 +460,9 @@
             <Border Grid.Row="2">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0" />
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
                                 <Setter Property="Visibility" Value="Visible" />
@@ -470,23 +475,27 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
 
-                    <StackPanel Grid.Row="0" Margin="0,0,0,8">
-                        <TextBlock Text="Step 2 — Plan review" FontWeight="Bold" />
-                        <TextBlock Text="{Binding RunDirectionText}"
-                                   Foreground="#57606A"
-                                   Margin="0,4,0,0"
-                                   TextWrapping="Wrap" />
-                    </StackPanel>
-                    <TextBlock Grid.Row="1" Text="{Binding Summary}" Margin="0,0,0,4" />
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding DataContext.PlanReviewTitle, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                   FontWeight="Bold"
+                                   Margin="0,0,16,0"
+                                   TextTrimming="CharacterEllipsis"
+                                   VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding Summary}"
+                                   HorizontalAlignment="Right"
+                                   VerticalAlignment="Center" />
+                    </Grid>
 
-                    <WrapPanel Grid.Row="2" Margin="0,0,0,8">
+                    <WrapPanel Grid.Row="1" Margin="0,0,0,8">
                         <WrapPanel.Style>
                             <Style TargetType="WrapPanel">
                                 <Setter Property="Visibility" Value="Visible" />
@@ -497,57 +506,6 @@
                                 </Style.Triggers>
                             </Style>
                         </WrapPanel.Style>
-                        <TextBlock Text="Action types:" VerticalAlignment="Center" Margin="0,0,6,0" />
-                        <Button Content="{Binding AllCount}"
-                                ContentStringFormat="All {0:N0}"
-                                Command="{Binding SetTypeFilterCommand}"
-                                CommandParameter="All"
-                                ToolTip="Show every planned action."
-                                Margin="0,0,6,4" Padding="10,3" />
-                        <Button Content="{Binding CopyNewCount}"
-                                ContentStringFormat="Copy new {0:N0}"
-                                Command="{Binding SetTypeFilterCommand}"
-                                CommandParameter="CopyNew"
-                                ToolTip="Show files that exist on the left side and will be copied to the right side."
-                                Margin="0,0,6,4" Padding="10,3" />
-                        <Button Content="{Binding CopyOverwriteCount}"
-                                ContentStringFormat="Overwrite {0:N0}"
-                                Command="{Binding SetTypeFilterCommand}"
-                                CommandParameter="CopyOverwrite"
-                                ToolTip="Show files where the destination will be overwritten by the approved source version."
-                                Margin="0,0,6,4" Padding="10,3" />
-                        <Button Content="{Binding VerifyCount}"
-                                ContentStringFormat="Verify {0:N0}"
-                                Command="{Binding SetTypeFilterCommand}"
-                                CommandParameter="Verify"
-                                ToolTip="Show actions that verify file state without copying."
-                                Margin="0,0,6,4" Padding="10,3" />
-                        <Button Content="{Binding ReportCount}"
-                                ContentStringFormat="Report {0:N0}"
-                                Command="{Binding SetTypeFilterCommand}"
-                                CommandParameter="Report"
-                                ToolTip="Show report-only actions that will not copy data."
-                                Margin="0,0,6,4" Padding="10,3" />
-                        <TextBlock Text="{Binding Statistics}" VerticalAlignment="Center" Margin="8,0,0,4" />
-                    </WrapPanel>
-
-                    <WrapPanel Grid.Row="3" Margin="0,0,0,8">
-                        <WrapPanel.Style>
-                            <Style TargetType="WrapPanel">
-                                <Setter Property="Visibility" Value="Visible" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasActions}" Value="False">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </WrapPanel.Style>
-                        <TextBlock Text="View:" VerticalAlignment="Center" Margin="0,0,4,0" />
-                        <ComboBox ItemsSource="{Binding ViewModeOptions}"
-                                  SelectedValue="{Binding SelectedViewMode, Mode=TwoWay}"
-                                  SelectedValuePath="Value"
-                                  DisplayMemberPath="Label"
-                                  Width="170" Margin="0,0,12,4" />
                         <TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,4,0" />
                         <Grid Width="220" Margin="0,0,12,4">
                             <TextBox Text="{Binding FilterText, UpdateSourceTrigger=PropertyChanged}"
@@ -576,13 +534,13 @@
                                   SelectedValue="{Binding TypeFilter, Mode=TwoWay}"
                                   SelectedValuePath="Value"
                                   DisplayMemberPath="Label"
-                                  Width="130" Margin="0,0,12,4" />
+                                  Width="110" Margin="0,0,12,4" />
                         <TextBlock Text="Reason:" VerticalAlignment="Center" Margin="0,0,4,0" />
                         <ComboBox ItemsSource="{Binding ReasonFilters}"
                                   SelectedValue="{Binding ReasonFilter, Mode=TwoWay}"
                                   SelectedValuePath="Value"
                                   DisplayMemberPath="Label"
-                                  Width="160" Margin="0,0,12,4" />
+                                  Width="150" Margin="0,0,12,4" />
                         <TextBlock Text="Decision:" VerticalAlignment="Center" Margin="0,0,4,0">
                             <TextBlock.ToolTip>
                                 <TextBlock TextWrapping="Wrap" MaxWidth="360"
@@ -593,22 +551,16 @@
                                   SelectedValue="{Binding ApprovalFilter, Mode=TwoWay}"
                                   SelectedValuePath="Value"
                                   DisplayMemberPath="Label"
-                                  Width="160" Margin="0,0,12,4">
+                                  Width="130" Margin="0,0,0,4">
                             <ComboBox.ToolTip>
                                 <TextBlock TextWrapping="Wrap" MaxWidth="360"
                                            Text="Include keeps matching actions in the submitted job. Skip shows actions marked to be ignored." />
                             </ComboBox.ToolTip>
                         </ComboBox>
-                        <Button Content="Detach review"
-                                AutomationProperties.AutomationId="NewJob.DetachPlanReview"
-                                Click="OnDetachPlanReviewClick"
-                                Padding="10,3"
-                                Margin="0,0,0,4"
-                                ToolTip="Open the plan review in a separate resizable window." />
                     </WrapPanel>
 
-                    <Border Grid.Row="2"
-                            Grid.RowSpan="4"
+                    <Border Grid.Row="1"
+                            Grid.RowSpan="2"
                             BorderBrush="#D0D7DE"
                             BorderThickness="1"
                             Background="#F6F8FA"
@@ -636,37 +588,40 @@
                         </StackPanel>
                     </Border>
 
-                    <DataGrid x:Name="PlanReviewGrid"
-                              Grid.Row="5"
-                              ItemsSource="{Binding ReviewRows}"
-                              SelectedItem="{Binding SelectedReviewRow, Mode=TwoWay}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="False" HeadersVisibility="Column"
-                              EnableRowVirtualization="True"
-                              VirtualizingPanel.IsVirtualizing="True"
-                              VirtualizingPanel.VirtualizationMode="Recycling"
-                              MinHeight="220"
-                              RowStyle="{StaticResource PlanReviewRowStyle}"
-                              ColumnHeaderStyle="{StaticResource PlanReviewFolderPathHeaderStyle}"
-                              ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                              ScrollViewer.VerticalScrollBarVisibility="Auto"
-                              Loaded="OnPlanReviewGridLoaded"
-                              PreviewKeyDown="OnPlanReviewGridPreviewKeyDown"
-                              ScrollViewer.ScrollChanged="OnPlanReviewGridScrollChanged">
-                        <DataGrid.Resources>
-                            <views:BindingProxy x:Key="PlanReviewBindingProxy" Data="{Binding}" />
-                        </DataGrid.Resources>
-                        <DataGrid.Style>
-                            <Style TargetType="DataGrid">
-                                <Setter Property="Visibility" Value="Visible" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasActions}" Value="False">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </DataGrid.Style>
-                        <DataGrid.Columns>
+                    <Grid Grid.Row="2">
+                        <DataGrid x:Name="PlanReviewGrid"
+                                  ItemsSource="{Binding ReviewRows}"
+                                  SelectedItem="{Binding SelectedReviewRow, Mode=TwoWay}"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="False" HeadersVisibility="Column"
+                                  SelectionMode="Extended"
+                                  SelectionUnit="FullRow"
+                                  EnableRowVirtualization="True"
+                                  VirtualizingPanel.IsVirtualizing="True"
+                                  VirtualizingPanel.VirtualizationMode="Recycling"
+                                  MinHeight="220"
+                                  RowStyle="{StaticResource PlanReviewRowStyle}"
+                                  ColumnHeaderStyle="{StaticResource PlanReviewFolderPathHeaderStyle}"
+                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                  Loaded="OnPlanReviewGridLoaded"
+                                  SizeChanged="OnPlanReviewGridSizeChanged"
+                                  PreviewKeyDown="OnPlanReviewGridPreviewKeyDown"
+                                  ScrollViewer.ScrollChanged="OnPlanReviewGridScrollChanged">
+                            <DataGrid.Resources>
+                                <views:BindingProxy x:Key="PlanReviewBindingProxy" Data="{Binding}" />
+                            </DataGrid.Resources>
+                            <DataGrid.Style>
+                                <Style TargetType="DataGrid">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding HasActions}" Value="False">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.Style>
+                            <DataGrid.Columns>
                             <DataGridTemplateColumn Width="2*">
                                 <DataGridTemplateColumn.CellStyle>
                                     <Style TargetType="DataGridCell">
@@ -911,6 +866,8 @@
                                                         HorizontalAlignment="Center"
                                                         ToolTip="{Binding OperationToolTip}">
                                                 <ToggleButton IsChecked="{Binding IsIncluded, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                              Tag="Process"
+                                                              Click="OnPlanReviewDecisionClick"
                                                               Style="{StaticResource PlanActionToggleButtonStyle}"
                                                               ToolTip="{Binding OperationToolTip}">
                                                     <Grid Width="30"
@@ -944,6 +901,8 @@
                                                 </ToggleButton>
                                                 <ToggleButton Content="—"
                                                               IsChecked="{Binding IsSkipped, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                              Tag="Ignore"
+                                                              Click="OnPlanReviewDecisionClick"
                                                               FontWeight="Bold"
                                                               Style="{StaticResource PlanSkipToggleButtonStyle}"
                                                               Margin="4,0,0,0"
@@ -1172,10 +1131,20 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                        </DataGrid.Columns>
-                    </DataGrid>
+                            </DataGrid.Columns>
+                        </DataGrid>
 
-                    <Border Grid.Row="6"
+                        <Border x:Name="PlanReviewScrollCornerMask"
+                                HorizontalAlignment="Right"
+                                VerticalAlignment="Top"
+                                Background="White"
+                                BorderBrush="#D0D7DE"
+                                BorderThickness="0,0,0,1"
+                                IsHitTestVisible="False"
+                                Visibility="Collapsed" />
+                    </Grid>
+
+                    <Border Grid.Row="3"
                             BorderBrush="#D0D7DE"
                             BorderThickness="1"
                             Background="#F6F8FA"
@@ -1241,6 +1210,131 @@
                 </Grid>
             </Border>
 
+            <!-- Step 3: Live run progress -->
+            <Border Grid.Row="2">
+                <Border.Style>
+                    <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
+                        <Setter Property="BorderThickness" Value="0" />
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+
+                <Grid DataContext="{Binding RunDetails}">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+
+                    <Grid Grid.Row="0" Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock AutomationProperties.AutomationId="NewJob.RunProgressTitle"
+                                   Text="{Binding DataContext.RunProgressTitle, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                   FontWeight="Bold"
+                                   VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" />
+                        <StackPanel Grid.Column="1"
+                                    Orientation="Horizontal"
+                                    HorizontalAlignment="Right">
+                            <Button Content="Refresh"
+                                    Command="{Binding RefreshCommand}"
+                                    Margin="0,0,8,0"
+                                    Padding="10,3" />
+                            <Button Content="Pause"
+                                    Command="{Binding PauseCommand}"
+                                    Margin="0,0,8,0"
+                                    Padding="10,3" />
+                            <Button Content="Resume"
+                                    Command="{Binding ResumeCommand}"
+                                    Margin="0,0,8,0"
+                                    Padding="10,3" />
+                            <Button Content="Cancel"
+                                    Command="{Binding CancelCommand}"
+                                    Padding="10,3" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Border Grid.Row="1"
+                            BorderBrush="#D0D7DE"
+                            BorderThickness="1"
+                            Background="#F6F8FA"
+                            Padding="10"
+                            Margin="0,0,0,8">
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <WrapPanel Grid.Row="0">
+                                <TextBlock AutomationProperties.AutomationId="NewJob.RunProgressStatus"
+                                           Text="{Binding StatusText}"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,16,0" />
+                                <TextBlock Text="{Binding RunIdText}"
+                                           Foreground="#57606A"
+                                           Margin="0,0,16,0" />
+                                <TextBlock Text="{Binding ProgressText}"
+                                           Margin="0,0,16,0" />
+                                <TextBlock Text="{Binding LastUpdatedText}"
+                                           Foreground="#57606A" />
+                            </WrapPanel>
+                            <ProgressBar Grid.Row="1"
+                                         Minimum="0"
+                                         Maximum="100"
+                                         Height="12"
+                                         Value="{Binding ProgressPercent, Mode=OneWay}"
+                                         Margin="0,8,0,6">
+                                <ProgressBar.Style>
+                                    <Style TargetType="ProgressBar">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasProgress}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ProgressBar.Style>
+                            </ProgressBar>
+                            <TextBlock Grid.Row="2"
+                                       Text="{Binding PipelineText}"
+                                       TextWrapping="Wrap" />
+                            <TextBlock Grid.Row="3"
+                                       Text="{Binding LatestActivityText}"
+                                       Foreground="#0969DA"
+                                       TextWrapping="Wrap"
+                                       Margin="0,3,0,0" />
+                        </Grid>
+                    </Border>
+
+                    <DataGrid AutomationProperties.AutomationId="NewJob.RunProgressEvents"
+                              Grid.Row="2"
+                              ItemsSource="{Binding Events}"
+                              AutoGenerateColumns="False"
+                              IsReadOnly="True"
+                              HeadersVisibility="Column"
+                              MinHeight="260">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="55" />
+                            <DataGridTextColumn Header="Time" Binding="{Binding Timestamp.LocalDateTime}" Width="145" />
+                            <DataGridTextColumn Header="File" Binding="{Binding RelativePath}" Width="2*" />
+                            <DataGridTextColumn Header="State" Binding="{Binding ToState}" Width="150" />
+                            <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="3*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </Grid>
+            </Border>
+
             <!-- Navigation -->
             <Border Grid.Row="3"
                     BorderBrush="#D0D7DE"
@@ -1255,13 +1349,6 @@
                                 <MultiDataTrigger.Conditions>
                                     <Condition Binding="{Binding HasWizardStatus}" Value="True" />
                                     <Condition Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Pairs}" />
-                                </MultiDataTrigger.Conditions>
-                                <Setter Property="Visibility" Value="Visible" />
-                            </MultiDataTrigger>
-                            <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                    <Condition Binding="{Binding HasWizardStatus}" Value="True" />
-                                    <Condition Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}" />
                                 </MultiDataTrigger.Conditions>
                                 <Setter Property="Visibility" Value="Visible" />
                             </MultiDataTrigger>
@@ -1282,6 +1369,7 @@
 
             <Grid Grid.Row="5" Margin="0,12,0,0">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
@@ -1320,13 +1408,36 @@
                                     <DataTrigger Binding="{Binding HasSubmitMessage}" Value="True">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
+                                    <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </TextBlock.Style>
                     </TextBlock>
                 </StackPanel>
 
-                <Button Grid.Column="1"
+                <TextBlock Grid.Column="1"
+                           Text="{Binding PlanReviewStep.RunDirectionText}"
+                           Foreground="#57606A"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="24,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <Button Grid.Column="2"
                         AutomationProperties.AutomationId="NewJob.Run"
                         Content="Run"
                         Command="{Binding SubmitCommand}"

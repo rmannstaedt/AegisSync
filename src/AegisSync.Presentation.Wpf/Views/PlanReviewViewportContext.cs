@@ -13,9 +13,6 @@ internal static class PlanReviewViewportContext
         if (grid.DataContext is not PlanReviewStepViewModel viewModel)
             return;
 
-        if (viewModel.SelectedViewMode != SyncPlanViewMode.TreeWithFilePath)
-            return;
-
         viewModel.SetViewportReviewRow(FindFirstVisibleReviewRow(grid));
     }
 

@@ -103,9 +103,10 @@ rootCommand.Add(scratchFolderOption);
 rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 {
     ServiceHostConfig? config;
+    var configPath = pr.GetValue(configOption) ?? ServiceHostConfig.DefaultPath;
     try
     {
-        config = ServiceHostConfig.LoadIfExists(pr.GetValue(configOption) ?? ServiceHostConfig.DefaultPath);
+        config = ServiceHostConfig.LoadIfExists(configPath);
     }
     catch (Exception ex)
     {
@@ -135,6 +136,8 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             masterId: pr.GetValue(masterIdOption) ?? config?.MasterId ?? "master",
             endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
             keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
+            serviceConfigPath: configPath,
+            serviceCommandLine: BuildSanitizedCommandLine(),
             ct),
 
         "endpoint" => await RunEndpointAsync(
@@ -165,6 +168,8 @@ static async Task<int> RunMasterAsync(
     string masterId,
     string endpointId,
     string keyId,
+    string serviceConfigPath,
+    string serviceCommandLine,
     CancellationToken ct)
 {
     try
@@ -230,6 +235,9 @@ static async Task<int> RunMasterAsync(
         SubmitFolder = submitFolder,
         EndpointJobsFolder = defaultEndpointJobs,
         JobsRoot = jobsRoot,
+        ServiceConfigPath = serviceConfigPath,
+        ServiceCommandLine = serviceCommandLine,
+        MasterHttpUrl = httpPort.HasValue ? $"http://127.0.0.1:{httpPort.Value}" : "",
         ProfilesFolder = profilesFolder,
         ScratchFolder = scratchFolder,
         ReadyMarkerSigningEnabled = true,
@@ -392,6 +400,37 @@ static IReadyMarkerTrustService CreateMarkerTrust(
     string keyId)
 {
     return new HmacReadyMarkerTrustService(masterId, endpointId, keyId, pairingKey);
+}
+
+static string BuildSanitizedCommandLine()
+{
+    var args = Environment.GetCommandLineArgs();
+    for (var i = 0; i < args.Length; i++)
+    {
+        if (args[i].StartsWith("--pairing-key=", StringComparison.OrdinalIgnoreCase))
+        {
+            args[i] = "--pairing-key=<redacted>";
+            continue;
+        }
+
+        if (string.Equals(args[i], "--pairing-key", StringComparison.OrdinalIgnoreCase) &&
+            i + 1 < args.Length)
+        {
+            args[i + 1] = "<redacted>";
+            i++;
+        }
+    }
+
+    return string.Join(" ", args.Select(FormatCommandLineArgument));
+}
+
+static string FormatCommandLineArgument(string value)
+{
+    if (value.Length == 0)
+        return "\"\"";
+
+    var escaped = value.Replace("\"", "\\\"", StringComparison.Ordinal);
+    return escaped.Any(char.IsWhiteSpace) ? $"\"{escaped}\"" : escaped;
 }
 
 public sealed class ServiceHostConfig

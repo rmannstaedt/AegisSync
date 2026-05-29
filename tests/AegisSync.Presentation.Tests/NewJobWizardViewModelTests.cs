@@ -20,6 +20,26 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public void UseFocusedRunShell_IsEnabledOnlyAfterLeavingTheJobSetupStep()
+    {
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient());
+
+        Assert.False(vm.UseFocusedRunShell);
+
+        vm.CurrentStep = WizardStep.Preflight;
+        Assert.True(vm.UseFocusedRunShell);
+
+        vm.CurrentStep = WizardStep.PlanReview;
+        Assert.True(vm.UseFocusedRunShell);
+
+        vm.CurrentStep = WizardStep.Submit;
+        Assert.True(vm.UseFocusedRunShell);
+
+        vm.CurrentStep = WizardStep.Pairs;
+        Assert.False(vm.UseFocusedRunShell);
+    }
+
+    [Fact]
     public async Task NextAsync_FromPairs_RunsPreflightAndStaysOnPreflightUntilNoErrors()
     {
         var client = new FakeMasterControlClient
@@ -335,11 +355,18 @@ public sealed class NewJobWizardViewModelTests
             TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
             TotalCopyBytes: 10,
             Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
+        SubmittedRunEventArgs? submitted = null;
+        vm.RunSubmitted += (_, run) => submitted = run;
+
         await vm.SubmitAsync();
 
         var sent = Assert.Single(client.Submissions);
         Assert.Equal(@"C:\scratch\reviewed.plan.json", sent.PlanPath);
         Assert.True(sent.SafetyOverrideApproved);
+        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
+        Assert.NotNull(submitted);
+        Assert.False(submitted.IsGroup);
+        Assert.Equal(vm.LastSubmittedRunId, submitted.RunId);
     }
 
     [Fact]
@@ -507,6 +534,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Empty(client.SaveProfileCalls);
         Assert.Equal("Backup", vm.JobName);
         Assert.Equal("Run: Backup", vm.PageTitle);
+        Assert.Equal("Step 2 - Plan review: Backup", vm.PlanReviewTitle);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
     }
@@ -659,6 +687,9 @@ public sealed class NewJobWizardViewModelTests
         var firstAction = vm.PlanReviewStep.Actions.First(a => a.FolderPairId == "photos");
         firstAction.Approval = "Ignore";
         vm.EndpointJobsFolder = @"H:\AegisSyncJobs";
+        SubmittedRunEventArgs? submitted = null;
+        vm.RunSubmitted += (_, run) => submitted = run;
+
         await vm.SubmitAsync();
 
         Assert.Equal(2, client.PlanApprovalCalls.Count);
@@ -673,6 +704,10 @@ public sealed class NewJobWizardViewModelTests
         Assert.All(group.Plans, plan => Assert.Equal("Backup", plan.JobName));
         Assert.StartsWith("group-", vm.LastSubmittedRunId);
         Assert.Contains("Run group started", vm.SubmitMessage);
+        Assert.NotNull(submitted);
+        Assert.True(submitted.IsGroup);
+        Assert.Equal("backup", submitted.JobDefinitionName);
+        Assert.Equal("Backup", submitted.DisplayName);
     }
 
     [Fact]

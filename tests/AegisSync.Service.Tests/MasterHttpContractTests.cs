@@ -21,6 +21,12 @@ public sealed class MasterHttpContractTests
         Assert.Equal("test-endpoint", health.EndpointId);
         Assert.Equal("test-key", health.KeyId);
         Assert.Equal(host.EndpointJobsFolder, health.EndpointJobsFolder);
+        Assert.Equal(host.SubmitFolder, health.SubmitFolder);
+        Assert.Equal(host.JobsRoot, health.JobsRoot);
+        Assert.Equal(host.ProfilesFolder, health.ProfilesFolder);
+        Assert.Equal(host.ScratchFolder, health.ScratchFolder);
+        Assert.Equal(host.DeepVerificationRoot, health.DeepVerificationRoot);
+        Assert.Contains("--pairing-key <redacted>", health.ServiceCommandLine);
     }
 
     [Fact]
@@ -216,6 +222,47 @@ public sealed class MasterHttpContractTests
         Assert.Equal(JobStatus.Running, status!.Status);
         Assert.Equal(1, status.TotalActions);
         Assert.Equal(1, status.Approved);
+    }
+
+    [Fact]
+    public async Task GetEvents_IncludesPlanRelativePath()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-events",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("folder/a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft
+                }
+            ]
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = DateTimeOffset.UtcNow,
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Copying."
+        });
+
+        var events = await client.GetEventsAsync("run-events");
+
+        var ev = Assert.Single(events);
+        Assert.Equal("folder/a.bin", ev.RelativePath);
     }
 
     [Fact]

@@ -29,6 +29,10 @@ public partial class App : System.Windows.Application
         var services = new ServiceCollection();
         services.AddSingleton<IClock>(new SystemClock());
         services.AddSingleton<IMasterControlClient>(_ => new HttpMasterControlClient(masterUrl));
+        services.AddSingleton(new UiRuntimeDetails(
+            MasterUrl: masterUrl,
+            LayoutFilePath: UiLayoutStore.DefaultPath,
+            CommandLine: BuildCommandLine()));
         services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         services.AddSingleton<IFolderPicker, WpfFolderPicker>();
         services.AddSingleton<IFileOpener, WpfFileOpener>();
@@ -57,5 +61,17 @@ public partial class App : System.Windows.Application
     {
         if (_services is IDisposable disposable) disposable.Dispose();
         base.OnExit(e);
+    }
+
+    private static string BuildCommandLine() =>
+        string.Join(" ", Environment.GetCommandLineArgs().Select(FormatCommandLineArgument));
+
+    private static string FormatCommandLineArgument(string value)
+    {
+        if (value.Length == 0)
+            return "\"\"";
+
+        var escaped = value.Replace("\"", "\\\"", StringComparison.Ordinal);
+        return escaped.Any(char.IsWhiteSpace) ? $"\"{escaped}\"" : escaped;
     }
 }

@@ -90,6 +90,22 @@ public sealed class FileSystemWizardTaskStoreTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(TasksRoot, original.TaskId)));
     }
 
+    [Fact]
+    public void Save_RepeatedUpdates_ReplacesTaskAndLeavesNoTemporaryFiles()
+    {
+        var store = Store();
+
+        store.Save(Task("safe-task", "Queued"));
+        store.Save(Task("safe-task", "Running"));
+
+        var read = store.Read("safe-task");
+        var taskDirectory = Path.Combine(TasksRoot, "safe-task");
+
+        Assert.NotNull(read);
+        Assert.Equal("Running", read!.Status);
+        Assert.Empty(Directory.EnumerateFiles(taskDirectory, "*.tmp"));
+    }
+
     private string TasksRoot => Path.Combine(_dir.Root, "Tasks");
 
     private FileSystemWizardTaskStore Store() => new(TasksRoot);

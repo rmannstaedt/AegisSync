@@ -75,7 +75,8 @@ public sealed class JobDetailsViewModelTests
                 Now,
                 ActionState.CopiedToStaging,
                 ActionState.DestinationVerifying,
-                "Awaiting endpoint result.")
+                "Awaiting endpoint result.",
+                "Brugge/photo.jpg")
         ];
 
         var vm = new JobDetailsViewModel(client);
@@ -87,9 +88,77 @@ public sealed class JobDetailsViewModelTests
         Assert.InRange(vm.ProgressPercent, 33.0, 34.0);
         Assert.Contains("68 of 205", vm.ProgressText);
         Assert.Contains("Copying=1", vm.PipelineText);
-        Assert.Contains("act-0038", vm.LatestActivityText);
+        Assert.Contains("Brugge/photo.jpg", vm.LatestActivityText);
         Assert.True(vm.HasProgress);
         Assert.True(vm.HasEvents);
+    }
+
+    [Fact]
+    public async Task LoadGroup_AggregatesChildProgressAndEvents()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan-a.json",
+                    @"H:\Jobs",
+                    "photos",
+                    "Photos",
+                    JobStatus.Running,
+                    @"C:\Jobs\child-1",
+                    Now),
+                new JobGroupChildDto(
+                    "child-2",
+                    "plan-b.json",
+                    @"H:\Jobs",
+                    "docs",
+                    "Docs",
+                    JobStatus.Running,
+                    @"C:\Jobs\child-2",
+                    Now)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 6, Approved: 6, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 2, Skipped: 1, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.JobStatuses["child-2"] = new JobStatusDto(
+            "child-2", JobStatus.Running, Now, Now,
+            TotalActions: 4, Approved: 4, CopyingToStaging: 0, DestinationVerifying: 1,
+            Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.EventsByRun["child-1"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.CopyingToStaging, "copying", "Photos/a.jpg")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group-1");
+
+        Assert.True(vm.IsGroup);
+        Assert.Equal(10, vm.Status?.TotalActions);
+        Assert.Equal(4, vm.CompletedActions);
+        Assert.Equal(2, vm.ActiveActions);
+        Assert.Contains("4 of 10", vm.ProgressText);
+        Assert.Contains("Copying=1", vm.PipelineText);
+        Assert.Contains("Photos/a.jpg", vm.LatestActivityText);
+        Assert.Contains("[Photos] copying", vm.LatestActivityText);
+
+        client.EventsByRun["child-1"].Add(
+            new ActionEventDto(1, "act-0001", Now, ActionState.CopyingToStaging, ActionState.Finalized, "done", "Photos/a.jpg"));
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(2, vm.Events.Count);
+        Assert.Contains("[Photos] done", vm.LatestActivityText);
     }
 
     [Fact]
