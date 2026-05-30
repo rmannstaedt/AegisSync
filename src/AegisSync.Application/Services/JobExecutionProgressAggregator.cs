@@ -1,0 +1,150 @@
+namespace AegisSync.Application;
+
+public static class JobExecutionProgressAggregator
+{
+    private const double Megabyte = 1024d * 1024d;
+
+    public static JobExecutionProgressDto? Aggregate(IEnumerable<JobExecutionProgressDto?> snapshots)
+    {
+        var list = snapshots
+            .OfType<JobExecutionProgressDto>()
+            .Where(s => s.TotalCopyBytes > 0 ||
+                        s.CopiedBytes > 0 ||
+                        s.RemainingCopyBytes > 0 ||
+                        s.TotalVerifyBytes > 0 ||
+                        s.VerifiedBytes > 0 ||
+                        s.RemainingVerifyBytes > 0)
+            .ToArray();
+        if (list.Length == 0)
+            return null;
+
+        var totalBytes = list.Sum(s => s.TotalCopyBytes);
+        var copiedBytes = list.Sum(s => s.CopiedBytes);
+        var remainingBytes = list.Sum(s => s.RemainingCopyBytes);
+        var totalVerifyBytes = list.Sum(s => s.TotalVerifyBytes);
+        var verifiedBytes = list.Sum(s => s.VerifiedBytes);
+        var remainingVerifyBytes = list.Sum(s => s.RemainingVerifyBytes);
+        var current = SumPositive(list.Select(s => s.CurrentMegabytesPerSecond));
+        var average = SumPositive(list.Select(s => s.OneMinuteAverageMegabytesPerSecond));
+        var currentVerify = SumPositive(list.Select(s => s.CurrentVerifyMegabytesPerSecond));
+        var averageVerify = SumPositive(list.Select(s => s.OneMinuteVerifyMegabytesPerSecond));
+        var isProgressStale = list.Any(s => s is { IsProgressStale: true, RemainingCopyBytes: > 0 });
+        var averageWindowSeconds = AggregateAverageWindowSeconds(list);
+        var aggregateStructuredEta = SumEtaComponents(
+            remainingBytes,
+            CautiousEtaSeconds(remainingBytes, current, average),
+            remainingVerifyBytes,
+            CautiousEtaSeconds(remainingVerifyBytes, currentVerify, averageVerify));
+        var etaSeconds = isProgressStale
+            ? null
+            : AggregateEtaSeconds(
+                aggregateStructuredEta,
+                list.Select(s => s.CautiousEtaSeconds));
+
+        return new JobExecutionProgressDto(
+            TotalCopyBytes: totalBytes,
+            CopiedBytes: copiedBytes,
+            RemainingCopyBytes: remainingBytes,
+            CurrentMegabytesPerSecond: current,
+            OneMinuteAverageMegabytesPerSecond: average,
+            CautiousEtaSeconds: etaSeconds,
+            LastSampleAt: list.Select(s => s.LastSampleAt).Where(d => d is not null).DefaultIfEmpty().Max(),
+            IsProgressStale: isProgressStale,
+            AverageWindowSeconds: averageWindowSeconds,
+            TotalVerifyBytes: totalVerifyBytes,
+            VerifiedBytes: verifiedBytes,
+            RemainingVerifyBytes: remainingVerifyBytes,
+            CurrentVerifyMegabytesPerSecond: currentVerify,
+            OneMinuteVerifyMegabytesPerSecond: averageVerify,
+            EtaConfidence: AggregateConfidence(list, etaSeconds));
+    }
+
+    private static double? SumPositive(IEnumerable<double?> values)
+    {
+        var any = false;
+        var sum = 0d;
+        foreach (var value in values)
+        {
+            if (value is not > 0)
+                continue;
+
+            any = true;
+            sum += value.Value;
+        }
+
+        return any ? sum : null;
+    }
+
+    private static double? AggregateAverageWindowSeconds(IReadOnlyList<JobExecutionProgressDto> snapshots)
+    {
+        var windows = snapshots
+            .Select(s => s.AverageWindowSeconds)
+            .Where(seconds => seconds is > 0)
+            .Select(seconds => seconds!.Value)
+            .ToArray();
+        if (windows.Length == 0)
+            return null;
+
+        return windows.Max() - windows.Min() <= 1
+            ? windows.Max()
+            : null;
+    }
+
+    private static double? CautiousEtaSeconds(
+        long remainingBytes,
+        double? currentMegabytesPerSecond,
+        double? averageMegabytesPerSecond)
+    {
+        if (remainingBytes <= 0)
+            return 0;
+        if (averageMegabytesPerSecond is not > 0)
+            return null;
+
+        var etaRateMegabytesPerSecond = currentMegabytesPerSecond is > 0
+            ? Math.Min(currentMegabytesPerSecond.Value, averageMegabytesPerSecond.Value)
+            : averageMegabytesPerSecond.Value;
+
+        return remainingBytes / (etaRateMegabytesPerSecond * Megabyte);
+    }
+
+    private static double? SumEtaComponents(
+        long remainingCopyBytes,
+        double? copyEtaSeconds,
+        long remainingVerifyBytes,
+        double? verifyEtaSeconds)
+    {
+        if (remainingCopyBytes > 0 && copyEtaSeconds is null)
+            return null;
+        if (remainingVerifyBytes > 0 && verifyEtaSeconds is null)
+            return null;
+
+        return (copyEtaSeconds ?? 0) + (verifyEtaSeconds ?? 0);
+    }
+
+    private static double? AggregateEtaSeconds(
+        double? structuredEtaSeconds,
+        IEnumerable<double?> childEtaSeconds)
+    {
+        var known = childEtaSeconds
+            .Append(structuredEtaSeconds)
+            .Where(v => v is not null)
+            .Select(v => v!.Value)
+            .ToArray();
+        return known.Length == 0 ? null : known.Max();
+    }
+
+    private static EstimateConfidence AggregateConfidence(
+        IReadOnlyList<JobExecutionProgressDto> snapshots,
+        double? etaSeconds)
+    {
+        if (etaSeconds is null)
+            return EstimateConfidence.None;
+
+        var confidences = snapshots
+            .Where(s => s.CautiousEtaSeconds is not null)
+            .Select(s => s.EtaConfidence)
+            .Where(c => c != EstimateConfidence.None)
+            .ToArray();
+        return confidences.Length == 0 ? EstimateConfidence.None : confidences.Min();
+    }
+}

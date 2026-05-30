@@ -144,6 +144,101 @@ public sealed class MasterHttpContractTests
     }
 
     [Fact]
+    public async Task GetJobGroup_KnownGroup_IncludesAggregateExecutionProgress()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        const long mib = 1024L * 1024L;
+        var firstPlan = Path.Combine(host.JobsRoot, "progress-pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "progress-pair-2.plan.json");
+        await WritePlanAsync(firstPlan, "plan-pair-1");
+        await WritePlanAsync(secondPlan, "plan-pair-2");
+        var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(firstPlan, host.EndpointJobsFolder, "photos", "Photos"),
+            new SubmitGroupPlanDto(secondPlan, host.EndpointJobsFolder, "docs", "Docs")
+        ]));
+
+        var firstJob = await host.JobStore.CreateJobAsync(
+            CopyPlan(submit.Children[0].RunId, "a.bin", 50 * mib),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(firstJob, JobStatus.Running);
+        await AppendFinalizedCopyAsync(firstJob, copiedAt.AddSeconds(-5), copiedAt, 50 * mib);
+
+        var secondJob = await host.JobStore.CreateJobAsync(
+            CopyPlan(submit.Children[1].RunId, "b.bin", 100 * mib),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(secondJob, JobStatus.Running);
+        await secondJob.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(-4),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Streaming source to destination-volume staging."
+        });
+        await secondJob.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(1),
+            FromState = ActionState.CopyingToStaging,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Copy progress: 25.0 MB of 100.0 MB staged.",
+            Details = new Dictionary<string, string>
+            {
+                ["bytesCopied"] = (25 * mib).ToString(),
+                ["totalBytes"] = (100 * mib).ToString()
+            }
+        });
+
+        var group = await client.GetJobGroupAsync(submit.GroupId);
+
+        Assert.NotNull(group?.ExecutionProgress);
+        Assert.Equal(150 * mib, group!.ExecutionProgress!.TotalCopyBytes);
+        Assert.Equal(75 * mib, group.ExecutionProgress.CopiedBytes);
+        Assert.Equal(75 * mib, group.ExecutionProgress.RemainingCopyBytes);
+        Assert.Equal(150 * mib, group.ExecutionProgress.TotalVerifyBytes);
+        Assert.Equal(50 * mib, group.ExecutionProgress.VerifiedBytes);
+        Assert.Equal(100 * mib, group.ExecutionProgress.RemainingVerifyBytes);
+        Assert.True(group.ExecutionProgress.CurrentMegabytesPerSecond > 0);
+        Assert.True(group.ExecutionProgress.OneMinuteAverageMegabytesPerSecond > 0);
+        Assert.True(group.ExecutionProgress.OneMinuteVerifyMegabytesPerSecond > 0);
+        Assert.True(group.ExecutionProgress.CautiousEtaSeconds > 0);
+    }
+
+    [Fact]
+    public async Task ListJobGroups_KnownGroup_OmitsExecutionProgressForFastHistoryLoad()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        const long mib = 1024L * 1024L;
+        var planPath = Path.Combine(host.JobsRoot, "list-progress-pair.plan.json");
+        await WritePlanAsync(planPath, "list-progress-pair");
+        var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(planPath, host.EndpointJobsFolder, "photos", "Photos")
+        ]));
+
+        var job = await host.JobStore.CreateJobAsync(
+            CopyPlan(submit.Children[0].RunId, "a.bin", 50 * mib),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+        await AppendCopyAsync(job, copiedAt.AddSeconds(-5), copiedAt, 50 * mib);
+
+        var group = Assert.Single(await client.ListJobGroupsAsync());
+
+        Assert.Equal(submit.GroupId, group.GroupId);
+        Assert.Null(group.ExecutionProgress);
+    }
+
+    [Fact]
     public async Task PauseResume_KnownRunId_TogglesPauseController()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();
@@ -222,6 +317,85 @@ public sealed class MasterHttpContractTests
         Assert.Equal(JobStatus.Running, status!.Status);
         Assert.Equal(1, status.TotalActions);
         Assert.Equal(1, status.Approved);
+    }
+
+    [Fact]
+    public async Task GetJob_KnownRunId_IncludesExecutionProgress()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        const long bytes = 100L * 1024L * 1024L;
+        var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-progress",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    ExpectedSizeBytes = bytes
+                }
+            ]
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(-10),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Streaming source to destination-volume staging."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt,
+            FromState = ActionState.CopyingToStaging,
+            ToState = ActionState.CopiedToStaging,
+            Message = $"Staged {bytes} bytes; hash=abc.",
+            Details = new Dictionary<string, string> { ["bytes"] = bytes.ToString() }
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(1),
+            FromState = ActionState.CopiedToStaging,
+            ToState = ActionState.DestinationVerifying,
+            Message = "Awaiting endpoint result."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(2),
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.Finalized,
+            Message = "Endpoint finalized."
+        });
+
+        var status = await client.GetJobAsync("run-progress");
+
+        Assert.NotNull(status?.ExecutionProgress);
+        Assert.Equal(bytes, status!.ExecutionProgress!.TotalCopyBytes);
+        Assert.Equal(bytes, status.ExecutionProgress.CopiedBytes);
+        Assert.Equal(0, status.ExecutionProgress.RemainingCopyBytes);
+        Assert.Equal(bytes, status.ExecutionProgress.TotalVerifyBytes);
+        Assert.Equal(bytes, status.ExecutionProgress.VerifiedBytes);
+        Assert.Equal(0, status.ExecutionProgress.RemainingVerifyBytes);
+        Assert.True(status.ExecutionProgress.CurrentMegabytesPerSecond > 0);
+        Assert.True(status.ExecutionProgress.OneMinuteAverageMegabytesPerSecond > 0);
+        Assert.True(status.ExecutionProgress.OneMinuteVerifyMegabytesPerSecond > 0);
+        Assert.Equal(0, status.ExecutionProgress.CautiousEtaSeconds);
     }
 
     [Fact]
@@ -352,6 +526,77 @@ public sealed class MasterHttpContractTests
             GeneratedAt = DateTimeOffset.UtcNow,
             Actions = []
         }, path);
+
+    private static SyncPlan CopyPlan(string runId, string relativePath, long bytes) => new()
+    {
+        RunIdCandidate = runId,
+        LeftRoot = @"C:\L",
+        RightRoot = @"C:\R",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        GeneratedAt = DateTimeOffset.UtcNow,
+        Actions =
+        [
+            new SyncAction
+            {
+                ActionId = "act-0001",
+                RelativePath = RelativeFilePath.Parse(relativePath),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft,
+                ExpectedSizeBytes = bytes
+            }
+        ]
+    };
+
+    private static async Task AppendCopyAsync(
+        JobHandle job,
+        DateTimeOffset startedAt,
+        DateTimeOffset copiedAt,
+        long bytes)
+    {
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = startedAt,
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Streaming source to destination-volume staging."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt,
+            FromState = ActionState.CopyingToStaging,
+            ToState = ActionState.CopiedToStaging,
+            Message = $"Staged {bytes} bytes; hash=abc.",
+            Details = new Dictionary<string, string> { ["bytes"] = bytes.ToString() }
+        });
+    }
+
+    private static async Task AppendFinalizedCopyAsync(
+        JobHandle job,
+        DateTimeOffset startedAt,
+        DateTimeOffset copiedAt,
+        long bytes)
+    {
+        await AppendCopyAsync(job, startedAt, copiedAt, bytes);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(1),
+            FromState = ActionState.CopiedToStaging,
+            ToState = ActionState.DestinationVerifying,
+            Message = "Awaiting endpoint result."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(2),
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.Finalized,
+            Message = "Endpoint finalized."
+        });
+    }
 
     private static SyncPlan SuspiciousNewExtensionPlan() => new()
     {

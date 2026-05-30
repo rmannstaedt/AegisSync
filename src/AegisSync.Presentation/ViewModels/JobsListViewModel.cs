@@ -24,7 +24,10 @@ public partial class JobsListViewModel : ObservableObject
     private JobRunRowViewModel? _selectedRun;
 
     [ObservableProperty]
-    private bool _isLoading;
+    private bool _isLoading = true;
+
+    [ObservableProperty]
+    private bool _isRunsLoading;
 
     [ObservableProperty]
     private string? _errorMessage;
@@ -52,6 +55,7 @@ public partial class JobsListViewModel : ObservableObject
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         IsLoading = true;
+        var isInitialLoad = JobDefinitions.Count == 0;
         ErrorMessage = null;
         try
         {
@@ -61,15 +65,6 @@ public partial class JobsListViewModel : ObservableObject
             var selectionVersion = _selectionChangeVersion;
 
             var profiles = await _client.ListProfilesAsync(ct);
-            var jobs = await _client.ListJobsAsync(ct);
-            var groups = await _client.ListJobGroupsAsync(ct);
-            var wizardTasks = await _client.ListWizardTasksAsync(ct);
-            var profileDetails = await LoadProfileDetailsAsync(profiles, ct);
-            var groupedRunIds = groups
-                .SelectMany(g => g.Children.Select(c => c.RunId))
-                .ToHashSet(StringComparer.Ordinal);
-            var statusHints = await LoadRunStatusHintsAsync(jobs, groups, ct);
-            var runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints, wizardTasks);
             var selectionChangedDuringRefresh = selectionVersion != _selectionChangeVersion;
             var pendingRunSelection = _pendingRunSelection;
             var desiredDefinitionKey = pendingRunSelection?.JobDefinitionName ??
@@ -85,60 +80,61 @@ public partial class JobsListViewModel : ObservableObject
                 ? SelectedRun?.IsGroup
                 : selectedRunIsGroup);
 
-            _isRefreshingRows = true;
-            try
+            if (isInitialLoad)
             {
-                var definitions = profiles
-                    .OrderBy(p => p.DisplayName, StringComparer.CurrentCultureIgnoreCase)
-                    .Select(profile =>
-                    {
-                        profileDetails.TryGetValue(profile.Name, out var detail);
-                        var definitionRuns = runs
-                            .Where(r => string.Equals(r.JobDefinitionName, profile.Name, StringComparison.OrdinalIgnoreCase))
-                            .OrderByDescending(r => r.CreatedAt)
-                            .ToArray();
-                        return new JobDefinitionSnapshot(profile, detail, definitionRuns);
-                    })
-                    .ToArray();
-                ApplyDefinitionRows(definitions);
-
-                SelectedDefinition = JobDefinitions.FirstOrDefault(
-                        d => string.Equals(d.Key, desiredDefinitionKey, StringComparison.Ordinal)) ??
-                    JobDefinitions.FirstOrDefault();
-
-                if (SelectedDefinition is null)
-                {
-                    SelectedRun = null;
-                }
-                else
-                {
-                    SelectedRun = desiredRunId is not null && desiredRunIsGroup is not null
-                        ? SelectedDefinition.Runs.FirstOrDefault(r =>
-                            r.IsGroup == desiredRunIsGroup.Value &&
-                            string.Equals(r.RunId, desiredRunId, StringComparison.Ordinal))
-                        : null;
-                    if (pendingRunSelection is null)
-                        SelectedRun ??= SelectedDefinition.Runs.FirstOrDefault();
-                }
-
-                if (_pendingRunSelection is { } pending &&
-                    SelectedRun is { } selected &&
-                    selected.IsGroup == pending.IsGroup &&
-                    string.Equals(selected.RunId, pending.RunId, StringComparison.Ordinal))
-                {
-                    _pendingRunSelection = null;
-                    var selectedDisplayName = DisplayNameForRunDetails(selected);
-                    StatusMessage = selected.IsDeepVerification
-                        ? $"Showing deep verification for '{selectedDisplayName}'."
-                        : $"Showing live progress for '{selectedDisplayName}'.";
-                }
+                ApplyRefreshSnapshot(
+                    profiles,
+                    profileDetails: new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase),
+                    runs: [],
+                    desiredDefinitionKey,
+                    desiredRunId,
+                    desiredRunIsGroup,
+                    allowDefaultRunSelection: false);
+                IsLoading = false;
             }
-            finally
-            {
-                _isRefreshingRows = false;
-            }
+
+            IsRunsLoading = profiles.Count > 0;
+
+            var profileDetails = await LoadProfileDetailsAsync(profiles, ct);
+            var jobs = await _client.ListJobsAsync(ct);
+            var groups = await _client.ListJobGroupsAsync(ct);
+            var wizardTasks = await _client.ListWizardTasksAsync(ct);
+            var groupedRunIds = groups
+                .SelectMany(g => g.Children.Select(c => c.RunId))
+                .ToHashSet(StringComparer.Ordinal);
+            var runs = BuildRunRows(
+                jobs,
+                groups,
+                groupedRunIds,
+                statusHints: new Dictionary<string, JobStatusDto>(StringComparer.Ordinal),
+                wizardTasks);
+
+            ApplyRefreshSnapshot(
+                profiles,
+                profileDetails,
+                runs,
+                desiredDefinitionKey,
+                desiredRunId,
+                desiredRunIsGroup,
+                allowDefaultRunSelection: true);
+            IsRunsLoading = false;
 
             EnsureSelectedRunDetailsLoaded();
+
+            var statusHints = await LoadRunStatusHintsAsync(jobs, groups, ct);
+            if (statusHints.Count > 0)
+            {
+                runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints, wizardTasks);
+                ApplyRefreshSnapshot(
+                    profiles,
+                    profileDetails,
+                    runs,
+                    SelectedDefinition?.Key,
+                    SelectedRun?.RunId,
+                    SelectedRun?.IsGroup,
+                    allowDefaultRunSelection: true);
+                EnsureSelectedRunDetailsLoaded();
+            }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -148,6 +144,7 @@ public partial class JobsListViewModel : ObservableObject
         finally
         {
             IsLoading = false;
+            IsRunsLoading = false;
         }
     }
 
@@ -408,6 +405,69 @@ public partial class JobsListViewModel : ObservableObject
     private bool IsCurrentSelection(JobRunRowViewModel selected, int version) =>
         version == _selectionLoadVersion &&
         ReferenceEquals(SelectedRun, selected);
+
+    private void ApplyRefreshSnapshot(
+        IReadOnlyList<ProfileSummaryDto> profiles,
+        IReadOnlyDictionary<string, ProfileDto> profileDetails,
+        IReadOnlyList<JobRunRowViewModel> runs,
+        string? desiredDefinitionKey,
+        string? desiredRunId,
+        bool? desiredRunIsGroup,
+        bool allowDefaultRunSelection)
+    {
+        _isRefreshingRows = true;
+        try
+        {
+            var definitions = profiles
+                .OrderBy(p => p.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+                .Select(profile =>
+                {
+                    profileDetails.TryGetValue(profile.Name, out var detail);
+                    var definitionRuns = runs
+                        .Where(r => string.Equals(r.JobDefinitionName, profile.Name, StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(r => r.CreatedAt)
+                        .ToArray();
+                    return new JobDefinitionSnapshot(profile, detail, definitionRuns);
+                })
+                .ToArray();
+            ApplyDefinitionRows(definitions);
+
+            SelectedDefinition = JobDefinitions.FirstOrDefault(
+                    d => string.Equals(d.Key, desiredDefinitionKey, StringComparison.Ordinal)) ??
+                JobDefinitions.FirstOrDefault();
+
+            if (SelectedDefinition is null)
+            {
+                SelectedRun = null;
+            }
+            else
+            {
+                SelectedRun = desiredRunId is not null && desiredRunIsGroup is not null
+                    ? SelectedDefinition.Runs.FirstOrDefault(r =>
+                        r.IsGroup == desiredRunIsGroup.Value &&
+                        string.Equals(r.RunId, desiredRunId, StringComparison.Ordinal))
+                    : null;
+                if (allowDefaultRunSelection && _pendingRunSelection is null)
+                    SelectedRun ??= SelectedDefinition.Runs.FirstOrDefault();
+            }
+
+            if (_pendingRunSelection is { } pending &&
+                SelectedRun is { } selected &&
+                selected.IsGroup == pending.IsGroup &&
+                string.Equals(selected.RunId, pending.RunId, StringComparison.Ordinal))
+            {
+                _pendingRunSelection = null;
+                var selectedDisplayName = DisplayNameForRunDetails(selected);
+                StatusMessage = selected.IsDeepVerification
+                    ? $"Showing deep verification for '{selectedDisplayName}'."
+                    : $"Showing live progress for '{selectedDisplayName}'.";
+            }
+        }
+        finally
+        {
+            _isRefreshingRows = false;
+        }
+    }
 
     private async Task<Dictionary<string, ProfileDto>> LoadProfileDetailsAsync(
         IReadOnlyList<ProfileSummaryDto> profiles,

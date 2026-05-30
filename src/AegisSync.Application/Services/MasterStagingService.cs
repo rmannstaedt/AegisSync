@@ -31,7 +31,8 @@ public sealed class MasterStagingService
         FinalizationMode finalizationMode = FinalizationMode.CreateNew,
         long? expectedDestinationSizeBytes = null,
         DateTimeOffset? expectedDestinationLastModifiedUtc = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<CopyProgress>? copyProgress = null)
     {
         var resolvedRunId = string.IsNullOrWhiteSpace(runId) ? Guid.NewGuid().ToString("N") : runId;
         var resolvedActionId = string.IsNullOrWhiteSpace(actionId) ? "act-0001" : actionId;
@@ -60,7 +61,7 @@ public sealed class MasterStagingService
         var stagedPath = Path.Combine(incomingDir, stagedName);
 
         // Stream + hash.
-        var copyOutcome = await _fs.CopyWithHashAsync(sourcePath, stagedPath, cancellationToken);
+        var copyOutcome = await _fs.CopyWithHashAsync(sourcePath, stagedPath, cancellationToken, copyProgress);
         if (copyOutcome.Status != FileStatus.Ok || copyOutcome.Hash is null)
         {
             // SR-FILE-003: source drifted; abandon this attempt.

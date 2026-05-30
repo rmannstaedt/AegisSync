@@ -275,7 +275,8 @@ public sealed class ExecuteCommandTests
         public Task<CopyOutcome> CopyWithHashAsync(
             string sourcePath,
             string destinationStagingPath,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
             throw new NotSupportedException();
         public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
         public void Delete(string absolutePath) => throw new NotSupportedException();

@@ -22,7 +22,8 @@ public sealed class SystemFileSystem : IFileSystem
     public async Task<CopyOutcome> CopyWithHashAsync(
         string sourcePath,
         string destinationStagingPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<CopyProgress>? progress = null)
     {
         // Capture pre-read metadata so we can detect source drift mid-copy (SR-FILE-003).
         var beforeInfo = new FileInfo(sourcePath);
@@ -47,6 +48,7 @@ public sealed class SystemFileSystem : IFileSystem
                 await dest.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
                 incremental.AppendData(buffer, 0, read);
                 totalWritten += read;
+                progress?.Report(new CopyProgress(totalWritten, beforeSize));
             }
             await dest.FlushAsync(cancellationToken);
         }

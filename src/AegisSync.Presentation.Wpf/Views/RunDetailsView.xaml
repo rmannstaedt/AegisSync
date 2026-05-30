@@ -46,6 +46,22 @@
             <TextBlock AutomationProperties.AutomationId="JobDetails.Pipeline"
                        Text="{Binding PipelineText}"
                        TextWrapping="Wrap" />
+            <TextBlock AutomationProperties.AutomationId="JobDetails.TransferProgress"
+                       Text="{Binding TransferProgressText}"
+                       TextWrapping="Wrap"
+                       Foreground="#57606A"
+                       Margin="0,2,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasTransferProgress}" Value="False">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
             <TextBlock AutomationProperties.AutomationId="JobDetails.LatestActivity"
                        Text="{Binding LatestActivityText}"
                        Foreground="#0969DA"

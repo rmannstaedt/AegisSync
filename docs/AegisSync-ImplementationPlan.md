@@ -160,7 +160,8 @@ AegisSync/
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
 |  9+   | Hardening                   | Deep verify all files, live progress/ETA,            | various                                            | Each phase explicitly scoped      |
 |       |                             | right-to-left, baseline-state two-way sync,          |                                                    |                                   |
-|       |                             | quarantine policy, operational hardening             |                                                    |                                   |
+|       |                             | bounded concurrent execution, quarantine policy,     |                                                    |                                   |
+|       |                             | operational hardening                                |                                                    |                                   |
 |-------|-----------------------------|------------------------------------------------------|----------------------------------------------------|-----------------------------------|
 
 ### Current implementation status snapshot
@@ -185,7 +186,9 @@ any earlier status snapshot.
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
 | 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; Grouped by Folder and Folder tree modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final run summary; and one Run action for the reviewed combined plan. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
-| 9.1 | Outstanding | Current job status and action-event streams expose counts and per-file state transitions. | Live byte sampling, UI-neutral progress snapshots, current/one-minute MB/s, cautious ETA, WPF execution display, and focused tests. |
+| 9.1 | Partially implemented | Live copy byte sampling, UI-neutral progress snapshots, copy/verify bytes, current and one-minute copy MB/s, completed-verification average, cautious structured ETA, WPF execution display, and focused tests. | Endpoint-side live verification byte sampling, ETA ranges, richer confidence display, and historical performance remain later refinements. |
+| 9.2 | Outstanding | Existing preflight has basic path/access/writability checks and an estimated free-space check where calculable. | Add a hard destination-space preflight gate with per-volume peak-space accounting, a minimum 1 MB post-step free-space buffer, and execution ordering that can use only explicit approved space-releasing actions. |
+| 9.3 | Outstanding | The current master executor processes approved staged actions sequentially and waits for endpoint verification/finalization before starting the next copy. | Add bounded concurrent staged execution so the master can copy later files while the endpoint verifies/finalizes earlier files, with safe pause/cancel/resume, peak-space-aware scheduling, and pipelined ETA. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
 | 12 | Outstanding | No durable baseline implementation found. | Baseline schema/store, init/show/update flows, CLI/WPF surface, and tests. |
@@ -198,9 +201,9 @@ any earlier status snapshot.
 2. **Staged transfer with master and endpoint roles** — Phases 4–7. In-process first; then split across two service-host processes; then resumable.
 3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, 8.6, and 8.7. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, suspicious-plan guards, and the combined folder-structured sync-plan review workspace.
 
-Phase 8.7 is implemented for the current product surface. Phase 9.1 and Phases 10+ are still
-outstanding advanced features and hardening, with a few forward-compatible schema hooks already
-present.
+Phase 8.7 is implemented for the current product surface. Phase 9.1 is partially implemented.
+Phase 9.2, Phase 9.3, and Phases 10+ are still outstanding advanced features and hardening, with a
+few forward-compatible schema hooks already present.
 
 ### Current outstanding action order
 
@@ -208,14 +211,22 @@ The implementation plan review on 2026-05-28 leaves the following major outstand
 
 1. Keep the deferred Phase 8.6 safety follow-ups queued until their prerequisite product surfaces
    exist: delete-wave detection and scheduled-job guard coverage.
-2. Implement Phase 9.1 live execution progress: throttled byte sampling, progress snapshots,
-   current/one-minute MB/s, cautious ETA, and WPF display.
-3. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
+2. Finish Phase 9.1 live execution progress: endpoint-side live verification sampling, richer ETA
+   confidence/range display, and remaining WPF/service polish.
+3. Implement Phase 9.2 destination-space preflight safety: block runs that cannot leave at least
+   a 1 MB free-space buffer on each affected destination volume throughout the scheduled run; use
+   only explicit approved deletes or shrinking replacements as space-releasing inputs; and keep the
+   scheduling policy in Application/master-service code.
+4. Implement Phase 9.3 bounded concurrent staged execution: allow master copy work, endpoint
+   verification, and finalization to overlap within a peak-space-aware in-flight limit; keep
+   pause/cancel/resume deterministic; and switch ETA to the pipelined model from
+   `docs/AegisSync-Performance-Evaluation-Design.md`.
+5. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
    and tests.
-4. Implement Phase 11 one-way right-to-left planning and execution.
-5. Implement Phase 12 durable baseline state for future two-way sync.
-6. Implement Phase 13 two-way planning, conflict review, execution, and reports.
-7. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
+6. Implement Phase 11 one-way right-to-left planning and execution.
+7. Implement Phase 12 durable baseline state for future two-way sync.
+8. Implement Phase 13 two-way planning, conflict review, execution, and reports.
+9. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
    pairing/setup bundles, ACL/service-account hardening, throttling, retention, and report-history
    polish.
 
@@ -1621,6 +1632,202 @@ skip selected actions; save a review; and start the reviewed combined plan with 
 
 ---
 
+## Phase 9.2 — Destination-space preflight safety and execution ordering
+
+Status: outstanding. Existing preflight includes a free-space estimate where calculable, but it is
+not yet a hard, peak-space-aware execution gate for destination-volume staging.
+
+### Purpose
+
+Prevent AegisSync from starting a run that cannot safely fit on the affected destination volume.
+The check must account for staging peaks, not only net final size, and must preserve at least a
+hard 1 MB free-space buffer after every scheduled step. When space is tight, the master may choose a
+safe execution order, but it must never invent destructive work or treat report-only files as
+deletions.
+
+### Engineering work
+
+- Add an Application-owned destination-space preflight model that evaluates a reviewed plan against
+  the affected destination volume or volumes.
+- Extend the filesystem/application boundary as needed so Infrastructure can report destination
+  volume identity and available free bytes without moving OS-specific volume logic into Domain or
+  Presentation.
+- Compute peak required space for destination-volume staging. An overwrite that replaces a 10 GB
+  destination file with a 9 GB source still needs room to stage the 9 GB payload while the existing
+  destination file remains in place.
+- Require at least a 1 MB free-space buffer after each simulated step, not merely after the final
+  run state.
+- Treat space-releasing work conservatively:
+  - only explicit approved destination-side delete actions may release space;
+  - report-only right-side files and default/no-delete policy outputs do not release space;
+  - quarantine or rename-incoming actions release space only if their approved destination moves
+    actually leave the constrained volume;
+  - shrinking overwrites may improve later free space, but only after their staged payload has been
+    copied, verified, and finalized.
+- Add an Application/master-service action scheduler for space-constrained runs. A safe ordering is:
+  explicit approved destination deletes first; then verified shrinking overwrites; then copies and
+  growing overwrites; then non-space-affecting work. The scheduler must remain deterministic and
+  inspectable.
+- For grouped multi-folder-pair jobs, evaluate destination-space pressure per destination volume
+  across the whole submitted group. If child runs may execute concurrently, preflight must assume the
+  concurrent peak; otherwise the scheduler must enforce the serial order used by the preflight
+  calculation.
+- Block submission/execution with a structured preflight error such as
+  `INSUFFICIENT_DESTINATION_SPACE` when no safe schedule exists. The finding should include the
+  affected destination root or volume, currently available bytes, estimated peak bytes, projected
+  free bytes, and the required minimum buffer.
+- Include the space-check result and any scheduler assumptions in inspectable preflight artifacts and
+  final reports where useful.
+
+### User-testable deliverable
+
+A run that would leave the destination volume below the minimum buffer is stopped before execution
+with a clear preflight error. A run that fits only when approved space-releasing actions are executed
+first can proceed, and the run/report makes that ordering explicit.
+
+### Manual test procedure
+
+1. Prepare a small test destination volume or quota-limited folder with little free space.
+2. Create a plan whose new copies cannot fit while leaving the 1 MB buffer and confirm preflight
+   blocks execution before any payload is staged.
+3. Create a plan with explicit approved destination deletes that make enough room and confirm
+   preflight can schedule deletes before space-consuming copies.
+4. Create a shrinking-overwrite case and confirm preflight still requires enough room for the staged
+   replacement before counting the later reclaimed destination bytes.
+5. Repeat with a multi-folder-pair job targeting the same destination volume and confirm the
+   per-volume calculation covers the whole submitted group.
+
+### What this proves
+
+- AegisSync does not start a run that is predictably unable to fit.
+- Destination-volume staging is included in space estimates.
+- Free-space optimization does not weaken the no-silent-deletion rule.
+- Application/master-service code owns run-order policy; WPF remains a control and display surface.
+
+### What is still simulated / not implemented
+
+- This phase does not add new destructive action types by itself; it only uses explicit approved
+  actions produced by the selected policy.
+- It does not guarantee survival of unrelated external writes to the destination volume during the
+  run; execution should still recheck space before staging large payloads where practical.
+- Full scheduled-job coverage remains tied to the scheduler/automation surface.
+
+### Automated tests
+
+- Application tests for peak-space accounting, including copy-new, growing overwrite, shrinking
+  overwrite, delete-first, quarantine-on-same-volume, and insufficient-space cases.
+- Tests proving report-only/non-delete actions are not counted as free-space releases.
+- Tests proving the 1 MB minimum buffer is enforced after every simulated step.
+- Service/HTTP preflight tests proving insufficient-space findings block submission/execution.
+- Grouped-job tests proving per-volume aggregation across child folder pairs.
+- Presentation tests proving blocking space findings are shown without WPF performing the
+  calculation.
+
+### Exit criteria
+
+- Preflight blocks any run that cannot leave at least 1 MB free on each affected destination volume
+  throughout the planned schedule.
+- The master uses a deterministic Application-owned schedule when ordering affects whether a run can
+  fit.
+- Explicit approved deletes and shrinking overwrites are the only space-releasing actions considered.
+- Submission and service execution cannot bypass the hard destination-space gate.
+- Tests cover both blocking and reorder-to-fit paths.
+
+---
+
+## Phase 9.3 — Bounded concurrent staged execution
+
+Status: outstanding. The current master executor is intentionally sequential per action: it stages
+one approved payload, waits for endpoint verification/finalization, records the result, and then
+moves to the next action. This is safe and simple, but it underuses the intended master/endpoint
+pipeline and makes copy and verification appear serialized in the UI.
+
+### Purpose
+
+Allow independent file actions in a reviewed run to overlap safely. The master should be able to
+stream a later file to destination-volume staging while the endpoint verifies and finalizes an
+earlier file, within a bounded in-flight limit and the destination-space schedule proven by Phase
+9.2.
+
+### Engineering work
+
+- Add an Application/master-service execution scheduler that can keep a small, configurable number
+  of independent actions in flight while preserving per-action state durability.
+- Split the sequential `copy -> ready marker -> endpoint poll -> finalize result` loop into
+  explicit pipeline stages: source copy/staging, ready-marker publication, endpoint verification,
+  endpoint finalization/result polling, and master-side completion recording.
+- Keep safety invariants intact: ready markers are still written only after payload copy completion,
+  endpoint finalization still requires destination-local checksum verification, and failed payloads
+  remain inspectable.
+- Make the in-flight limit peak-space-aware. The scheduler must not launch copies whose combined
+  staging pressure violates the Phase 9.2 per-volume free-space proof.
+- Define pause/resume/cancel semantics for the pipeline:
+  - pause stops launching new work and preserves the current ETA with a paused marker;
+  - in-flight safe points may finish or be observed without starting more actions;
+  - cancel requests remain durable and prevent new work while allowing cleanup/result recording.
+- Extend recovery/reconciliation so service restart can rebuild the pipeline from durable action
+  states without double-finalizing or trusting incomplete payloads.
+- Update Application-owned ETA calculation to use the pipelined model from
+  `docs/AegisSync-Performance-Evaluation-Design.md`: remaining time is based on the slower of the
+  remaining copy and verification pipelines plus overhead/finalization, not the serial sum.
+- Surface concurrent stage counts in the existing progress snapshot without moving scheduling or ETA
+  ownership into WPF.
+
+### User-testable deliverable
+
+During a multi-file run, WPF can show at least one action copying while a previous action is waiting
+for endpoint verification/finalization. Progress remains coherent under pause/resume/cancel, and ETA
+uses a pipelined estimate instead of assuming copy and verification are always serial.
+
+### Manual test procedure
+
+1. Run a job with several medium or large files and checksum verification enabled.
+2. Confirm the run can show simultaneous `CopyingToStaging` and `DestinationVerifying` work.
+3. Pause while multiple actions are active and confirm no new actions launch, the ETA keeps its last
+   estimate with ` (paused)`, and active safe points settle predictably.
+4. Resume and confirm the scheduler continues without duplicate ready markers or duplicate
+   finalization.
+5. Cancel during overlapping work and confirm the run records durable cancellation/results without
+   trusting incomplete payloads.
+6. Repeat on a space-constrained destination and confirm the in-flight limit obeys the Phase 9.2
+   peak-space calculation.
+
+### What this proves
+
+- AegisSync uses the master/endpoint topology as a real pipeline, not only as a remote verification
+  boundary.
+- Concurrency does not weaken staging, ready-marker, verification, finalization, or free-space
+  safety.
+- ETA matches the actual execution model: sequential while execution is sequential, pipelined after
+  pipelined execution exists.
+
+### What is still simulated / not implemented
+
+- This phase does not require unbounded parallel copy or verification. The intended implementation
+  is deliberately bounded so disks, network shares, and destination volumes remain predictable.
+- Cross-job global throttling may remain Phase 14 operational hardening unless needed for the first
+  scheduler.
+
+### Automated tests
+
+- Application tests proving the scheduler overlaps independent copy and endpoint-verification work
+  without launching beyond the configured in-flight limit.
+- Tests proving the scheduler respects Phase 9.2 per-volume peak-space constraints.
+- Pause/resume/cancel tests for active and queued pipeline stages.
+- Recovery tests proving durable states are reconciled without duplicate ready markers or duplicate
+  finalization.
+- Progress/ETA tests proving pipelined ETA uses the slower active pipeline plus overhead and that
+  WPF only displays the Application-owned snapshot.
+
+### Exit criteria
+
+- Multi-file staged runs can overlap master copy and endpoint verification/finalization.
+- The in-flight scheduler is bounded, deterministic, restart-safe, and peak-space-aware.
+- Pause, resume, cancel, and recovery remain explicit and inspectable.
+- ETA and progress display reflect the pipelined execution model.
+
+---
+
 ## Phase 9 — Deep verification
 
 Status: implemented. `DeepVerificationService`, `aegissync verify --profile ... --mode deep-all`,
@@ -1671,9 +1878,12 @@ Run deep verify against a known-good and a known-bad fixture; observe explicit s
 
 ## Phase 9.1 — Live execution progress and ETA
 
-Status: outstanding. The Jobs page currently shows action counts and one live row per file based on
-state-transition events, but it does not expose in-flight byte progress, current throughput,
-rolling speed, or estimated time remaining.
+Status: partially implemented. The Jobs page shows action counts, one live row per file based on
+state-transition events, throttled in-flight copy byte progress, current and last-minute copy
+throughput, verified-byte progress where known, completed-verification average throughput, and a
+cautious structured ETA owned by Application/master-service code. Endpoint-side live verification
+byte sampling, ETA ranges, richer confidence display, and historical performance remain later
+refinements.
 
 ### Purpose
 
@@ -2025,6 +2235,7 @@ confirm UI responsiveness, report history navigation, and conservative cleanup.
 |  8    |           ✓               | ✓ (third practical milestone)  |          ✓              |         ✓        |         –            |
 |  9    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
 |  9.1  |           ✓               |           ✓                    |          ✓              |         ✓        |         –            |
+|  9.2  |           ✓               |           ✓                    |          ✓              |         ✓        |         –            |
 | 10    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
 | 11    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
 | 12    |           –               |           ✓                    |          ✓              |         ✓        |         –            |
@@ -2052,6 +2263,9 @@ None of these change phase shape; each is a small spike inside its phase.
 - **Ransomware propagation** — detect suspicious mass overwrites/deletes/extension changes before
   execution; block or escalate instead of silently propagating damage to backup sets.
 - **Files changing during sync** — capture metadata before and after reads; revalidate before copy; mark unstable files (`SR-FILE-003`).
+- **Destination volume exhaustion** — preflight must model destination-volume staging peaks, preserve
+  a hard 1 MB free-space buffer after every scheduled step, and block execution when no safe schedule
+  exists.
 - **Network verification bottleneck** — use endpoint hashing; transfer manifests and result files instead of destination content (`QR-NET-001`).
 - **Overbuilding** — focus first on verified one-way sync; defer service host, control channel, and WPF until the engine works.
 - **Partial copy artifacts** — stage payloads; use ready markers; finalize only after checksum verification.

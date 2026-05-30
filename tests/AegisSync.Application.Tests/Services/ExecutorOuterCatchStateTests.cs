@@ -18,11 +18,15 @@ public class ExecutorOuterCatchStateTests
         public bool FileExists(string p) => _inner.FileExists(p);
         public bool DirectoryExists(string p) => _inner.DirectoryExists(p);
         public FileMetadataSnapshot? TryGetMetadata(string p) => _inner.TryGetMetadata(p);
-        public Task<CopyOutcome> CopyWithHashAsync(string src, string dest, CancellationToken ct = default)
+        public Task<CopyOutcome> CopyWithHashAsync(
+            string src,
+            string dest,
+            CancellationToken ct = default,
+            IProgress<CopyProgress>? progress = null)
         {
             if (_shouldThrow(dest))
                 throw new IOException("simulated mid-copy failure");
-            return _inner.CopyWithHashAsync(src, dest, ct);
+            return _inner.CopyWithHashAsync(src, dest, ct, progress);
         }
         public void Move(string a, string b, bool o) => _inner.Move(a, b, o);
         public void Delete(string p) => _inner.Delete(p);

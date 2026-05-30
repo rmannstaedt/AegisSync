@@ -5,6 +5,48 @@ public sealed class JobsListViewModelTests
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task NewViewModel_StartsLoadingUntilFirstRefreshCompletes()
+    {
+        var vm = new JobsListViewModel(new FakeMasterControlClient());
+
+        Assert.True(vm.IsLoading);
+
+        await vm.RefreshAsync();
+
+        Assert.False(vm.IsLoading);
+    }
+
+    [Fact]
+    public async Task Refresh_PaintsDefinitionsBeforeRunHistoryCompletes()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.ListJobsDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = new JobsListViewModel(client);
+
+        var refresh = vm.RefreshAsync();
+        await client.ListJobsRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal("photos", definition.Key);
+        Assert.Equal("Photos backup", definition.Name);
+        Assert.False(vm.IsLoading);
+        Assert.True(vm.IsRunsLoading);
+        Assert.Empty(definition.Runs);
+        Assert.Null(vm.SelectedRun);
+
+        client.ListJobsDelayGate.SetResult();
+        await refresh;
+
+        Assert.False(vm.IsRunsLoading);
+        Assert.Equal("run-1", Assert.Single(definition.Runs).RunId);
+        Assert.Equal("run-1", vm.SelectedRun?.RunId);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsNamedJobDefinitionsWithAggregatedRunState()
     {
         var client = new FakeMasterControlClient();

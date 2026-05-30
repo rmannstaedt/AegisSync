@@ -251,6 +251,7 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool HasProgress => IsDeepVerification
         ? DeepVerificationTask is not null
         : Status is { TotalActions: > 0 };
+    public bool HasTransferProgress => !IsDeepVerification && Status?.ExecutionProgress is { TotalCopyBytes: > 0 };
     public bool HasEvents => Events.Count > 0;
     public bool HasLiveFileEvents => LiveFileEvents.Count > 0;
     public int CompletedActions => IsDeepVerification
@@ -319,6 +320,9 @@ public partial class JobDetailsViewModel : ObservableObject
                 ? $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}"
                 : $"Running={Status.CopyingToStaging:N0}  Complete={Status.Finalized:N0}"
             : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
+    public string TransferProgressText => Status?.ExecutionProgress is not { TotalCopyBytes: > 0 } progress
+        ? ""
+        : FormatTransferProgress(progress, Status.IsPaused);
     public string LatestActivityText => IsDeepVerification
         ? DeepVerificationActivityText()
         : Events.LastOrDefault() is { } latest
@@ -545,7 +549,8 @@ public partial class JobDetailsViewModel : ObservableObject
             IsPaused: false,
             IsCancelRequested: false,
             DisplayName: group.DisplayName,
-            JobDefinitionName: group.JobDefinitionName);
+            JobDefinitionName: group.JobDefinitionName,
+            ExecutionProgress: group.ExecutionProgress);
 
     private async Task<IReadOnlyList<JobStatusDto>> RefreshGroupChildrenAsync(
         JobGroupSummaryDto group,
@@ -614,7 +619,8 @@ public partial class JobDetailsViewModel : ObservableObject
             IsPaused: childStatuses.All(s => s.IsPaused),
             IsCancelRequested: childStatuses.Any(s => s.IsCancelRequested),
             DisplayName: group.DisplayName,
-            JobDefinitionName: group.JobDefinitionName);
+            JobDefinitionName: group.JobDefinitionName,
+            ExecutionProgress: group.ExecutionProgress);
     }
 
     private static string PrefixGroupEventMessage(JobGroupChildDto child, string? message)
@@ -673,6 +679,7 @@ public partial class JobDetailsViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(HasProgress));
+        OnPropertyChanged(nameof(HasTransferProgress));
         OnPropertyChanged(nameof(HasEvents));
         OnPropertyChanged(nameof(HasLiveFileEvents));
         OnPropertyChanged(nameof(CompletedActions));
@@ -685,6 +692,7 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(LastUpdatedText));
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(PipelineText));
+        OnPropertyChanged(nameof(TransferProgressText));
         OnPropertyChanged(nameof(LatestActivityText));
     }
 
@@ -708,6 +716,80 @@ public partial class JobDetailsViewModel : ObservableObject
         return unit == 0
             ? $"{bytes:N0} {units[unit]}"
             : $"{value:N1} {units[unit]}";
+    }
+
+    private static string FormatRate(double? megabytesPerSecond) =>
+        megabytesPerSecond is { } value && value > 0
+            ? $"{value:N1} MB/s"
+            : "estimating";
+
+    private static string FormatTransferProgress(JobExecutionProgressDto progress, bool isPaused)
+    {
+        var verifyText = progress.TotalVerifyBytes > 0
+            ? $"  Verify: {FormatBytes(progress.VerifiedBytes)} of {FormatBytes(progress.TotalVerifyBytes)} checked ({FormatBytes(progress.RemainingVerifyBytes)} remaining)"
+            : "";
+        var verifyRate = progress.OneMinuteVerifyMegabytesPerSecond is > 0
+            ? $", verify last minute {FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)}"
+            : "";
+        return $"Transfer: {FormatBytes(progress.CopiedBytes)} of {FormatBytes(progress.TotalCopyBytes)} copied ({FormatBytes(progress.RemainingCopyBytes)} remaining){verifyText}  Speed: copy now {FormatCurrentRate(progress)}, {FormatAverageRate(progress)}{verifyRate}  Run ETA: {FormatEta(progress, isPaused)}";
+    }
+
+    private static string FormatCurrentRate(JobExecutionProgressDto progress)
+    {
+        var rate = FormatRate(progress.CurrentMegabytesPerSecond);
+        if (progress.CurrentMegabytesPerSecond is > 0)
+        {
+            return progress.IsProgressStale && progress.RemainingCopyBytes > 0
+                ? $"{rate} (some progress stale)"
+                : rate;
+        }
+
+        return progress.IsProgressStale && progress.RemainingCopyBytes > 0
+            ? "idle"
+            : rate;
+    }
+
+    private static string FormatAverageRate(JobExecutionProgressDto progress)
+    {
+        var rate = FormatRate(progress.OneMinuteAverageMegabytesPerSecond);
+        return $"Last minute average {rate}";
+    }
+
+    private static string FormatEta(JobExecutionProgressDto progress, bool isPaused) =>
+        progress.IsProgressStale && progress.RemainingCopyBytes > 0 && !isPaused
+            ? "unknown"
+            : FormatEta(progress.CautiousEtaSeconds, progress.EtaConfidence, isPaused);
+
+    private static string FormatEta(double? seconds, EstimateConfidence confidence, bool isPaused = false)
+    {
+        if (seconds is null)
+            return isPaused ? "estimating (paused)" : "estimating";
+        var value = seconds.Value;
+        if (value <= 0)
+            return isPaused ? "complete (paused)" : "complete";
+
+        string text;
+        if (value < 60)
+        {
+            text = $"about {Math.Ceiling(value):N0} sec";
+        }
+        else if (value < 3600)
+        {
+            text = $"about {Math.Ceiling(value / 60):N0} min";
+        }
+        else
+        {
+            var hours = Math.Floor(value / 3600);
+            var minutes = Math.Ceiling((value - hours * 3600) / 60);
+            text = minutes <= 0
+            ? $"about {hours:N0} h"
+            : $"about {hours:N0} h {minutes:N0} min";
+        }
+
+        text = confidence == EstimateConfidence.Low
+            ? $"{text} (low confidence)"
+            : text;
+        return isPaused ? $"{text} (paused)" : text;
     }
 
     private static string DisplayEventSubject(ActionEventDto ev) =>

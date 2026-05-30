@@ -140,7 +140,8 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         StageOutcome stage;
         try
         {
-            stage = await _stagingService.StageFileAsync(
+            var progress = new LatestCopyProgress();
+            var stageTask = _stagingService.StageFileAsync(
                 sourcePath: sourcePath,
                 finalDestinationPath: finalDestPath,
                 endpointJobsFolder: endpointJobs,
@@ -152,7 +153,9 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
                     : FinalizationMode.CreateNew,
                 expectedDestinationSizeBytes: action.ExpectedDestinationSizeBytes,
                 expectedDestinationLastModifiedUtc: action.ExpectedDestinationLastModifiedUtc,
-                cancellationToken: ct);
+                cancellationToken: ct,
+                copyProgress: progress);
+            stage = await AwaitStageWithProgressAsync(job, action, stageTask, progress, ct);
         }
         catch (OperationCanceledException)
         {
@@ -322,5 +325,98 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
             Message = message,
             Details = details
         }, ct);
+    }
+
+    private async Task<StageOutcome> AwaitStageWithProgressAsync(
+        JobHandle job,
+        SyncAction action,
+        Task<StageOutcome> stageTask,
+        LatestCopyProgress progress,
+        CancellationToken ct)
+    {
+        while (true)
+        {
+            var delay = _options.CopyProgressSampleInterval <= TimeSpan.Zero
+                ? TimeSpan.FromMilliseconds(1)
+                : _options.CopyProgressSampleInterval;
+            var completed = await Task.WhenAny(stageTask, Task.Delay(delay, ct));
+            if (completed == stageTask)
+                return await stageTask;
+
+            ct.ThrowIfCancellationRequested();
+            if (progress.TryGetChanged(out var sample))
+                await EmitCopyProgressAsync(job, action, sample, ct);
+        }
+    }
+
+    private async Task EmitCopyProgressAsync(
+        JobHandle job,
+        SyncAction action,
+        CopyProgress sample,
+        CancellationToken ct)
+    {
+        if (sample.BytesCopied <= 0)
+            return;
+
+        var totalBytes = sample.TotalBytes ?? action.ExpectedSizeBytes ?? sample.BytesCopied;
+        await EmitAsync(
+            job,
+            action,
+            ActionState.CopyingToStaging,
+            ActionState.CopyingToStaging,
+            $"Copy progress: {FormatBytes(sample.BytesCopied)} of {FormatBytes(totalBytes)} staged.",
+            new Dictionary<string, string>
+            {
+                ["bytesCopied"] = sample.BytesCopied.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["totalBytes"] = totalBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            },
+            ct);
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return unit == 0
+            ? $"{bytes:N0} {units[unit]}"
+            : $"{value:N1} {units[unit]}";
+    }
+
+    private sealed class LatestCopyProgress : IProgress<CopyProgress>
+    {
+        private readonly object _gate = new();
+        private CopyProgress? _latest;
+        private long _lastReportedBytes;
+
+        public void Report(CopyProgress value)
+        {
+            lock (_gate)
+            {
+                _latest = value;
+            }
+        }
+
+        public bool TryGetChanged(out CopyProgress sample)
+        {
+            lock (_gate)
+            {
+                if (_latest is { } latest && latest.BytesCopied > _lastReportedBytes)
+                {
+                    _lastReportedBytes = latest.BytesCopied;
+                    sample = latest;
+                    return true;
+                }
+            }
+
+            sample = new CopyProgress(0, null);
+            return false;
+        }
     }
 }

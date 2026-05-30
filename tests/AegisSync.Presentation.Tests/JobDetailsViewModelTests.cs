@@ -214,6 +214,87 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_FormatsStaleTransferProgressAsIdleWithUnknownEta()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 1,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 25 * 1024 * 1024,
+                RemainingCopyBytes: 75 * 1024 * 1024,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: 2,
+                CautiousEtaSeconds: 125,
+                LastSampleAt: Now.AddSeconds(-30),
+                IsProgressStale: true,
+                AverageWindowSeconds: 37,
+                EtaConfidence: EstimateConfidence.Medium));
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.True(vm.HasTransferProgress);
+        Assert.Contains("now idle", vm.TransferProgressText);
+        Assert.Contains("Last minute average", vm.TransferProgressText);
+        Assert.Contains("MB/s", vm.TransferProgressText);
+        Assert.Contains("ETA: unknown", vm.TransferProgressText);
+    }
+
+    [Fact]
+    public async Task Load_FormatsPausedTransferProgressWithPausedEta()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 1,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: true,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 25 * 1024 * 1024,
+                RemainingCopyBytes: 75 * 1024 * 1024,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: 2,
+                CautiousEtaSeconds: 125,
+                LastSampleAt: Now.AddSeconds(-30),
+                IsProgressStale: true,
+                AverageWindowSeconds: 37,
+                EtaConfidence: EstimateConfidence.Medium));
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.True(vm.HasTransferProgress);
+        Assert.Contains("Run ETA: about", vm.TransferProgressText);
+        Assert.Contains("(paused)", vm.TransferProgressText);
+        Assert.DoesNotContain("ETA: unknown", vm.TransferProgressText);
+    }
+
+    [Fact]
     public async Task LoadGroup_AggregatesChildProgressAndEvents()
     {
         var client = new FakeMasterControlClient();
@@ -244,7 +325,15 @@ public sealed class JobDetailsViewModelTests
                     Now)
             ],
             DisplayName: "Backup",
-            JobDefinitionName: "backup"));
+            JobDefinitionName: "backup",
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 200 * 1024 * 1024,
+                CopiedBytes: 50 * 1024 * 1024,
+                RemainingCopyBytes: 150 * 1024 * 1024,
+                CurrentMegabytesPerSecond: 10,
+                OneMinuteAverageMegabytesPerSecond: 8,
+                CautiousEtaSeconds: 18.75,
+                LastSampleAt: Now)));
         client.JobStatuses["child-1"] = new JobStatusDto(
             "child-1", JobStatus.Running, Now, Now,
             TotalActions: 6, Approved: 6, CopyingToStaging: 1, DestinationVerifying: 0,
@@ -269,6 +358,9 @@ public sealed class JobDetailsViewModelTests
         Assert.Equal(2, vm.ActiveActions);
         Assert.Contains("4 of 10", vm.ProgressText);
         Assert.Contains("Copying=1", vm.PipelineText);
+        Assert.True(vm.HasTransferProgress);
+        Assert.Contains("Transfer:", vm.TransferProgressText);
+        Assert.Contains("Last minute average", vm.TransferProgressText);
         Assert.Contains("Photos/a.jpg", vm.LatestActivityText);
         Assert.Contains("[Photos] copying", vm.LatestActivityText);
         Assert.Single(vm.LiveFileEvents);

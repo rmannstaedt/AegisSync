@@ -1,0 +1,551 @@
+namespace AegisSync.Application;
+
+public static class JobExecutionProgressCalculator
+{
+    private static readonly TimeSpan AverageWindow = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan CurrentSampleFreshness = TimeSpan.FromSeconds(15);
+    private const double Megabyte = 1024d * 1024d;
+
+    public static async Task<JobExecutionProgressDto> CalculateAsync(
+        JobHandle job,
+        DateTimeOffset now,
+        CancellationToken cancellationToken = default)
+    {
+        var currentStates = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
+        return await CalculateAsync(job, now, currentStates, cancellationToken);
+    }
+
+    public static async Task<JobExecutionProgressDto> CalculateAsync(
+        JobHandle job,
+        DateTimeOffset now,
+        IReadOnlyList<ActionCurrentState> currentStates,
+        CancellationToken cancellationToken = default)
+    {
+        var copyActions = job.Plan.Actions
+            .Where(IsRunnableCopyAction)
+            .ToDictionary(a => a.ActionId, StringComparer.Ordinal);
+
+        var stateByActionId = currentStates.ToDictionary(s => s.ActionId, StringComparer.Ordinal);
+
+        var latestSamplesByActionId = new Dictionary<string, CopySample>(StringComparer.Ordinal);
+        var observedTotalsByActionId = new Dictionary<string, long>(StringComparer.Ordinal);
+        var copiedBytesByActionId = new Dictionary<string, long>(StringComparer.Ordinal);
+        var timingsByActionId = job.Plan.Actions.ToDictionary(
+            a => a.ActionId,
+            a => new ActionTiming(a),
+            StringComparer.Ordinal);
+        var segments = new List<CopySegment>();
+        DateTimeOffset? copyActivityStartedAt = null;
+
+        await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
+        {
+            copyActions.TryGetValue(ev.ActionId, out var copyAction);
+            if (timingsByActionId.TryGetValue(ev.ActionId, out var timing))
+                timing.Observe(ev, copyAction);
+
+            if (copyAction is null)
+                continue;
+
+            copyActivityStartedAt = copyActivityStartedAt is null || ev.Timestamp < copyActivityStartedAt
+                ? ev.Timestamp
+                : copyActivityStartedAt;
+
+            if (ev.ToState == ActionState.CopyingToStaging)
+            {
+                var sample = ReadProgressSample(ev);
+                if (sample is null)
+                {
+                    latestSamplesByActionId[ev.ActionId] = new CopySample(ev.Timestamp, 0);
+                    continue;
+                }
+
+                if (sample.TotalBytes is { } observedTotal && observedTotal > 0)
+                    observedTotalsByActionId[ev.ActionId] = observedTotal;
+                AddSegmentFromLatestSample(segments, latestSamplesByActionId, ev.ActionId, ev.Timestamp, sample.BytesCopied);
+                latestSamplesByActionId[ev.ActionId] = new CopySample(ev.Timestamp, sample.BytesCopied);
+                continue;
+            }
+
+            if (ev.ToState != ActionState.CopiedToStaging)
+                continue;
+
+            var bytes = ReadCopiedBytes(ev, copyAction);
+            if (bytes <= 0)
+                continue;
+
+            copiedBytesByActionId[ev.ActionId] = bytes;
+            AddSegmentFromLatestSample(segments, latestSamplesByActionId, ev.ActionId, ev.Timestamp, bytes);
+            latestSamplesByActionId[ev.ActionId] = new CopySample(ev.Timestamp, bytes);
+        }
+
+        var activeBytes = latestSamplesByActionId
+            .Where(kv => !copiedBytesByActionId.ContainsKey(kv.Key) &&
+                         stateByActionId.TryGetValue(kv.Key, out var state) &&
+                         state.State == ActionState.CopyingToStaging)
+            .Sum(kv => kv.Value.BytesCopied);
+        var copiedBytes = copiedBytesByActionId.Values.Sum() + activeBytes;
+        var remainingBytes = copyActions.Values.Sum(action =>
+        {
+            if (copiedBytesByActionId.ContainsKey(action.ActionId))
+                return 0L;
+
+            if (stateByActionId.TryGetValue(action.ActionId, out var state) &&
+                ActionStates.IsTerminal(state.State))
+            {
+                return 0L;
+            }
+
+            var expectedBytes = action.ExpectedSizeBytes ??
+                observedTotalsByActionId.GetValueOrDefault(action.ActionId);
+            var activeCopied = latestSamplesByActionId.GetValueOrDefault(action.ActionId)?.BytesCopied ?? 0L;
+            return Math.Max(0L, expectedBytes - activeCopied);
+        });
+
+        var totalBytes = copyActions.Values.Sum(action =>
+            Math.Max(action.ExpectedSizeBytes ?? 0L, observedTotalsByActionId.GetValueOrDefault(action.ActionId)));
+        totalBytes = Math.Max(totalBytes, copiedBytes + remainingBytes);
+        var verifiedBytes = copyActions.Values.Sum(action =>
+            IsVerifiedTerminalState(stateByActionId.GetValueOrDefault(action.ActionId)?.State)
+                ? PlannedOrObservedBytes(action, observedTotalsByActionId, copiedBytesByActionId)
+                : 0L);
+        var remainingVerifyBytes = copyActions.Values.Sum(action =>
+        {
+            if (stateByActionId.TryGetValue(action.ActionId, out var state) &&
+                ActionStates.IsTerminal(state.State))
+            {
+                return 0L;
+            }
+
+            return PlannedOrObservedBytes(action, observedTotalsByActionId, copiedBytesByActionId);
+        });
+        var totalVerifyBytes = verifiedBytes + remainingVerifyBytes;
+        var verificationSegments = BuildVerificationSegments(
+            copyActions,
+            observedTotalsByActionId,
+            copiedBytesByActionId,
+            timingsByActionId);
+        var latestSampleAt = segments.Count == 0 ? (DateTimeOffset?)null : segments.Max(s => s.EndedAt);
+        var isProgressStale = remainingBytes > 0 &&
+            latestSampleAt is { } sampleAt &&
+            now - sampleAt > CurrentSampleFreshness;
+        var latest = LatestFreshSegment(segments, now);
+        double? currentBytesPerSecond = latest is null
+            ? null
+            : latest.Bytes / latest.Duration.TotalSeconds;
+        var average = OneMinuteAverageBytesPerSecond(segments, now, copyActivityStartedAt);
+        var verifyAverage = OneMinuteAverageBytesPerSecond(
+            verificationSegments,
+            now,
+            verificationSegments.Count == 0 ? null : verificationSegments.Min(s => s.StartedAt));
+        var copyEstimateBytesPerSecond = average?.BytesPerSecond ?? AverageBytesPerSecond(segments);
+        var verifyEstimateBytesPerSecond = verifyAverage?.BytesPerSecond ?? AverageBytesPerSecond(verificationSegments);
+        var actionOverheadSeconds = AverageActionOverheadSeconds(timingsByActionId.Values);
+        var remainingActions = currentStates.Count(s => !ActionStates.IsTerminal(s.State));
+        var structuredEtaSeconds = StructuredEtaSeconds(
+            remainingBytes,
+            remainingVerifyBytes,
+            remainingActions,
+            copyEstimateBytesPerSecond,
+            verifyEstimateBytesPerSecond,
+            actionOverheadSeconds,
+            isProgressStale);
+        var actionEtaSeconds = CautiousActionEtaSeconds(
+            currentStates,
+            now,
+            job.Metadata.CreatedAt,
+            isProgressStale && remainingBytes > 0);
+        var etaSeconds = structuredEtaSeconds ?? actionEtaSeconds;
+        if (structuredEtaSeconds is not null && actionEtaSeconds is not null)
+            etaSeconds = Math.Max(structuredEtaSeconds.Value, actionEtaSeconds.Value);
+
+        return new JobExecutionProgressDto(
+            TotalCopyBytes: totalBytes,
+            CopiedBytes: copiedBytes,
+            RemainingCopyBytes: remainingBytes,
+            CurrentMegabytesPerSecond: ToMegabytesPerSecond(currentBytesPerSecond),
+            OneMinuteAverageMegabytesPerSecond: ToMegabytesPerSecond(average?.BytesPerSecond),
+            CautiousEtaSeconds: etaSeconds,
+            LastSampleAt: latestSampleAt,
+            IsProgressStale: isProgressStale,
+            AverageWindowSeconds: average?.WindowSeconds,
+            TotalVerifyBytes: totalVerifyBytes,
+            VerifiedBytes: verifiedBytes,
+            RemainingVerifyBytes: remainingVerifyBytes,
+            CurrentVerifyMegabytesPerSecond: null,
+            OneMinuteVerifyMegabytesPerSecond: ToMegabytesPerSecond(verifyAverage?.BytesPerSecond),
+            EtaConfidence: EstimateConfidenceFor(
+                etaSeconds,
+                remainingVerifyBytes,
+                verificationSegments.Count,
+                currentStates.Count(s => ActionStates.IsTerminal(s.State))));
+    }
+
+    private static bool IsRunnableCopyAction(SyncAction action) =>
+        action is
+        {
+            Type: SyncActionType.CopyNew or SyncActionType.CopyOverwrite,
+            Approval: not PlanActionApproval.Ignore
+        };
+
+    private static long ReadCopiedBytes(ActionEvent ev, SyncAction action)
+    {
+        if (ev.Details is not null &&
+            ev.Details.TryGetValue("bytes", out var raw) &&
+            long.TryParse(
+                raw,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var bytes) &&
+            bytes > 0)
+        {
+            return bytes;
+        }
+
+        return action.ExpectedSizeBytes ?? 0L;
+    }
+
+    private static ProgressSample? ReadProgressSample(ActionEvent ev)
+    {
+        if (ev.Details is null ||
+            !ev.Details.TryGetValue("bytesCopied", out var rawBytes) ||
+            !long.TryParse(
+                rawBytes,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var bytesCopied) ||
+            bytesCopied <= 0)
+        {
+            return null;
+        }
+
+        long? totalBytes = null;
+        if (ev.Details.TryGetValue("totalBytes", out var rawTotal) &&
+            long.TryParse(
+                rawTotal,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedTotal) &&
+            parsedTotal > 0)
+        {
+            totalBytes = parsedTotal;
+        }
+
+        return new ProgressSample(bytesCopied, totalBytes);
+    }
+
+    private static void AddSegmentFromLatestSample(
+        List<CopySegment> segments,
+        Dictionary<string, CopySample> latestSamplesByActionId,
+        string actionId,
+        DateTimeOffset timestamp,
+        long bytesCopied)
+    {
+        if (!latestSamplesByActionId.TryGetValue(actionId, out var previous) ||
+            timestamp <= previous.Timestamp)
+        {
+            return;
+        }
+
+        var delta = bytesCopied - previous.BytesCopied;
+        if (delta > 0)
+            segments.Add(new CopySegment(previous.Timestamp, timestamp, delta));
+    }
+
+    private static bool IsVerifiedTerminalState(ActionState? state) =>
+        state is ActionState.Finalized or ActionState.DestinationVerificationFailed;
+
+    private static long PlannedOrObservedBytes(
+        SyncAction action,
+        IReadOnlyDictionary<string, long> observedTotalsByActionId,
+        IReadOnlyDictionary<string, long> copiedBytesByActionId) =>
+        Math.Max(
+            Math.Max(action.ExpectedSizeBytes ?? 0L, observedTotalsByActionId.GetValueOrDefault(action.ActionId)),
+            copiedBytesByActionId.GetValueOrDefault(action.ActionId));
+
+    private static List<CopySegment> BuildVerificationSegments(
+        IReadOnlyDictionary<string, SyncAction> copyActions,
+        IReadOnlyDictionary<string, long> observedTotalsByActionId,
+        IReadOnlyDictionary<string, long> copiedBytesByActionId,
+        IReadOnlyDictionary<string, ActionTiming> timingsByActionId)
+    {
+        var segments = new List<CopySegment>();
+        foreach (var (actionId, action) in copyActions)
+        {
+            if (!timingsByActionId.TryGetValue(actionId, out var timing) ||
+                timing.VerifyingAt is not { } verifyingAt ||
+                timing.TerminalAt is not { } terminalAt ||
+                !IsVerifiedTerminalState(timing.TerminalState) ||
+                terminalAt <= verifyingAt)
+            {
+                continue;
+            }
+
+            var bytes = PlannedOrObservedBytes(action, observedTotalsByActionId, copiedBytesByActionId);
+            if (bytes > 0)
+                segments.Add(new CopySegment(verifyingAt, terminalAt, bytes));
+        }
+
+        return segments;
+    }
+
+    private static CopySegment? LatestFreshSegment(IReadOnlyList<CopySegment> segments, DateTimeOffset now)
+    {
+        if (segments.Count == 0)
+            return null;
+
+        var latest = segments.MaxBy(s => s.EndedAt);
+        if (latest is null || latest.Duration <= TimeSpan.Zero)
+            return null;
+
+        return now - latest.EndedAt <= CurrentSampleFreshness ? latest : null;
+    }
+
+    private static AverageRate? OneMinuteAverageBytesPerSecond(
+        IReadOnlyList<CopySegment> segments,
+        DateTimeOffset now,
+        DateTimeOffset? copyActivityStartedAt)
+    {
+        if (segments.Count == 0 || copyActivityStartedAt is null)
+            return null;
+
+        var windowStart = copyActivityStartedAt.Value > now - AverageWindow
+            ? copyActivityStartedAt.Value
+            : now - AverageWindow;
+        if (windowStart >= now)
+            return null;
+
+        var observedBytes = 0d;
+        var observedSeconds = 0d;
+
+        foreach (var segment in segments)
+        {
+            if (segment.Duration <= TimeSpan.Zero ||
+                segment.EndedAt <= windowStart ||
+                segment.StartedAt >= now)
+            {
+                continue;
+            }
+
+            var overlapStart = segment.StartedAt > windowStart ? segment.StartedAt : windowStart;
+            var overlapEnd = segment.EndedAt < now ? segment.EndedAt : now;
+            if (overlapEnd <= overlapStart)
+                continue;
+
+            var overlapRatio = (overlapEnd - overlapStart).TotalSeconds / segment.Duration.TotalSeconds;
+            observedBytes += segment.Bytes * overlapRatio;
+            observedSeconds += (overlapEnd - overlapStart).TotalSeconds;
+        }
+
+        if (observedBytes <= 0 || observedSeconds <= 0)
+            return null;
+
+        return new AverageRate(observedBytes / observedSeconds, observedSeconds);
+    }
+
+    private static double? AverageBytesPerSecond(IReadOnlyList<CopySegment> segments)
+    {
+        var bytes = segments.Sum(s => s.Bytes);
+        var seconds = segments
+            .Where(s => s.Duration > TimeSpan.Zero)
+            .Sum(s => s.Duration.TotalSeconds);
+        return bytes > 0 && seconds > 0 ? bytes / seconds : null;
+    }
+
+    private static double AverageActionOverheadSeconds(IEnumerable<ActionTiming> timings)
+    {
+        var samples = timings
+            .Select(t => t.ActionOverheadSeconds)
+            .Where(seconds => seconds is > 0)
+            .Select(seconds => seconds!.Value)
+            .ToArray();
+        return samples.Length == 0 ? 0 : samples.Average();
+    }
+
+    private static double? StructuredEtaSeconds(
+        long remainingBytes,
+        long remainingVerifyBytes,
+        int remainingActions,
+        double? copyBytesPerSecond,
+        double? verifyBytesPerSecond,
+        double actionOverheadSeconds,
+        bool isProgressStale)
+    {
+        var seconds = 0d;
+
+        if (remainingBytes > 0)
+        {
+            if (isProgressStale || copyBytesPerSecond is not > 0)
+                return null;
+            seconds += remainingBytes / copyBytesPerSecond.Value;
+        }
+
+        if (remainingVerifyBytes > 0)
+        {
+            if (verifyBytesPerSecond is not > 0)
+                return null;
+            seconds += remainingVerifyBytes / verifyBytesPerSecond.Value;
+        }
+
+        if (remainingActions > 0 && actionOverheadSeconds > 0)
+            seconds += remainingActions * actionOverheadSeconds;
+
+        return seconds;
+    }
+
+    private static double? CautiousActionEtaSeconds(
+        IReadOnlyList<ActionCurrentState> currentStates,
+        DateTimeOffset now,
+        DateTimeOffset createdAt,
+        bool copyProgressIsStale)
+    {
+        var remainingActions = currentStates.Count(s => !ActionStates.IsTerminal(s.State));
+        if (remainingActions <= 0)
+            return 0;
+
+        if (copyProgressIsStale)
+            return null;
+
+        var terminalTransitionTimes = currentStates
+            .Where(s => ActionStates.IsTerminal(s.State) && s.LastTransitionAt is not null)
+            .Select(s => s.LastTransitionAt!.Value)
+            .Where(t => t <= now)
+            .OrderBy(t => t)
+            .ToArray();
+        if (terminalTransitionTimes.Length == 0)
+            return null;
+
+        var earliestObservedTransition = currentStates
+            .Select(s => s.LastTransitionAt)
+            .Where(t => t is not null && t <= now)
+            .Select(t => t!.Value)
+            .DefaultIfEmpty(createdAt)
+            .Min();
+        var effectiveStartedAt = createdAt <= now && createdAt < earliestObservedTransition
+            ? createdAt
+            : earliestObservedTransition;
+        if (effectiveStartedAt >= now)
+            effectiveStartedAt = terminalTransitionTimes[0];
+
+        var lifetimeRate = RatePerSecond(terminalTransitionTimes.Length, now - effectiveStartedAt);
+        var windowStart = effectiveStartedAt > now - AverageWindow
+            ? effectiveStartedAt
+            : now - AverageWindow;
+        var recentCompletions = terminalTransitionTimes.Count(t => t >= windowStart);
+        var recentRate = RatePerSecond(recentCompletions, now - windowStart);
+
+        var cautiousRate = MinPositive(lifetimeRate, recentRate);
+        return cautiousRate is > 0
+            ? remainingActions / cautiousRate.Value
+            : null;
+    }
+
+    private static double? RatePerSecond(int count, TimeSpan duration) =>
+        count > 0 && duration > TimeSpan.Zero
+            ? count / duration.TotalSeconds
+            : null;
+
+    private static double? MinPositive(params double?[] values)
+    {
+        var positives = values
+            .Where(v => v is > 0)
+            .Select(v => v!.Value)
+            .ToArray();
+        return positives.Length == 0 ? null : positives.Min();
+    }
+
+    private static EstimateConfidence EstimateConfidenceFor(
+        double? etaSeconds,
+        long remainingVerifyBytes,
+        int verificationSampleCount,
+        int terminalActionCount)
+    {
+        if (etaSeconds is null)
+            return EstimateConfidence.None;
+        if (remainingVerifyBytes > 0 && verificationSampleCount < 5)
+            return EstimateConfidence.Low;
+        if (terminalActionCount < 5)
+            return EstimateConfidence.Low;
+        return EstimateConfidence.Medium;
+    }
+
+    private static double? ToMegabytesPerSecond(double? bytesPerSecond) =>
+        bytesPerSecond is { } value && value > 0 ? value / Megabyte : null;
+
+    private sealed record CopySample(DateTimeOffset Timestamp, long BytesCopied);
+
+    private sealed record ProgressSample(long BytesCopied, long? TotalBytes);
+
+    private sealed record AverageRate(double BytesPerSecond, double WindowSeconds);
+
+    private sealed record CopySegment(DateTimeOffset StartedAt, DateTimeOffset EndedAt, long Bytes)
+    {
+        public TimeSpan Duration => EndedAt - StartedAt;
+    }
+
+    private sealed class ActionTiming
+    {
+        private readonly SyncAction _action;
+
+        public ActionTiming(SyncAction action) => _action = action;
+
+        public DateTimeOffset? StartedAt { get; private set; }
+        public DateTimeOffset? CopyStartedAt { get; private set; }
+        public DateTimeOffset? CopiedAt { get; private set; }
+        public DateTimeOffset? VerifyingAt { get; private set; }
+        public DateTimeOffset? TerminalAt { get; private set; }
+        public ActionState? TerminalState { get; private set; }
+
+        public double? ActionOverheadSeconds
+        {
+            get
+            {
+                if (StartedAt is not { } startedAt ||
+                    TerminalAt is not { } terminalAt ||
+                    terminalAt <= startedAt)
+                {
+                    return null;
+                }
+
+                var total = (terminalAt - startedAt).TotalSeconds;
+                var copy = CopyStartedAt is { } copyStartedAt &&
+                    CopiedAt is { } copiedAt &&
+                    copiedAt > copyStartedAt
+                    ? (copiedAt - copyStartedAt).TotalSeconds
+                    : 0d;
+                var verify = VerifyingAt is { } verifyingAt &&
+                    terminalAt > verifyingAt
+                    ? (terminalAt - verifyingAt).TotalSeconds
+                    : 0d;
+                return Math.Max(0d, total - copy - verify);
+            }
+        }
+
+        public void Observe(ActionEvent ev, SyncAction? copyAction)
+        {
+            StartedAt = StartedAt is null || ev.Timestamp < StartedAt
+                ? ev.Timestamp
+                : StartedAt;
+
+            if (copyAction is not null)
+            {
+                if (ev.ToState == ActionState.CopyingToStaging && CopyStartedAt is null)
+                    CopyStartedAt = ev.Timestamp;
+                if (ev.ToState == ActionState.CopiedToStaging)
+                    CopiedAt = ev.Timestamp;
+            }
+            else if (_action.Type == SyncActionType.Report && ev.ToState == ActionState.Finalized)
+            {
+                StartedAt ??= ev.Timestamp;
+            }
+
+            if (ev.ToState == ActionState.DestinationVerifying && VerifyingAt is null)
+                VerifyingAt = ev.Timestamp;
+
+            if (ActionStates.IsTerminal(ev.ToState))
+            {
+                TerminalAt = ev.Timestamp;
+                TerminalState = ev.ToState;
+            }
+        }
+    }
+}

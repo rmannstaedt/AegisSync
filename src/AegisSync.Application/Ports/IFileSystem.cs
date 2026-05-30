@@ -11,7 +11,8 @@ public interface IFileSystem
     Task<CopyOutcome> CopyWithHashAsync(
         string sourcePath,
         string destinationStagingPath,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        IProgress<CopyProgress>? progress = null);
     void Move(string fromPath, string toPath, bool overwrite);
     void Delete(string absolutePath);
     void EnsureDirectoryFor(string filePath);
@@ -21,6 +22,8 @@ public interface IFileSystem
 }
 
 public sealed record FileMetadataSnapshot(long SizeBytes, DateTimeOffset LastModifiedUtc);
+
+public sealed record CopyProgress(long BytesCopied, long? TotalBytes);
 
 public sealed record CopyOutcome(
     long SizeBytes,

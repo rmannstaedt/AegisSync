@@ -30,6 +30,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<string> PauseCalls { get; } = [];
     public List<string> ResumeCalls { get; } = [];
     public int ClearAllDataCalls { get; private set; }
+    public TaskCompletionSource? ListJobsDelayGate { get; set; }
+    public TaskCompletionSource? ListJobsRequestedSignal { get; set; }
 
     public Task<MasterHealth> GetHealthAsync(CancellationToken cancellationToken = default)
     {
@@ -37,8 +39,14 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(Health);
     }
 
-    public Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<JobSummaryDto>>(Jobs.ToList());
+    public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default)
+    {
+        ListJobsRequestedSignal?.TrySetResult();
+        if (ListJobsDelayGate is not null)
+            await ListJobsDelayGate.Task.WaitAsync(cancellationToken);
+
+        return Jobs.ToList();
+    }
 
     public async Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default)
     {

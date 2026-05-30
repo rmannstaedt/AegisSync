@@ -87,7 +87,8 @@ public sealed record JobStatusDto(
     bool IsPaused,
     bool IsCancelRequested,
     string? DisplayName = null,
-    string? JobDefinitionName = null);
+    string? JobDefinitionName = null,
+    JobExecutionProgressDto? ExecutionProgress = null);
 
 public sealed record JobRunDefinitionDto(
     string RunId,
@@ -103,7 +104,8 @@ public sealed record JobGroupSummaryDto(
     string GroupFolder,
     IReadOnlyList<JobGroupChildDto> Children,
     string? DisplayName = null,
-    string? JobDefinitionName = null);
+    string? JobDefinitionName = null,
+    JobExecutionProgressDto? ExecutionProgress = null);
 
 public sealed record JobGroupChildDto(
     string RunId,
