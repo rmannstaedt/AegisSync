@@ -33,12 +33,13 @@ as the source of truth; do not rely on older status snapshots from previous long
 
 ### Immediate state
 
-- Before this handoff update, `git status --short` was clean.
-- The current source already includes the recent GUI, architecture-review, code-review, and
-  hardening work. There are no known uncommitted source changes to preserve apart from this handoff
-  file once it is edited.
-- The next likely product task is **Phase 9.1 — live execution progress and ETA**, not another
-  broad GUI cleanup pass unless the owner asks for one.
+- At the start of the Phase 9.1 refinement pass, `.ai/prompts/onboarding.md` was already modified;
+  treat that file as user work unless the owner explicitly asks to change it.
+- The current source includes the recent GUI, architecture-review, code-review, hardening, and
+  Phase 9.1 live progress/ETA work.
+- The next likely product task is **Phase 9.2 — destination-space preflight safety**, followed by
+  Phase 9.3 bounded concurrent staged execution, not another broad GUI cleanup pass unless the
+  owner asks for one.
 
 ### Recent completed work
 
@@ -111,11 +112,11 @@ is:
 
 - keep progress/ETA calculation in Application/master-service code, not WPF;
 - add throttled live byte sampling from copy/hash loops;
-- keep high-frequency samples out of append-only action-event logs;
+- keep high-frequency per-buffer samples out of append-only action-event logs;
 - expose a UI-neutral progress snapshot through master status/control surfaces;
 - display current MB/s, rolling one-minute MB/s, cautious ETA, and honest `estimating...` states;
-- separate copy and endpoint verification work conceptually, even if endpoint verification progress
-  begins at lower confidence until endpoint-side byte samples exist.
+- separate copy and endpoint verification work, including endpoint-side verification byte samples,
+  while keeping thin-sample estimates visibly lower confidence.
 
 `docs/AegisSync-Performance-Evaluation-Design.md` and `docs/AegisSync-ImplementationPlan.md` already
 contain Phase 9.1 guidance and acceptance criteria.
@@ -127,8 +128,8 @@ contain Phase 9.1 guidance and acceptance criteria.
   samples exist.
 - In-flight byte sampling should be throttled and compact; it should not write one JSONL event per
   buffer.
-- Endpoint verification ETA may initially be less precise unless/until endpoint-side hash progress
-  is sampled or reported.
+- Endpoint verification ETA should stay lower confidence until enough live hash samples or
+  completed-action timings exist.
 - The WPF layout has had substantial manual testing through screenshots and interactive feedback,
   but new progress/ETA widgets should still be checked at small and large window sizes.
 
@@ -141,7 +142,7 @@ git status --short
 git diff --stat
 ```
 
-If the owner wants to continue with Phase 9.1, inspect the current run-status/event/progress paths:
+For future progress/ETA maintenance, inspect the current run-status/event/progress paths:
 
 - `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
 - `src/AegisSync.Application/Services/ResumableStagedExecutor.cs`
@@ -151,7 +152,8 @@ If the owner wants to continue with Phase 9.1, inspect the current run-status/ev
 - `src/AegisSync.Presentation/ViewModels/JobDetailsViewModel.cs`
 - WPF run details views under `src/AegisSync.Presentation.Wpf/Views/`
 
-Then propose a small implementation slice for live progress snapshots before editing.
+For Phase 9.2, start from the preflight and execution-ordering docs instead of changing progress
+logic first.
 
 ## Implementation status
 
@@ -294,11 +296,10 @@ Not yet implemented:
 ## Current recommended next step
 
 Immediate next step: follow the restart handoff section above. If the owner wants to continue the
-planned path, implement Phase 9.1 live execution progress and ETA in a small, reviewable slice:
-Application/master-owned progress sampling and snapshot model first, then HTTP/ViewModel exposure,
-then WPF display.
+planned path, implement Phase 9.2 destination-space preflight safety, then Phase 9.3 bounded
+concurrent staged execution.
 
-After Phase 9.1, return to the planned hardening path: Phase 10 quarantine/rename-incoming
+After Phase 9.2/9.3, return to the planned hardening path: Phase 10 quarantine/rename-incoming
 policies, then right-to-left, baseline/two-way, and operational hardening.
 
 ## Session completion checklist

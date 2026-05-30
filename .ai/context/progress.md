@@ -138,12 +138,13 @@ Implemented from Phase 8.7:
 
 Not yet implemented:
 
-- **Phase 9.1 live execution progress and ETA** — throttled in-flight byte sampling,
-  Application/master-owned progress snapshots, current and one-minute MB/s, cautious ETA, and WPF
-  display.
 - **Advanced plan-review polish** — click-to-drill folder-summary rows, column customization,
   pinned/richer hover cards, and richer action categories as later phases introduce quarantine,
   right-to-left, and two-way conflict choices.
+- **Phase 9.2 destination-space preflight safety** — hard per-volume peak-space accounting and
+  free-space gates before execution.
+- **Phase 9.3 bounded concurrent staged execution** — overlap master copy work with endpoint
+  verification/finalization while keeping pause/cancel/resume and ETA coherent.
 - **Remaining hardening phases** — quarantine/rename-incoming policies, right-to-left,
   two-way baseline + execution, and operational hardening.
 
@@ -218,11 +219,12 @@ AI support: `.ai/context/*`, `.ai/standards/*`, `.ai/skills/*`, `.ai/prompts/onb
 
 ## Recommended next focus
 
-Phase 8.7's core combined folder-structured plan-review workspace is implemented. Next, implement
-Phase 9.1 live execution progress and ETA: throttled byte sampling, UI-neutral progress snapshots,
-current/one-minute MB/s, cautious ETA, and WPF display. After that, resume the remaining hardening
-path: Phase 10 quarantine/rename-incoming policies, then right-to-left, baseline/two-way, and
-operational hardening. Delete-wave safety checks remain tied to future explicit delete actions.
+Phase 8.7's core combined folder-structured plan-review workspace and Phase 9.1 live execution
+progress/ETA are implemented for the current product surface. Next, implement Phase 9.2
+destination-space preflight safety, then Phase 9.3 bounded concurrent staged execution. After that,
+resume the remaining hardening path: Phase 10 quarantine/rename-incoming policies, then
+right-to-left, baseline/two-way, and operational hardening. Delete-wave safety checks remain tied
+to future explicit delete actions.
 
 ## Known priority
 

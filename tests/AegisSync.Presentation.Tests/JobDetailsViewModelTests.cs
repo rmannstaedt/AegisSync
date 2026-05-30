@@ -295,6 +295,51 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_FormatsVerificationProgressRatesAndEtaRange()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 1,
+            CopyingToStaging: 0,
+            DestinationVerifying: 1,
+            Finalized: 1,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 100 * 1024 * 1024,
+                RemainingCopyBytes: 0,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: 10,
+                CautiousEtaSeconds: 6,
+                LastSampleAt: Now,
+                TotalVerifyBytes: 100 * 1024 * 1024,
+                VerifiedBytes: 40 * 1024 * 1024,
+                RemainingVerifyBytes: 60 * 1024 * 1024,
+                CurrentVerifyMegabytesPerSecond: 10,
+                OneMinuteVerifyMegabytesPerSecond: 8,
+                EtaConfidence: EstimateConfidence.Low,
+                CautiousEtaLowerBoundSeconds: 3,
+                CautiousEtaUpperBoundSeconds: 12));
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Contains("Verify:", vm.TransferProgressText);
+        Assert.Contains($"verify now {10d:N1} MB/s", vm.TransferProgressText);
+        Assert.Contains($"verify last minute {8d:N1} MB/s", vm.TransferProgressText);
+        Assert.Contains("Run ETA: about 3 sec-12 sec (low confidence)", vm.TransferProgressText);
+    }
+
+    [Fact]
     public async Task LoadGroup_AggregatesChildProgressAndEvents()
     {
         var client = new FakeMasterControlClient();

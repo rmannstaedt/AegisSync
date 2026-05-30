@@ -111,6 +111,47 @@ public sealed class JobExecutionProgressCalculatorTests
     }
 
     [Fact]
+    public async Task CalculateAsync_IncludesActiveVerificationProgressSampleAndEtaRange()
+    {
+        var job = Job(CopyAction("act-0001", 100 * MiB));
+        await AppendCopyAsync(job, "act-0001", Now.AddSeconds(-20), Now.AddSeconds(-10), 100 * MiB);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = Now.AddSeconds(-5),
+            FromState = ActionState.CopiedToStaging,
+            ToState = ActionState.DestinationVerifying,
+            Message = "Awaiting endpoint result."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = Now.AddSeconds(-1),
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.DestinationVerifying,
+            Message = "Verification progress: 40.0 MB of 100.0 MB checked.",
+            Details = new Dictionary<string, string>
+            {
+                ["verifyBytes"] = (40 * MiB).ToString(),
+                ["verifyTotalBytes"] = (100 * MiB).ToString()
+            }
+        });
+
+        var progress = await JobExecutionProgressCalculator.CalculateAsync(job, Now);
+
+        Assert.Equal(100 * MiB, progress.TotalVerifyBytes);
+        Assert.Equal(40 * MiB, progress.VerifiedBytes);
+        Assert.Equal(60 * MiB, progress.RemainingVerifyBytes);
+        Assert.Equal(10, progress.CurrentVerifyMegabytesPerSecond);
+        Assert.Equal(10, progress.OneMinuteVerifyMegabytesPerSecond);
+        Assert.Equal(6, progress.CautiousEtaSeconds);
+        Assert.Equal(EstimateConfidence.Low, progress.EtaConfidence);
+        Assert.Equal(3, progress.CautiousEtaLowerBoundSeconds);
+        Assert.Equal(12, progress.CautiousEtaUpperBoundSeconds);
+        Assert.Equal(Now.AddSeconds(-1), progress.LastSampleAt);
+    }
+
+    [Fact]
     public async Task CalculateAsync_AveragesThroughputTimeWithinLastMinute()
     {
         var job = Job(CopyAction("act-0001", 120 * MiB));
@@ -262,6 +303,9 @@ public sealed class JobExecutionProgressCalculatorTests
         Assert.Equal(30, progress.CurrentMegabytesPerSecond);
         Assert.Equal(14, progress.OneMinuteAverageMegabytesPerSecond);
         Assert.Equal(8, progress.CautiousEtaSeconds);
+        Assert.Equal(EstimateConfidence.None, progress.EtaConfidence);
+        Assert.Null(progress.CautiousEtaLowerBoundSeconds);
+        Assert.Null(progress.CautiousEtaUpperBoundSeconds);
         Assert.Equal(Now.AddSeconds(-1), progress.LastSampleAt);
         Assert.False(progress.IsProgressStale);
     }

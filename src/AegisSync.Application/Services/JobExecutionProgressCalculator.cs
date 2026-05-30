@@ -28,6 +28,7 @@ public static class JobExecutionProgressCalculator
         var stateByActionId = currentStates.ToDictionary(s => s.ActionId, StringComparer.Ordinal);
 
         var latestSamplesByActionId = new Dictionary<string, CopySample>(StringComparer.Ordinal);
+        var latestVerificationSamplesByActionId = new Dictionary<string, CopySample>(StringComparer.Ordinal);
         var observedTotalsByActionId = new Dictionary<string, long>(StringComparer.Ordinal);
         var copiedBytesByActionId = new Dictionary<string, long>(StringComparer.Ordinal);
         var timingsByActionId = job.Plan.Actions.ToDictionary(
@@ -35,7 +36,9 @@ public static class JobExecutionProgressCalculator
             a => new ActionTiming(a),
             StringComparer.Ordinal);
         var segments = new List<CopySegment>();
+        var verificationProgressSegments = new List<CopySegment>();
         DateTimeOffset? copyActivityStartedAt = null;
+        DateTimeOffset? verificationActivityStartedAt = null;
 
         await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
         {
@@ -45,6 +48,32 @@ public static class JobExecutionProgressCalculator
 
             if (copyAction is null)
                 continue;
+
+            if (ev.ToState == ActionState.DestinationVerifying)
+            {
+                verificationActivityStartedAt = verificationActivityStartedAt is null ||
+                    ev.Timestamp < verificationActivityStartedAt
+                    ? ev.Timestamp
+                    : verificationActivityStartedAt;
+
+                var sample = ReadVerificationProgressSample(ev);
+                if (sample is not null)
+                {
+                    if (sample.TotalBytes is { } observedTotal && observedTotal > 0)
+                        observedTotalsByActionId[ev.ActionId] = observedTotal;
+                    AddSegmentFromLatestSample(
+                        verificationProgressSegments,
+                        latestVerificationSamplesByActionId,
+                        ev.ActionId,
+                        ev.Timestamp,
+                        sample.BytesHashed);
+                    latestVerificationSamplesByActionId[ev.ActionId] =
+                        new CopySample(ev.Timestamp, sample.BytesHashed);
+                    continue;
+                }
+
+                latestVerificationSamplesByActionId.TryAdd(ev.ActionId, new CopySample(ev.Timestamp, 0));
+            }
 
             copyActivityStartedAt = copyActivityStartedAt is null || ev.Timestamp < copyActivityStartedAt
                 ? ev.Timestamp
@@ -104,10 +133,14 @@ public static class JobExecutionProgressCalculator
         var totalBytes = copyActions.Values.Sum(action =>
             Math.Max(action.ExpectedSizeBytes ?? 0L, observedTotalsByActionId.GetValueOrDefault(action.ActionId)));
         totalBytes = Math.Max(totalBytes, copiedBytes + remainingBytes);
+        var activeVerifiedBytes = latestVerificationSamplesByActionId
+            .Where(kv => stateByActionId.TryGetValue(kv.Key, out var state) &&
+                         state.State == ActionState.DestinationVerifying)
+            .Sum(kv => kv.Value.BytesCopied);
         var verifiedBytes = copyActions.Values.Sum(action =>
             IsVerifiedTerminalState(stateByActionId.GetValueOrDefault(action.ActionId)?.State)
                 ? PlannedOrObservedBytes(action, observedTotalsByActionId, copiedBytesByActionId)
-                : 0L);
+                : 0L) + activeVerifiedBytes;
         var remainingVerifyBytes = copyActions.Values.Sum(action =>
         {
             if (stateByActionId.TryGetValue(action.ActionId, out var state) &&
@@ -116,27 +149,42 @@ public static class JobExecutionProgressCalculator
                 return 0L;
             }
 
-            return PlannedOrObservedBytes(action, observedTotalsByActionId, copiedBytesByActionId);
+            var expectedBytes = PlannedOrObservedBytes(action, observedTotalsByActionId, copiedBytesByActionId);
+            var activeVerified = stateByActionId.TryGetValue(action.ActionId, out var current) &&
+                current.State == ActionState.DestinationVerifying
+                ? latestVerificationSamplesByActionId.GetValueOrDefault(action.ActionId)?.BytesCopied ?? 0L
+                : 0L;
+            return Math.Max(0L, expectedBytes - activeVerified);
         });
         var totalVerifyBytes = verifiedBytes + remainingVerifyBytes;
         var verificationSegments = BuildVerificationSegments(
             copyActions,
             observedTotalsByActionId,
             copiedBytesByActionId,
-            timingsByActionId);
-        var latestSampleAt = segments.Count == 0 ? (DateTimeOffset?)null : segments.Max(s => s.EndedAt);
+            timingsByActionId,
+            latestVerificationSamplesByActionId,
+            verificationProgressSegments);
+        var latestCopySampleAt = segments.Count == 0 ? (DateTimeOffset?)null : segments.Max(s => s.EndedAt);
+        var latestVerificationSampleAt = verificationSegments.Count == 0
+            ? (DateTimeOffset?)null
+            : verificationSegments.Max(s => s.EndedAt);
+        var latestSampleAt = MaxDate(latestCopySampleAt, latestVerificationSampleAt);
         var isProgressStale = remainingBytes > 0 &&
-            latestSampleAt is { } sampleAt &&
+            latestCopySampleAt is { } sampleAt &&
             now - sampleAt > CurrentSampleFreshness;
         var latest = LatestFreshSegment(segments, now);
         double? currentBytesPerSecond = latest is null
             ? null
             : latest.Bytes / latest.Duration.TotalSeconds;
+        var latestVerification = LatestFreshSegment(verificationSegments, now);
+        double? currentVerifyBytesPerSecond = latestVerification is null
+            ? null
+            : latestVerification.Bytes / latestVerification.Duration.TotalSeconds;
         var average = OneMinuteAverageBytesPerSecond(segments, now, copyActivityStartedAt);
         var verifyAverage = OneMinuteAverageBytesPerSecond(
             verificationSegments,
             now,
-            verificationSegments.Count == 0 ? null : verificationSegments.Min(s => s.StartedAt));
+            verificationActivityStartedAt ?? (verificationSegments.Count == 0 ? null : verificationSegments.Min(s => s.StartedAt)));
         var copyEstimateBytesPerSecond = average?.BytesPerSecond ?? AverageBytesPerSecond(segments);
         var verifyEstimateBytesPerSecond = verifyAverage?.BytesPerSecond ?? AverageBytesPerSecond(verificationSegments);
         var actionOverheadSeconds = AverageActionOverheadSeconds(timingsByActionId.Values);
@@ -157,6 +205,12 @@ public static class JobExecutionProgressCalculator
         var etaSeconds = structuredEtaSeconds ?? actionEtaSeconds;
         if (structuredEtaSeconds is not null && actionEtaSeconds is not null)
             etaSeconds = Math.Max(structuredEtaSeconds.Value, actionEtaSeconds.Value);
+        var etaConfidence = EstimateConfidenceFor(
+            etaSeconds,
+            remainingVerifyBytes,
+            verificationSegments.Count,
+            currentStates.Count(s => ActionStates.IsTerminal(s.State)));
+        var etaRange = EtaRangeFor(etaSeconds, etaConfidence);
 
         return new JobExecutionProgressDto(
             TotalCopyBytes: totalBytes,
@@ -171,13 +225,11 @@ public static class JobExecutionProgressCalculator
             TotalVerifyBytes: totalVerifyBytes,
             VerifiedBytes: verifiedBytes,
             RemainingVerifyBytes: remainingVerifyBytes,
-            CurrentVerifyMegabytesPerSecond: null,
+            CurrentVerifyMegabytesPerSecond: ToMegabytesPerSecond(currentVerifyBytesPerSecond),
             OneMinuteVerifyMegabytesPerSecond: ToMegabytesPerSecond(verifyAverage?.BytesPerSecond),
-            EtaConfidence: EstimateConfidenceFor(
-                etaSeconds,
-                remainingVerifyBytes,
-                verificationSegments.Count,
-                currentStates.Count(s => ActionStates.IsTerminal(s.State))));
+            EtaConfidence: etaConfidence,
+            CautiousEtaLowerBoundSeconds: etaRange?.LowerSeconds,
+            CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds);
     }
 
     private static bool IsRunnableCopyAction(SyncAction action) =>
@@ -233,6 +285,35 @@ public static class JobExecutionProgressCalculator
         return new ProgressSample(bytesCopied, totalBytes);
     }
 
+    private static HashProgress? ReadVerificationProgressSample(ActionEvent ev)
+    {
+        if (ev.Details is null ||
+            !ev.Details.TryGetValue("verifyBytes", out var rawBytes) ||
+            !long.TryParse(
+                rawBytes,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var bytesHashed) ||
+            bytesHashed <= 0)
+        {
+            return null;
+        }
+
+        long? totalBytes = null;
+        if (ev.Details.TryGetValue("verifyTotalBytes", out var rawTotal) &&
+            long.TryParse(
+                rawTotal,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedTotal) &&
+            parsedTotal > 0)
+        {
+            totalBytes = parsedTotal;
+        }
+
+        return new HashProgress(bytesHashed, totalBytes);
+    }
+
     private static void AddSegmentFromLatestSample(
         List<CopySegment> segments,
         Dictionary<string, CopySample> latestSamplesByActionId,
@@ -266,9 +347,11 @@ public static class JobExecutionProgressCalculator
         IReadOnlyDictionary<string, SyncAction> copyActions,
         IReadOnlyDictionary<string, long> observedTotalsByActionId,
         IReadOnlyDictionary<string, long> copiedBytesByActionId,
-        IReadOnlyDictionary<string, ActionTiming> timingsByActionId)
+        IReadOnlyDictionary<string, ActionTiming> timingsByActionId,
+        IReadOnlyDictionary<string, CopySample> latestVerificationSamplesByActionId,
+        IReadOnlyList<CopySegment> progressSegments)
     {
-        var segments = new List<CopySegment>();
+        var segments = new List<CopySegment>(progressSegments);
         foreach (var (actionId, action) in copyActions)
         {
             if (!timingsByActionId.TryGetValue(actionId, out var timing) ||
@@ -281,7 +364,13 @@ public static class JobExecutionProgressCalculator
             }
 
             var bytes = PlannedOrObservedBytes(action, observedTotalsByActionId, copiedBytesByActionId);
-            if (bytes > 0)
+            var previous = latestVerificationSamplesByActionId.GetValueOrDefault(actionId);
+            var segmentStart = previous?.Timestamp ?? verifyingAt;
+            var previousBytes = previous?.BytesCopied ?? 0L;
+            var remainingBytes = Math.Max(0L, bytes - previousBytes);
+            if (remainingBytes > 0 && terminalAt > segmentStart)
+                segments.Add(new CopySegment(segmentStart, terminalAt, remainingBytes));
+            else if (previous is null && bytes > 0)
                 segments.Add(new CopySegment(verifyingAt, terminalAt, bytes));
         }
 
@@ -453,6 +542,15 @@ public static class JobExecutionProgressCalculator
         return positives.Length == 0 ? null : positives.Min();
     }
 
+    private static DateTimeOffset? MaxDate(DateTimeOffset? first, DateTimeOffset? second) =>
+        (first, second) switch
+        {
+            ({ } a, { } b) => a >= b ? a : b,
+            ({ } a, null) => a,
+            (null, { } b) => b,
+            _ => null
+        };
+
     private static EstimateConfidence EstimateConfidenceFor(
         double? etaSeconds,
         long remainingVerifyBytes,
@@ -465,7 +563,26 @@ public static class JobExecutionProgressCalculator
             return EstimateConfidence.Low;
         if (terminalActionCount < 5)
             return EstimateConfidence.Low;
+        if (terminalActionCount >= 10 && verificationSampleCount >= 5)
+            return EstimateConfidence.High;
         return EstimateConfidence.Medium;
+    }
+
+    private static EtaRange? EtaRangeFor(double? etaSeconds, EstimateConfidence confidence)
+    {
+        if (etaSeconds is null || confidence == EstimateConfidence.None)
+            return null;
+
+        var value = Math.Max(0d, etaSeconds.Value);
+        var (low, high) = confidence switch
+        {
+            EstimateConfidence.Low => (0.50d, 2.00d),
+            EstimateConfidence.Medium => (0.75d, 1.50d),
+            EstimateConfidence.High => (0.90d, 1.20d),
+            _ => (1.00d, 1.00d)
+        };
+
+        return new EtaRange(value * low, value * high);
     }
 
     private static double? ToMegabytesPerSecond(double? bytesPerSecond) =>
@@ -481,6 +598,8 @@ public static class JobExecutionProgressCalculator
     {
         public TimeSpan Duration => EndedAt - StartedAt;
     }
+
+    private sealed record EtaRange(double LowerSeconds, double UpperSeconds);
 
     private sealed class ActionTiming
     {

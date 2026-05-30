@@ -40,6 +40,8 @@ public static class JobExecutionProgressAggregator
             : AggregateEtaSeconds(
                 aggregateStructuredEta,
                 list.Select(s => s.CautiousEtaSeconds));
+        var etaConfidence = AggregateConfidence(list, etaSeconds);
+        var etaRange = EtaRangeFor(etaSeconds, etaConfidence);
 
         return new JobExecutionProgressDto(
             TotalCopyBytes: totalBytes,
@@ -56,7 +58,9 @@ public static class JobExecutionProgressAggregator
             RemainingVerifyBytes: remainingVerifyBytes,
             CurrentVerifyMegabytesPerSecond: currentVerify,
             OneMinuteVerifyMegabytesPerSecond: averageVerify,
-            EtaConfidence: AggregateConfidence(list, etaSeconds));
+            EtaConfidence: etaConfidence,
+            CautiousEtaLowerBoundSeconds: etaRange?.LowerSeconds,
+            CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds);
     }
 
     private static double? SumPositive(IEnumerable<double?> values)
@@ -147,4 +151,23 @@ public static class JobExecutionProgressAggregator
             .ToArray();
         return confidences.Length == 0 ? EstimateConfidence.None : confidences.Min();
     }
+
+    private static EtaRange? EtaRangeFor(double? etaSeconds, EstimateConfidence confidence)
+    {
+        if (etaSeconds is null || confidence == EstimateConfidence.None)
+            return null;
+
+        var value = Math.Max(0d, etaSeconds.Value);
+        var (low, high) = confidence switch
+        {
+            EstimateConfidence.Low => (0.50d, 2.00d),
+            EstimateConfidence.Medium => (0.75d, 1.50d),
+            EstimateConfidence.High => (0.90d, 1.20d),
+            _ => (1.00d, 1.00d)
+        };
+
+        return new EtaRange(value * low, value * high);
+    }
+
+    private sealed record EtaRange(double LowerSeconds, double UpperSeconds);
 }

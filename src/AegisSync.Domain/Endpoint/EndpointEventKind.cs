@@ -6,6 +6,7 @@ public enum EndpointEventKind
 {
     Claimed,
     HashingStarted,
+    HashingProgress,
     HashingCompleted,
     VerifySucceeded,
     VerifyFailed,

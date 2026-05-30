@@ -49,7 +49,7 @@ rootCommand.Add(ExecuteCommand.Build(
     trust =>
     {
         var staging = new MasterStagingService(fs, markerWriter, clock, trust);
-        var inner = new StagedTransferExecutor(fs, staging, endpointResultReader, clock);
+        var inner = new StagedTransferExecutor(fs, staging, endpointResultReader, clock, endpointClaimLog: claimEventLog);
         return new ResumableStagedExecutor(inner, clock);
     },
     reportBuilder,

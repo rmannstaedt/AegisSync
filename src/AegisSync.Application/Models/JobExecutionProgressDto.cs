@@ -15,7 +15,9 @@ public sealed record JobExecutionProgressDto(
     long RemainingVerifyBytes = 0,
     double? CurrentVerifyMegabytesPerSecond = null,
     double? OneMinuteVerifyMegabytesPerSecond = null,
-    EstimateConfidence EtaConfidence = EstimateConfidence.None);
+    EstimateConfidence EtaConfidence = EstimateConfidence.None,
+    double? CautiousEtaLowerBoundSeconds = null,
+    double? CautiousEtaUpperBoundSeconds = null);
 
 public enum EstimateConfidence
 {

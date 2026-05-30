@@ -728,8 +728,8 @@ public partial class JobDetailsViewModel : ObservableObject
         var verifyText = progress.TotalVerifyBytes > 0
             ? $"  Verify: {FormatBytes(progress.VerifiedBytes)} of {FormatBytes(progress.TotalVerifyBytes)} checked ({FormatBytes(progress.RemainingVerifyBytes)} remaining)"
             : "";
-        var verifyRate = progress.OneMinuteVerifyMegabytesPerSecond is > 0
-            ? $", verify last minute {FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)}"
+        var verifyRate = progress.TotalVerifyBytes > 0
+            ? $", verify now {FormatRate(progress.CurrentVerifyMegabytesPerSecond)}, verify last minute {FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)}"
             : "";
         return $"Transfer: {FormatBytes(progress.CopiedBytes)} of {FormatBytes(progress.TotalCopyBytes)} copied ({FormatBytes(progress.RemainingCopyBytes)} remaining){verifyText}  Speed: copy now {FormatCurrentRate(progress)}, {FormatAverageRate(progress)}{verifyRate}  Run ETA: {FormatEta(progress, isPaused)}";
     }
@@ -758,9 +758,19 @@ public partial class JobDetailsViewModel : ObservableObject
     private static string FormatEta(JobExecutionProgressDto progress, bool isPaused) =>
         progress.IsProgressStale && progress.RemainingCopyBytes > 0 && !isPaused
             ? "unknown"
-            : FormatEta(progress.CautiousEtaSeconds, progress.EtaConfidence, isPaused);
+            : FormatEta(
+                progress.CautiousEtaSeconds,
+                progress.CautiousEtaLowerBoundSeconds,
+                progress.CautiousEtaUpperBoundSeconds,
+                progress.EtaConfidence,
+                isPaused);
 
-    private static string FormatEta(double? seconds, EstimateConfidence confidence, bool isPaused = false)
+    private static string FormatEta(
+        double? seconds,
+        double? lowerSeconds,
+        double? upperSeconds,
+        EstimateConfidence confidence,
+        bool isPaused = false)
     {
         if (seconds is null)
             return isPaused ? "estimating (paused)" : "estimating";
@@ -768,28 +778,40 @@ public partial class JobDetailsViewModel : ObservableObject
         if (value <= 0)
             return isPaused ? "complete (paused)" : "complete";
 
-        string text;
-        if (value < 60)
+        var text = ShouldShowEtaRange(lowerSeconds, upperSeconds, confidence)
+            ? $"about {FormatEtaDuration(lowerSeconds!.Value)}-{FormatEtaDuration(upperSeconds!.Value)}"
+            : $"about {FormatEtaDuration(value)}";
+        text = confidence switch
         {
-            text = $"about {Math.Ceiling(value):N0} sec";
-        }
-        else if (value < 3600)
-        {
-            text = $"about {Math.Ceiling(value / 60):N0} min";
-        }
-        else
-        {
-            var hours = Math.Floor(value / 3600);
-            var minutes = Math.Ceiling((value - hours * 3600) / 60);
-            text = minutes <= 0
-            ? $"about {hours:N0} h"
-            : $"about {hours:N0} h {minutes:N0} min";
-        }
-
-        text = confidence == EstimateConfidence.Low
-            ? $"{text} (low confidence)"
-            : text;
+            EstimateConfidence.Low => $"{text} (low confidence)",
+            EstimateConfidence.Medium => $"{text} (medium confidence)",
+            _ => text
+        };
         return isPaused ? $"{text} (paused)" : text;
+    }
+
+    private static bool ShouldShowEtaRange(
+        double? lowerSeconds,
+        double? upperSeconds,
+        EstimateConfidence confidence) =>
+        confidence != EstimateConfidence.High &&
+        lowerSeconds is { } low &&
+        upperSeconds is { } high &&
+        high > low;
+
+    private static string FormatEtaDuration(double seconds)
+    {
+        var value = Math.Max(0, seconds);
+        if (value < 60)
+            return $"{Math.Ceiling(value):N0} sec";
+        if (value < 3600)
+            return $"{Math.Ceiling(value / 60):N0} min";
+
+        var hours = Math.Floor(value / 3600);
+        var minutes = Math.Ceiling((value - hours * 3600) / 60);
+        return minutes <= 0
+            ? $"{hours:N0} h"
+            : $"{hours:N0} h {minutes:N0} min";
     }
 
     private static string DisplayEventSubject(ActionEventDto ev) =>

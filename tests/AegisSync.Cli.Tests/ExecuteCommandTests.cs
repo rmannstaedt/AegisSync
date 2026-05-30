@@ -263,7 +263,10 @@ public sealed class ExecuteCommandTests
     {
         public string AlgorithmName => "TEST";
 
-        public Task<HashOutcome> ComputeAsync(string absolutePath, CancellationToken cancellationToken = default) =>
+        public Task<HashOutcome> ComputeAsync(
+            string absolutePath,
+            CancellationToken cancellationToken = default,
+            IProgress<HashProgress>? progress = null) =>
             throw new NotSupportedException();
     }
 

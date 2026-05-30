@@ -33,7 +33,7 @@ public sealed class FakeEndpointClaimEventLog : IEndpointClaimEventLog
         string logFilePath,
         [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        if (!_events.TryGetValue(logFilePath, out var list)) yield break;
+        if (!TryGetEvents(logFilePath, out var list)) yield break;
         foreach (var ev in list)
         {
             yield return ev;
@@ -43,4 +43,23 @@ public sealed class FakeEndpointClaimEventLog : IEndpointClaimEventLog
 
     public bool Exists(string logFilePath) =>
         _fs is not null ? _fs.FileExists(logFilePath) : _events.ContainsKey(logFilePath);
+
+    private bool TryGetEvents(string logFilePath, out List<EndpointClaimEvent> events)
+    {
+        if (_events.TryGetValue(logFilePath, out events!))
+            return true;
+
+        var fileName = System.IO.Path.GetFileName(logFilePath);
+        foreach (var (path, list) in _events)
+        {
+            if (StringComparer.OrdinalIgnoreCase.Equals(System.IO.Path.GetFileName(path), fileName))
+            {
+                events = list;
+                return true;
+            }
+        }
+
+        events = [];
+        return false;
+    }
 }

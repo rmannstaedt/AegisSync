@@ -15,6 +15,7 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
     private readonly IClock _clock;
     private readonly StagedTransferExecutorOptions _options;
     private readonly IJobPauseController? _pauseController;
+    private readonly IEndpointClaimEventLog? _endpointClaimLog;
 
     public StagedTransferExecutor(
         IFileSystem fs,
@@ -22,7 +23,8 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         IEndpointResultReader resultReader,
         IClock clock,
         StagedTransferExecutorOptions? options = null,
-        IJobPauseController? pauseController = null)
+        IJobPauseController? pauseController = null,
+        IEndpointClaimEventLog? endpointClaimLog = null)
     {
         _fs = fs;
         _stagingService = stagingService;
@@ -30,6 +32,7 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         _clock = clock;
         _options = options ?? new StagedTransferExecutorOptions();
         _pauseController = pauseController;
+        _endpointClaimLog = endpointClaimLog;
     }
 
     public async Task ExecuteAsync(
@@ -186,7 +189,7 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
             "Awaiting endpoint result.",
             new() { ["markerPath"] = stage.MarkerPath }, recordState, ct);
 
-        var pollOutcome = await PollForResultAsync(endpointJobs, job.RunId, action.ActionId, ct);
+        var pollOutcome = await PollForResultAsync(endpointJobs, job, action, ct);
 
         switch (pollOutcome.Kind)
         {
@@ -250,15 +253,20 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         EndpointFailure? Failure);
 
     private async Task<PollResult> PollForResultAsync(
-        string endpointJobs, string runId, string actionId, CancellationToken ct)
+        string endpointJobs, JobHandle job, SyncAction action, CancellationToken ct)
     {
+        var runId = job.RunId;
+        var actionId = action.ActionId;
         var completedPath = EndpointJobLayout.CompletedResultPath(endpointJobs, runId, actionId);
         var failurePath = EndpointJobLayout.FailedFailurePath(endpointJobs, runId, actionId);
         var deadline = _clock.UtcNow + _options.PerActionTimeout;
+        long lastReportedVerifyBytes = 0;
 
         while (_clock.UtcNow < deadline)
         {
             ct.ThrowIfCancellationRequested();
+            lastReportedVerifyBytes = await MirrorEndpointVerificationProgressAsync(
+                endpointJobs, job, action, lastReportedVerifyBytes, ct);
 
             if (_fs.FileExists(completedPath))
             {
@@ -285,6 +293,100 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         }
 
         return new PollResult(PollResultKind.Timeout, null, null);
+    }
+
+    private async Task<long> MirrorEndpointVerificationProgressAsync(
+        string endpointJobs,
+        JobHandle job,
+        SyncAction action,
+        long lastReportedBytes,
+        CancellationToken ct)
+    {
+        if (_endpointClaimLog is null)
+            return lastReportedBytes;
+
+        var latest = await TryReadLatestEndpointHashProgressAsync(endpointJobs, job.RunId, action.ActionId, ct);
+        if (latest is null || latest.BytesHashed <= lastReportedBytes)
+            return lastReportedBytes;
+
+        await EmitVerificationProgressAsync(job, action, latest, ct);
+        return latest.BytesHashed;
+    }
+
+    private async Task<HashProgress?> TryReadLatestEndpointHashProgressAsync(
+        string endpointJobs,
+        string runId,
+        string actionId,
+        CancellationToken ct)
+    {
+        if (_endpointClaimLog is null)
+            return null;
+
+        HashProgress? latest = null;
+        foreach (var logPath in EndpointClaimLogCandidatePaths(endpointJobs, runId, actionId))
+        {
+            if (!_endpointClaimLog.Exists(logPath))
+                continue;
+
+            await foreach (var ev in _endpointClaimLog.ReadAllAsync(logPath, ct))
+            {
+                if (ev.Kind != EndpointEventKind.HashingProgress ||
+                    !string.Equals(ev.RunId, runId, StringComparison.Ordinal) ||
+                    !string.Equals(ev.ActionId, actionId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var sample = ReadHashProgressSample(ev);
+                if (sample is not null &&
+                    (latest is null || sample.BytesHashed > latest.BytesHashed))
+                {
+                    latest = sample;
+                }
+            }
+        }
+
+        return latest;
+    }
+
+    private static IEnumerable<string> EndpointClaimLogCandidatePaths(
+        string endpointJobs,
+        string runId,
+        string actionId)
+    {
+        var fileName = EndpointJobLayout.ClaimEventLogFileName(runId, actionId);
+        yield return Path.Combine(EndpointJobLayout.Working(endpointJobs), fileName);
+        yield return Path.Combine(EndpointJobLayout.Completed(endpointJobs, runId, actionId), fileName);
+        yield return Path.Combine(EndpointJobLayout.Failed(endpointJobs, runId, actionId), fileName);
+    }
+
+    private static HashProgress? ReadHashProgressSample(EndpointClaimEvent ev)
+    {
+        if (ev.Details is null ||
+            !ev.Details.TryGetValue("bytesHashed", out var rawBytes) ||
+            !long.TryParse(
+                rawBytes,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var bytesHashed) ||
+            bytesHashed <= 0)
+        {
+            return null;
+        }
+
+        long? totalBytes = null;
+        if (ev.Details.TryGetValue("totalBytes", out var rawTotal) &&
+            long.TryParse(
+                rawTotal,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var parsedTotal) &&
+            parsedTotal > 0)
+        {
+            totalBytes = parsedTotal;
+        }
+
+        return new HashProgress(bytesHashed, totalBytes);
     }
 
     private static bool HasDrifted(SyncAction action, FileMetadataSnapshot meta)
@@ -369,6 +471,30 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
             {
                 ["bytesCopied"] = sample.BytesCopied.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 ["totalBytes"] = totalBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            },
+            ct);
+    }
+
+    private async Task EmitVerificationProgressAsync(
+        JobHandle job,
+        SyncAction action,
+        HashProgress sample,
+        CancellationToken ct)
+    {
+        if (sample.BytesHashed <= 0)
+            return;
+
+        var totalBytes = sample.TotalBytes ?? action.ExpectedSizeBytes ?? sample.BytesHashed;
+        await EmitAsync(
+            job,
+            action,
+            ActionState.DestinationVerifying,
+            ActionState.DestinationVerifying,
+            $"Verification progress: {FormatBytes(sample.BytesHashed)} of {FormatBytes(totalBytes)} checked.",
+            new Dictionary<string, string>
+            {
+                ["verifyBytes"] = sample.BytesHashed.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["verifyTotalBytes"] = totalBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)
             },
             ct);
     }

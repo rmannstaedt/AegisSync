@@ -15,6 +15,8 @@ public class StagedTransferExecutorTests
         public required StagedTransferExecutor Executor { get; init; }
         public required FakeActionEventLog EventLog { get; init; }
         public required JobHandle Job { get; init; }
+        public required FakeEndpointClaimEventLog ClaimLog { get; init; }
+        public required FakeHashCalculator Hasher { get; init; }
     }
 
     // Builds a harness whose AfterStageAsync hook synchronously pumps the endpoint after each
@@ -56,7 +58,13 @@ public class StagedTransferExecutorTests
             }
         };
 
-        var executor = new StagedTransferExecutor(fs, stagingService, resultReader, clock, options);
+        var executor = new StagedTransferExecutor(
+            fs,
+            stagingService,
+            resultReader,
+            clock,
+            options,
+            endpointClaimLog: claimLog);
         var eventLog = new FakeActionEventLog();
         var job = new JobHandle
         {
@@ -69,7 +77,13 @@ public class StagedTransferExecutorTests
 
         return new TestHarness
         {
-            Fs = fs, Endpoint = endpoint, Executor = executor, EventLog = eventLog, Job = job
+            Fs = fs,
+            Endpoint = endpoint,
+            Executor = executor,
+            EventLog = eventLog,
+            Job = job,
+            ClaimLog = claimLog,
+            Hasher = hasher
         };
     }
 
@@ -124,6 +138,31 @@ public class StagedTransferExecutorTests
         Assert.Equal((ActionState.DestinationVerifying, ActionState.Finalized), transitions[3]);
 
         Assert.True(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "file.bin")));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_MirrorsEndpointHashProgressIntoMasterVerificationProgress()
+    {
+        var bytes = "hello-staged-progress"u8.ToArray();
+        var plan = PlanWith(CopyAction("act-0001", "file.bin", bytes));
+        var harness = Build(plan, new PathAllowlist([RightRoot]), seed =>
+        {
+            seed.AddFile(System.IO.Path.Combine(LeftRoot, "file.bin"), bytes, T1);
+        });
+        var reportedBytes = bytes.Length / 2;
+        harness.Hasher.OnCompute = (_, progress) =>
+            progress?.Report(new HashProgress(reportedBytes, bytes.Length));
+
+        await harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+
+        var ev = Assert.Single(harness.EventLog.Events, e =>
+            e.FromState == ActionState.DestinationVerifying &&
+            e.ToState == ActionState.DestinationVerifying);
+        Assert.Equal("act-0001", ev.ActionId);
+        Assert.Equal(reportedBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ev.Details?["verifyBytes"]);
+        Assert.Equal(bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ev.Details?["verifyTotalBytes"]);
     }
 
     [Fact]

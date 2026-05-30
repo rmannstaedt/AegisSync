@@ -186,7 +186,7 @@ any earlier status snapshot.
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
 | 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; Grouped by Folder and Folder tree modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final run summary; and one Run action for the reviewed combined plan. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
-| 9.1 | Partially implemented | Live copy byte sampling, UI-neutral progress snapshots, copy/verify bytes, current and one-minute copy MB/s, completed-verification average, cautious structured ETA, WPF execution display, and focused tests. | Endpoint-side live verification byte sampling, ETA ranges, richer confidence display, and historical performance remain later refinements. |
+| 9.1 | Implemented for the current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, copy/verify bytes, current and one-minute copy/verify MB/s, cautious structured ETA with confidence/ranges, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
 | 9.2 | Outstanding | Existing preflight has basic path/access/writability checks and an estimated free-space check where calculable. | Add a hard destination-space preflight gate with per-volume peak-space accounting, a minimum 1 MB post-step free-space buffer, and execution ordering that can use only explicit approved space-releasing actions. |
 | 9.3 | Outstanding | The current master executor processes approved staged actions sequentially and waits for endpoint verification/finalization before starting the next copy. | Add bounded concurrent staged execution so the master can copy later files while the endpoint verifies/finalizes earlier files, with safe pause/cancel/resume, peak-space-aware scheduling, and pipelined ETA. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
@@ -201,7 +201,7 @@ any earlier status snapshot.
 2. **Staged transfer with master and endpoint roles** — Phases 4–7. In-process first; then split across two service-host processes; then resumable.
 3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, 8.6, and 8.7. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, suspicious-plan guards, and the combined folder-structured sync-plan review workspace.
 
-Phase 8.7 is implemented for the current product surface. Phase 9.1 is partially implemented.
+Phase 8.7 and Phase 9.1 are implemented for the current product surface.
 Phase 9.2, Phase 9.3, and Phases 10+ are still outstanding advanced features and hardening, with a
 few forward-compatible schema hooks already present.
 
@@ -211,17 +211,15 @@ The implementation plan review on 2026-05-28 leaves the following major outstand
 
 1. Keep the deferred Phase 8.6 safety follow-ups queued until their prerequisite product surfaces
    exist: delete-wave detection and scheduled-job guard coverage.
-2. Finish Phase 9.1 live execution progress: endpoint-side live verification sampling, richer ETA
-   confidence/range display, and remaining WPF/service polish.
-3. Implement Phase 9.2 destination-space preflight safety: block runs that cannot leave at least
+2. Implement Phase 9.2 destination-space preflight safety: block runs that cannot leave at least
    a 1 MB free-space buffer on each affected destination volume throughout the scheduled run; use
    only explicit approved deletes or shrinking replacements as space-releasing inputs; and keep the
    scheduling policy in Application/master-service code.
-4. Implement Phase 9.3 bounded concurrent staged execution: allow master copy work, endpoint
+3. Implement Phase 9.3 bounded concurrent staged execution: allow master copy work, endpoint
    verification, and finalization to overlap within a peak-space-aware in-flight limit; keep
    pause/cancel/resume deterministic; and switch ETA to the pipelined model from
    `docs/AegisSync-Performance-Evaluation-Design.md`.
-5. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
+4. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
    and tests.
 6. Implement Phase 11 one-way right-to-left planning and execution.
 7. Implement Phase 12 durable baseline state for future two-way sync.
@@ -1878,12 +1876,11 @@ Run deep verify against a known-good and a known-bad fixture; observe explicit s
 
 ## Phase 9.1 — Live execution progress and ETA
 
-Status: partially implemented. The Jobs page shows action counts, one live row per file based on
-state-transition events, throttled in-flight copy byte progress, current and last-minute copy
-throughput, verified-byte progress where known, completed-verification average throughput, and a
-cautious structured ETA owned by Application/master-service code. Endpoint-side live verification
-byte sampling, ETA ranges, richer confidence display, and historical performance remain later
-refinements.
+Status: implemented for the current product surface. The Jobs page shows action counts, one live
+row per file based on state-transition events, throttled in-flight copy and endpoint-verification
+byte progress, current and last-minute copy/verify throughput, verified-byte progress, and a
+cautious structured ETA with confidence/ranges owned by Application/master-service code. Historical
+performance remains a later refinement.
 
 ### Purpose
 
@@ -1896,9 +1893,8 @@ names.
 
 - Add lightweight, throttled byte-sampling hooks to streaming copy/hash paths. Counter updates may
   happen per buffer, but published progress must be throttled and compact.
-- Add endpoint verification/hash sampling where practical. Until endpoint-side live hash sampling is
-  implemented, verification ETA must be labelled as lower confidence and may use completed-action
-  samples.
+- Add endpoint verification/hash sampling where practical. Verification ETA remains lower confidence
+  until enough endpoint-side byte samples or completed-action timings exist.
 - Add an Application-owned progress snapshot model for action counts, copied/verified bytes,
   current phase, current MB/s, rolling one-minute MB/s, ETA, and confidence.
 - Expose progress snapshots through the master control surface, either by extending the job-status
@@ -1907,8 +1903,8 @@ names.
   it must not parse action-event messages or perform long-running work.
 - Update the WPF run/details surface to show current MB/s, one-minute average MB/s, ETA, and clear
   `estimating...` states.
-- Keep high-frequency samples out of append-only action-event logs. Durable logs remain for state
-  transitions; progress snapshots may be in-memory and/or coarse persisted state.
+- Keep high-frequency per-buffer samples out of append-only action-event logs. Durable logs may
+  contain compact, throttled progress samples, not every buffer update.
 - Use `docs/AegisSync-Performance-Evaluation-Design.md` as the design guide. Historical
   folder-pair performance and diagnostics are later extensions, not part of this phase.
 
@@ -1950,8 +1946,7 @@ While a reviewed run is executing, WPF shows:
 
 - Historical per-folder-pair performance is not required in this phase.
 - File-size buckets, anomaly detection, and benchmark commands are later refinements.
-- ETA for endpoint verification may be lower confidence until endpoint-side hash progress is
-  reported live.
+- Historical report-level performance comparison remains outside this phase.
 - Throttling/low-priority IO remains Phase 14 operational hardening.
 
 ### Automated tests

@@ -210,13 +210,15 @@ static async Task<int> RunMasterAsync(
     var markerWriter = new JsonReadyMarkerWriter();
     var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);
     var endpointResultReader = new JsonEndpointResultReader();
+    var claimEventLog = new JsonlEndpointClaimEventLog();
     var abandonedReader = new JsonAbandonedRecordReader();
     var stagingService = new MasterStagingService(fs, markerWriter, clock, markerTrust);
     var pauseController = new InMemoryJobPauseController();
     var innerExecutor = new StagedTransferExecutor(
         fs, stagingService, endpointResultReader, clock,
         new StagedTransferExecutorOptions { PerActionTimeout = TimeSpan.FromHours(2) },
-        pauseController);
+        pauseController,
+        claimEventLog);
     var executor = new ResumableStagedExecutor(innerExecutor, clock);
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();

@@ -8,6 +8,8 @@ public sealed record ProcessOutcome(
 
 public sealed class EndpointService
 {
+    private static readonly TimeSpan HashProgressSampleInterval = TimeSpan.FromSeconds(1);
+
     private readonly IFileSystem _fs;
     private readonly IHashCalculator _hashCalculator;
     private readonly IReadyMarkerReader _markerReader;
@@ -183,7 +185,7 @@ public sealed class EndpointService
 
         await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.HashingStarted,
             "Hashing staged payload."), cancellationToken);
-        var hashOutcome = await _hashCalculator.ComputeAsync(marker.StagedPayloadPath, cancellationToken);
+        var hashOutcome = await HashWithProgressAsync(marker, workingLogPath, cancellationToken);
         await _claimLog.AppendAsync(workingLogPath, Event(marker, EndpointEventKind.HashingCompleted,
             $"hash={hashOutcome.Hash}, status={hashOutcome.Status}"), cancellationToken);
 
@@ -227,15 +229,112 @@ public sealed class EndpointService
             "Finalized.");
     }
 
-    private EndpointClaimEvent Event(ReadyMarker marker, EndpointEventKind kind, string message) =>
+    private async Task<HashOutcome> HashWithProgressAsync(
+        ReadyMarker marker,
+        string workingLogPath,
+        CancellationToken cancellationToken)
+    {
+        var progress = new LatestHashProgress();
+        var hashTask = _hashCalculator.ComputeAsync(marker.StagedPayloadPath, cancellationToken, progress);
+
+        while (true)
+        {
+            var completed = await Task.WhenAny(hashTask, Task.Delay(HashProgressSampleInterval, cancellationToken));
+            if (progress.TryGetChanged(out var sample))
+                await EmitHashProgressAsync(marker, workingLogPath, sample, cancellationToken);
+
+            if (completed == hashTask)
+                return await hashTask;
+
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+    }
+
+    private Task EmitHashProgressAsync(
+        ReadyMarker marker,
+        string workingLogPath,
+        HashProgress sample,
+        CancellationToken cancellationToken)
+    {
+        if (sample.BytesHashed <= 0)
+            return Task.CompletedTask;
+
+        var totalBytes = sample.TotalBytes ?? marker.ExpectedSizeBytes;
+        return _claimLog.AppendAsync(
+            workingLogPath,
+            Event(
+                marker,
+                EndpointEventKind.HashingProgress,
+                $"Hash progress: {FormatBytes(sample.BytesHashed)} of {FormatBytes(totalBytes)} checked.",
+                new Dictionary<string, string>
+                {
+                    ["bytesHashed"] = sample.BytesHashed.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    ["totalBytes"] = totalBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                }),
+            cancellationToken);
+    }
+
+    private EndpointClaimEvent Event(
+        ReadyMarker marker,
+        EndpointEventKind kind,
+        string message,
+        IReadOnlyDictionary<string, string>? details = null) =>
         new()
         {
             RunId = marker.RunId,
             ActionId = marker.ActionId,
             Timestamp = _clock.UtcNow,
             Kind = kind,
-            Message = message
+            Message = message,
+            Details = details
         };
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        var unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return unit == 0
+            ? $"{bytes:N0} {units[unit]}"
+            : $"{value:N1} {units[unit]}";
+    }
+
+    private sealed class LatestHashProgress : IProgress<HashProgress>
+    {
+        private readonly object _gate = new();
+        private HashProgress? _latest;
+        private long _lastReportedBytes;
+
+        public void Report(HashProgress value)
+        {
+            lock (_gate)
+            {
+                _latest = value;
+            }
+        }
+
+        public bool TryGetChanged(out HashProgress sample)
+        {
+            lock (_gate)
+            {
+                if (_latest is { } latest && latest.BytesHashed > _lastReportedBytes)
+                {
+                    _lastReportedBytes = latest.BytesHashed;
+                    sample = latest;
+                    return true;
+                }
+            }
+
+            sample = new HashProgress(0, null);
+            return false;
+        }
+    }
 
     private string? CheckDestinationPrecondition(ReadyMarker marker)
     {
