@@ -17,6 +17,27 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_EmptyAfterInitialLoad_DoesNotBlinkLoadingOverlay()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+        Assert.Empty(vm.JobDefinitions);
+        Assert.False(vm.IsLoading);
+
+        client.ListProfilesDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListProfilesRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var refresh = vm.RefreshAsync();
+        await client.ListProfilesRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.False(vm.IsLoading);
+
+        client.ListProfilesDelayGate.SetResult();
+        await refresh;
+    }
+
+    [Fact]
     public async Task Refresh_PaintsDefinitionsBeforeRunHistoryCompletes()
     {
         var client = new FakeMasterControlClient();

@@ -10,6 +10,7 @@ public partial class JobsListViewModel : ObservableObject
     private int _selectionChangeVersion;
     private CancellationTokenSource? _selectionLoadCts;
     private bool _isRefreshingRows;
+    private bool _hasCompletedInitialRefresh;
     private PendingRunSelection? _pendingRunSelection;
 
     public JobDetailsViewModel? Details { get; }
@@ -54,8 +55,9 @@ public partial class JobsListViewModel : ObservableObject
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
     {
-        IsLoading = true;
-        var isInitialLoad = JobDefinitions.Count == 0;
+        var isInitialLoad = !_hasCompletedInitialRefresh;
+        if (isInitialLoad)
+            IsLoading = true;
         ErrorMessage = null;
         try
         {
@@ -143,6 +145,7 @@ public partial class JobsListViewModel : ObservableObject
         }
         finally
         {
+            _hasCompletedInitialRefresh = true;
             IsLoading = false;
             IsRunsLoading = false;
         }
