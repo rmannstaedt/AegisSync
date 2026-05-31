@@ -30,8 +30,9 @@ AEGIS
 
 ## Restart Handoff — 2026-05-31
 
-Treat the current worktree and repository docs as the source of truth. At the start of the
-documentation refresh, `git status --short` was clean.
+Treat the current worktree and repository docs as the source of truth. At the start of the latest
+handoff-generation run, `git status --short` and `git diff --stat` were clean. This handoff update
+modifies only `.ai/context/HANDOFF.md`.
 
 Current implementation state:
 
@@ -63,10 +64,37 @@ Recent safety/code-review hardening now in the tree:
   directory level before yielding entries.
 - CLI `execute` updates `job.json` to `Running` and then to the terminal outcome.
 
+Recent planning/context work now in the tree:
+
+- `.ai/skills/implementation-plan-runner.md` exists and should be used for staged active plans.
+- `AGENTS.md`, `docs/PROJECT-GUIDE.md`, and related `.ai` context now point agents toward active
+  implementation plans and the runner process.
+- Active implementation plans exist under `.ai/implementation-plans/active/`:
+  - `2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
+  - `2026-05-31-staged-execution-scheduling-boundaries-plan.md`
+  - `2026-05-31-live-progress-projection-plan.md`
+  - `2026-05-31-plan-review-presentation-decomposition-plan.md`
+- These are plans only. Do not infer that the implementation stages have been run.
+- The setup-data reset plan has open questions that block Stage 1 until answered or explicitly
+  deferred. The other plans start with behavior-preserving characterization/design stages.
+
 ## Current Recommended Next Step
 
-Check for active implementation plans in the `.ai/implementation-plans/active/` folder. If none exist or they are not relevant,
-the next product slice is still Phase 9.2:
+Start the next thread by reading the active plans in `.ai/implementation-plans/active/` and asking
+which one the user wants to run. Use `.ai/skills/implementation-plan-runner.md`; do not run multiple
+active plans without explicit approval.
+
+The strongest candidates are:
+
+1. Resolve the open questions in the setup-data reset plan, then run Stage 1.
+2. Run Stage 1 of the staged execution scheduling boundaries plan to characterize and protect the
+   sequential executor before Phase 9.2/9.3 work.
+3. Run Stage 1 of the live progress projection plan if progress polling cost or Phase 9.3 readiness
+   is the priority.
+4. Run Stage 1 of the plan-review Presentation decomposition plan if UI refactor risk is the
+   priority.
+
+If no active plan is selected, the next product slice is still Phase 9.2:
 
 1. Implement hard destination-space preflight safety with per-volume peak-space accounting.
 2. Preserve a minimum 1 MB free-space buffer after every simulated step.
@@ -133,9 +161,27 @@ For Phase 9.3, also inspect:
 
 ## Verification Status
 
-No build or test run is required for documentation-only changes. For the recent code hardening, the
-relevant source and tests exist in the tree; run focused tests plus a full solution test before the
-next implementation commit:
+No build or test run is required for documentation-only changes. The latest handoff-generation run
+performed documentation/status inspection only.
+
+Commands run during the latest handoff-generation update:
+
+```powershell
+git status --short
+git diff --stat
+Get-Content .ai\skills\handoff-generation.md
+Get-Content .ai\context\HANDOFF.md
+Get-Content README.md
+Get-Content AGENTS.md
+Get-Content docs\PROJECT-GUIDE.md
+Get-Content .ai\context\architecture.md
+Get-Content .ai\context\decisions.md
+Get-Content .ai\context\progress.md
+Get-ChildItem .ai\implementation-plans\active
+```
+
+For the recent code hardening, the relevant source and tests exist in the tree; run focused tests
+plus a full solution test before the next implementation commit:
 
 ```powershell
 dotnet build AegisSync.slnx -nodeReuse:false
