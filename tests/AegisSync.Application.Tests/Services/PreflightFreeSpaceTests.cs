@@ -147,6 +147,27 @@ public class PreflightFreeSpaceTests
         Assert.Contains("MiB", err.Message);
     }
 
+    [Fact]
+    public void Run_WithMissingDestination_StillChecksTargetVolumeFreeSpace()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\ExistingParent");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 100L * 1024 * 1024; // 100 MiB
+
+        var profile = ProfileWithPair(@"C:\Left", @"C:\ExistingParent\NewRight");
+        var plan = PlanWith(@"C:\Left", @"C:\ExistingParent\NewRight",
+            ("big.bin", 200L * 1024 * 1024)); // 200 MiB
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs", plan);
+
+        Assert.Contains(results, r => r.Code == "PREFLIGHT_RIGHT_MISSING"
+            && r.Severity == PreflightSeverity.Warning);
+        var err = Assert.Single(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
+        Assert.Equal(@"C:\ExistingParent\NewRight", err.Subject);
+    }
+
     [Theory]
     [InlineData(0L, "0 B")]
     [InlineData(1023L, "1023 B")]

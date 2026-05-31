@@ -143,6 +143,58 @@ public sealed class SubmitProtocolTests : IDisposable
     }
 
     [Fact]
+    public async Task FileSubmitQueue_FailAsync_MovesClaimToFailedSubmissions()
+    {
+        var request = new SubmitRequest
+        {
+            RunId = "run-1",
+            PlanPath = @"C:\tmp\missing-plan.json",
+            SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
+        };
+        await SubmitProtocol.WriteAsync(request, _dir.Root);
+
+        var queue = new FileSubmitQueue(_dir.Root);
+        var claim = await queue.TryClaimAsync(Assert.Single(queue.ListPendingSubmitFiles()));
+        Assert.NotNull(claim);
+
+        var failureDir = await queue.FailAsync(claim!, "Could not read submitted plan.");
+
+        Assert.False(File.Exists(claim!.ProcessingPath));
+        Assert.StartsWith(Path.Combine(_dir.Root, "failed-submissions"), failureDir, StringComparison.OrdinalIgnoreCase);
+        Assert.True(File.Exists(Path.Combine(failureDir, Path.GetFileName(claim.ProcessingPath))));
+        var failureJsonPath = Path.Combine(failureDir, "failure.json");
+        Assert.True(File.Exists(failureJsonPath));
+
+        using var doc = System.Text.Json.JsonDocument.Parse(await File.ReadAllTextAsync(failureJsonPath));
+        var root = doc.RootElement;
+        Assert.Equal("run-1", root.GetProperty("runId").GetString());
+        Assert.Equal(request.PlanPath, root.GetProperty("planPath").GetString());
+        Assert.Equal("Could not read submitted plan.", root.GetProperty("message").GetString());
+        Assert.Empty(queue.ListPendingSubmitFiles());
+    }
+
+    [Fact]
+    public async Task FileSubmitQueue_TryFailUnreadableClaim_MovesMalformedClaimToFailedSubmissions()
+    {
+        var submitPath = Path.Combine(_dir.Root, "bad.submit.json");
+        await File.WriteAllTextAsync(submitPath, "{ definitely-not-json");
+
+        var queue = new FileSubmitQueue(_dir.Root);
+        var claim = await queue.TryClaimAsync(submitPath);
+
+        Assert.Null(claim);
+        var failureDir = await queue.TryFailUnreadableClaimAsync(
+            submitPath,
+            "Submit file could not be read after the master claimed it.");
+
+        Assert.NotNull(failureDir);
+        Assert.True(File.Exists(Path.Combine(failureDir!, "bad.processing.json")));
+        Assert.True(File.Exists(Path.Combine(failureDir, "failure.json")));
+        Assert.False(File.Exists(submitPath));
+        Assert.Empty(queue.ListOrphanedProcessingFiles());
+    }
+
+    [Fact]
     public void SubmitFileName_RejectsUnsafeRunId()
     {
         Assert.Throws<InvalidDataException>(() => SubmitProtocol.SubmitFileName(@"..\escape"));

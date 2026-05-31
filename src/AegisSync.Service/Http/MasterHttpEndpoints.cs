@@ -34,12 +34,13 @@ public static class MasterHttpEndpoints
         app.MapGet("/job-groups", async (
             IJobGroupStore groupStore,
             IJobStore jobStore,
+            IClock clock,
             CancellationToken ct) =>
         {
             var groups = await groupStore.ListAsync(ct);
             var dtos = new List<JobGroupSummaryDto>(groups.Count);
             foreach (var group in groups.OrderByDescending(g => g.CreatedAt))
-                dtos.Add(await ToGroupDtoAsync(group, jobStore, ct));
+                dtos.Add(await ToGroupDtoAsync(group, jobStore, clock, includeExecutionProgress: false, ct));
             return Results.Ok(dtos);
         });
 
@@ -47,6 +48,7 @@ public static class MasterHttpEndpoints
             string groupId,
             IJobGroupStore groupStore,
             IJobStore jobStore,
+            IClock clock,
             CancellationToken ct) =>
         {
             JobGroupRecord group;
@@ -54,7 +56,7 @@ public static class MasterHttpEndpoints
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-group-id", groupId }); }
             catch (InvalidDataException ex) { return Results.BadRequest(new { error = "invalid-group-id", detail = ex.Message }); }
 
-            return Results.Ok(await ToGroupDtoAsync(group, jobStore, ct));
+            return Results.Ok(await ToGroupDtoAsync(group, jobStore, clock, includeExecutionProgress: true, ct));
         });
 
         app.MapGet("/job-groups/{groupId}/definition", async (
@@ -100,13 +102,14 @@ public static class MasterHttpEndpoints
         });
 
         app.MapGet("/jobs/{runId}", async (
-            string runId, IJobStore jobStore, IJobPauseController pause, CancellationToken ct) =>
+            string runId, IJobStore jobStore, IJobPauseController pause, IClock clock, CancellationToken ct) =>
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
+            var progress = await JobExecutionProgressCalculator.CalculateAsync(job, clock.UtcNow, states, ct);
             return Results.Ok(new JobStatusDto(
                 RunId: job.RunId,
                 Status: job.Metadata.Status,
@@ -124,7 +127,8 @@ public static class MasterHttpEndpoints
                 IsPaused: pause.IsPaused(job.RunId),
                 IsCancelRequested: pause.IsCancelRequested(job.RunId),
                 DisplayName: job.Metadata.DisplayName,
-                JobDefinitionName: job.Metadata.ProfileId));
+                JobDefinitionName: job.Metadata.ProfileId,
+                ExecutionProgress: progress));
         });
 
         app.MapGet("/jobs/{runId}/definition", async (
@@ -422,11 +426,15 @@ public static class MasterHttpEndpoints
     private static async Task<JobGroupSummaryDto> ToGroupDtoAsync(
         JobGroupRecord group,
         IJobStore jobStore,
+        IClock clock,
+        bool includeExecutionProgress,
         CancellationToken ct)
     {
         var children = new List<JobGroupChildDto>(group.Children.Count);
+        var progressSnapshots = new List<JobExecutionProgressDto>(group.Children.Count);
         string? displayName = null;
         string? jobDefinitionName = null;
+        var now = clock.UtcNow;
         foreach (var child in group.Children)
         {
             JobStatus status = JobStatus.Created;
@@ -440,6 +448,12 @@ public static class MasterHttpEndpoints
                 lastUpdatedAt = job.Metadata.LastUpdatedAt;
                 displayName ??= job.Metadata.DisplayName;
                 jobDefinitionName ??= job.Metadata.ProfileId;
+                if (includeExecutionProgress)
+                {
+                    var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
+                    progressSnapshots.Add(
+                        await JobExecutionProgressCalculator.CalculateAsync(job, now, states, ct));
+                }
             }
             catch (DirectoryNotFoundException)
             {
@@ -465,6 +479,9 @@ public static class MasterHttpEndpoints
             GroupFolder: group.GroupFolder,
             Children: children,
             DisplayName: displayName,
-            JobDefinitionName: jobDefinitionName);
+            JobDefinitionName: jobDefinitionName,
+            ExecutionProgress: includeExecutionProgress
+                ? JobExecutionProgressAggregator.Aggregate(progressSnapshots)
+                : null);
     }
 }

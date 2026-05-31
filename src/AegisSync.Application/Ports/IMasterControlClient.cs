@@ -87,7 +87,8 @@ public sealed record JobStatusDto(
     bool IsPaused,
     bool IsCancelRequested,
     string? DisplayName = null,
-    string? JobDefinitionName = null);
+    string? JobDefinitionName = null,
+    JobExecutionProgressDto? ExecutionProgress = null);
 
 public sealed record JobRunDefinitionDto(
     string RunId,
@@ -103,7 +104,8 @@ public sealed record JobGroupSummaryDto(
     string GroupFolder,
     IReadOnlyList<JobGroupChildDto> Children,
     string? DisplayName = null,
-    string? JobDefinitionName = null);
+    string? JobDefinitionName = null,
+    JobExecutionProgressDto? ExecutionProgress = null);
 
 public sealed record JobGroupChildDto(
     string RunId,
@@ -175,7 +177,8 @@ public sealed record WizardTaskDto(
     PlanResultDto? PlanResult,
     PreflightResultDto? PreflightResult,
     string? ErrorMessage,
-    DeepVerificationResultDto? DeepVerificationResult = null);
+    DeepVerificationResultDto? DeepVerificationResult = null,
+    string? JobDefinitionName = null);
 
 public sealed record WizardTaskProgressDto(
     string? Stage,
@@ -217,7 +220,8 @@ public sealed record PlanActionDto(
     string Reason,
     long? ExpectedSizeBytes,
     string Approval = "Process",
-    long? ExpectedDestinationSizeBytes = null);
+    long? ExpectedDestinationSizeBytes = null,
+    string? Message = null);
 
 public sealed record PlanApprovalRequestDto(
     string PlanPath,

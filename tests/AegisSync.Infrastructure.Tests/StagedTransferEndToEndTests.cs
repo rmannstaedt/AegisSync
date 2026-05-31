@@ -47,7 +47,8 @@ public sealed class StagedTransferEndToEndTests : IDisposable
             {
                 PollInterval = TimeSpan.FromMilliseconds(50),
                 PerActionTimeout = TimeSpan.FromSeconds(30)
-            });
+            },
+            endpointClaimLog: claimLog);
 
         return new TestPieces(
             store, executor, runner,
@@ -185,7 +186,8 @@ public sealed class StagedTransferEndToEndTests : IDisposable
                     }
                     return Task.CompletedTask;
                 }
-            });
+            },
+            endpointClaimLog: claimLog);
 
         using var cts = new CancellationTokenSource();
         var runner = new EndpointRunner(endpoint, idlePollInterval: TimeSpan.FromMilliseconds(50));

@@ -57,6 +57,24 @@ public sealed class StreamingSha256HashCalculatorTests : IDisposable
     }
 
     [Fact]
+    public async Task ComputeAsync_LargeFile_ReportsProgressSamples()
+    {
+        var bytes = new byte[1024 * 1024 * 3 + 17];
+        new Random(43).NextBytes(bytes);
+        var path = _dir.CreateFile("progress.bin", bytes);
+        var samples = new List<HashProgress>();
+
+        var outcome = await _hasher.ComputeAsync(
+            path,
+            progress: new Progress<HashProgress>(samples.Add));
+
+        Assert.Equal(FileStatus.Ok, outcome.Status);
+        Assert.True(samples.Count > 1);
+        Assert.Equal(bytes.Length, samples[^1].BytesHashed);
+        Assert.Equal(bytes.Length, samples[^1].TotalBytes);
+    }
+
+    [Fact]
     public async Task ComputeAsync_DeterministicAcrossRuns()
     {
         var path = _dir.CreateFile("same.txt", "same content");

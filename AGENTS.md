@@ -24,7 +24,8 @@ For architecture, workflow, safety, persistence, service, endpoint, UI-boundary,
 - `docs/AegisSync-ImplementationPlan.md`
 - `docs/AegisSync-SystemArchitecture.md`
 
-For CLI-affecting changes (new commands, options, exit codes, artifact formats, or behaviour visible from `aegissync`), also read and keep in sync:
+For CLI-affecting changes (new commands, options, exit codes, artifact formats, or behaviour visible from `aegissync`),
+also read and keep in sync:
 
 - `docs/AegisSync-CliReference.md`
 
@@ -65,11 +66,12 @@ endpoint trust, optional restricted-path policy, suspicious-batch guards, or res
 
 Use skill files in `.ai/skills/` when the task matches and the files exist:
 
-- `.ai/skills/documentation-refresh.md` — update docs and context files.
 - `.ai/skills/architecture-review.md` — assess architecture, layering, ownership, topology, or drift.
 - `.ai/skills/code-review.md` — review changed code for bugs, regressions, safety issues, and verification gaps.
-- `.ai/skills/refactor-planning.md` — evaluate and plan a refactor before editing.
+- `.ai/skills/documentation-refresh.md` — update docs and context files.
 - `.ai/skills/handoff-generation.md` — prepare continuation context for a later session.
+- `.ai/skills/implementation-plan-runner.md` — execute a persistent implementation plan stage by stage.
+- `.ai/skills/refactor-planning.md` — evaluate and plan a refactor before editing.
 
 If the relevant skill file does not exist, follow the repository docs and the user's request directly.
 
@@ -86,7 +88,8 @@ If the relevant skill file does not exist, follow the repository docs and the us
 - Prefer inspectable artifacts: JSON, JSON Lines, Markdown, and HTML.
 - Use streaming file operations. Never load large file contents into memory.
 - Use cancellation tokens for long-running scan, hash, copy, verification, finalization, and service operations.
-- If `dotnet build` fails because the .NET 10 SDK is unavailable, report that clearly. Do not retarget or downgrade the project merely to make a local build pass.
+- If `dotnet build` fails because the .NET 10 SDK is unavailable, report that clearly. Do not retarget or downgrade the project
+  merely to make a local build pass.
 
 ## Layer rules
 
@@ -112,14 +115,16 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Do not put sync-policy decisions in Infrastructure.
 - Do not put transfer, hashing, verification, finalization, persistence, or sync-decision logic in `MainWindow.xaml.cs`.
 - Keep WPF code-behind limited to WPF-only view mechanics.
-- Keep endpoint services narrowly scoped. They verify trusted-master authorization, optionally enforce restricted-path policy, verify/finalize staged payloads, and write results; they do not decide sync policy independently.
+- Keep endpoint services narrowly scoped. They verify trusted-master authorization, optionally enforce restricted-path policy,
+  verify/finalize staged payloads, and write results; they do not decide sync policy independently.
 
 ## Critical runtime invariants
 
 - The UI controls and observes jobs; it does not perform long-running transfers.
 - The FIREBIRD master service owns approved job execution and durable job state.
 - The AEGIS endpoint service verifies staged payloads locally and finalizes them into destination paths.
-- Endpoint jobs must be authorized by the configured trusted-master/pairing mechanism. Optional restricted-path policy may further constrain local roots when enabled.
+- Endpoint jobs must be authorized by the configured trusted-master/pairing mechanism. Optional restricted-path policy may further
+  constrain local roots when enabled.
 - The endpoint service must not support arbitrary remote command execution.
 - Sync plans are first-class artifacts and must be generated/reviewed before execution.
 - Stage order is preflight, compare, plan review, sync execution, endpoint verification, report.
@@ -142,10 +147,14 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Inspect current files before editing.
 - Keep changes scoped.
 - Prefer existing patterns over new abstractions.
-- If application development work is blocked or constrained by sandboxing, NuGet/network access, file permissions, process access, or similar restrictions, ask for the needed access when there is a valid project reason rather than silently skipping, weakening, or working around the task. The project owner will usually grant reasonable access requests.
+- If application development work is blocked or constrained by sandboxing, NuGet/network access, file permissions, process access,
+  or similar restrictions, ask for the needed access when there is a valid project reason rather than silently skipping, weakening,
+  or working around the task. The project owner will usually grant reasonable access requests.
 - Before adding or moving code, identify which layer owns the responsibility.
-- Before editing service/job logic, identify whether the responsibility belongs to the master service, endpoint service, Application workflow, or Infrastructure implementation.
-- After changing code, check for design drift: dependency direction, class responsibility, MVVM boundaries, service boundaries, and sync-policy ownership.
+- Before editing service/job logic, identify whether the responsibility belongs to the master service, endpoint service,
+  Application workflow, or Infrastructure implementation.
+- After changing code, check for design drift: dependency direction, class responsibility, MVVM boundaries, service boundaries,
+  and sync-policy ownership.
 - Use `rg` for searching.
 - Do not modify generated build output.
 - Do not change C# source code during documentation-only tasks unless explicitly asked.
@@ -161,6 +170,18 @@ If the app or service locks output DLLs, stop the relevant process or build to a
 dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
 ```
 
+## Implementation Plans
+
+Persistent implementation plans live under `.ai/implementation-plans/`.
+
+Before continuing staged implementation work, inspect `.ai/implementation-plans/active/`.
+
+Use the `implementation-plan-runner` skill to execute active plans stage by stage.
+
+Do not run multiple active plans without user approval.
+
+Open questions in implementation plans are decision gates. Ask the user before implementing behavior that depends on them.
+
 ## Service and job safety checklist
 
 Before accepting changes that touch transfer, staging, endpoint jobs, verification, finalization, or resume behavior, check:
@@ -172,6 +193,8 @@ Before accepting changes that touch transfer, staging, endpoint jobs, verificati
 - Are suspicious mass-change plans blocked or escalated before execution?
 - Is finalization blocked when checksum verification fails?
 - Are failed payloads moved or recorded in a structured failed area?
+- Are failed master submissions moved or recorded as failed job artifacts / failed-submissions
+  records instead of remaining active `.processing.json` claims?
 - Can a service restart recover current job/action state?
 - Are completed/failed result artifacts durable and inspectable?
 - Is cleanup conservative and reportable?
@@ -183,8 +206,10 @@ Before accepting changes that touch transfer, staging, endpoint jobs, verificati
 - Check `git status --short` before editing and before summarizing.
 - Treat modified, deleted, or untracked files you did not create as user work.
 - Do not revert user work.
-- Do not run `git reset --hard`, `git checkout --`, `git clean -fdx`, broad `Remove-Item -Recurse`, or similar destructive commands unless explicitly asked.
-- Do not delete `bin/`, `obj/`, generated reports, manifests, job folders, staging folders, failed payload folders, or abandoned payload folders unless explicitly approved.
+- Do not run `git reset --hard`, `git checkout --`, `git clean -fdx`, broad `Remove-Item -Recurse`, or similar destructive
+  commands unless explicitly asked.
+- Do not delete `bin/`, `obj/`, generated reports, manifests, job folders, staging folders, failed payload folders, or
+  abandoned payload folders unless explicitly approved.
 - Do not commit unless the user asks.
 
 ## Output expectations

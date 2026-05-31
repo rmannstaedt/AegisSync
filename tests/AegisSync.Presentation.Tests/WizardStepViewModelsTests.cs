@@ -715,6 +715,28 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void PlanActionReview_NameConflict_ShowsIgnoredSafetyReason()
+    {
+        var row = new PlanActionReviewViewModel(
+            new PlanActionDto(
+                "act-0001",
+                "photos/Photo.jpg",
+                "Report",
+                "NameConflict",
+                100,
+                "Ignore",
+                Message: ManifestNameConflictClassifier.MessageForSide("left")));
+
+        Assert.True(row.IsSkipped);
+        Assert.True(row.LeftFileExists);
+        Assert.False(row.RightFileExists);
+        Assert.Equal("Name conflict", row.ReasonLabel);
+        Assert.Contains("differs only by letter case", row.ReasonHoverInfoText);
+        Assert.Contains("Windows-style destinations", row.ReasonHoverInfoText);
+        Assert.Contains("Resolve the name conflict", row.ReasonHoverInfoText);
+    }
+
+    [Fact]
     public void PlanActionReview_FormatsLargeSizesOnOwningSide()
     {
         var row = new PlanActionReviewViewModel(

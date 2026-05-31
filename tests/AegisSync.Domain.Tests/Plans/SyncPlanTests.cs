@@ -57,6 +57,7 @@ public class SyncPlanTests
         Assert.Null(action.ExpectedLastModifiedUtc);
         Assert.Null(action.ExpectedChecksum);
         Assert.Null(action.ExpectedChecksumAlgorithm);
+        Assert.Null(action.Message);
     }
 
     [Fact]
@@ -77,5 +78,6 @@ public class SyncPlanTests
         Assert.Contains("OnlyInRight", names);
         Assert.Contains("Different", names);
         Assert.Contains("Unstable", names);
+        Assert.Contains("NameConflict", names);
     }
 }

@@ -34,9 +34,12 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
-- **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports. It does not perform long-running file transfers.
-- **FIREBIRD master service** owns durable approved jobs, transfer, source-side hash calculation where practical, coordination with endpoint services, job-level resume, logs, and status.
-- **AEGIS endpoint service** owns trusted-master authorization, optional restricted-path enforcement, local checksum calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
+- **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports.
+  It does not perform long-running file transfers.
+- **FIREBIRD master service** owns durable approved jobs, transfer, source-side hash calculation where practical,
+  coordination with endpoint services, job-level resume, logs, and status.
+- **AEGIS endpoint service** owns trusted-master authorization, optional restricted-path enforcement, local checksum
+  calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
 
 ## Key safety principles
 
@@ -49,8 +52,10 @@ AEGIS
 - Deep verification can checksum all files when needed.
 - Staged payloads are not trusted until a ready marker exists.
 - Receiver-side finalization requires successful destination-local checksum verification.
+- Safety-affecting artifact values fail closed: invalid plan approvals or profile enum values are rejected rather than silently defaulted.
 - Jobs are resumable at job level.
 - Interrupted individual file transfers may be redone from the beginning.
+- Jobs have explicit terminal outcomes, including `Failed` for automatic safety failures or action failures.
 - Two-way sync requires stored baseline state and is not an initial feature.
 
 ## Suggested solution structure
@@ -89,9 +94,10 @@ docs/
 
 .ai/
   context/
-  standards/
-  skills/
+  implementation-plans/
   prompts/
+  skills/
+  standards/
 ```
 
 The exact project layout may evolve, but the dependency direction should remain stable.
@@ -123,7 +129,8 @@ Command-line tool for development, diagnostics, automation, and isolated engine 
 
 ### `AegisSync.Presentation`
 
-WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan review, progress/status, and report-opening state. Targets `net10.0`; contains no WPF dependencies.
+WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan review, progress/status,
+and report-opening state. Targets `net10.0`; contains no WPF dependencies.
 
 ### `AegisSync.Presentation.Wpf`
 
@@ -161,7 +168,9 @@ The current runnable surface is the CLI, the console-runnable service host, and 
 surface. The WPF app observes the master service through loopback HTTP, drives durable
 scan/preflight/plan wizard tasks, supports named-job editing and combined multi-pair plan review,
 starts approved runs through the master service, and shows job status, events, reports, and
-pause/resume/cancel controls.
+pause/resume/cancel controls. Live execution progress and cautious ETA are produced by
+Application/master-service code and displayed by the UI; WPF does not own transfer, hashing,
+verification, or ETA policy.
 
 For a local development run, generate manifests, a plan, execute it, and inspect the report:
 
@@ -192,20 +201,29 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 
 ## Initial milestones
 
-1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a one-way left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
+1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a
+   one-way left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
 2. **Service-based execution**: introduce the FIREBIRD master service, durable approved jobs, job-level resume, and service-owned execution.
-3. **Endpoint verification**: introduce the AEGIS endpoint service, staged payloads, ready markers, local hashing, verified finalization, and failure artifacts.
+3. **Endpoint verification**: introduce the AEGIS endpoint service, staged payloads, ready markers, local hashing, verified finalization,
+   and failure artifacts.
 4. **WPF control surface**: manage profiles, folder pairs, compare, plan review, job approval, monitoring, and reports.
-5. **Deep verification and hardening**: deep checksums, cleanup policy, cancellation, pause/resume polish, and report history.
+5. **Deep verification, progress, and hardening**: deep checksums, live copy/verify throughput,
+   cautious ETA, fail-closed artifact parsing, durable failed-submission records, cleanup policy,
+   cancellation, pause/resume polish, and report history.
 
 Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
 
 Current status: the core engine, staged transfer protocol, endpoint verification,
 console-runnable master/endpoint service host, job-level resume, HTTP control channel, WPF control
 surface, durable wizard tasks, combined folder-structured multi-pair plan review, endpoint trust
-hardening, suspicious-plan guards, and deep verification from CLI/WPF are implemented. The primary
-GUI review surface now prepares all enabled folder pairs, presents one combined run-level review,
-and starts execution with a final `Run` command after approval.
+hardening, suspicious-plan guards, deep verification from CLI/WPF, and Phase 9.1 live execution
+progress/ETA are implemented for the current product surface. Recent safety hardening also added
+strict plan/profile enum parsing, terminal `Failed` job status, source-checksum proof before staged
+execution, case-only name-conflict report actions, durable failed-submission artifacts, streaming
+directory enumeration, and CLI `execute` job-status persistence. The primary GUI review surface now
+prepares all enabled folder pairs, presents one combined run-level review, and starts execution
+with a final `Run` command after approval. The next planned product slices are Phase 9.2
+destination-space preflight scheduling and Phase 9.3 bounded concurrent staged execution.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation
@@ -220,7 +238,8 @@ See `.ai/context/progress.md` for the up-to-date breakdown and current limitatio
 - `docs/AegisSync-NumberedRules-Index.md` — index of numbered rule catalogs.
 - `docs/AegisSync-BusinessRules.md` — stable product and workflow rules.
 - `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.
-- `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability, and operational quality requirements.
+- `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability,
+  and operational quality requirements.
 - `docs/AegisSync-UIBehaviour.md` — stable UI behaviour independent of exact screen layout.
 
 ## Development philosophy

@@ -46,10 +46,9 @@ public sealed class PreflightService
                     PreflightSeverity.Warning, "PREFLIGHT_RIGHT_MISSING",
                     "Destination folder does not exist. AegisSync will create it when the run starts.",
                     Subject: pair.RightPath));
-                continue;
             }
 
-            var free = _fileSystem.GetAvailableFreeSpace(pair.RightPath);
+            var free = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
             if (free is not { } available) continue;
 
             var planSized = requiredByPair.TryGetValue(pair.Id, out var required);
@@ -138,6 +137,30 @@ public sealed class PreflightService
     {
         var full = Path.IsPathRooted(path) ? path : Path.GetFullPath(path);
         return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+    }
+
+    private string ResolveFreeSpaceProbePath(string path)
+    {
+        var full = Path.IsPathRooted(path) ? path : Path.GetFullPath(path);
+        var candidate = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        while (!string.IsNullOrWhiteSpace(candidate))
+        {
+            if (_fileSystem.DirectoryExists(candidate))
+                return candidate;
+
+            var parent = Path.GetDirectoryName(candidate);
+            if (string.IsNullOrWhiteSpace(parent) ||
+                string.Equals(parent, candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            candidate = parent;
+        }
+
+        var root = Path.GetPathRoot(full);
+        return string.IsNullOrWhiteSpace(root) ? full : root;
     }
 
     // Binary-prefix formatting: GiB / MiB / KiB depending on magnitude.

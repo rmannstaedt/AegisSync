@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Text;
 using AegisSync.Domain;
 using AegisSync.Infrastructure;
 
@@ -11,7 +12,7 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class AegisSyncProcessHarness : IAsyncDisposable
 {
     private readonly TempDirectory _temp = new();
-    private readonly List<Process> _processes = [];
+    private readonly List<CapturedProcess> _processes = [];
 
     private AegisSyncProcessHarness()
     {
@@ -71,21 +72,32 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
     public async Task WaitForJobAsync(string runId, JobStatus status, CancellationToken cancellationToken = default)
     {
         var jobJson = Path.Combine(MasterJobs, runId, "job.json");
-        await WaitUntilAsync(async () =>
+        try
         {
-            if (!File.Exists(jobJson))
-                return false;
+            await WaitUntilAsync(async () =>
+            {
+                if (!File.Exists(jobJson))
+                    return false;
 
-            try
-            {
-                var metadata = await File.ReadAllTextAsync(jobJson, cancellationToken);
-                return metadata.Contains($"\"status\": \"{status}\"", StringComparison.OrdinalIgnoreCase);
-            }
-            catch (IOException)
-            {
-                return false;
-            }
-        }, TimeSpan.FromSeconds(15), cancellationToken);
+                try
+                {
+                    var metadata = await File.ReadAllTextAsync(jobJson, cancellationToken);
+                    return metadata.Contains($"\"status\": \"{status}\"", StringComparison.OrdinalIgnoreCase);
+                }
+                catch (IOException)
+                {
+                    return false;
+                }
+            }, TimeSpan.FromSeconds(30), cancellationToken);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException(
+                $"Job '{runId}' did not reach status '{status}' within 30 seconds." +
+                Environment.NewLine +
+                BuildDiagnosticSnapshot(jobJson),
+                ex);
+        }
     }
 
     public string WpfExePath => ProjectExePath("src", "AegisSync.Presentation.Wpf", "net10.0-windows",
@@ -103,7 +115,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--endpoint-id", "ui-test-endpoint",
             "--key-id", "ui-test"
         ]);
-        _processes.Add(StartProcess(ServiceExePath, args));
+        _processes.Add(StartProcess(ServiceExePath, args, "endpoint"));
     }
 
     private void StartMaster()
@@ -122,13 +134,13 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--endpoint-id", "ui-test-endpoint",
             "--key-id", "ui-test"
         ]);
-        _processes.Add(StartProcess(ServiceExePath, args));
+        _processes.Add(StartProcess(ServiceExePath, args, "master"));
     }
 
     private string ServiceExePath => ProjectExePath("src", "AegisSync.Service", "net10.0",
         "AegisSync.Service.exe");
 
-    private static Process StartProcess(string exePath, string arguments)
+    private static CapturedProcess StartProcess(string exePath, string arguments, string label)
     {
         var info = new ProcessStartInfo
         {
@@ -142,34 +154,49 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
 
         var process = Process.Start(info)
             ?? throw new InvalidOperationException($"Could not start process: {exePath}");
+        var captured = new CapturedProcess(label, process);
+        process.OutputDataReceived += (_, e) => captured.Append("out", e.Data);
+        process.ErrorDataReceived += (_, e) => captured.Append("err", e.Data);
         process.BeginOutputReadLine();
         process.BeginErrorReadLine();
-        return process;
+        return captured;
     }
 
     private async Task WaitForMasterAsync(CancellationToken cancellationToken)
     {
         using var http = new HttpClient { BaseAddress = new Uri(MasterUrl) };
-        await WaitUntilAsync(async () =>
+        try
         {
-            try
+            await WaitUntilAsync(async () =>
             {
-                var response = await http.GetAsync("health", cancellationToken);
-                return response.StatusCode == HttpStatusCode.OK &&
-                       (await response.Content.ReadFromJsonAsync<HealthDto>(cancellationToken: cancellationToken))
-                       ?.Status == "ok";
-            }
-            catch
-            {
-                return false;
-            }
-        }, TimeSpan.FromSeconds(15), cancellationToken);
+                try
+                {
+                    var response = await http.GetAsync("health", cancellationToken);
+                    return response.StatusCode == HttpStatusCode.OK &&
+                           (await response.Content.ReadFromJsonAsync<HealthDto>(cancellationToken: cancellationToken))
+                           ?.Status == "ok";
+                }
+                catch
+                {
+                    return false;
+                }
+            }, TimeSpan.FromSeconds(15), cancellationToken);
+        }
+        catch (TimeoutException ex)
+        {
+            throw new TimeoutException(
+                "Master service did not become healthy within 15 seconds." +
+                Environment.NewLine +
+                BuildDiagnosticSnapshot(),
+                ex);
+        }
     }
 
     public async ValueTask DisposeAsync()
     {
-        foreach (var process in _processes)
+        foreach (var captured in _processes)
         {
+            var process = captured.Process;
             try
             {
                 if (!process.HasExited)
@@ -195,6 +222,34 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         var configuration = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
         return Path.Combine(root, topFolder, projectName, "bin", configuration, targetFramework, exeName);
+    }
+
+    private string BuildDiagnosticSnapshot(string? jobJsonPath = null)
+    {
+        var builder = new StringBuilder();
+
+        if (!string.IsNullOrWhiteSpace(jobJsonPath))
+        {
+            builder.AppendLine("Job metadata:");
+            try
+            {
+                builder.AppendLine(File.Exists(jobJsonPath)
+                    ? File.ReadAllText(jobJsonPath)
+                    : $"Missing: {jobJsonPath}");
+            }
+            catch (Exception ex)
+            {
+                builder.AppendLine($"Could not read {jobJsonPath}: {ex.Message}");
+            }
+        }
+
+        builder.AppendLine("Service output tail:");
+        foreach (var captured in _processes)
+        {
+            builder.AppendLine(captured.FormatTail());
+        }
+
+        return builder.ToString();
     }
 
     private static string RepositoryRoot()
@@ -239,4 +294,45 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
     }
 
     private sealed record HealthDto(string Status, string Role, string Version);
+
+    private sealed class CapturedProcess
+    {
+        private const int MaxLines = 200;
+        private readonly object _gate = new();
+        private readonly Queue<string> _lines = [];
+
+        public CapturedProcess(string label, Process process)
+        {
+            Label = label;
+            Process = process;
+        }
+
+        public string Label { get; }
+        public Process Process { get; }
+
+        public void Append(string streamName, string? line)
+        {
+            if (line is null)
+                return;
+
+            var entry = $"{DateTimeOffset.Now:HH:mm:ss.fff} [{Label}:{streamName}] {line}";
+            lock (_gate)
+            {
+                while (_lines.Count >= MaxLines)
+                    _lines.Dequeue();
+                _lines.Enqueue(entry);
+            }
+        }
+
+        public string FormatTail()
+        {
+            lock (_gate)
+            {
+                if (_lines.Count == 0)
+                    return $"[{Label}] <no output captured>";
+
+                return string.Join(Environment.NewLine, _lines);
+            }
+        }
+    }
 }

@@ -293,7 +293,22 @@ public static class MasterEngineEndpoints
 
             Directory.CreateDirectory(options.ProfilesFolder);
             var path = Path.Combine(options.ProfilesFolder, request.Name + ".profile.json");
-            var profile = DtoToProfile(request.Profile);
+            SyncProfile profile;
+            try
+            {
+                profile = DtoToProfile(request.Profile);
+            }
+            catch (ProfileDtoValidationException ex)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "invalid-profile-value",
+                    field = ex.Field,
+                    value = ex.Value,
+                    detail = ex.Message
+                });
+            }
+
             var validation = ProfileValidator.Validate(profile)
                 .Where(r => r.Severity == PreflightSeverity.Error)
                 .ToArray();
@@ -344,26 +359,65 @@ public static class MasterEngineEndpoints
             ConflictPolicy: p.ConflictPolicy.ToString())).ToArray(),
         Endpoints: profile.Endpoints.Select(e => new EndpointDefinitionDto(e.Id, e.MachineName)).ToArray());
 
-    private static SyncProfile DtoToProfile(ProfileDto dto) => new()
+    private static SyncProfile DtoToProfile(ProfileDto dto)
     {
-        SchemaVersion = string.IsNullOrWhiteSpace(dto.SchemaVersion) ? "1" : dto.SchemaVersion,
-        Id = dto.Id,
-        Name = dto.Name,
-        FolderPairs = dto.FolderPairs.Select(p => new FolderPair
+        if (dto is null)
+            throw new ProfileDtoValidationException("profile", null, "Profile payload is required.");
+        if (dto.FolderPairs is null)
+            throw new ProfileDtoValidationException("profile.folderPairs", null, "Profile folderPairs is required.");
+
+        var folderPairs = new List<FolderPair>();
+        for (var i = 0; i < dto.FolderPairs.Count; i++)
         {
-            Id = p.Id,
-            DisplayName = p.DisplayName,
-            IsEnabled = p.IsEnabled,
-            LeftPath = p.LeftPath,
-            RightPath = p.RightPath,
-            LeftEndpointId = p.LeftEndpointId,
-            RightEndpointId = p.RightEndpointId,
-            SyncMode = Enum.TryParse<SyncMode>(p.SyncMode, ignoreCase: true, out var sm) ? sm : SyncMode.VerifyOnly,
-            CompareMode = Enum.TryParse<CompareMode>(p.CompareMode, ignoreCase: true, out var cm) ? cm : CompareMode.Fast,
-            VerificationMode = Enum.TryParse<VerificationMode>(p.VerificationMode, ignoreCase: true, out var vm) ? vm : VerificationMode.ModifiedAndNewFilesOnly,
-            DeletePolicy = Enum.TryParse<DeletePolicy>(p.DeletePolicy, ignoreCase: true, out var dp) ? dp : DeletePolicy.ReportOnly,
-            ConflictPolicy = Enum.TryParse<ConflictPolicy>(p.ConflictPolicy, ignoreCase: true, out var cp) ? cp : ConflictPolicy.LeaveUnresolved
-        }).ToArray(),
-        Endpoints = dto.Endpoints.Select(e => new EndpointDefinition { Id = e.Id, MachineName = e.MachineName }).ToArray()
-    };
+            var p = dto.FolderPairs[i]
+                ?? throw new ProfileDtoValidationException($"profile.folderPairs[{i}]", null, "Profile folder pair is required.");
+            folderPairs.Add(new FolderPair
+            {
+                Id = p.Id,
+                DisplayName = p.DisplayName,
+                IsEnabled = p.IsEnabled,
+                LeftPath = p.LeftPath,
+                RightPath = p.RightPath,
+                LeftEndpointId = p.LeftEndpointId,
+                RightEndpointId = p.RightEndpointId,
+                SyncMode = ParseProfileEnum<SyncMode>(p.SyncMode, $"profile.folderPairs[{i}].syncMode"),
+                CompareMode = ParseProfileEnum<CompareMode>(p.CompareMode, $"profile.folderPairs[{i}].compareMode"),
+                VerificationMode = ParseProfileEnum<VerificationMode>(p.VerificationMode, $"profile.folderPairs[{i}].verificationMode"),
+                DeletePolicy = ParseProfileEnum<DeletePolicy>(p.DeletePolicy, $"profile.folderPairs[{i}].deletePolicy"),
+                ConflictPolicy = ParseProfileEnum<ConflictPolicy>(p.ConflictPolicy, $"profile.folderPairs[{i}].conflictPolicy")
+            });
+        }
+
+        return new SyncProfile
+        {
+            SchemaVersion = string.IsNullOrWhiteSpace(dto.SchemaVersion) ? "1" : dto.SchemaVersion,
+            Id = dto.Id,
+            Name = dto.Name,
+            FolderPairs = folderPairs,
+            Endpoints = (dto.Endpoints ?? [])
+                .Select(e => new EndpointDefinition { Id = e.Id, MachineName = e.MachineName })
+                .ToArray()
+        };
+    }
+
+    private static T ParseProfileEnum<T>(string? value, string field) where T : struct, Enum
+    {
+        if (string.IsNullOrWhiteSpace(value) ||
+            !Enum.GetNames<T>().Contains(value, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new ProfileDtoValidationException(
+                field,
+                value,
+                $"Invalid profile value for '{field}': '{value}'. Valid values: {string.Join(", ", Enum.GetNames<T>())}.");
+        }
+
+        return Enum.Parse<T>(value, ignoreCase: true);
+    }
+
+    private sealed class ProfileDtoValidationException(string field, string? value, string message)
+        : Exception(message)
+    {
+        public string Field { get; } = field;
+        public string? Value { get; } = value;
+    }
 }

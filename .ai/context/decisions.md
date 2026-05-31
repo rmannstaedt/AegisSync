@@ -1,6 +1,7 @@
 # AegisSync Decisions
 
-This file records durable architectural and implementation decisions for AI-assisted work. Update it when a decision changes or a new durable decision is made.
+This file records durable architectural and implementation decisions for AI-assisted work. Update it when a decision changes
+or a new durable decision is made.
 
 ## ADR-001 — Verified sync over blind copy
 
@@ -68,7 +69,8 @@ Endpoint services process ready markers, not raw payload files. A ready marker i
 
 ## ADR-009 — Job-level resume, not partial-file resume initially
 
-AegisSync supports job-level resume. Interrupted individual file transfers may be redone from the beginning. Partial-file resume is not an early requirement.
+AegisSync supports job-level resume. Interrupted individual file transfers may be redone from the beginning.
+Partial-file resume is not an early requirement.
 
 ## ADR-010 — One-way first, two-way later
 
@@ -76,7 +78,8 @@ The first stable feature set is verified one-way synchronization. Two-way sync r
 
 ## ADR-011 — Inspectable artifacts
 
-Profiles, manifests, plans, job state, endpoint results, and reports should use inspectable formats such as JSON, JSON Lines, Markdown, and HTML.
+Profiles, manifests, plans, job state, endpoint results, and reports should use inspectable formats such as JSON, JSON Lines,
+Markdown, and HTML.
 
 ## ADR-012 — Hyphenated documentation filenames
 
@@ -84,9 +87,13 @@ Documentation filenames use hyphens, for example `PROJECT-GUIDE.md` and `AegisSy
 
 ## ADR-014 — UI↔master control channel: localhost HTTP + JSON
 
-Phase 8 adds a UI control surface (`AegisSync.Presentation.Wpf`) that needs to drive interactive controls (status polling, cancel, pause/resume, list jobs, list events, list reports) against the master service.
+Phase 8 adds a UI control surface (`AegisSync.Presentation.Wpf`) that needs to drive interactive controls
+(status polling, cancel, pause/resume, list jobs, list events, list reports) against the master service.
 
-The chosen transport is **localhost HTTP plus a small JSON contract** served by `Microsoft.AspNetCore` (minimal API) hosted inside `AegisSync.Service` when running in the master role. The Phase 6 file-based submit protocol is **retained** (the UI's "Submit" calls into the same `MasterPlanSubmissionService` via HTTP, which then writes the durable submit artifact). HTTP adds *new* surfaces on top.
+The chosen transport is **localhost HTTP plus a small JSON contract** served by `Microsoft.AspNetCore` (minimal API)
+hosted inside `AegisSync.Service` when running in the master role. The Phase 6 file-based submit protocol is **retained**
+(the UI's "Submit" calls into the same `MasterPlanSubmissionService` via HTTP, which then writes the durable submit artifact).
+HTTP adds *new* surfaces on top.
 
 Rationale:
 
@@ -98,34 +105,43 @@ Rationale:
 Consequences:
 
 - New port `AegisSync.Application.IMasterControlClient` + concrete `Infrastructure.HttpMasterControlClient`.
-- Master service composition adds Kestrel; default bind `http://127.0.0.1:<port>` with `--http-port` flag (no default port chosen here; lands during 8a).
+- Master service composition adds Kestrel; default bind `http://127.0.0.1:<port>` with `--http-port` flag
+  (no default port chosen here; lands during 8a).
 - ViewModels (and `Presentation.Tests`) talk to the port, not to HTTP directly; tests use a `FakeMasterControlClient`.
 - Tests cover the HTTP contract end-to-end in `AegisSync.Service.Tests`.
 
 ## ADR-015 — MVVM helper: CommunityToolkit.Mvvm
 
-`AegisSync.Presentation` uses `CommunityToolkit.Mvvm` for `ObservableObject`, `[ObservableProperty]`, and `RelayCommand` source generators. No alternative MVVM frameworks are introduced. ViewModels stay `net10.0` (no WPF dependency).
+`AegisSync.Presentation` uses `CommunityToolkit.Mvvm` for `ObservableObject`, `[ObservableProperty]`,
+and `RelayCommand` source generators. No alternative MVVM frameworks are introduced. ViewModels stay `net10.0` (no WPF dependency).
 
 ## ADR-016 — Soft pause/resume semantics
 
 Phase 8 introduces job-level **soft pause/resume**, not action-level. When paused:
 
 - The master finishes the currently-executing action.
-- The executor's outer loop (`ResumableStagedExecutor.ExecuteAsync` → inner `StagedTransferExecutor.ExecuteAsync`) checks an `IJobPauseController` between actions and waits (with cancellation support) while the job is paused.
+- The executor's outer loop (`ResumableStagedExecutor.ExecuteAsync` → inner `StagedTransferExecutor.ExecuteAsync`)
+  checks an `IJobPauseController` between actions and waits (with cancellation support) while the job is paused.
 - Resume releases the gate.
 
-Pause state is **in-process only**: not durable, not propagated to the endpoint. On master-host restart, any paused job comes back up as Running and continues. This matches `SR-JOB-004` (job-level resume); per-action restart from beginning remains the contract. A future hardening phase may add durable pause state.
+Pause state is **in-process only**: not durable, not propagated to the endpoint. On master-host restart,
+any paused job comes back up as Running and continues. This matches `SR-JOB-004` (job-level resume);
+per-action restart from beginning remains the contract. A future hardening phase may add durable pause state.
 
-Cancel uses the existing `CancellationToken` plumbing — the in-flight action is interrupted; the job stays Running so master-host recovery picks it back up. Cancelling a paused job is allowed and immediately throws `OperationCanceledException` from the pause gate.
+Cancel uses the existing `CancellationToken` plumbing — the in-flight action is interrupted;
+the job stays Running so master-host recovery picks it back up.
+Cancelling a paused job is allowed and immediately throws `OperationCanceledException` from the pause gate.
 
 ## ADR-017 — Engine operations exposed over the same HTTP control channel
 
-Phase 8.1 extends the master service's loopback HTTP channel (ADR-014) with endpoints that drive the engine on behalf of the WPF wizard, so the GUI can run a full job end-to-end without dropping to the CLI.
+Phase 8.1 extends the master service's loopback HTTP channel (ADR-014) with endpoints that drive the engine
+on behalf of the WPF wizard, so the GUI can run a full job end-to-end without dropping to the CLI.
 
 New surfaces:
 
 - `POST /scan` — runs `ScanService` against a folder; returns a manifest path + counts.
-- `POST /plan` — runs `FastComparer`/`ChecksumComparer` + `OneWayLeftToRightPlanGenerator` against two manifest paths; returns a plan path + summary.
+- `POST /plan` — runs `FastComparer`/`ChecksumComparer` + `OneWayLeftToRightPlanGenerator` against two manifest paths;
+  returns a plan path + summary.
 - `POST /preflight` — runs `PreflightService` against an optional profile + optional plan; returns the issue list.
 - `GET /profiles` — lists `*.profile.json` files in a configured profiles folder.
 - `GET /profiles/{name}` — reads one profile.
@@ -133,12 +149,16 @@ New surfaces:
 
 All accept and return JSON. They are still loopback-only and unauthenticated (ADR-014).
 
-Manifests, diffs, and plans produced by the wizard land in a configured **scratch folder** owned by the master service. The wizard refers to them by path through subsequent calls; nothing is hidden behind opaque session ids in this first cut. Garbage-collection of the scratch folder is operator policy (Phase 14); for now it accumulates and the operator can prune manually.
+Manifests, diffs, and plans produced by the wizard land in a configured **scratch folder** owned by the master service.
+The wizard refers to them by path through subsequent calls; nothing is hidden behind opaque session ids in this first cut.
+Garbage-collection of the scratch folder is operator policy (Phase 14); for now it accumulates and the operator can prune manually.
 
 Scope guardrails (preserved):
 
 - The UI never reads or writes files directly. Every engine call goes through HTTP (UI-ROLE-001).
-- Scan/hash work happens **inside the master service process**, not inside the WPF executable. Phase 8.5 switches the WPF path to durable background wizard tasks with polling/cancel/status semantics; unfinished job definitions are intentionally not resumed across WPF restarts. The older synchronous endpoints remain for compatibility.
+- Scan/hash work happens **inside the master service process**, not inside the WPF executable.
+  Phase 8.5 switches the WPF path to durable background wizard tasks with polling/cancel/status semantics;
+  unfinished job definitions are intentionally not resumed across WPF restarts. The older synchronous endpoints remain for compatibility.
 - The endpoint role of the service is unchanged.
 
 ## ADR-018 — Multi-pair wizard work is serially reviewed, durable, and per-file approvable
@@ -154,29 +174,42 @@ per folder pair; ADR-022 now supersedes that serial review with one combined run
 
 Decisions:
 
-- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation, startup cleanup of unfinished job definitions, per-file action approval, and grouped multi-pair submission. Its original serial multi-pair review UI is superseded by ADR-022.
+- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation,
+  startup cleanup of unfinished job definitions, per-file action approval, and grouped multi-pair submission.
+  Its original serial multi-pair review UI is superseded by ADR-022.
 - Wizard task IDs are service-generated filesystem-safe path segments. Any externally supplied task
   ID must be validated before it is used for record lookup, cancellation, cleanup, or deletion.
 - Active wizard task work is linked to the master-service lifetime so host shutdown cancels and
   drains scan/plan/preflight tasks.
-- A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc "run only this subset today" toggles.
-- To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job. The UI needs a visible copy-job/copy-profile-for-new-job command.
-- Historical Phase 8.5 UI: for N folder pairs, the wizard produced N plan artifacts and reviewed them serially. Current primary UX: ADR-022 combines all folder-pair plans into one review surface.
-- If any folder pair fails preflight or cannot produce a valid plan, no execution submission happens for the current job until the issue is resolved and all job pairs pass preflight.
-- Plan review must support per-file action decisions. Directional copy/update actions need `Process` or `Ignore`; two-way/sync actions need `Ignore`, `Left-to-right`, or `Right-to-left`.
-- Per-file choices are persisted in plan/job artifacts and must appear in reports as user-approved/user-ignored choices, not merely transient UI state.
+- A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc
+  "run only this subset today" toggles.
+- To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job.
+  The UI needs a visible copy-job/copy-profile-for-new-job command.
+- Historical Phase 8.5 UI: for N folder pairs, the wizard produced N plan artifacts and reviewed them serially.
+  Current primary UX: ADR-022 combines all folder-pair plans into one review surface.
+- If any folder pair fails preflight or cannot produce a valid plan, no execution submission happens for the current job
+  until the issue is resolved and all job pairs pass preflight.
+- Plan review must support per-file action decisions. Directional copy/update actions need `Process` or `Ignore`;
+  two-way/sync actions need `Ignore`, `Left-to-right`, or `Right-to-left`.
+- Per-file choices are persisted in plan/job artifacts and must appear in reports as user-approved/user-ignored choices,
+  not merely transient UI state.
 
 ## ADR-013 — Endpoint-owned durable state, no time-based stale heuristics
 
-Recovery decisions on the endpoint are driven by explicit durable state, not by inferences from file age, modification timestamps, or any other indirect signal.
+Recovery decisions on the endpoint are driven by explicit durable state, not by inferences from file age, modification timestamps,
+or any other indirect signal.
 
-The endpoint continuously maintains durable per-claim state during normal operation. On restart, recovery reconstructs that state from artifacts. Anything in `working/` that does not correspond to a freshly-resumed in-process operation is transitioned to `abandoned/` with a structured reason code. "Stale" is not a state; the absence of clear ownership is itself the evidence.
+The endpoint continuously maintains durable per-claim state during normal operation. On restart, recovery reconstructs
+that state from artifacts. Anything in `working/` that does not correspond to a freshly-resumed in-process operation is
+transitioned to `abandoned/` with a structured reason code. "Stale" is not a state; the absence of clear ownership is itself the evidence.
 
 Consequences:
 
 - The endpoint must write durable state updates as it claims, hashes, verifies, finalizes, fails, or abandons work, not only at restart.
 - A runtime `IEndpointOperationRegistry` represents live operations; durable artifacts represent persisted truth. Recovery reasons over both.
-- The vocabulary of endpoint states (`queued`, `working`, `completed`, `failed`, `abandoned`) and abandonment reasons (`EndpointRestartedWithClaimedMarker`, `PayloadWithoutReadyMarker`, `MarkerReferencesMissingPayload`, `MalformedMarker`, ...) lives in Domain.
+- The vocabulary of endpoint states (`queued`, `working`, `completed`, `failed`, `abandoned`) and abandonment reasons
+  (`EndpointRestartedWithClaimedMarker`, `PayloadWithoutReadyMarker`, `MarkerReferencesMissingPayload`, `MalformedMarker`, ...)
+  lives in Domain.
 - The master applies the same model to its own FIREBIRD-side staging for consistency.
 - Time thresholds, "old enough to be stale" rules, and any similar heuristics are rejected as the basis for safety decisions.
 
@@ -272,3 +305,53 @@ Consequences:
   artifact and action ID.
 - The UI should avoid exposing internal identifiers such as `pair-1` in primary text, especially in
   warnings and review rows.
+
+## ADR-023 — Safety artifacts fail closed and failed submissions become durable records
+
+Plan, profile, and submit artifacts influence whether AegisSync copies, skips, verifies, or fails
+work. Invalid values in those artifacts must therefore fail closed instead of silently defaulting.
+
+Decisions:
+
+- Plan action `approval` is required for current artifacts. Invalid values such as a misspelled
+  approval are rejected instead of becoming `Process`.
+- Profile enum values must be valid strings for their fields. Well-formed JSON with invalid values
+  is rejected with a field-specific error and leaves the existing profile unchanged.
+- `JobStatus.Failed` is a first-class terminal state for automatic safety/action failures. User
+  `Ignore` choices remain successful ignored outcomes and do not make the job failed.
+- File-based submit failures must leave a durable, inactive artifact. If the run ID and plan can be
+  read safely, create a normal failed job folder/report. If the claim cannot be read safely or
+  required identifiers/paths are unsafe, move it to `failed-submissions/<timestamp-safe-id>/` with
+  `failure.json`.
+
+Consequences:
+
+- AegisSync may reject hand-edited artifacts that older prototypes tolerated, but it will not
+  silently weaken a checksum-intended profile or process an action that was meant to be ignored.
+- Submit recovery can distinguish active/recoverable claims from invalid claims that need operator
+  inspection.
+
+## ADR-024 — Live progress and ETA are master/Application-owned
+
+Live transfer progress, throughput, verification progress, and ETA are execution observability,
+not WPF policy.
+
+Decisions:
+
+- Copy and verification byte sampling belongs in Application/master-service execution paths and is
+  exposed as a UI-neutral progress snapshot.
+- WPF displays current MB/s, last-minute averages, copy/verify bytes, ETA confidence/ranges, and
+  paused markers from that snapshot. It must not parse action-event messages or inspect files to
+  reconstruct progress.
+- ETA must match the execution model. While staged execution is sequential, ETA remains sequential
+  and cautious. After Phase 9.3 introduces bounded pipeline concurrency, ETA should switch to the
+  pipelined model in `docs/AegisSync-Performance-Evaluation-Design.md`.
+- Pausing a run should preserve the last useful ETA text with a paused marker rather than letting
+  wall-clock pause time degrade the estimate.
+
+Consequences:
+
+- Presentation tests can verify formatting, but correctness of rates and ETA belongs in
+  Application tests.
+- Historical performance, anomaly detection, and report-level performance summaries can build on
+  the snapshot later without moving ownership into the UI.

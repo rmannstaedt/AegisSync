@@ -106,4 +106,19 @@ public class ChecksumComparerTests
         var diff = new ChecksumComparer().Compare([], []);
         Assert.Equal(CompareMode.Checksum, diff.CompareMode);
     }
+
+    [Fact]
+    public void Compare_CaseOnlyCollision_DoesNotRequireChecksumForConflictedEntries()
+    {
+        var left = new[]
+        {
+            Entry("photos/Photo.jpg", 10, null),
+            Entry("photos/photo.jpg", 11, null)
+        };
+
+        var diff = new ChecksumComparer().Compare(left, []);
+
+        Assert.Equal(2, diff.CountBy(DiffKind.NameConflict));
+        Assert.All(diff.Entries, e => Assert.Equal(DiffKind.NameConflict, e.Kind));
+    }
 }

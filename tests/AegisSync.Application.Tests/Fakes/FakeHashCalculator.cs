@@ -15,10 +15,16 @@ public sealed class FakeHashCalculator : IHashCalculator
 
     public List<string> RequestedPaths { get; } = [];
 
-    public Task<HashOutcome> ComputeAsync(string absolutePath, CancellationToken cancellationToken = default)
+    public Action<string, IProgress<HashProgress>?>? OnCompute { get; set; }
+
+    public Task<HashOutcome> ComputeAsync(
+        string absolutePath,
+        CancellationToken cancellationToken = default,
+        IProgress<HashProgress>? progress = null)
     {
         cancellationToken.ThrowIfCancellationRequested();
         RequestedPaths.Add(absolutePath);
+        OnCompute?.Invoke(absolutePath, progress);
         return Task.FromResult(_factory(absolutePath));
     }
 }

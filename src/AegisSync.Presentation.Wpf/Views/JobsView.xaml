@@ -123,8 +123,11 @@
 
         <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal" Margin="0,0,8,8">
             <TextBlock Text="Jobs" FontSize="22" FontWeight="Bold" />
+            <Button AutomationProperties.AutomationId="Jobs.AddDefinition"
+                    Content="Add job" Click="OnAddDefinitionClick"
+                    Margin="16,0,0,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.Run"
-                    Content="Run" Command="{Binding RunCommand}" Margin="16,0,0,0" Padding="10,3" />
+                    Content="Run" Command="{Binding RunCommand}" Margin="8,0,0,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.DeepVerify"
                     Content="Deep verify" Command="{Binding StartDeepVerificationCommand}"
                     Margin="8,0,0,0" Padding="10,3" />
@@ -147,31 +150,59 @@
         </StackPanel>
 
         <GroupBox Grid.Row="1" Grid.Column="0" Header="Named jobs" Margin="0,0,8,0">
-            <DataGrid AutomationProperties.AutomationId="Jobs.DefinitionsGrid"
-                      ItemsSource="{Binding JobDefinitions}"
-                      AutoGenerateColumns="False"
-                      IsReadOnly="True"
-                      SelectionMode="Single"
-                      SelectionUnit="FullRow"
-                      CellStyle="{StaticResource FullRowSelectedCellStyle}"
-                      SelectedItem="{Binding SelectedDefinition, Mode=TwoWay}"
-                      MouseDoubleClick="OnDefinitionGridMouseDoubleClick"
-                      HeadersVisibility="Column">
-                <DataGrid.Resources>
-                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#CFE8FF" />
-                    <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#CFE8FF" />
-                    <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#111827" />
-                    <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#111827" />
-                </DataGrid.Resources>
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="Name"       Binding="{Binding Name}"      Width="220" />
-                    <DataGridTextColumn Header="Kind"       Binding="{Binding Kind}"      Width="90" />
-                    <DataGridTextColumn Header="Pairs"      Binding="{Binding Pairs}"     Width="55" />
-                    <DataGridTextColumn Header="Last run"   Binding="{Binding LastRun}"   Width="160" />
-                    <DataGridTextColumn Header="Status"     Binding="{Binding Status}"    Width="95" />
-                    <DataGridTextColumn Header="Total runs" Binding="{Binding TotalRuns}" Width="85" />
-                </DataGrid.Columns>
-            </DataGrid>
+            <Grid>
+                <DataGrid AutomationProperties.AutomationId="Jobs.DefinitionsGrid"
+                          ItemsSource="{Binding JobDefinitions}"
+                          AutoGenerateColumns="False"
+                          IsReadOnly="True"
+                          SelectionMode="Single"
+                          SelectionUnit="FullRow"
+                          CellStyle="{StaticResource FullRowSelectedCellStyle}"
+                          SelectedItem="{Binding SelectedDefinition, Mode=TwoWay}"
+                          MouseDoubleClick="OnDefinitionGridMouseDoubleClick"
+                          HeadersVisibility="Column">
+                    <DataGrid.Resources>
+                        <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#CFE8FF" />
+                        <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#CFE8FF" />
+                        <SolidColorBrush x:Key="{x:Static SystemColors.HighlightTextBrushKey}" Color="#111827" />
+                        <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#111827" />
+                    </DataGrid.Resources>
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Name"       Binding="{Binding Name}"      Width="220" />
+                        <DataGridTextColumn Header="Kind"       Binding="{Binding Kind}"      Width="90" />
+                        <DataGridTextColumn Header="Pairs"      Binding="{Binding Pairs}"     Width="55" />
+                        <DataGridTextColumn Header="Last run"   Binding="{Binding LastRun}"   Width="160" />
+                        <DataGridTextColumn Header="Status"     Binding="{Binding Status}"    Width="95" />
+                        <DataGridTextColumn Header="Total runs" Binding="{Binding TotalRuns}" Width="85" />
+                    </DataGrid.Columns>
+                </DataGrid>
+                <Border AutomationProperties.AutomationId="Jobs.DefinitionsLoading"
+                        Background="#F6F8FA"
+                        BorderBrush="#D0D7DE"
+                        BorderThickness="1"
+                        IsHitTestVisible="False"
+                        Panel.ZIndex="1">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsLoading}" Value="True" />
+                                        <Condition Binding="{Binding JobDefinitions.Count}" Value="0" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <TextBlock Text="Loading jobs..."
+                               Foreground="#57606A"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center"
+                               FontSize="14" />
+                </Border>
+            </Grid>
         </GroupBox>
 
         <GridSplitter Grid.Row="1" Grid.Column="1"
@@ -248,21 +279,49 @@
                 </Border>
 
                 <GroupBox Grid.Row="2" Header="Runs" Margin="0,0,0,6">
-                    <DataGrid AutomationProperties.AutomationId="Jobs.RunsGrid"
-                              ItemsSource="{Binding SelectedDefinition.Runs}"
-                              AutoGenerateColumns="False"
-                              IsReadOnly="True"
-                              SelectedItem="{Binding SelectedRun, Mode=TwoWay}"
-                              HeadersVisibility="Column">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="90" />
-                            <DataGridTextColumn Header="Run id" Binding="{Binding RunId}" Width="190" />
-                            <DataGridTextColumn Header="Started" Binding="{Binding CreatedAt}" Width="150" />
-                            <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="95" />
-                            <DataGridTextColumn Header="Updated" Binding="{Binding LastUpdatedAt}" Width="150" />
-                            <DataGridTextColumn Header="Folder" Binding="{Binding JobFolder}" Width="*" />
-                        </DataGrid.Columns>
-                    </DataGrid>
+                    <Grid>
+                        <DataGrid AutomationProperties.AutomationId="Jobs.RunsGrid"
+                                  ItemsSource="{Binding SelectedDefinition.Runs}"
+                                  AutoGenerateColumns="False"
+                                  IsReadOnly="True"
+                                  SelectedItem="{Binding SelectedRun, Mode=TwoWay}"
+                                  HeadersVisibility="Column">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="90" />
+                                <DataGridTextColumn Header="Run id" Binding="{Binding RunId}" Width="190" />
+                                <DataGridTextColumn Header="Started" Binding="{Binding CreatedAt}" Width="150" />
+                                <DataGridTextColumn Header="Status" Binding="{Binding StatusText}" Width="95" />
+                                <DataGridTextColumn Header="Updated" Binding="{Binding LastUpdatedAt}" Width="150" />
+                                <DataGridTextColumn Header="Folder" Binding="{Binding JobFolder}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <Border AutomationProperties.AutomationId="Jobs.RunsLoading"
+                                Background="#F6F8FA"
+                                BorderBrush="#D0D7DE"
+                                BorderThickness="1"
+                                IsHitTestVisible="False"
+                                Panel.ZIndex="1">
+                            <Border.Style>
+                                <Style TargetType="Border">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsRunsLoading}" Value="True" />
+                                                <Condition Binding="{Binding SelectedDefinition.Runs.Count}" Value="0" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Border.Style>
+                            <TextBlock Text="Loading runs..."
+                                       Foreground="#57606A"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       FontSize="14" />
+                        </Border>
+                    </Grid>
                 </GroupBox>
 
                 <GroupBox Grid.Row="3" Header="Run details" DataContext="{Binding Details}">
@@ -310,6 +369,22 @@
                             <TextBlock AutomationProperties.AutomationId="JobDetails.Pipeline"
                                        Text="{Binding PipelineText}"
                                        TextWrapping="Wrap" />
+                            <TextBlock AutomationProperties.AutomationId="JobDetails.TransferProgress"
+                                       Text="{Binding TransferProgressText}"
+                                       TextWrapping="Wrap"
+                                       Foreground="#57606A"
+                                       Margin="0,2,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasTransferProgress}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                             <TextBlock AutomationProperties.AutomationId="JobDetails.LatestActivity"
                                        Text="{Binding LatestActivityText}"
                                        Foreground="#0969DA"
@@ -335,6 +410,12 @@
                                     Content="Open folder" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.OpenReport"
                                     Content="Open report" Command="{Binding OpenReportFileCommand}" Margin="0,0,8,0" Padding="10,4" />
+                            <Button AutomationProperties.AutomationId="JobDetails.Detach"
+                                    Content="Detach"
+                                    IsEnabled="{Binding HasRunId}"
+                                    Click="OnDetachRunDetailsClick"
+                                    Margin="0,0,8,0"
+                                    Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.WizardTasks"
                                     Content="Wizard tasks"
                                     IsEnabled="{Binding HasRunId}"
@@ -342,8 +423,9 @@
                                     Padding="10,4" />
                         </StackPanel>
 
-                        <DataGrid AutomationProperties.AutomationId="JobDetails.EventsGrid"
-                                  Grid.Row="2" ItemsSource="{Binding Events}" AutoGenerateColumns="False"
+                        <DataGrid x:Name="JobDetailsEventsGrid"
+                                  AutomationProperties.AutomationId="JobDetails.EventsGrid"
+                                  Grid.Row="2" ItemsSource="{Binding LiveFileEvents}" AutoGenerateColumns="False"
                                   IsReadOnly="True" HeadersVisibility="Column">
                             <DataGrid.Style>
                                 <Style TargetType="DataGrid">
@@ -356,11 +438,10 @@
                                 </Style>
                             </DataGrid.Style>
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="#" Binding="{Binding Index}" Width="45" />
-                                <DataGridTextColumn Header="Action" Binding="{Binding ActionId}" Width="110" />
-                                <DataGridTextColumn Header="From" Binding="{Binding FromState}" Width="130" />
-                                <DataGridTextColumn Header="To" Binding="{Binding ToState}" Width="130" />
-                                <DataGridTextColumn Header="Message" Binding="{Binding Message}" Width="*" />
+                                <DataGridTextColumn Header="Time" Binding="{Binding Timestamp.LocalDateTime}" Width="145" />
+                                <DataGridTextColumn Header="File" Binding="{Binding DisplayPath}" Width="2*" />
+                                <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150" />
+                                <DataGridTextColumn Header="Message" Binding="{Binding DisplayMessage}" Width="3*" />
                             </DataGrid.Columns>
                         </DataGrid>
 

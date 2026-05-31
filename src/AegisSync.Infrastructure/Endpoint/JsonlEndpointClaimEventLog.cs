@@ -74,7 +74,9 @@ public sealed class JsonlEndpointClaimEventLog : IEndpointClaimEventLog
                     ? m.GetString() : null,
                 Reason = root.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String
                     ? Enum.Parse<AbandonReason>(r.GetString()!, ignoreCase: true)
-                    : null
+                    : null,
+                Details = root.TryGetProperty("details", out var d) && d.ValueKind == JsonValueKind.Object
+                    ? ReadDetails(d) : null
             };
         }
     }
@@ -91,5 +93,18 @@ public sealed class JsonlEndpointClaimEventLog : IEndpointClaimEventLog
         {
             return null;
         }
+    }
+
+    private static IReadOnlyDictionary<string, string> ReadDetails(JsonElement el)
+    {
+        var dict = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var prop in el.EnumerateObject())
+        {
+            if (prop.Value.ValueKind == JsonValueKind.String)
+                dict[prop.Name] = prop.Value.GetString() ?? "";
+            else if (prop.Value.ValueKind != JsonValueKind.Null)
+                dict[prop.Name] = prop.Value.ToString();
+        }
+        return dict;
     }
 }

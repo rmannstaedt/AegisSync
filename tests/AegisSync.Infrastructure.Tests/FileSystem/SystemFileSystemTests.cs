@@ -46,6 +46,23 @@ public sealed class SystemFileSystemTests : IDisposable
     }
 
     [Fact]
+    public async Task CopyWithHashAsync_ReportsCumulativeProgress()
+    {
+        var bytes = new byte[(1024 * 1024) + 17];
+        Random.Shared.NextBytes(bytes);
+        var src = _dir.CreateFile("src-progress.bin", bytes);
+        var dest = Path.Combine(_dir.Root, "dest-progress.bin");
+        var samples = new List<CopyProgress>();
+
+        await _fs.CopyWithHashAsync(src, dest, progress: new Progress<CopyProgress>(samples.Add));
+
+        Assert.NotEmpty(samples);
+        Assert.Equal(bytes.Length, samples[^1].BytesCopied);
+        Assert.Equal(bytes.Length, samples[^1].TotalBytes);
+        Assert.True(samples.Select(s => s.BytesCopied).SequenceEqual(samples.Select(s => s.BytesCopied).Order()));
+    }
+
+    [Fact]
     public void Move_RenamesAtomicallyAndOverwriteFlagControlsConflict()
     {
         var src = _dir.CreateFile("src.txt", "a");

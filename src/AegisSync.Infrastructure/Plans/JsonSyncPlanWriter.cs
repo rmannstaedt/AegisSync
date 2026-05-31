@@ -33,7 +33,8 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
                 expectedChecksum = a.ExpectedChecksum,
                 expectedChecksumAlgorithm = a.ExpectedChecksumAlgorithm,
                 expectedDestinationSizeBytes = a.ExpectedDestinationSizeBytes,
-                expectedDestinationLastModifiedUtc = a.ExpectedDestinationLastModifiedUtc
+                expectedDestinationLastModifiedUtc = a.ExpectedDestinationLastModifiedUtc,
+                message = a.Message
             }).ToArray()
         };
 

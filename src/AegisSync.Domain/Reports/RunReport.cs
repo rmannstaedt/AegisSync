@@ -2,8 +2,8 @@ namespace AegisSync.Domain;
 
 public sealed record RunReport
 {
-    // Phase 8.5: schemaVersion bumped to "4" to add per-action user approval.
-    public string SchemaVersion { get; init; } = "4";
+    // Phase 8.6: schemaVersion bumped to "5" to add per-action final timestamps.
+    public string SchemaVersion { get; init; } = "5";
     public required string RunId { get; init; }
     public required DateTimeOffset GeneratedAt { get; init; }
     public required SyncMode SyncMode { get; init; }
@@ -31,6 +31,7 @@ public sealed record RunReportSummary
 public sealed record ActionReportEntry
 {
     public required string ActionId { get; init; }
+    public DateTimeOffset? Timestamp { get; init; }
     public required string RelativePath { get; init; }
     public required SyncActionType Type { get; init; }
     public required ActionReason Reason { get; init; }

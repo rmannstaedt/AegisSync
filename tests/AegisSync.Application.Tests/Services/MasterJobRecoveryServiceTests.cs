@@ -49,6 +49,8 @@ public sealed class MasterJobRecoveryServiceTests
         Assert.Equal("run-1", recovered.RunId);
         Assert.Equal(RecoveryOutcome.Cancelled, recovered.Outcome);
         Assert.Equal([JobStatus.Cancelled], store.StatusTransitionsFor(job.RunId));
+        Assert.Contains("report.md", store.ReportsFor(job.RunId).Keys);
+        Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
     }
 
     [Fact]

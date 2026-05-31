@@ -15,8 +15,10 @@ public sealed class ReportBuilder
         // (e.g., stagingHash on CopiedToStaging) is preserved even when a later event in the
         // same action carries no details.
         var detailsByActionId = new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        var latestEventByActionId = new Dictionary<string, ActionEvent>(StringComparer.Ordinal);
         await foreach (var ev in job.EventLog.ReadAllAsync(cancellationToken))
         {
+            latestEventByActionId[ev.ActionId] = ev;
             if (ev.Details is null) continue;
             if (!detailsByActionId.TryGetValue(ev.ActionId, out var acc))
             {
@@ -35,6 +37,7 @@ public sealed class ReportBuilder
                 : new ActionCurrentState { ActionId = action.ActionId, State = ActionState.Approved };
 
             detailsByActionId.TryGetValue(action.ActionId, out var details);
+            latestEventByActionId.TryGetValue(action.ActionId, out var latestEvent);
             string? actualHash = details?.GetValueOrDefault("actualHash");
             string? failedPayloadPath = details?.GetValueOrDefault("failedPayloadPath");
             if (string.IsNullOrEmpty(actualHash)) actualHash = null;
@@ -55,12 +58,13 @@ public sealed class ReportBuilder
             entries.Add(new ActionReportEntry
             {
                 ActionId = action.ActionId,
+                Timestamp = latestEvent?.Timestamp,
                 RelativePath = action.RelativePath.Value,
                 Type = action.Type,
                 Reason = action.Reason,
                 Approval = action.Approval,
                 FinalState = current.State,
-                Message = current.LastMessage,
+                Message = latestEvent?.Message ?? current.LastMessage,
                 ExpectedChecksum = action.ExpectedChecksum,
                 ActualChecksum = actualHash,
                 FailedPayloadPath = failedPayloadPath,

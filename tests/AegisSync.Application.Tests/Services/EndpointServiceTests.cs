@@ -124,6 +124,46 @@ public class EndpointServiceTests
     }
 
     [Fact]
+    public async Task ProcessOne_ValidMarker_RecordsHashProgressSamples()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(EndpointJobLayout.Incoming(JobsRoot));
+        var reader = new FakeReadyMarkerReader();
+        var writer = new FakeEndpointResultWriter();
+        var claimLog = new FakeEndpointClaimEventLog(fs);
+        var registry = new InMemoryEndpointOperationRegistry();
+        var bytes = new byte[] { 1, 2, 3, 4, 5 };
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes))
+            .ToLowerInvariant();
+        var stagedPath = Path.Combine(StagingRoot, "run-1.act-0001.payload.aegissync-part");
+        var finalDest = Path.Combine(DestRoot, "payload");
+        fs.AddFile(stagedPath, bytes, Now);
+        var hasher = new FakeHashCalculator(_ => new HashOutcome("SHA-256", hash, FileStatus.Ok))
+        {
+            OnCompute = (_, progress) => progress?.Report(new HashProgress(3, bytes.Length))
+        };
+        var endpoint = new EndpointService(
+            fs,
+            hasher,
+            reader,
+            writer,
+            claimLog,
+            registry,
+            new FakeClock(Now));
+
+        var marker = MarkerFor("act-0001", stagedPath, finalDest, hash, expectedSize: bytes.Length);
+        PlaceMarker(fs, reader, marker);
+
+        var outcome = await endpoint.ProcessOneAsync(JobsRoot, new PathAllowlist([DestRoot]));
+
+        Assert.Equal(EndpointResultStatus.Succeeded, outcome!.Status);
+        var progress = Assert.Single(claimLog.AllEvents, e => e.Kind == EndpointEventKind.HashingProgress);
+        Assert.Equal("3", progress.Details?["bytesHashed"]);
+        Assert.Equal(bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            progress.Details?["totalBytes"]);
+    }
+
+    [Fact]
     public async Task ProcessOne_HashMismatch_MovesPayloadToFailedAndWritesFailureJson()
     {
         var (endpoint, fs, reader, writer, hasher) = Build();

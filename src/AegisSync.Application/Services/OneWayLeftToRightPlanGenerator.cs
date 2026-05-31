@@ -67,6 +67,7 @@ public sealed class OneWayLeftToRightPlanGenerator
         DiffKind.Different => CopyFromLeft(entry, SyncActionType.CopyOverwrite, ActionReason.Different),
         DiffKind.OnlyInRight => ReportFromRight(entry, ActionReason.OnlyInRight),
         DiffKind.Unstable => UnstableReport(entry),
+        DiffKind.NameConflict => NameConflictReport(entry),
         _ => null
     };
 
@@ -77,6 +78,7 @@ public sealed class OneWayLeftToRightPlanGenerator
         DiffKind.OnlyInRight => ReportFromRight(entry, ActionReason.OnlyInRight),
         DiffKind.Different => ReportFromLeft(entry, ActionReason.Different),
         DiffKind.Unstable => UnstableReport(entry),
+        DiffKind.NameConflict => NameConflictReport(entry),
         _ => null
     };
 
@@ -147,6 +149,25 @@ public sealed class OneWayLeftToRightPlanGenerator
             ExpectedLastModifiedUtc = source.LastModifiedUtc,
             ExpectedChecksum = source.Checksum,
             ExpectedChecksumAlgorithm = source.ChecksumAlgorithm
+        };
+    }
+
+    private static SyncAction NameConflictReport(DiffEntry entry)
+    {
+        var source = entry.Left ?? entry.Right!;
+        var side = entry.Left is not null ? "left" : "right";
+        return new SyncAction
+        {
+            ActionId = PlaceholderId,
+            RelativePath = entry.RelativePath,
+            Type = SyncActionType.Report,
+            Reason = ActionReason.NameConflict,
+            Approval = PlanActionApproval.Ignore,
+            ExpectedSizeBytes = source.SizeBytes,
+            ExpectedLastModifiedUtc = source.LastModifiedUtc,
+            ExpectedChecksum = source.Checksum,
+            ExpectedChecksumAlgorithm = source.ChecksumAlgorithm,
+            Message = ManifestNameConflictClassifier.MessageForSide(side)
         };
     }
 }

@@ -148,6 +148,19 @@ Wizard-reviewed HTTP submissions may carry explicit safety approval as the human
 escalation for a legitimate suspicious batch. Delete-wave checks are required when explicit delete
 actions become part of the plan model.
 
+### SR-JOB-007 — Safety-sensitive artifacts fail closed
+
+Invalid or malformed safety-affecting artifact fields must not silently default to a more permissive
+value. Invalid plan approvals, profile enum values, run identifiers, action identifiers, or
+required artifact paths should reject the request and preserve the existing safe state.
+
+### SR-JOB-008 — Failed submission claims are durable and inactive
+
+A file-based submit claim that fails before execution must not remain indefinitely in the active
+queue. If the plan can be read safely, the failure should become a normal failed job artifact. If
+the claim cannot be read or required identifiers/paths are unsafe, it should move to a durable
+failed-submissions area with `failure.json`.
+
 ## UI safety
 
 ### SR-UI-001 — UI does not execute long-running backend work

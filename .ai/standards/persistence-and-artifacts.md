@@ -1,6 +1,7 @@
 # AegisSync Persistence and Artifact Standards
 
-Use this file for changes involving profiles, manifests, plans, job state, endpoint results, reports, staging metadata, baseline state, or format changes.
+Use this file for changes involving profiles, manifests, plans, job state, endpoint results, reports, staging metadata,
+baseline state, or format changes.
 
 ## General principles
 
@@ -18,6 +19,8 @@ Use this file for changes involving profiles, manifests, plans, job state, endpo
 - Job metadata/current state: JSON.
 - Action event log: JSON Lines.
 - Endpoint jobs/results: JSON or JSON Lines depending on cardinality.
+- Failed master submissions: preserve the claimed `.processing.json` plus `failure.json` under a
+  durable `failed-submissions/` folder when no safe failed job artifact can be created.
 - Reports: Markdown or HTML plus machine-readable JSON where useful.
 - Two-way baseline state: JSON or JSON Lines, with versioning.
 
@@ -34,6 +37,7 @@ Artifacts should preserve enough information to connect:
 - planned action;
 - execution state;
 - verification result;
+- failure/submission reason when execution could not start;
 - final report.
 
 ## Format evolution
@@ -47,4 +51,5 @@ If a durable format changes:
 
 ## Cleanup
 
-Cleanup of job, staging, failed, abandoned, and report artifacts must be conservative and reportable. Never treat these artifacts as disposable build output.
+Cleanup of job, staging, failed, abandoned, and report artifacts must be conservative and reportable.
+Never treat these artifacts as disposable build output.

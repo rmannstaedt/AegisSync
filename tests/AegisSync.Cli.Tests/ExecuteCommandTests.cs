@@ -64,11 +64,105 @@ public sealed class ExecuteCommandTests
             Assert.NotEqual("plan-candidate", jobStore.CreatedPlan!.RunIdCandidate);
             Assert.Matches("^[a-f0-9]{32}$", jobStore.CreatedPlan.RunIdCandidate);
             Assert.Equal(jobStore.CreatedPlan.RunIdCandidate, jobStore.CreatedRunId);
+            Assert.Equal([JobStatus.Running, JobStatus.Completed], jobStore.StatusTransitions);
             Assert.Contains($"Run id:    {jobStore.CreatedRunId}", output.ToString());
         }
         finally
         {
             Console.SetOut(originalOut);
+        }
+    }
+
+    [Fact]
+    public async Task Execute_UpdatesDurableJobJsonStatus()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "AegisSync.Cli.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var jobsRoot = Path.Combine(root, "jobs");
+            var jobStore = new AegisSync.Infrastructure.FileSystemJobStore(jobsRoot, new FakeClock());
+            var command = ExecuteCommand.Build(
+                new FakePlanReader(EmptyPlan("plan-candidate")),
+                jobStore,
+                new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
+                _ => new ThrowingStagedExecutor(),
+                new ReportBuilder(new FakeClock()),
+                new NoOpMarkdownReportWriter(),
+                new NoOpJsonReportWriter(),
+                new SuspiciousBatchPlanSafetyGuard());
+
+            var originalOut = Console.Out;
+            using var output = new StringWriter();
+            try
+            {
+                Console.SetOut(output);
+
+                var exitCode = await command.Parse("--plan plan.json").InvokeAsync();
+
+                Assert.Equal(0, exitCode);
+            }
+            finally
+            {
+                Console.SetOut(originalOut);
+            }
+
+            var jobFolder = Assert.Single(Directory.EnumerateDirectories(jobsRoot));
+            using var jobJson = System.Text.Json.JsonDocument.Parse(
+                await File.ReadAllTextAsync(Path.Combine(jobFolder, "job.json")));
+
+            Assert.Equal("Completed", jobJson.RootElement.GetProperty("status").GetString());
+            Assert.True(File.Exists(Path.Combine(jobFolder, "current-state.json")));
+            Assert.True(File.Exists(Path.Combine(jobFolder, "reports", "report.md")));
+            Assert.True(File.Exists(Path.Combine(jobFolder, "reports", "report.json")));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Execute_SafetySkippedAction_MarksJobFailedAndReturnsTwo()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "AegisSync.Cli.Tests", Guid.NewGuid().ToString("N"));
+        var endpointJobs = Path.Combine(root, "endpoint-jobs");
+        Directory.CreateDirectory(endpointJobs);
+        var jobStore = new SuccessfulJobStore();
+        var command = ExecuteCommand.Build(
+            new FakePlanReader(SingleActionPlan("plan-candidate")),
+            jobStore,
+            new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
+            _ => new SafetySkippedStagedExecutor(),
+            new ReportBuilder(new FakeClock()),
+            new NoOpMarkdownReportWriter(),
+            new NoOpJsonReportWriter(),
+            new SuspiciousBatchPlanSafetyGuard());
+
+        var originalOut = Console.Out;
+        using var output = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+
+            var exitCode = await command.Parse(
+                [
+                    "--plan", "plan.json",
+                    "--mode", "staged",
+                    "--endpoint-jobs", endpointJobs,
+                    "--pairing-key", "local-dev"
+                ]).InvokeAsync();
+
+            Assert.Equal(2, exitCode);
+            Assert.Equal([JobStatus.Running, JobStatus.Failed], jobStore.StatusTransitions);
+            Assert.Contains("Skipped:   1", output.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 
@@ -99,6 +193,20 @@ public sealed class ExecuteCommandTests
         SyncMode = SyncMode.OneWayLeftToRight,
         CompareMode = CompareMode.Checksum,
         Actions = []
+    };
+
+    private static SyncPlan SingleActionPlan(string runIdCandidate) => EmptyPlan(runIdCandidate) with
+    {
+        Actions =
+        [
+            new SyncAction
+            {
+                ActionId = "act-0001",
+                RelativePath = RelativeFilePath.Parse("file.txt"),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft
+            }
+        ]
     };
 
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
@@ -153,6 +261,7 @@ public sealed class ExecuteCommandTests
 
         public SyncPlan? CreatedPlan { get; private set; }
         public string? CreatedRunId { get; private set; }
+        public List<JobStatus> StatusTransitions { get; } = [];
 
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
@@ -186,8 +295,11 @@ public sealed class ExecuteCommandTests
         public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default)
+        {
+            StatusTransitions.Add(status);
+            return Task.CompletedTask;
+        }
 
         public Task WriteCurrentStateAsync(
             JobHandle job,
@@ -239,6 +351,24 @@ public sealed class ExecuteCommandTests
             throw new NotSupportedException();
     }
 
+    private sealed class SafetySkippedStagedExecutor : IStagedPlanExecutor
+    {
+        public async Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default)
+        {
+            await job.EventLog.AppendAsync(new ActionEvent
+            {
+                ActionId = "act-0001",
+                Timestamp = Now,
+                FromState = ActionState.Approved,
+                ToState = ActionState.Skipped,
+                Message = "Source drifted from plan."
+            }, cancellationToken);
+        }
+    }
+
     private sealed class ThrowingMarkdownReportWriter : IMarkdownReportWriter
     {
         public string Render(RunReport report) => throw new NotSupportedException();
@@ -263,7 +393,10 @@ public sealed class ExecuteCommandTests
     {
         public string AlgorithmName => "TEST";
 
-        public Task<HashOutcome> ComputeAsync(string absolutePath, CancellationToken cancellationToken = default) =>
+        public Task<HashOutcome> ComputeAsync(
+            string absolutePath,
+            CancellationToken cancellationToken = default,
+            IProgress<HashProgress>? progress = null) =>
             throw new NotSupportedException();
     }
 
@@ -275,7 +408,8 @@ public sealed class ExecuteCommandTests
         public Task<CopyOutcome> CopyWithHashAsync(
             string sourcePath,
             string destinationStagingPath,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
             throw new NotSupportedException();
         public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
         public void Delete(string absolutePath) => throw new NotSupportedException();

@@ -64,7 +64,10 @@ public sealed class WizardTaskService
 
     public WizardTaskDto StartDeepVerification(DeepVerificationRequestDto request)
     {
-        var task = NewTask("DeepVerification", "Queued deep verification.");
+        var task = NewTask(
+            "DeepVerification",
+            "Queued deep verification.",
+            jobDefinitionName: request.ProfileName);
         StartBackgroundTask(task.TaskId, ct => RunDeepVerificationAsync(task.TaskId, request, ct));
         return task;
     }
@@ -150,7 +153,7 @@ public sealed class WizardTaskService
         await Task.WhenAll(running.Select(t => t.Completion)).WaitAsync(cancellationToken);
     }
 
-    private WizardTaskDto NewTask(string kind, string stage)
+    private WizardTaskDto NewTask(string kind, string stage, string? jobDefinitionName = null)
     {
         var now = _clock.UtcNow;
         var task = new WizardTaskDto(
@@ -164,7 +167,8 @@ public sealed class WizardTaskService
             ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
-            ErrorMessage: null);
+            ErrorMessage: null,
+            JobDefinitionName: jobDefinitionName);
         Save(task);
         return task;
     }

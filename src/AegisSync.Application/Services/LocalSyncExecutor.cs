@@ -61,28 +61,22 @@ public sealed class LocalSyncExecutor
         var leftPath = CombineUnderRoot(leftRoot, action.RelativePath);
         var rightPath = CombineUnderRoot(rightRoot, action.RelativePath);
 
+        if (action.Approval == PlanActionApproval.Ignore)
+        {
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                "Skipped by user during plan review.",
+                new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
+            return;
+        }
+
         switch (action.Type)
         {
             case SyncActionType.CopyNew:
             case SyncActionType.CopyOverwrite:
-                if (action.Approval == PlanActionApproval.Ignore)
-                {
-                    await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                        "Skipped by user during plan review.",
-                        new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
-                    return;
-                }
                 await ExecuteCopyAsync(job, action, leftPath, rightPath, recordState, ct);
                 break;
 
             case SyncActionType.Verify:
-                if (action.Approval == PlanActionApproval.Ignore)
-                {
-                    await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                        "Skipped by user during plan review.",
-                        new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
-                    return;
-                }
                 await ExecuteVerifyAsync(job, action, rightPath, recordState, ct);
                 break;
 

@@ -15,6 +15,8 @@ public class StagedTransferExecutorTests
         public required StagedTransferExecutor Executor { get; init; }
         public required FakeActionEventLog EventLog { get; init; }
         public required JobHandle Job { get; init; }
+        public required FakeEndpointClaimEventLog ClaimLog { get; init; }
+        public required FakeHashCalculator Hasher { get; init; }
     }
 
     // Builds a harness whose AfterStageAsync hook synchronously pumps the endpoint after each
@@ -56,7 +58,13 @@ public class StagedTransferExecutorTests
             }
         };
 
-        var executor = new StagedTransferExecutor(fs, stagingService, resultReader, clock, options);
+        var executor = new StagedTransferExecutor(
+            fs,
+            stagingService,
+            resultReader,
+            clock,
+            options,
+            endpointClaimLog: claimLog);
         var eventLog = new FakeActionEventLog();
         var job = new JobHandle
         {
@@ -69,7 +77,13 @@ public class StagedTransferExecutorTests
 
         return new TestHarness
         {
-            Fs = fs, Endpoint = endpoint, Executor = executor, EventLog = eventLog, Job = job
+            Fs = fs,
+            Endpoint = endpoint,
+            Executor = executor,
+            EventLog = eventLog,
+            Job = job,
+            ClaimLog = claimLog,
+            Hasher = hasher
         };
     }
 
@@ -91,8 +105,13 @@ public class StagedTransferExecutorTests
             Type = type,
             Reason = type == SyncActionType.CopyOverwrite ? ActionReason.Different : ActionReason.OnlyInLeft,
             ExpectedSizeBytes = bytes.Length,
-            ExpectedLastModifiedUtc = T1
+            ExpectedLastModifiedUtc = T1,
+            ExpectedChecksum = Sha256Hex(bytes),
+            ExpectedChecksumAlgorithm = "SHA-256"
         };
+
+    private static string Sha256Hex(byte[] bytes) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
 
     private static SyncPlan PlanWith(params SyncAction[] actions) => new()
     {
@@ -124,6 +143,58 @@ public class StagedTransferExecutorTests
         Assert.Equal((ActionState.DestinationVerifying, ActionState.Finalized), transitions[3]);
 
         Assert.True(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "file.bin")));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_PlanChecksumMismatch_FailsBeforePublishingReadyMarker()
+    {
+        var approvedBytes = "approved"u8.ToArray();
+        var actualBytes = "tamper!!"u8.ToArray();
+        var plan = PlanWith(CopyAction("act-0001", "file.bin", approvedBytes));
+        var harness = Build(plan, new PathAllowlist([RightRoot]), seed =>
+        {
+            seed.AddFile(System.IO.Path.Combine(LeftRoot, "file.bin"), actualBytes, T1);
+        });
+
+        await harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+
+        var states = await CurrentStateReplay.ReplayAsync(plan, harness.EventLog);
+        Assert.Equal(ActionState.Failed, Assert.Single(states).State);
+
+        var failure = Assert.Single(harness.EventLog.Events, e => e.ToState == ActionState.Failed);
+        Assert.Contains("approved plan", failure.Message);
+        Assert.Equal(plan.Actions[0].ExpectedChecksum, failure.Details?["expectedHash"]);
+        Assert.Equal(Sha256Hex(actualBytes), failure.Details?["actualHash"]);
+        Assert.DoesNotContain(harness.Fs.AllPaths,
+            p => p.EndsWith(".ready.json", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(harness.Fs.AllPaths,
+            p => p.Contains(@"\.AegisSyncStaging\incoming\", StringComparison.OrdinalIgnoreCase));
+        Assert.False(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "file.bin")));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_MirrorsEndpointHashProgressIntoMasterVerificationProgress()
+    {
+        var bytes = "hello-staged-progress"u8.ToArray();
+        var plan = PlanWith(CopyAction("act-0001", "file.bin", bytes));
+        var harness = Build(plan, new PathAllowlist([RightRoot]), seed =>
+        {
+            seed.AddFile(System.IO.Path.Combine(LeftRoot, "file.bin"), bytes, T1);
+        });
+        var reportedBytes = bytes.Length / 2;
+        harness.Hasher.OnCompute = (_, progress) =>
+            progress?.Report(new HashProgress(reportedBytes, bytes.Length));
+
+        await harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+
+        var ev = Assert.Single(harness.EventLog.Events, e =>
+            e.FromState == ActionState.DestinationVerifying &&
+            e.ToState == ActionState.DestinationVerifying);
+        Assert.Equal("act-0001", ev.ActionId);
+        Assert.Equal(reportedBytes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ev.Details?["verifyBytes"]);
+        Assert.Equal(bytes.Length.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ev.Details?["verifyTotalBytes"]);
     }
 
     [Fact]
@@ -305,6 +376,26 @@ public class StagedTransferExecutorTests
         var last = harness.EventLog.Events[^1];
         Assert.Equal(ActionState.Finalized, last.ToState);
         Assert.False(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "only-right.bin")));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_IgnoredReportAction_LogsSkipped()
+    {
+        var plan = PlanWith(new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("conflict.bin"),
+            Type = SyncActionType.Report,
+            Reason = ActionReason.NameConflict,
+            Approval = PlanActionApproval.Ignore
+        });
+        var harness = Build(plan, new PathAllowlist([RightRoot]));
+
+        await harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+
+        var ev = Assert.Single(harness.EventLog.Events);
+        Assert.Equal(ActionState.Skipped, ev.ToState);
+        Assert.Contains("Skipped by user", ev.Message);
     }
 
     [Fact]

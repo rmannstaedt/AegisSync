@@ -36,6 +36,8 @@ public static class JobGroupStatus
             return JobStatus.Created;
         if (statuses.Any(s => !JobStatuses.IsTerminal(s)))
             return statuses.Any(s => s == JobStatus.Running) ? JobStatus.Running : JobStatus.Created;
+        if (statuses.Any(s => s == JobStatus.Failed))
+            return JobStatus.Failed;
         return statuses.Any(s => s == JobStatus.Cancelled) ? JobStatus.Cancelled : JobStatus.Completed;
     }
 }

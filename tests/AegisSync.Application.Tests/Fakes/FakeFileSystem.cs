@@ -57,7 +57,10 @@ public sealed class FakeFileSystem : IFileSystem
     }
 
     public Task<CopyOutcome> CopyWithHashAsync(
-        string sourcePath, string destinationStagingPath, CancellationToken cancellationToken = default)
+        string sourcePath,
+        string destinationStagingPath,
+        CancellationToken cancellationToken = default,
+        IProgress<CopyProgress>? progress = null)
     {
         byte[] bytesToWrite;
         long beforeSize;
@@ -75,6 +78,7 @@ public sealed class FakeFileSystem : IFileSystem
                 Mtime = DateTimeOffset.UtcNow
             };
         }
+        progress?.Report(new CopyProgress(bytesToWrite.LongLength, beforeSize));
 
         lock (_lock)
         {

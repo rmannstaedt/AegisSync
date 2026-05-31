@@ -52,7 +52,6 @@ public sealed class WpfSmokeTests
                     StringComparison.OrdinalIgnoreCase),
                 "master service status to become Ok");
 
-            Click(window, "Nav.Jobs");
             WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
             Click(window, "Jobs.Run");
             WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
@@ -90,6 +89,8 @@ public sealed class WpfSmokeTests
             return null;
 
         return Directory.EnumerateDirectories(jobsRoot)
+            .Where(path => File.Exists(Path.Combine(path, "job.json")))
+            .OrderByDescending(Directory.GetCreationTimeUtc)
             .Select(Path.GetFileName)
             .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name) && !name.StartsWith("_", StringComparison.Ordinal));
     }

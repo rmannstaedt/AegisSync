@@ -8,10 +8,11 @@ public sealed class FastComparer
         IEnumerable<ManifestFileEntry> left,
         IEnumerable<ManifestFileEntry> right)
     {
-        var leftByPath = left.ToDictionary(e => e.RelativePath);
-        var rightByPath = right.ToDictionary(e => e.RelativePath);
+        var safety = ManifestNameConflictClassifier.Classify(left, right);
+        var leftByPath = safety.SafeLeft.ToDictionary(e => e.RelativePath);
+        var rightByPath = safety.SafeRight.ToDictionary(e => e.RelativePath);
 
-        var entries = new List<DiffEntry>();
+        var entries = new List<DiffEntry>(safety.ConflictEntries);
 
         foreach (var (path, l) in leftByPath)
         {

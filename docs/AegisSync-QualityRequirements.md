@@ -43,6 +43,8 @@ AegisSync shall be designed for multi-terabyte datasets and large file sets.
 ### QR-SCALE-002 — Streaming file operations
 
 AegisSync must not require large file contents to be loaded into memory.
+Directory traversal for scan and manifest/deep-verification workflows should also stream entries
+instead of materializing large directory levels before progress can continue.
 
 ### QR-SCALE-003 — Progressive output
 
@@ -113,6 +115,14 @@ The UI should clearly show deletion, overwrite, conflict, no-verification, misma
 ### QR-UX-003 — Progress uses meaningful categories
 
 Progress should distinguish planned, approved, pending, copying, awaiting verification, verified, finalized, skipped, failed, cancelled, and mismatched where relevant.
+
+### QR-UX-004 — ETA is cautious and execution-model aware
+
+Throughput and ETA should be produced by Application/master-service code, not reconstructed in the
+UI. ETA should separate copy and verification work, include enough action overhead to avoid
+obvious optimism for many-small-file jobs, mark low confidence when samples are thin, and reflect
+the actual execution model: sequential while execution is sequential, pipelined only after
+concurrent execution exists.
 
 ## Deployment and operations
 

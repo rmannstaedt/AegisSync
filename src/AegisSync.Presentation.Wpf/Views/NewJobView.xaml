@@ -1252,6 +1252,7 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
                             <WrapPanel Grid.Row="0">
                                 <TextBlock AutomationProperties.AutomationId="NewJob.RunProgressStatus"
@@ -1287,6 +1288,23 @@
                                        Text="{Binding PipelineText}"
                                        TextWrapping="Wrap" />
                             <TextBlock Grid.Row="3"
+                                       AutomationProperties.AutomationId="NewJob.RunTransferProgress"
+                                       Text="{Binding TransferProgressText}"
+                                       Foreground="#57606A"
+                                       TextWrapping="Wrap"
+                                       Margin="0,3,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasTransferProgress}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                            <TextBlock Grid.Row="4"
                                        Text="{Binding LatestActivityText}"
                                        Foreground="#0969DA"
                                        TextWrapping="Wrap"

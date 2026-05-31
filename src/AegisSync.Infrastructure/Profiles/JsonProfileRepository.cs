@@ -21,6 +21,7 @@ public sealed class JsonProfileRepository : IProfileRepository
         var pairs = new List<FolderPair>();
         if (root.TryGetProperty("folderPairs", out var pairArr) && pairArr.ValueKind == JsonValueKind.Array)
         {
+            var pairIndex = 0;
             foreach (var p in pairArr.EnumerateArray())
             {
                 pairs.Add(new FolderPair
@@ -32,12 +33,13 @@ public sealed class JsonProfileRepository : IProfileRepository
                     RightPath = ReadString(p, "rightPath"),
                     LeftEndpointId = ReadNullableString(p, "leftEndpointId"),
                     RightEndpointId = ReadNullableString(p, "rightEndpointId"),
-                    SyncMode = ReadEnum(p, "syncMode", SyncMode.VerifyOnly),
-                    CompareMode = ReadEnum(p, "compareMode", CompareMode.Fast),
-                    VerificationMode = ReadEnum(p, "verificationMode", VerificationMode.ModifiedAndNewFilesOnly),
-                    DeletePolicy = ReadEnum(p, "deletePolicy", DeletePolicy.ReportOnly),
-                    ConflictPolicy = ReadEnum(p, "conflictPolicy", ConflictPolicy.LeaveUnresolved)
+                    SyncMode = ReadEnum<SyncMode>(p, "syncMode", $"folderPairs[{pairIndex}].syncMode"),
+                    CompareMode = ReadEnum<CompareMode>(p, "compareMode", $"folderPairs[{pairIndex}].compareMode"),
+                    VerificationMode = ReadEnum<VerificationMode>(p, "verificationMode", $"folderPairs[{pairIndex}].verificationMode"),
+                    DeletePolicy = ReadEnum<DeletePolicy>(p, "deletePolicy", $"folderPairs[{pairIndex}].deletePolicy"),
+                    ConflictPolicy = ReadEnum<ConflictPolicy>(p, "conflictPolicy", $"folderPairs[{pairIndex}].conflictPolicy")
                 });
+                pairIndex++;
             }
         }
 
@@ -101,7 +103,19 @@ public sealed class JsonProfileRepository : IProfileRepository
     private static string? ReadNullableString(JsonElement el, string name) =>
         el.TryGetProperty(name, out var v) && v.ValueKind != JsonValueKind.Null ? v.GetString() : null;
 
-    private static T ReadEnum<T>(JsonElement el, string name, T fallback) where T : struct, Enum =>
-        el.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String &&
-        Enum.TryParse<T>(v.GetString(), out var parsed) ? parsed : fallback;
+    private static T ReadEnum<T>(JsonElement el, string name, string fieldPath) where T : struct, Enum
+    {
+        if (!el.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.String)
+            throw new InvalidDataException($"Missing or invalid profile enum field '{fieldPath}'.");
+
+        var value = v.GetString();
+        if (string.IsNullOrWhiteSpace(value) || !Enum.GetNames<T>().Contains(value, StringComparer.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                $"Invalid profile enum value for '{fieldPath}': '{value}'. " +
+                $"Valid values: {string.Join(", ", Enum.GetNames<T>())}.");
+        }
+
+        return Enum.Parse<T>(value, ignoreCase: true);
+    }
 }

@@ -63,28 +63,29 @@ separate screen later.
 
 ## 4. Window structure and navigation
 
-A single main window. Left navigation rail, persistent service-status banner at the top, main
-content area fills the rest.
+A single main window with a persistent service-status banner at the top and a Jobs-centered primary
+content area. Earlier concept drafts used a left navigation rail with Jobs/Profiles/Reports. The
+current product surface removed the visible rail because horizontal space is more valuable for
+folder pairs, run history, and run details. Supporting task/report surfaces may still exist as
+ViewModels/views and contextual pop-out windows, but Jobs is the primary hub.
 
 ```text
 +----------------------------------------------------------------------------+
 |  Service status banner: O Master OK  ·  O Endpoint OK  ·  12:04            |
-+----------+-----------------------------------------------------------------+
-|          |                                                                 |
-| Jobs     |                                                                 |
-| Add job  |                                                                 |
-| Profiles |                       MAIN CONTENT AREA                         |
-| Reports  |                                                                 |
-|          |                                                                 |
-+----------+-----------------------------------------------------------------+
++----------------------------------------------------------------------------+
+|                                                                            |
+|                            JOBS / RUN DETAILS HUB                          |
+|                                                                            |
++----------------------------------------------------------------------------+
 ```
 
-Nav destinations:
+Primary surfaces:
 
 - **Jobs** — default landing. Running jobs + recent jobs.
 - **Add job** — editor to create a new named job. Use the Jobs-page `Copy` command to clone a selected job.
-- **Profiles** — saved folder-pair sets.
-- **Reports** — full history of reports, independent of any single job's details page.
+- **Profiles/settings** — saved folder-pair sets and runtime configuration where exposed by the shell.
+- **Wizard tasks / Reports** — supporting inspection surfaces, preferably opened from the relevant
+  job/run context or as detached/contextual windows rather than occupying permanent left-pane space.
 
 The service-status banner satisfies `UI-STATUS-003`. It is always visible. Clicking it opens a
 popover with master and endpoint host names, last successful heartbeat times, and a manual
@@ -243,24 +244,30 @@ verification reads as **Failed**.
 
 ### 6.3 Job details
 
-Selecting a row opens a details page with header + tab strip:
+Selecting a row opens a details pane. The exact layout can be compact rather than tabbed; the
+information model is:
 
 ```text
 job-7a3f  ·  Photos archive  ·  started 12:04, running
 master FIREBIRD  ·  endpoint AEGIS
 
-[ Summary ]  [ Actions ]  [ Events ]  [ Failures ]  [ Report ]
+Summary / live progress / action-event rows / failures / report access
 ```
 
-#### Summary tab
+The current Jobs hub embeds these details beside the selected job and can detach the selected run
+details into a separate window. Detached windows stay pinned to the run snapshot selected at the
+time of detaching.
+
+#### Summary and progress
 
 - Same summary chips as plan review (counts, total bytes, conflicts).
-- Elapsed time, throughput, ETA.
+- Elapsed time, copied and verified bytes, current throughput, last-minute average throughput,
+  cautious ETA, and paused ETA markers when relevant.
 - Workflow stage indicator showing where work currently sits: Scanning / Comparing /
   Awaiting approval / Copying / Awaiting endpoint verification / Verifying / Finalizing /
   Reporting / Complete (`UI-STATUS-001`).
 
-#### Actions tab
+#### Action/event rows
 
 Full action table. Each row carries a per-action state badge:
 
@@ -281,18 +288,18 @@ actual SHA-256, staging path, ready-marker path, and the endpoint result path.
 `UI-STATUS-004` is structurally enforced: "Copying complete" never reads as "Verified."
 A row only becomes green when its event log entry is `Finalized`.
 
-#### Events tab
+#### Event feed
 
-A scrollable feed reading the job's `action-events.jsonl` newest-first, searchable, with a
-"jump to latest" affordance.
+A scrollable feed reading the job's `action-events.jsonl`, searchable where practical, with live
+running jobs tailing recent activity so the user does not have to keep scrolling.
 
-#### Failures tab
+#### Failures view
 
 A filtered view of just the actions whose terminal state is `Failed`, with reasons and direct
 links to the failed-payload metadata files in the endpoint's `failed/<runId>/<actionId>/`
 folder.
 
-#### Report tab
+#### Report access
 
 Embedded Markdown report once available, with **Open file** and **Open folder** buttons
 (`UI-REPORT-001`). Reports remain available for failed jobs (`UI-STATUS-005`).
@@ -321,7 +328,11 @@ pre-populated from the selected definition so scan, compare, plan review, and ap
 before submission. Edit affordances open the definition editor for folder-pair changes, and
 deep-verify queues the selected named job's enabled folder pairs (`UI-JOBDEF-001`).
 
-### 7.3 Reports page
+### 7.3 Report history surface
+
+Report history remains useful, but the current UI emphasizes reports from the selected job/run
+details pane rather than a prominent always-visible Reports tab. A fuller independent report
+history surface may return later if it proves useful.
 
 Independent of the Jobs page. Filter by profile, date, or status. Each row links back to its
 source job. This is `UI-REPORT-002` — report history is browseable.
@@ -360,7 +371,7 @@ work goes through a client SDK abstraction so the ViewModels can be unit-tested 
 | `CompareViewModel`                                                              | Compare step       | `compare`                    |
 | `PlanReviewViewModel` (+ `PlanActionRowViewModel`, `ConflictResolverViewModel`) | Plan step          | `plan`                       |
 | `ServiceStatusViewModel`                                                        | Banner + popover   | Heartbeat                    |
-| `ReportsViewModel`                                                              | Reports page       | Report history               |
+| `ReportsViewModel`                                                              | Contextual/report history surface | Report history |
 
 No ViewModel references WPF. No ViewModel performs file I/O directly. No ViewModel becomes the source of truth for a job.
 
@@ -372,7 +383,7 @@ No ViewModel references WPF. No ViewModel performs file I/O directly. No ViewMod
 | Run-preparation flow with **Left to right**         | Phase 8                                      |
 | Service status banner                              | Phase 8 (depends on Phase 6 hosts)           |
 | Job definition editing from Jobs                   | Phase 8                                      |
-| Reports page (basic history)                       | Phase 8                                      |
+| Contextual report opening and basic history support | Phase 8                                      |
 | **Mirror 2 → 1**                                   | Phase 11                                     |
 | Quarantine option in plan review                   | Phase 10                                     |
 | Rename-incoming option in plan review              | Phase 10                                     |
@@ -387,7 +398,7 @@ The **Phase 8 buildable UI** is therefore:
 - Jobs page (named jobs + run history + details).
 - Run-preparation flow for saved named jobs.
 - Job definition editing from Jobs.
-- Basic Reports page.
+- Contextual report opening and basic history support.
 
 Everything else in the concept renders as **disabled with an inline explanation** until its
 supporting phase lands. The window layout, ViewModel skeleton, and navigation do not change as
@@ -433,9 +444,9 @@ without re-laying out the window.
 | §5.3 Prepare-run step                           | `UI-PREPARE-001`, `UI-PREFLIGHT-001..002`, `UI-COMPARE-001..002` |
 | §5.4 Plan review step                           | `UI-PLAN-001..008`, `UI-WARN-002..005`                 |
 | §5.5 Execution handoff                          | `UI-EXEC-001..002`                                     |
-| §6.2 Status badges, §6.3 Report tab             | `UI-REPORT-003`, `UI-STATUS-005`                       |
-| §6.3 Actions tab                                | `UI-STATUS-001..002`, `UI-STATUS-004`                  |
+| §6.2 Status badges, §6.3 Report access          | `UI-REPORT-003`, `UI-STATUS-005`                       |
+| §6.3 Action/event rows                          | `UI-STATUS-001..002`, `UI-STATUS-004`, `UI-STATUS-006..007` |
 | §6.3 Job details controls                       | `UI-EXEC-003..004`                                     |
 | §7.2 Jobs page as named-job hub                | `UI-JOBDEF-001..003`, `UI-EXEC-007`                   |
-| §7.3 Reports page                               | `UI-REPORT-001..002`                                   |
+| §7.3 Report history surface                     | `UI-REPORT-001..002`                                   |
 | §9 Scope mapping                                | `UI-SCOPE-001..003`                                    |

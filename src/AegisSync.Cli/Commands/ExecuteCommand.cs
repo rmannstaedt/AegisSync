@@ -84,6 +84,7 @@ public static class ExecuteCommand
 
             plan = plan with { RunIdCandidate = Guid.NewGuid().ToString("N") };
             var job = await jobStore.CreateJobAsync(plan, profileId: null, cancellationToken: ct);
+            await jobStore.UpdateStatusAsync(job, JobStatus.Running, ct);
 
             Console.WriteLine($"Job folder: {job.JobFolder}");
             Console.WriteLine($"Mode:       {modeText}");
@@ -100,6 +101,8 @@ public static class ExecuteCommand
             var report = await reportBuilder.BuildAsync(job, ct);
             await jobStore.WriteReportAsync(job, "report.md", mdWriter.Render(report), ct);
             await jobStore.WriteReportAsync(job, "report.json", jsonWriter.Render(report), ct);
+            var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
+            await jobStore.UpdateStatusAsync(job, terminalStatus, ct);
 
             Console.WriteLine($"Run id:    {job.RunId}");
             Console.WriteLine($"Planned:   {report.Summary.Planned}");
@@ -109,7 +112,7 @@ public static class ExecuteCommand
             Console.WriteLine($"Failed:    {report.Summary.Failed}");
             Console.WriteLine($"Verif.fail:{report.Summary.VerificationFailed}");
 
-            return report.Summary.Failed + report.Summary.VerificationFailed > 0 ? 2 : 0;
+            return terminalStatus == JobStatus.Failed ? 2 : 0;
         });
         return cmd;
     }

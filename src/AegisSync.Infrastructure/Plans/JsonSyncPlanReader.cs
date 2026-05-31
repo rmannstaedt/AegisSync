@@ -35,13 +35,14 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
                 RelativePath = RelativeFilePath.Parse(actionEl.GetProperty("relativePath").GetString()!),
                 Type = Enum.Parse<SyncActionType>(actionEl.GetProperty("type").GetString()!, ignoreCase: true),
                 Reason = Enum.Parse<ActionReason>(actionEl.GetProperty("reason").GetString()!, ignoreCase: true),
-                Approval = ReadEnum(actionEl, "approval", PlanActionApproval.Process),
+                Approval = ReadRequiredEnum<PlanActionApproval>(actionEl, "approval"),
                 ExpectedSizeBytes = ReadNullableLong(actionEl, "expectedSizeBytes"),
                 ExpectedLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedLastModifiedUtc"),
                 ExpectedChecksum = ReadNullableString(actionEl, "expectedChecksum"),
                 ExpectedChecksumAlgorithm = ReadNullableString(actionEl, "expectedChecksumAlgorithm"),
                 ExpectedDestinationSizeBytes = ReadNullableLong(actionEl, "expectedDestinationSizeBytes"),
-                ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedDestinationLastModifiedUtc")
+                ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedDestinationLastModifiedUtc"),
+                Message = ReadNullableString(actionEl, "message")
             });
         }
 
@@ -76,10 +77,19 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             ? el.GetString()
             : null;
 
-    private static T ReadEnum<T>(JsonElement parent, string name, T fallback)
-        where T : struct, Enum =>
-        parent.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String &&
-        Enum.TryParse<T>(el.GetString(), ignoreCase: true, out var parsed)
-            ? parsed
-            : fallback;
+    private static T ReadRequiredEnum<T>(JsonElement parent, string name)
+        where T : struct, Enum
+    {
+        if (!parent.TryGetProperty(name, out var el))
+            throw new InvalidDataException($"Plan action is missing required '{name}'.");
+
+        if (el.ValueKind == JsonValueKind.String &&
+            Enum.TryParse<T>(el.GetString(), ignoreCase: true, out var parsed))
+        {
+            return parsed;
+        }
+
+        throw new InvalidDataException(
+            $"Plan action has invalid '{name}' value. Expected one of: {string.Join(", ", Enum.GetNames<T>())}.");
+    }
 }

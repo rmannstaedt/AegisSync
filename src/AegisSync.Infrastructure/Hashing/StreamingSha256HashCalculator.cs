@@ -10,11 +10,13 @@ public sealed class StreamingSha256HashCalculator : IHashCalculator
 
     public async Task<HashOutcome> ComputeAsync(
         string absolutePath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IProgress<HashProgress>? progress = null)
     {
         var beforeInfo = new FileInfo(absolutePath);
         var beforeSize = beforeInfo.Length;
         var beforeMtime = beforeInfo.LastWriteTimeUtc;
+        long totalRead = 0;
 
         using var incremental = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
@@ -31,6 +33,8 @@ public sealed class StreamingSha256HashCalculator : IHashCalculator
             while ((read = await stream.ReadAsync(buffer.AsMemory(), cancellationToken)) > 0)
             {
                 incremental.AppendData(buffer, 0, read);
+                totalRead += read;
+                progress?.Report(new HashProgress(totalRead, beforeSize));
             }
         }
 

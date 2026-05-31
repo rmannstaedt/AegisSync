@@ -11,5 +11,10 @@ public interface IHashCalculator
     /// before and after the read. If either drifts, returns <see cref="FileStatus.Unstable"/>
     /// with no trusted hash (SR-FILE-003).
     /// </summary>
-    Task<HashOutcome> ComputeAsync(string absolutePath, CancellationToken cancellationToken = default);
+    Task<HashOutcome> ComputeAsync(
+        string absolutePath,
+        CancellationToken cancellationToken = default,
+        IProgress<HashProgress>? progress = null);
 }
+
+public sealed record HashProgress(long BytesHashed, long? TotalBytes);

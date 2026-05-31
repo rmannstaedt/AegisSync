@@ -68,6 +68,7 @@ public static class CompareCommand
             Console.WriteLine($"OnlyInRight:    {diff.CountBy(DiffKind.OnlyInRight)}");
             Console.WriteLine($"Different:      {diff.CountBy(DiffKind.Different)}");
             Console.WriteLine($"Unstable:       {diff.CountBy(DiffKind.Unstable)}");
+            Console.WriteLine($"NameConflict:   {diff.CountBy(DiffKind.NameConflict)}");
 
             foreach (var entry in diff.Entries.Where(e => e.Kind != DiffKind.Same))
             {

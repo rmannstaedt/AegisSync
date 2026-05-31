@@ -17,25 +17,23 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine();
         sb.AppendLine("## Summary");
         sb.AppendLine();
-        sb.AppendLine("| Metric | Count |");
-        sb.AppendLine("|---|---|");
-        sb.AppendLine($"| Planned | {report.Summary.Planned} |");
-        sb.AppendLine($"| Finalized | {report.Summary.Finalized} |");
-        sb.AppendLine($"| Reported | {report.Summary.Reported} |");
-        sb.AppendLine($"| Skipped | {report.Summary.Skipped} |");
-        sb.AppendLine($"| Failed | {report.Summary.Failed} |");
-        sb.AppendLine($"| Verification failed | {report.Summary.VerificationFailed} |");
-        sb.AppendLine($"| Abandoned | {report.Summary.Abandoned} |");
+        sb.AppendLine($"Planned: {report.Summary.Planned}");
+        sb.AppendLine($"Finalized: {report.Summary.Finalized}");
+        sb.AppendLine($"Reported: {report.Summary.Reported}");
+        sb.AppendLine($"Skipped: {report.Summary.Skipped}");
+        sb.AppendLine($"Failed: {report.Summary.Failed}");
+        sb.AppendLine($"Verification failed: {report.Summary.VerificationFailed}");
+        sb.AppendLine($"Abandoned: {report.Summary.Abandoned}");
         sb.AppendLine();
         sb.AppendLine("## Actions");
         sb.AppendLine();
-        sb.AppendLine("| Id | Path | Type | Reason | Approval | Final state | Expected hash | Actual hash | Message |");
-        sb.AppendLine("|---|---|---|---|---|---|---|---|---|");
+        sb.AppendLine("| Time | File | State | Message | Expected hash | Actual hash | Action |");
+        sb.AppendLine("|---|---|---|---|---|---|---|");
         foreach (var a in report.Actions)
         {
             sb.AppendLine(
-                $"| `{a.ActionId}` | `{a.RelativePath}` | {a.Type} | {a.Reason} | {a.Approval} | {a.FinalState} | " +
-                $"{Short(a.ExpectedChecksum)} | {Short(a.ActualChecksum)} | {Escape(a.Message)} |");
+                $"| {DisplayTimestamp(a.Timestamp)} | `{Escape(a.RelativePath)}` | {DisplayState(a.FinalState)} | {DisplayMessage(a.FinalState, a.Message)} | " +
+                $"{DisplayHash(a.ExpectedChecksum)} | {DisplayHash(a.ActualChecksum)} | `{a.ActionId}` |");
         }
 
         var failures = report.Actions.Where(a => !string.IsNullOrEmpty(a.FailedPayloadPath)).ToList();
@@ -100,7 +98,7 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
             {
                 sb.AppendLine(
                     $"| `{e.RelativePath}` | {e.Status} | {e.Side?.ToString() ?? ""} | " +
-                    $"{Short(e.LeftChecksum)} | {Short(e.RightChecksum)} | {Escape(e.Message)} |");
+                    $"{DisplayHash(e.LeftChecksum)} | {DisplayHash(e.RightChecksum)} | {Escape(e.Message)} |");
             }
         }
 
@@ -111,17 +109,15 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
     {
         sb.AppendLine(heading);
         sb.AppendLine();
-        sb.AppendLine("| Metric | Count |");
-        sb.AppendLine("|---|---|");
-        sb.AppendLine($"| Pairs | {summary.PairCount} |");
-        sb.AppendLine($"| Total entries | {summary.TotalEntries} |");
-        sb.AppendLine($"| Matched | {summary.Matched} |");
-        sb.AppendLine($"| Mismatched | {summary.Mismatched} |");
-        sb.AppendLine($"| Only in left | {summary.OnlyInLeft} |");
-        sb.AppendLine($"| Only in right | {summary.OnlyInRight} |");
-        sb.AppendLine($"| Unstable | {summary.Unstable} |");
-        sb.AppendLine($"| Errors | {summary.Errors} |");
-        sb.AppendLine($"| Problems | {summary.Problems} |");
+        sb.AppendLine($"Pairs: {summary.PairCount}");
+        sb.AppendLine($"Total entries: {summary.TotalEntries}");
+        sb.AppendLine($"Matched: {summary.Matched}");
+        sb.AppendLine($"Mismatched: {summary.Mismatched}");
+        sb.AppendLine($"Only in left: {summary.OnlyInLeft}");
+        sb.AppendLine($"Only in right: {summary.OnlyInRight}");
+        sb.AppendLine($"Unstable: {summary.Unstable}");
+        sb.AppendLine($"Errors: {summary.Errors}");
+        sb.AppendLine($"Problems: {summary.Problems}");
     }
 
     private static string DisplayNameSuffix(string displayName) =>
@@ -130,6 +126,60 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
     private static string Escape(string? text) =>
         string.IsNullOrEmpty(text) ? "" : text.Replace("|", "\\|").Replace("\n", " ");
 
-    private static string Short(string? hex) =>
-        string.IsNullOrEmpty(hex) ? "" : (hex.Length <= 12 ? hex : hex[..12] + "…");
+    private static string DisplayTimestamp(DateTimeOffset? timestamp) =>
+        timestamp is null ? "" : timestamp.Value.LocalDateTime.ToString("G", System.Globalization.CultureInfo.CurrentCulture);
+
+    private static string DisplayHash(string? hex) =>
+        string.IsNullOrWhiteSpace(hex) ? "" : $"`{Escape(hex)}`";
+
+    private static string DisplayState(ActionState state) =>
+        state switch
+        {
+            ActionState.Approved => "Queued",
+            ActionState.CopyingToStaging => "Copying",
+            ActionState.CopiedToStaging => "Copied",
+            ActionState.DestinationVerifying => "Verifying",
+            ActionState.DestinationVerificationFailed => "Verification failed",
+            ActionState.Finalizing => "Finishing",
+            ActionState.Finalized => "Done",
+            ActionState.Skipped => "Skipped",
+            ActionState.Failed => "Failed",
+            _ => state.ToString()
+        };
+
+    private static string DisplayMessage(ActionState state, string? message)
+    {
+        var rawMessage = message ?? "";
+        if (state == ActionState.Finalized &&
+            rawMessage.Equals("Endpoint finalized.", StringComparison.Ordinal))
+        {
+            return "File copied to the destination and verified.";
+        }
+
+        if (state == ActionState.Skipped && string.IsNullOrWhiteSpace(rawMessage))
+            return "Skipped.";
+
+        if (state == ActionState.DestinationVerifying &&
+            rawMessage.Equals("Awaiting endpoint result.", StringComparison.Ordinal))
+        {
+            return "Waiting for destination verification.";
+        }
+
+        if (state == ActionState.CopyingToStaging &&
+            rawMessage.Equals("Streaming source to destination-volume staging.", StringComparison.Ordinal))
+        {
+            return "Copying file to destination staging.";
+        }
+
+        if (state == ActionState.CopiedToStaging &&
+            rawMessage.StartsWith("Staged ", StringComparison.Ordinal) &&
+            rawMessage.Contains("; hash=", StringComparison.Ordinal))
+        {
+            var hashStart = rawMessage.IndexOf("; hash=", StringComparison.Ordinal);
+            var sizeText = rawMessage["Staged ".Length..hashStart].Trim();
+            return $"Copied {sizeText} to staging; waiting for destination verification.";
+        }
+
+        return Escape(rawMessage);
+    }
 }

@@ -238,6 +238,12 @@ Failed payloads should be moved into a structured failed area with metadata cont
 relative path, failure stage, expected/actual hash where available, expected/actual size, and error
 message.
 
+File-based master submissions follow the same inspectable-failure principle. If a submission fails
+before execution and the request/plan can be read safely, the master writes a normal failed job
+artifact. If the claim cannot be read or contains unsafe identifiers/paths, the claim is moved to a
+durable `failed-submissions` folder with `failure.json` so it is no longer active work but remains
+available for operator inspection.
+
 ## 10. Source hash during transfer
 
 When the FIREBIRD master service reads a source file for transfer, it should compute the source hash
@@ -245,6 +251,8 @@ while streaming bytes to staging. This avoids reading the source twice.
 
 The master service captures source size/timestamp before and after streaming. If those values change,
 the action must not be treated as verified.
+For staged runs, the copied source bytes must also match the checksum approved in the reviewed plan;
+metadata stability alone is not sufficient proof.
 
 ## 11. Endpoint job model
 

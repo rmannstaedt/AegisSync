@@ -63,7 +63,8 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
                     ExpectedChecksum = "abc123",
                     ExpectedChecksumAlgorithm = "SHA-256",
                     ExpectedDestinationSizeBytes = 2048,
-                    ExpectedDestinationLastModifiedUtc = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero)
+                    ExpectedDestinationLastModifiedUtc = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero),
+                    Message = "Review message."
                 },
                 new SyncAction
                 {
@@ -92,6 +93,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Equal("SHA-256", a.ExpectedChecksumAlgorithm);
         Assert.Equal(2048, a.ExpectedDestinationSizeBytes);
         Assert.Equal(new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero), a.ExpectedDestinationLastModifiedUtc);
+        Assert.Equal("Review message.", a.Message);
 
         var c = read.Actions.Single(x => x.RelativePath.Value == "sub/c.txt");
         Assert.Equal(SyncActionType.Report, c.Type);
@@ -100,6 +102,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Null(c.ExpectedLastModifiedUtc);
         Assert.Null(c.ExpectedChecksum);
         Assert.Null(c.ExpectedChecksumAlgorithm);
+        Assert.Null(c.Message);
     }
 
     [Fact]
@@ -133,6 +136,65 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         await File.WriteAllTextAsync(path, bogus);
 
         await Assert.ThrowsAsync<NotSupportedException>(() => _reader.ReadAsync(path));
+    }
+
+    [Fact]
+    public async Task Reader_InvalidApproval_Throws()
+    {
+        var path = PlanPath();
+        const string invalid = """
+            {
+              "schemaVersion": "1",
+              "runIdCandidate": "r",
+              "leftRoot": "L",
+              "rightRoot": "R",
+              "syncMode": "OneWayLeftToRight",
+              "compareMode": "Fast",
+              "generatedAt": "2025-01-01T00:00:00+00:00",
+              "actions": [
+                {
+                  "actionId": "act-0001",
+                  "relativePath": "a.txt",
+                  "type": "CopyNew",
+                  "reason": "OnlyInLeft",
+                  "approval": "Ignoree"
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(path, invalid);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(path));
+        Assert.Contains("approval", ex.Message);
+    }
+
+    [Fact]
+    public async Task Reader_MissingApproval_Throws()
+    {
+        var path = PlanPath();
+        const string missing = """
+            {
+              "schemaVersion": "1",
+              "runIdCandidate": "r",
+              "leftRoot": "L",
+              "rightRoot": "R",
+              "syncMode": "OneWayLeftToRight",
+              "compareMode": "Fast",
+              "generatedAt": "2025-01-01T00:00:00+00:00",
+              "actions": [
+                {
+                  "actionId": "act-0001",
+                  "relativePath": "a.txt",
+                  "type": "CopyNew",
+                  "reason": "OnlyInLeft"
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(path, missing);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(path));
+        Assert.Contains("approval", ex.Message);
     }
 
     [Fact]

@@ -18,6 +18,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Dictionary<string, JobStatusDto> JobStatuses { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, JobRunDefinitionDto> JobDefinitions { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
+    public List<(string RunId, int Since)> EventRequests { get; } = [];
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, TaskCompletionSource> JobStatusDelayGates { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, TaskCompletionSource> JobStatusRequestedSignals { get; } = new(StringComparer.Ordinal);
@@ -29,6 +30,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<string> PauseCalls { get; } = [];
     public List<string> ResumeCalls { get; } = [];
     public int ClearAllDataCalls { get; private set; }
+    public TaskCompletionSource? ListJobsDelayGate { get; set; }
+    public TaskCompletionSource? ListJobsRequestedSignal { get; set; }
 
     public Task<MasterHealth> GetHealthAsync(CancellationToken cancellationToken = default)
     {
@@ -36,8 +39,14 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(Health);
     }
 
-    public Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<JobSummaryDto>>(Jobs.ToList());
+    public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default)
+    {
+        ListJobsRequestedSignal?.TrySetResult();
+        if (ListJobsDelayGate is not null)
+            await ListJobsDelayGate.Task.WaitAsync(cancellationToken);
+
+        return Jobs.ToList();
+    }
 
     public async Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default)
     {
@@ -71,6 +80,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
         string runId, int since = 0, CancellationToken cancellationToken = default)
     {
+        EventRequests.Add((runId, since));
         if (!EventsByRun.TryGetValue(runId, out var list))
             return Task.FromResult<IReadOnlyList<ActionEventDto>>([]);
         return Task.FromResult<IReadOnlyList<ActionEventDto>>(list.Skip(since).ToList());
@@ -284,7 +294,10 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             Unstable: 0,
             Errors: 0,
             Problems: 0);
-        var task = CompletedTask("DeepVerification", deepVerificationResult: result);
+        var task = CompletedTask("DeepVerification", deepVerificationResult: result) with
+        {
+            JobDefinitionName = request.ProfileName
+        };
         WizardTasks.Insert(0, task);
         return Task.FromResult(task);
     }
