@@ -15,8 +15,12 @@ failed payloads, endpoint trust, optional restricted-path policy, suspicious-bat
 - Approved plans create durable jobs.
 - Jobs persist per-action state transitions.
 - Jobs can be reconstructed after service or machine restart.
+- `Completed`, `Failed`, and `Cancelled` are terminal job states. Automatic safety/action failures
+  should produce `Failed`; user-chosen `Ignore` actions should not.
 - Completed/finalized actions should not repeat unnecessarily.
 - Interrupted individual file transfers may be redone from the beginning.
+- Invalid safety-affecting artifact values must fail closed rather than defaulting to permissive
+  behavior.
 
 ## Endpoint protocol
 
@@ -33,6 +37,10 @@ Endpoint services must claim jobs before processing and write durable completed/
 Endpoint startup recovery uses the same trusted-master authorization, optional restricted-path
 policy, and expected staging-root checks before any marker-referenced payload or final-destination
 I/O.
+
+File-based master submissions must not remain in `.processing.json` limbo after pre-execution
+failure. Safe/readable failures should become normal failed job artifacts; unsafe or unreadable
+claims should move to `failed-submissions/<timestamp-safe-id>/` with `failure.json`.
 
 ## Staging and ready markers
 

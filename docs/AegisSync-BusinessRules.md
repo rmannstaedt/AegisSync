@@ -231,3 +231,9 @@ Once real jobs exist, artifact format changes should consider versioning and mig
 
 Reports should include run-level summary data and enough detail to understand failures, skips,
 mismatches, and actions.
+
+### BR-ARTIFACT-004 — Failed submissions are not active work
+
+A submission claim that cannot safely become executable work should be moved out of the active
+submit queue and preserved as either a failed job artifact or a failed-submissions record with a
+clear reason.

@@ -58,6 +58,14 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Deletion is never default, and destructive operations must be explicit planned actions.
 - Suspicious mass-change plans are blocked or escalated before execution, including scheduled jobs.
 - New executions mint fresh run IDs; existing run IDs are reserved for recovery/resume of durable jobs.
+- Invalid safety-affecting artifact values fail closed, including plan approvals and profile enum
+  values.
+- Case-only name conflicts are represented as ignored report actions in the plan review, not as
+  comparer crashes or silent path merges.
+- Job lifecycle has explicit terminal `Completed`, `Failed`, and `Cancelled` states. Automatic
+  safety/action failures produce `Failed`; user-chosen ignored actions do not.
+- File-based submit failures become either failed job artifacts or durable `failed-submissions`
+  records; they should not remain indefinitely in the active submit queue.
 - Wizard task IDs must be filesystem-safe before task-record lookup, cancellation, cleanup, or deletion.
 - One-way sync does not modify the authoritative side.
 - Two-way sync requires baseline state.
@@ -66,6 +74,8 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Receiver-side finalization requires destination-local checksum match.
 - Endpoint jobs require trusted-master authorization. Optional restricted-path policy may further constrain local roots when enabled.
 - Endpoint services do not execute arbitrary remote commands.
+- Live progress/ETA belongs to Application/master-service code. WPF displays the UI-neutral snapshot
+  and must not infer throughput or ETA by parsing event messages or inspecting files.
 
 ## Current source of truth
 

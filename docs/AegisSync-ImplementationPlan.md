@@ -186,8 +186,8 @@ any earlier status snapshot.
 | 8.6 | Implemented for the current product surface | HMAC ready-marker trust, optional restricted-path mode, pairing status in UI health, suspicious overwrite/new-extension guards across CLI submit, CLI execute, HTTP submit, and service submission, plus explicit WPF-reviewed safety approval for legitimate suspicious batches. | Delete-wave detection awaits explicit delete actions; scheduled-job-specific guard tests await a scheduler surface. |
 | 8.7 | Implemented for the current product surface | Combined run-level review across all prepared folder pairs; Grouped by Folder and Folder tree modes; detached large review window; action filters/search; explicit missing-side markers; explanatory hover text; keyboard navigation; selected-row details; final run summary; and one Run action for the reviewed combined plan. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories as Phases 10-13 add them. |
 | 9 | Implemented | Deep verification service, `aegissync verify --profile ... --mode deep-all`, WPF profile action backed by durable master-service wizard tasks, Markdown/JSON deep-audit reports, focused tests, and an opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains a later phase. |
-| 9.1 | Implemented for the current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, copy/verify bytes, current and one-minute copy/verify MB/s, cautious structured ETA with confidence/ranges, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
-| 9.2 | Outstanding | Existing preflight has basic path/access/writability checks and an estimated free-space check where calculable. | Add a hard destination-space preflight gate with per-volume peak-space accounting, a minimum 1 MB post-step free-space buffer, and execution ordering that can use only explicit approved space-releasing actions. |
+| 9.1 | Implemented for the current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, copy/verify bytes, current and one-minute copy/verify MB/s, cautious structured ETA with confidence/ranges, paused ETA display, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
+| 9.2 | Partially started | Existing preflight has basic path/access/writability checks, an estimated free-space check where calculable, and now probes the nearest existing parent/root when the destination folder does not exist. | Add the hard destination-space preflight gate with per-volume peak-space accounting, a minimum 1 MB post-step free-space buffer, and execution ordering that can use only explicit approved space-releasing actions. |
 | 9.3 | Outstanding | The current master executor processes approved staged actions sequentially and waits for endpoint verification/finalization before starting the next copy. | Add bounded concurrent staged execution so the master can copy later files while the endpoint verifies/finalizes earlier files, with safe pause/cancel/resume, peak-space-aware scheduling, and pipelined ETA. |
 | 10 | Outstanding | Only preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value, and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -202,12 +202,29 @@ any earlier status snapshot.
 3. **WPF on top of a working engine** — Phase 8, 8.1, 8.5, 8.6, and 8.7. Control channel, ViewModels, WPF executable, end-to-end UI run, durable wizard tasks, grouped review/submission, endpoint trust hardening, suspicious-plan guards, and the combined folder-structured sync-plan review workspace.
 
 Phase 8.7 and Phase 9.1 are implemented for the current product surface.
-Phase 9.2, Phase 9.3, and Phases 10+ are still outstanding advanced features and hardening, with a
-few forward-compatible schema hooks already present.
+The remaining Phase 9.2 work, Phase 9.3, and Phases 10+ are still outstanding advanced features and
+hardening, with a few forward-compatible schema hooks already present.
+
+Recent safety/code-review hardening after Phase 9.1:
+
+- Staged execution proves the reviewed plan checksum before copy/finalization and fails the job on
+  source drift or plan checksum mismatch.
+- Invalid plan action `approval` values and invalid profile enum values fail closed.
+- `JobStatus.Failed` is a real terminal lifecycle state for automatic safety/action failures;
+  user-chosen `Ignore` actions do not make a job failed.
+- Case-only name conflicts are plan-level `Report` actions with `ActionReason.NameConflict` and
+  `Approval = Ignore`, so the review surface shows a grey skip marker instead of crashing or
+  silently choosing one path.
+- Failed file-based submissions now become either a normal failed job artifact or a
+  `failed-submissions/<timestamp-safe-id>/failure.json` record, rather than lingering forever as an
+  active `.processing.json` claim.
+- `FileSystemReader` streams files and subdirectories from live enumerators instead of materializing
+  each directory level before yielding entries.
+- CLI `execute` persists `job.json` as `Running` and then as the terminal outcome.
 
 ### Current outstanding action order
 
-The implementation plan review on 2026-05-28 leaves the following major outstanding actions:
+The implementation plan review on 2026-05-31 leaves the following major outstanding actions:
 
 1. Keep the deferred Phase 8.6 safety follow-ups queued until their prerequisite product surfaces
    exist: delete-wave detection and scheduled-job guard coverage.
@@ -221,10 +238,10 @@ The implementation plan review on 2026-05-28 leaves the following major outstand
    `docs/AegisSync-Performance-Evaluation-Design.md`.
 4. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
    and tests.
-6. Implement Phase 11 one-way right-to-left planning and execution.
-7. Implement Phase 12 durable baseline state for future two-way sync.
-8. Implement Phase 13 two-way planning, conflict review, execution, and reports.
-9. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
+5. Implement Phase 11 one-way right-to-left planning and execution.
+6. Implement Phase 12 durable baseline state for future two-way sync.
+7. Implement Phase 13 two-way planning, conflict review, execution, and reports.
+8. Complete Phase 14 operational hardening: Windows-service installation, generated endpoint
    pairing/setup bundles, ACL/service-account hardening, throttling, retention, and report-history
    polish.
 
@@ -1632,8 +1649,10 @@ skip selected actions; save a review; and start the reviewed combined plan with 
 
 ## Phase 9.2 — Destination-space preflight safety and execution ordering
 
-Status: outstanding. Existing preflight includes a free-space estimate where calculable, but it is
-not yet a hard, peak-space-aware execution gate for destination-volume staging.
+Status: partially started. Existing preflight includes a free-space estimate where calculable and
+now checks the destination volume through the nearest existing parent/root when the configured
+destination folder does not exist. It is not yet a hard, peak-space-aware execution gate for
+destination-volume staging.
 
 ### Purpose
 

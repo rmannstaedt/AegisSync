@@ -1,5 +1,11 @@
 # AegisSync Performance Evaluation and ETA Design Paper
 
+Status note (2026-05-31): Phase 9.1 implements the first live progress/ETA slice: UI-neutral
+copy/verification progress snapshots, current and last-minute rates, cautious sequential ETA with
+confidence/ranges, and WPF display. Historical performance storage, anomaly detection, benchmark
+commands, report-level performance summaries, and pipelined ETA remain future work. Pipelined ETA
+should not be enabled until Phase 9.3 introduces bounded concurrent staged execution.
+
 ## 1. Purpose
 
 This paper describes a proposed design for AegisSync performance evaluation, progress estimation, and time-to-completion prediction.

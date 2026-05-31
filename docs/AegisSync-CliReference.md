@@ -175,7 +175,8 @@ aegissync scan <folder> --out <manifest.jsonl> [--hash]
 
 #### Behaviour
 
-1. Recursively enumerate files under `<folder>`.
+1. Recursively enumerate files under `<folder>` using streaming directory traversal; scan does not
+   materialize every directory level before yielding entries.
 2. For each file, record `relativePath` (forward-slash, NTFS case-insensitive), `sizeBytes`, `lastModifiedUtc`, and optional `sha256`.
 3. Stream-hash with 1 MiB buffers; never load a file fully into memory.
 4. Capture size+mtime before and after each hash; if they differ, mark `status: "Unstable"` and emit no trusted checksum.
@@ -643,11 +644,19 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
    - Free-space check on the right volume:
      - With `--plan`: Error if `available < sum(ExpectedSizeBytes of CopyNew/CopyOverwrite)`.
      - Without `--plan`: Error if `available < 1 GiB`; Warning if `< 2 GiB`.
+     - If the destination folder does not exist yet, the check probes the nearest existing parent
+       folder or the volume root.
 3. `PREFLIGHT_JOB_ROOT_WILL_BE_CREATED` (Info) if the job root doesn't yet exist.
-4. `PREFLIGHT_ENDPOINT_CHECK_STUBBED` (Info) if the profile lists endpoints. The Phase 6 host exists,
-   but profile-driven endpoint availability checks are deferred to the later control-channel work.
+4. If the profile lists endpoints, endpoint jobs folder configuration is checked:
+   - `PREFLIGHT_ENDPOINT_JOBS_NOT_CONFIGURED` (Error) if no endpoint jobs folder is supplied.
+   - `PREFLIGHT_ENDPOINT_JOBS_MISSING` (Error) if the configured folder is not reachable.
+   - `PREFLIGHT_ENDPOINT_JOBS_REACHABLE` (Info) when it is reachable.
 
 Free-space numbers are reported with binary prefixes: GiB / MiB / KiB / B.
+
+This is not yet the full Phase 9.2 destination-space scheduler: hard per-volume peak-space
+accounting, a guaranteed 1 MB post-step buffer, and action reordering to use approved
+space-releasing operations remain planned work.
 
 #### Exit codes
 
@@ -762,7 +771,8 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 
 #### Behaviour
 
-1. Read the plan.
+1. Read the plan. Safety-sensitive enum values in the plan, including per-action `approval`, are
+   required and must be valid; malformed values fail closed instead of defaulting to `Process`.
 
 2. Evaluate the approved plan with the suspicious-batch guard before creating a job. If the plan
    contains a suspicious overwrite or new-extension wave, execution is blocked and no job folder is
@@ -771,7 +781,9 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 3. Mint a fresh execution run id and create a durable job folder at
    `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`, an empty
    `action-events.jsonl`, and `logs/`/`reports/` subfolders. Reusing an existing run id is a
-   recovery/resume concern, not a new execution concern.
+   recovery/resume concern, not a new execution concern. CLI `execute` updates `job.json` to
+   `Running` before execution and to the terminal outcome (`Completed` or `Failed`) after reports
+   are written.
 
 4. For each action:
    - **`local` mode**: pre-validate source (skip on drift), stream-copy to `<dest>.aegissync-part` while hashing,
@@ -859,7 +871,8 @@ Reports include:
 - A "Failed payloads" section listing the on-disk locations of any failed staged payloads.
 
 Reports are also written to the job folder under `reports\report.md` and `reports\report.json` during `execute`;
-this command lets you regenerate or re-view them.
+this command lets you regenerate or re-view them. Cancelled jobs can still have reports for actions
+that reached durable states before cancellation.
 
 #### Exit codes
 
@@ -1177,6 +1190,11 @@ aegissync submit --plan <plan.json> [--submit-folder <folder>] [--endpoint-jobs 
    submit artifact already exists for that run id.
 5. The master service claims it by renaming it to `<runId>.processing.json`.
 
+If the master can read the claim and plan safely but rejects the work before execution, it creates
+a normal failed job artifact. If the claim or required identifiers/paths are unsafe or unreadable,
+the claim is moved to `failed-submissions/<timestamp-safe-id>/` with a `failure.json` record and is
+removed from the active queue.
+
 #### Exit codes
 
 | Code | Meaning                              |
@@ -1325,9 +1343,11 @@ AegisSync.Service --role master --console `
 
 The master watches the submit folder for `*.submit.json`, claims each request by renaming it to
 `*.processing.json`, executes the submitted plan over the staged path, writes the standard job folder
-and reports, and deletes the processing file only after successful completion. Failed processing
-files are left for inspection. If the master restarts with a claimed `.processing.json` file but no
-corresponding job folder, the claim is requeued as `*.submit.json` instead of being discarded.
+and reports, and deletes the processing file after successful completion, terminal failed-job
+creation, or operator-cancelled processing. Unsafe or unreadable claims are moved to
+`failed-submissions/<timestamp-safe-id>/` with `failure.json`. If the master restarts with a claimed
+`.processing.json` file but no corresponding job folder or failed-submission record, the claim is
+requeued as `*.submit.json` instead of being discarded.
 HTTP cancel is a non-terminal request: it sets the in-process cancel flag, the current service run
 stops between actions, and the job remains recoverable from durable job state.
 
@@ -1497,12 +1517,17 @@ For real FIREBIRD↔AEGIS use, this is typically a share on AEGIS like `\\AEGIS\
 ```
 %ProgramData%\AegisSync\Submit\
 ├── <runId>.submit.json       # written atomically by aegissync submit
-└── <runId>.processing.json   # claimed by AegisSync.Service --role master
+├── <runId>.processing.json   # claimed by AegisSync.Service --role master
+└── failed-submissions\
+    └── <timestamp-safe-id>\
+        ├── <runId>.processing.json
+        └── failure.json
 ```
 
 Successful processing removes the `.processing.json` file. Operator-cancelled processing also removes
-the claim after the current service run stops; the durable job remains recoverable. Other processing
-failures leave the claim behind for operator inspection.
+the claim after the current service run stops; the durable job remains recoverable. Safe/readable
+pre-execution failures become normal failed job artifacts. Unsafe or unreadable claims move to
+`failed-submissions/` so they do not remain in the active queue.
 
 ### Deep verification report folder
 
@@ -1685,6 +1710,11 @@ Compact per-action snapshot replayed from the event log:
   "endpoints": []
 }
 ```
+
+Profile enum values must be valid strings for their fields. Malformed JSON or transport/read
+failure is treated as an unreadable request; well-formed JSON with an invalid value such as
+`"compareMode": "Checksumm"` is rejected with a field-specific validation error and does not
+silently downgrade to a default such as `Fast`.
 
 ---
 

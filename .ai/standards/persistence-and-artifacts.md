@@ -19,6 +19,8 @@ baseline state, or format changes.
 - Job metadata/current state: JSON.
 - Action event log: JSON Lines.
 - Endpoint jobs/results: JSON or JSON Lines depending on cardinality.
+- Failed master submissions: preserve the claimed `.processing.json` plus `failure.json` under a
+  durable `failed-submissions/` folder when no safe failed job artifact can be created.
 - Reports: Markdown or HTML plus machine-readable JSON where useful.
 - Two-way baseline state: JSON or JSON Lines, with versioning.
 
@@ -35,6 +37,7 @@ Artifacts should preserve enough information to connect:
 - planned action;
 - execution state;
 - verification result;
+- failure/submission reason when execution could not start;
 - final report.
 
 ## Format evolution

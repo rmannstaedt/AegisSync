@@ -272,3 +272,53 @@ Consequences:
   artifact and action ID.
 - The UI should avoid exposing internal identifiers such as `pair-1` in primary text, especially in
   warnings and review rows.
+
+## ADR-023 — Safety artifacts fail closed and failed submissions become durable records
+
+Plan, profile, and submit artifacts influence whether AegisSync copies, skips, verifies, or fails
+work. Invalid values in those artifacts must therefore fail closed instead of silently defaulting.
+
+Decisions:
+
+- Plan action `approval` is required for current artifacts. Invalid values such as a misspelled
+  approval are rejected instead of becoming `Process`.
+- Profile enum values must be valid strings for their fields. Well-formed JSON with invalid values
+  is rejected with a field-specific error and leaves the existing profile unchanged.
+- `JobStatus.Failed` is a first-class terminal state for automatic safety/action failures. User
+  `Ignore` choices remain successful ignored outcomes and do not make the job failed.
+- File-based submit failures must leave a durable, inactive artifact. If the run ID and plan can be
+  read safely, create a normal failed job folder/report. If the claim cannot be read safely or
+  required identifiers/paths are unsafe, move it to `failed-submissions/<timestamp-safe-id>/` with
+  `failure.json`.
+
+Consequences:
+
+- AegisSync may reject hand-edited artifacts that older prototypes tolerated, but it will not
+  silently weaken a checksum-intended profile or process an action that was meant to be ignored.
+- Submit recovery can distinguish active/recoverable claims from invalid claims that need operator
+  inspection.
+
+## ADR-024 — Live progress and ETA are master/Application-owned
+
+Live transfer progress, throughput, verification progress, and ETA are execution observability,
+not WPF policy.
+
+Decisions:
+
+- Copy and verification byte sampling belongs in Application/master-service execution paths and is
+  exposed as a UI-neutral progress snapshot.
+- WPF displays current MB/s, last-minute averages, copy/verify bytes, ETA confidence/ranges, and
+  paused markers from that snapshot. It must not parse action-event messages or inspect files to
+  reconstruct progress.
+- ETA must match the execution model. While staged execution is sequential, ETA remains sequential
+  and cautious. After Phase 9.3 introduces bounded pipeline concurrency, ETA should switch to the
+  pipelined model in `docs/AegisSync-Performance-Evaluation-Design.md`.
+- Pausing a run should preserve the last useful ETA text with a paused marker rather than letting
+  wall-clock pause time degrade the estimate.
+
+Consequences:
+
+- Presentation tests can verify formatting, but correctness of rates and ETA belongs in
+  Application tests.
+- Historical performance, anomaly detection, and report-level performance summaries can build on
+  the snapshot later without moving ownership into the UI.

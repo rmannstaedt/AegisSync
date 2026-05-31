@@ -251,20 +251,36 @@ Cancelled
 
 State transitions should be persisted as append-only events.
 
+Job metadata uses explicit lifecycle states:
+
+```text
+Created
+Running
+Completed
+Failed
+Cancelled
+```
+
+`Completed`, `Failed`, and `Cancelled` are terminal. `Failed` is reserved for automatic safety
+failures and action failures, such as source drift, plan checksum mismatch, destination
+precondition failure, endpoint verification failure, or unhandled action failure. User-chosen
+`Ignore` actions do not make the job failed.
+
 ## 12. Job-level resume
 
 AegisSync supports job-level resume, not initial partial-file resume.
 
 Master-host startup recovery (Phase 7):
 
-1. Load non-terminal jobs (`JobStatus != Completed`).
+1. Load non-terminal jobs (`JobStatus` is not `Completed`, `Failed`, or `Cancelled`).
 2. Rebuild current action states from `action-events.jsonl`.
 3. Reconcile against the endpoint's `completed/`, `failed/`, and `abandoned/` folders.
    For each action whose master-side state is non-terminal but whose endpoint state is terminal,
    synthesize an event into the master event log so the master converges to the endpoint's view.
 4. Run the resumable executor: terminal actions are skipped; mid-flight actions get a "Resumed"
    event and restart from the beginning.
-5. Write `current-state.json` and reports; mark the job `Completed`.
+5. Write `current-state.json` and reports; mark the job `Completed` when all remaining outcomes are
+   successful or user-ignored, or `Failed` when automatic safety/action failures remain.
 
 Endpoint-host startup recovery (Phase 7):
 
@@ -299,6 +315,14 @@ A completed result exists but the master has not processed it. On resume, FIREBI
 
 The endpoint moves the payload to failed storage, writes failure metadata, and the master marks the action failed.
 A later repair plan may include the action.
+
+### File-based submit validation fails before execution
+
+If a claimed submit request can be read safely and the referenced plan can be loaded, the master
+creates a normal job folder, writes a human-readable `reports/failure.md`, and marks `job.json`
+as `Failed`. If the claim cannot be read or required identifiers/paths are unsafe, the master moves
+the `.processing.json` claim into `failed-submissions/<timestamp-safe-id>/` with a `failure.json`
+record and removes it from the active queue.
 
 ## 14. Failed payload handling
 

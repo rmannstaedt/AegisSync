@@ -1,6 +1,8 @@
 # Phase 8 — WPF control surface: design notes
 
-Status: implemented first cut.
+Status: implemented first cut; several surface/layout details are now historical. The current WPF
+shell is Jobs-hub centered and no longer uses a prominent left navigation rail or primary Reports
+page, though the underlying ViewModels and report/task inspection surfaces still exist.
 Companion ADRs: ADR-014 (HTTP+JSON), ADR-015 (CommunityToolkit.Mvvm), ADR-016 (soft pause).
 
 These notes are the design substrate for Phase 8 of `docs/AegisSync-ImplementationPlan.md` and `docs/AegisSync-UIConcept.md`. They are precise about the control-channel contract, the ViewModel skeleton, and the scope boundaries of "first cut" Phase 8 so the WPF executable can ship a coherent demo without overreaching.
@@ -13,7 +15,8 @@ Per UIConcept §9, the buildable Phase 8 surface is:
 - Jobs page (list + details + events + report tab).
 - New-Job wizard (Pairs → Preflight → Compare → Plan review → Submit).
 - Job definitions page (saved definitions backed by profile JSON).
-- Reports page (history list).
+- Historical first-cut report history list. Current UI prefers contextual report access from the
+  selected job/run.
 
 Out of scope for Phase 8:
 

@@ -85,17 +85,32 @@ You can currently:
 - Select a saved named job in the WPF Jobs page and choose `Run` to begin the prepare/plan-review/submission flow for a fresh execution run.
 - Choose `Add job` to create an empty named job, or `Copy` to clone the selected named job into the editor for copy-and-edit workflows.
 - Edit saved named job definitions from the WPF Jobs page. Use `Delete` to remove the selected saved job definition after confirmation. Profile JSON remains the storage/CLI artifact, not the primary WPF creation flow.
-- Observe jobs, live progress counts, latest activity, per-action events, JSON report summaries, pause/resume/cancel request state, and job details that stay tied to the current selection in the WPF Jobs page.
+- Observe jobs, live progress counts, current and last-minute copy/verify throughput, cautious ETA,
+  latest activity, per-action events, JSON report summaries, pause/resume/cancel request state, and
+  job details that stay tied to the current selection in the WPF Jobs page. Run details can be
+  detached into a separate window pinned to the selected run snapshot; selecting another run changes
+  the embedded details pane, not already detached windows.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
 - Run a deep verification audit from CLI or the WPF Jobs page; it hashes all files in enabled
-  saved-definition folder pairs and writes Markdown/JSON audit reports.
+  saved-definition folder pairs, appears in job-context task/run details, and writes Markdown/JSON
+  audit reports.
+- Rely on fail-closed artifact parsing for safety-sensitive values: invalid plan action approvals
+  and invalid profile enum strings are rejected instead of silently defaulted.
+- Inspect durable failures for file-based submissions. Safe/readable pre-execution failures create
+  normal failed job artifacts; unsafe or unreadable claims move to `failed-submissions/` with a
+  `failure.json` record.
 
 Still not implemented:
 
 - Advanced plan-review UI polish: click-to-drill folder summary rows, column customization, pinned
   or richer hover cards, and later action categories as Phases 10-13 introduce quarantine,
   right-to-left, and two-way choices.
+- Full Phase 9.2 destination-space scheduling: the current preflight can check the destination
+  volume even when the final destination folder does not exist, but the hard per-volume peak-space
+  proof, 1 MB post-step buffer, and reorder-to-free-space scheduler remain planned.
+- Phase 9.3 bounded concurrent staged execution: the current staged executor is still sequential and
+  waits for endpoint verification/finalization before starting the next copy.
 - Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
 - Two-way sync, right-to-left execution, and quarantine/rename-incoming workflows.
@@ -397,7 +412,17 @@ aegissync submit --plan "C:\Tmp\AegisDemo\plan.json" `
 aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
 ```
 
-The submit command mints a fresh execution run id for each submission, then writes `<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes the processing file after successful completion or after an operator cancel request has stopped the current service run. Other processing failures leave the claim for inspection; a restart requeues claimed submissions that never created a job. Reusing an existing run id is reserved for recovery/resume paths, not new submissions of a plan artifact.
+The submit command mints a fresh execution run id for each submission, then writes
+`<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as
+`<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes
+the processing file after successful completion, terminal failed-job creation, or after an operator
+cancel request has stopped the current service run. If the claim is unsafe or unreadable before a
+job can be created, it is moved to `failed-submissions/<timestamp-safe-id>/` with `failure.json`.
+If the plan can be read safely but fails validation before execution, the master creates a normal
+failed job artifact with `job.json` status `Failed` and `reports/failure.md`. A restart requeues
+claimed submissions that never created a job and were not moved to a durable failed-submission
+folder. Reusing an existing run id is reserved for recovery/resume paths, not new submissions of a
+plan artifact.
 
 When using a custom `--jobs-root`, inspect the generated report files under that folder directly. The current `aegissync report --job <runId>` command reads the default `%ProgramData%\AegisSync\Jobs` root.
 
@@ -409,6 +434,9 @@ The main inspectable artifacts are:
 %ProgramData%\AegisSync\Submit\
   <runId>.submit.json
   <runId>.processing.json
+  failed-submissions\<timestamp-safe-id>\
+    <runId>.processing.json
+    failure.json
 
 %ProgramData%\AegisSync\Jobs\<runId>\      # or the master --jobs-root folder
   job.json
@@ -417,6 +445,7 @@ The main inspectable artifacts are:
   current-state.json
   reports\report.md
   reports\report.json
+  reports\failure.md        # pre-execution validation failure with a safe readable plan
 
 <endpoint-jobs>\
   incoming\*.ready.json

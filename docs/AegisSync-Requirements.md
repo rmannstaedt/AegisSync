@@ -109,7 +109,7 @@ proposed action, action reason, relevant left/right metadata, and checksum infor
 ### FR-015 — Action reasons
 
 Each generated action shall include a reason, such as missing on right, missing on left, size differs, timestamp differs, checksum differs,
-exists only on non-authoritative side, conflict, file unreadable, or source changed during scan.
+exists only on non-authoritative side, name conflict, conflict, file unreadable, or source changed during scan.
 
 ### FR-016 — Plan review stage
 
@@ -291,6 +291,20 @@ overwrite waves, delete waves, extension-change waves, or timestamp-change waves
 shall be blocked or escalated for explicit human/operator approval. Scheduled jobs shall obey the
 same guard.
 
+### FR-051 — Failed submission durability
+
+File-based master submissions that fail before execution shall leave durable, inactive artifacts.
+If the request and plan can be read safely, AegisSync should create a normal failed job artifact.
+If the claim cannot be read or required identifiers/paths are unsafe, AegisSync should move it to a
+failed-submissions folder with failure metadata.
+
+### FR-052 — Live progress and ETA
+
+The master/Application execution path shall expose a UI-neutral live progress snapshot with action
+counts, copy bytes, verification bytes, current throughput, recent average throughput, and cautious
+ETA where calculable. The ETA shall be honest about low-confidence samples and shall match the
+current execution model.
+
 ## 5. GUI requirements
 
 ### GUI-001 — Named job management
@@ -332,6 +346,9 @@ command for an approved plan should be `Run`.
 ### GUI-008 — Verification progress
 
 The GUI shall show verification progress after sync execution.
+
+It should display the master-provided copy/verification throughput and cautious ETA without owning
+the calculation.
 
 ### GUI-009 — Report access
 
@@ -383,6 +400,8 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 - **DR-005** — Two-way synchronization stores baseline state.
 - **DR-006** — Master service stores durable job/action state using JSON and JSON Lines where practical.
 - **DR-007** — Endpoint services write completed and failed result artifacts in inspectable formats.
+- **DR-008** — Failed master submissions are preserved as failed job artifacts or
+  `failed-submissions` records when no job artifact can be safely created.
 
 ## 9. Safety requirements
 

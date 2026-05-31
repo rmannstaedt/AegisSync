@@ -227,6 +227,19 @@ The UI must not present copied files as verified until checksum verification has
 
 Failures, mismatches, skipped actions, and unstable files should remain available after the job completes.
 
+### UI-STATUS-006 — Live throughput and ETA are displayed, not owned
+
+When the master exposes live progress, the UI should display copy/verification bytes, current
+throughput, last-minute average throughput, and cautious ETA from the master/Application progress
+snapshot. The UI must not parse event-log message text or inspect files to reconstruct transfer,
+verification, or ETA policy.
+
+### UI-STATUS-007 — Run details follow the selected run unless detached
+
+The embedded Run details pane should follow the currently selected job/run. A detached Run details
+window should remain pinned to the run snapshot it was created for, so users can compare multiple
+runs without later selection changes rewriting older detached windows.
+
 ## Warning behaviour
 
 ### UI-WARN-001 — Deletion requires strong warning

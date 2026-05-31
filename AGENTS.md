@@ -172,6 +172,8 @@ Before accepting changes that touch transfer, staging, endpoint jobs, verificati
 - Are suspicious mass-change plans blocked or escalated before execution?
 - Is finalization blocked when checksum verification fails?
 - Are failed payloads moved or recorded in a structured failed area?
+- Are failed master submissions moved or recorded as failed job artifacts / failed-submissions
+  records instead of remaining active `.processing.json` claims?
 - Can a service restart recover current job/action state?
 - Are completed/failed result artifacts durable and inspectable?
 - Is cleanup conservative and reportable?
