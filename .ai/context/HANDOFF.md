@@ -65,7 +65,8 @@ Recent safety/code-review hardening now in the tree:
 
 ## Current Recommended Next Step
 
-The next product slice is still Phase 9.2:
+Check for active implementation plans in the `.ai/implementation-plans/active/` folder. If none exist or they are not relevant,
+the next product slice is still Phase 9.2:
 
 1. Implement hard destination-space preflight safety with per-volume peak-space accounting.
 2. Preserve a minimum 1 MB free-space buffer after every simulated step.

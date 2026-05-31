@@ -12,10 +12,11 @@ Related docs:
 - ...
 
 Related skills:
-- `refactor-planning`
+- `architecture-review` when ownership, dependency direction, topology, or workflow boundaries may change
 - `code-review`
 - `documentation-refresh`
-- `architecture-review` when ownership, dependency direction, topology, or workflow boundaries may change
+- `implementation-plan-runner`
+- `refactor-planning`
 
 ## Goal
 
@@ -110,6 +111,17 @@ Codex must stop before proceeding when:
 
 Open questions are decision gates. Codex must ask the user for input before implementing behavior that depends on them.
 
+The runner may continue automatically from one stage to the next only when the completed stage explicitly allows it,
+verification passes, and no stop condition applies.
+
+## Runner State
+
+Next stage: Stage 1 — <Name>
+Last runner update: YYYY-MM-DD / None yet
+
+Update this section after each completed stage. If the next stage is blocked, name the blocking gate
+or open question.
+
 ## Review Stop Points
 
 List stages where Codex should stop and ask for review before continuing.
@@ -124,15 +136,22 @@ Each stage should be suitable for one focused implementation run.
 Use one stage if the work is small enough. Use multiple stages if that makes implementation, testing, review,
 or rollback safer.
 
+Each stage should keep an explicit status: `Pending`, `In progress`, `Completed`, or `Blocked`.
+
 ### Stage 1 — <Name>
 
 Stage type: Implementation / Verification / Review / Documentation / Decision / Cleanup
+Status: Pending
 
 User input required before this stage:
 - No
 
 Review stop after this stage:
 - Yes/No
+- Reason:
+
+Runner may continue automatically after this stage:
+- No
 - Reason:
 
 Goal:
@@ -158,16 +177,33 @@ Documentation impact:
 Follow-on actions:
 
 Completion criteria:
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
 
 ### Stage 2 — <Name>
 
 Stage type:
+Status: Pending
 
 User input required before this stage:
 - No
 
 Review stop after this stage:
 - Yes/No
+- Reason:
+
+Runner may continue automatically after this stage:
+- No
 - Reason:
 
 Goal:
@@ -193,6 +229,18 @@ Documentation impact:
 Follow-on actions:
 
 Completion criteria:
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
 
 ## Overall Verification Strategy
 

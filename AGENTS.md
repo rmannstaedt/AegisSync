@@ -66,11 +66,12 @@ endpoint trust, optional restricted-path policy, suspicious-batch guards, or res
 
 Use skill files in `.ai/skills/` when the task matches and the files exist:
 
-- `.ai/skills/documentation-refresh.md` — update docs and context files.
 - `.ai/skills/architecture-review.md` — assess architecture, layering, ownership, topology, or drift.
 - `.ai/skills/code-review.md` — review changed code for bugs, regressions, safety issues, and verification gaps.
-- `.ai/skills/refactor-planning.md` — evaluate and plan a refactor before editing.
+- `.ai/skills/documentation-refresh.md` — update docs and context files.
 - `.ai/skills/handoff-generation.md` — prepare continuation context for a later session.
+- `.ai/skills/implementation-plan-runner.md` — execute a persistent implementation plan stage by stage.
+- `.ai/skills/refactor-planning.md` — evaluate and plan a refactor before editing.
 
 If the relevant skill file does not exist, follow the repository docs and the user's request directly.
 

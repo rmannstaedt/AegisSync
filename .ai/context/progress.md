@@ -101,10 +101,11 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`.
 
 Continue the planned path:
 
-1. Phase 9.2 destination-space preflight safety and execution ordering.
-2. Phase 9.3 bounded concurrent staged execution.
-3. Phase 10 quarantine/rename-incoming policies.
-4. Phase 11 right-to-left, Phase 12 baseline, Phase 13 two-way, and Phase 14 operational hardening.
+1. Active implementation plans in .ai/implementation-plans/*.
+2. Phase 9.2 destination-space preflight safety and execution ordering.
+3. Phase 9.3 bounded concurrent staged execution.
+4. Phase 10 quarantine/rename-incoming policies.
+5. Phase 11 right-to-left, Phase 12 baseline, Phase 13 two-way, and Phase 14 operational hardening.
 
 Keep one narrow phase correct, buildable, and tested before moving on.
 

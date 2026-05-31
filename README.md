@@ -94,9 +94,10 @@ docs/
 
 .ai/
   context/
-  standards/
-  skills/
+  implementation-plans/
   prompts/
+  skills/
+  standards/
 ```
 
 The exact project layout may evolve, but the dependency direction should remain stable.

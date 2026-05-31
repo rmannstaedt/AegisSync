@@ -32,8 +32,9 @@ long-running operations should live in services rather than the UI, and file-sys
 - `docs/AegisSync-QualityRequirements.md`: quality requirements.
 - `docs/AegisSync-UIBehaviour.md`: stable UI behaviour rules.
 - `.ai/context/*`: current architecture, decisions, progress, and handoff context for AI-assisted work.
-- `.ai/standards/*`: project standards for architecture, coding, services, persistence, safety, and UI mechanics.
+- `.ai/implementation-plans/*`: task-specific implementation plans with milestones, acceptance criteria, and handoff context.
 - `.ai/skills/*`: task-specific workflows for documentation, review, refactoring, architecture review, and handoff generation.
+- `.ai/standards/*`: project standards for architecture, coding, services, persistence, safety, and UI mechanics.
 
 ## Runtime topology
 
