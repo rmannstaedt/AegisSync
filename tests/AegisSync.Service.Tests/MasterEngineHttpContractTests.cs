@@ -391,6 +391,50 @@ public sealed class MasterEngineHttpContractTests
     }
 
     [Fact]
+    public async Task Profiles_SaveInvalidEnum_Returns400AndLeavesExistingProfileUnchanged()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var valid = new ProfileDto(
+            SchemaVersion: "1",
+            Id: "strict-profile",
+            Name: "Strict Profile",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "Pair 1", true,
+                    @"C:\Source", @"H:\Dest",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+        await client.SaveProfileAsync(new SaveProfileRequestDto("strict-profile", valid));
+
+        var invalid = valid with
+        {
+            FolderPairs =
+            [
+                valid.FolderPairs[0] with { CompareMode = "Checksumm" }
+            ]
+        };
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SaveProfileAsync(new SaveProfileRequestDto("strict-profile", invalid)));
+
+        Assert.Contains("invalid-profile-value", ex.Message);
+        Assert.Contains("profile.folderPairs[0].compareMode", ex.Message);
+        Assert.Contains("Checksumm", ex.Message);
+
+        var loaded = await client.GetProfileAsync("strict-profile");
+        Assert.NotNull(loaded);
+        Assert.Equal("Checksum", loaded!.FolderPairs[0].CompareMode);
+        var fileText = await File.ReadAllTextAsync(Path.Combine(host.ProfilesFolder, "strict-profile.profile.json"));
+        Assert.DoesNotContain("Checksumm", fileText);
+    }
+
+    [Fact]
     public async Task Setup_ClearAll_RemovesJobsProfilesAndRunData()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

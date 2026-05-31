@@ -5,7 +5,7 @@ public sealed class MasterPlanSubmissionServiceTests
     private static readonly DateTimeOffset Now = new(2026, 5, 19, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task ProcessAsync_MissingEndpointJobs_FailsBeforeCreatingJob()
+    public async Task ProcessAsync_MissingEndpointJobs_CreatesFailedJobArtifact()
     {
         var store = new FakeJobStore();
         var service = BuildService(store, new FakePlanReader(Plan()), new FinalizingExecutor());
@@ -16,7 +16,11 @@ public sealed class MasterPlanSubmissionServiceTests
 
         Assert.False(result.Succeeded);
         Assert.Contains("endpoint-jobs", result.Message);
-        Assert.Null(store.CreatedJob);
+        Assert.NotNull(result.JobFolder);
+        Assert.NotNull(store.CreatedJob);
+        Assert.Equal([JobStatus.Failed], store.StatusTransitions);
+        Assert.Contains("failure.md", store.Reports.Keys);
+        Assert.Contains("endpoint-jobs", store.Reports["failure.md"]);
     }
 
     [Fact]
@@ -144,7 +148,7 @@ public sealed class MasterPlanSubmissionServiceTests
     }
 
     [Fact]
-    public async Task ProcessAsync_SuspiciousPlan_FailsBeforeCreatingJob()
+    public async Task ProcessAsync_SuspiciousPlan_CreatesFailedJobArtifact()
     {
         var plan = Plan() with
         {
@@ -172,7 +176,54 @@ public sealed class MasterPlanSubmissionServiceTests
 
         Assert.False(result.Succeeded);
         Assert.Contains("suspicious-batch", result.Message);
+        Assert.NotNull(result.JobFolder);
+        Assert.NotNull(store.CreatedJob);
+        Assert.Equal([JobStatus.Failed], store.StatusTransitions);
+        Assert.Contains("suspicious-batch", store.Reports["failure.md"]);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_UnreadablePlan_FailsWithoutCreatingJobArtifact()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new ThrowingPlanReader("bad json"), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-bad-plan",
+                PlanPath = "bad-plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.JobFolder);
         Assert.Null(store.CreatedJob);
+        Assert.Contains("Could not read submitted plan", result.Message);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_UnsafeRunId_FailsWithoutCreatingJobArtifact()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(Plan()), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = @"..\escape",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.False(result.Succeeded);
+        Assert.Null(result.JobFolder);
+        Assert.Null(store.CreatedJob);
+        Assert.Contains("unsafe", result.Message);
     }
 
     [Fact]
@@ -307,6 +358,12 @@ public sealed class MasterPlanSubmissionServiceTests
     {
         public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
             Task.FromResult(plan);
+    }
+
+    private sealed class ThrowingPlanReader(string message) : ISyncPlanReader
+    {
+        public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
+            throw new InvalidDataException(message);
     }
 
     private sealed class FinalizingExecutor : IStagedPlanExecutor

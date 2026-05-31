@@ -18,7 +18,7 @@ public sealed record SubmitRequest
 
 public static class SubmitProtocol
 {
-    private static readonly JsonSerializerOptions WriteOptions = new()
+    internal static readonly JsonSerializerOptions WriteOptions = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
@@ -124,6 +124,8 @@ public sealed record ClaimedSubmitRequest(SubmitRequest Request, string Processi
 
 public sealed class FileSubmitQueue
 {
+    private const string FailedSubmissionsDir = "failed-submissions";
+
     private readonly string _submitFolder;
 
     public FileSubmitQueue(string submitFolder) => _submitFolder = submitFolder;
@@ -172,6 +174,45 @@ public sealed class FileSubmitQueue
 
     public void Complete(ClaimedSubmitRequest claim) => File.Delete(claim.ProcessingPath);
 
+    public Task<string> FailAsync(
+        ClaimedSubmitRequest claim,
+        string message,
+        CancellationToken cancellationToken = default) =>
+        MoveToFailedSubmissionsAsync(
+            claim.ProcessingPath,
+            claim.Request.RunId,
+            claim.Request.PlanPath,
+            message,
+            cancellationToken);
+
+    public Task<string> FailProcessingFileAsync(
+        string processingFilePath,
+        string message,
+        CancellationToken cancellationToken = default) =>
+        MoveToFailedSubmissionsAsync(
+            processingFilePath,
+            runId: null,
+            planPath: null,
+            message,
+            cancellationToken);
+
+    public async Task<string?> TryFailUnreadableClaimAsync(
+        string submitFilePath,
+        string message,
+        CancellationToken cancellationToken = default)
+    {
+        var processingPath = ToProcessingPath(submitFilePath);
+        if (!File.Exists(processingPath) || File.Exists(submitFilePath))
+            return null;
+
+        return await MoveToFailedSubmissionsAsync(
+            processingPath,
+            runId: null,
+            planPath: null,
+            message,
+            cancellationToken);
+    }
+
     public bool TryRequeueProcessingFile(string processingFilePath, out string submitFilePath)
     {
         submitFilePath = ToSubmitPath(processingFilePath);
@@ -184,6 +225,93 @@ public sealed class FileSubmitQueue
         {
             return false;
         }
+    }
+
+    private async Task<string> MoveToFailedSubmissionsAsync(
+        string processingFilePath,
+        string? runId,
+        string? planPath,
+        string message,
+        CancellationToken cancellationToken)
+    {
+        if (!File.Exists(processingFilePath))
+            throw new FileNotFoundException("Submit claim processing file was not found.", processingFilePath);
+
+        var failedRoot = Path.Combine(_submitFolder, FailedSubmissionsDir);
+        Directory.CreateDirectory(failedRoot);
+
+        var failureDir = CreateUniqueFailureDirectory(failedRoot, runId ?? Path.GetFileNameWithoutExtension(processingFilePath));
+        var claimFileName = Path.GetFileName(processingFilePath);
+        if (string.IsNullOrWhiteSpace(claimFileName))
+            claimFileName = "submission.processing.json";
+
+        var failedClaimPath = Path.Combine(failureDir, claimFileName);
+        File.Move(processingFilePath, failedClaimPath, overwrite: false);
+
+        var failure = new
+        {
+            schemaVersion = "1",
+            failedAt = DateTimeOffset.UtcNow,
+            runId,
+            planPath,
+            message,
+            claimFileName,
+            claimPath = failedClaimPath
+        };
+
+        await using var stream = new FileStream(
+            Path.Combine(failureDir, "failure.json"),
+            FileMode.CreateNew,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 4096,
+            useAsync: true);
+        await JsonSerializer.SerializeAsync(stream, failure, SubmitProtocol.WriteOptions, cancellationToken);
+
+        return failureDir;
+    }
+
+    private static string CreateUniqueFailureDirectory(string failedRoot, string? preferredId)
+    {
+        var timestamp = DateTimeOffset.UtcNow.ToString(
+            "yyyyMMddTHHmmssfffZ",
+            System.Globalization.CultureInfo.InvariantCulture);
+        var safeId = ToSafeFailureSegment(preferredId);
+        for (var attempt = 0; attempt < 100; attempt++)
+        {
+            var suffix = attempt == 0 ? "" : $"-{attempt:00}";
+            var path = Path.Combine(failedRoot, $"{timestamp}-{safeId}{suffix}");
+            try
+            {
+                if (Directory.Exists(path))
+                    continue;
+                Directory.CreateDirectory(path);
+                return path;
+            }
+            catch (IOException)
+            {
+                // Timestamp collisions are possible in tight tests; try a suffixed sibling.
+            }
+        }
+
+        var fallback = Path.Combine(failedRoot, $"{timestamp}-{safeId}-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(fallback);
+        return fallback;
+    }
+
+    private static string ToSafeFailureSegment(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "submission";
+
+        var chars = value
+            .Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.' ? ch : '_')
+            .ToArray();
+        var segment = new string(chars).Trim('.');
+        if (string.IsNullOrWhiteSpace(segment) || segment is "." or "..")
+            return "submission";
+
+        return segment.Length <= 80 ? segment : segment[..80];
     }
 
     private static string ToProcessingPath(string submitFilePath)

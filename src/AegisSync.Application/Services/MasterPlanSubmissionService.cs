@@ -33,16 +33,20 @@ public sealed class MasterPlanSubmissionService
         string configuredEndpointJobsFolder,
         CancellationToken cancellationToken = default)
     {
-        var endpointJobsFolder = !string.IsNullOrWhiteSpace(request.EndpointJobsFolder)
-            ? request.EndpointJobsFolder
-            : configuredEndpointJobsFolder;
-
-        if (string.IsNullOrWhiteSpace(endpointJobsFolder))
+        try
+        {
+            EndpointJobLayout.EnsureSafeSegment(request.RunId);
+        }
+        catch (InvalidDataException ex)
         {
             return MasterPlanSubmissionResult.Failure(
                 request.RunId,
-                "No endpoint-jobs folder was provided by the submit request or master service configuration.");
+                $"Submitted run id is unsafe: {ex.Message}");
         }
+
+        var endpointJobsFolder = !string.IsNullOrWhiteSpace(request.EndpointJobsFolder)
+            ? request.EndpointJobsFolder
+            : configuredEndpointJobsFolder;
 
         SyncPlan plan;
         try
@@ -60,23 +64,48 @@ public sealed class MasterPlanSubmissionService
                 $"Could not read submitted plan: {ex.Message}");
         }
 
-        EndpointJobLayout.EnsureSafeSegment(request.RunId);
         plan = plan with { RunIdCandidate = request.RunId };
+
+        if (string.IsNullOrWhiteSpace(endpointJobsFolder))
+        {
+            return await FailBeforeExecutionWithJobArtifactAsync(
+                request,
+                plan,
+                "No endpoint-jobs folder was provided by the submit request or master service configuration.",
+                cancellationToken);
+        }
 
         var safety = _planSafetyGuard.Assess(plan);
         if (safety.IsBlocked && !request.SafetyOverrideApproved)
         {
-            return MasterPlanSubmissionResult.Failure(
-                request.RunId,
+            return await FailBeforeExecutionWithJobArtifactAsync(
+                request,
+                plan,
                 "Plan blocked by suspicious-batch guard: " +
-                string.Join("; ", safety.Findings.Select(f => $"{f.Code}: {f.Message}")));
+                string.Join("; ", safety.Findings.Select(f => $"{f.Code}: {f.Message}")),
+                cancellationToken);
         }
 
-        var job = await _jobStore.CreateJobAsync(
-            plan,
-            profileId: request.JobDefinitionName,
-            displayName: request.JobName,
-            cancellationToken);
+        JobHandle job;
+        try
+        {
+            job = await _jobStore.CreateJobAsync(
+                plan,
+                profileId: request.JobDefinitionName,
+                displayName: request.JobName,
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return MasterPlanSubmissionResult.Failure(
+                request.RunId,
+                $"Could not create submitted job artifact: {ex.Message}");
+        }
+
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
 
         try
@@ -113,6 +142,54 @@ public sealed class MasterPlanSubmissionService
             return MasterPlanSubmissionResult.Failure(job.RunId, ex.Message, job.JobFolder);
         }
     }
+
+    private async Task<MasterPlanSubmissionResult> FailBeforeExecutionWithJobArtifactAsync(
+        MasterPlanSubmissionRequest request,
+        SyncPlan plan,
+        string message,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var job = await _jobStore.CreateJobAsync(
+                plan,
+                profileId: request.JobDefinitionName,
+                displayName: request.JobName,
+                cancellationToken);
+
+            try
+            {
+                await _jobStore.WriteReportAsync(
+                    job,
+                    "failure.md",
+                    RenderSubmissionFailure(job.RunId, request.PlanPath, message),
+                    cancellationToken);
+            }
+            finally
+            {
+                await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, CancellationToken.None);
+            }
+
+            return MasterPlanSubmissionResult.Failure(job.RunId, message, job.JobFolder);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return MasterPlanSubmissionResult.Failure(
+                request.RunId,
+                $"{message} Additionally, AegisSync could not create a failed job artifact: {ex.Message}");
+        }
+    }
+
+    private static string RenderSubmissionFailure(string runId, string planPath, string message) =>
+        "# Submission failed" + Environment.NewLine +
+        Environment.NewLine +
+        $"Run id: {runId}" + Environment.NewLine +
+        $"Plan: {planPath}" + Environment.NewLine +
+        $"Reason: {message}" + Environment.NewLine;
 
     private async Task<RunReport> WriteCurrentStateAndReportsAsync(
         JobHandle job,

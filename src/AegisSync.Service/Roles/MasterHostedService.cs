@@ -136,7 +136,11 @@ public sealed class MasterHostedService : BackgroundService
             var request = await SubmitProtocol.TryReadAsync(orphan, ct);
             if (request is null)
             {
-                Console.Error.WriteLine($"[master] Left unreadable submit claim for inspection: {orphan}");
+                var failureFolder = await _submitQueue.FailProcessingFileAsync(
+                    orphan,
+                    "Submit claim could not be read during master startup recovery.",
+                    ct);
+                Console.Error.WriteLine($"[master] Moved unreadable submit claim to failed submissions: {failureFolder}");
                 continue;
             }
 
@@ -177,7 +181,14 @@ public sealed class MasterHostedService : BackgroundService
         var claim = await _submitQueue.TryClaimAsync(submitFilePath, ct);
         if (claim is null)
         {
-            Console.Error.WriteLine($"[master] Could not claim or read submit file: {submitFilePath}");
+            var failureFolder = await _submitQueue.TryFailUnreadableClaimAsync(
+                submitFilePath,
+                "Submit file could not be read after the master claimed it.",
+                ct);
+            if (failureFolder is null)
+                Console.Error.WriteLine($"[master] Could not claim submit file: {submitFilePath}");
+            else
+                Console.Error.WriteLine($"[master] Moved unreadable submit claim to failed submissions: {failureFolder}");
             return;
         }
 
@@ -201,6 +212,18 @@ public sealed class MasterHostedService : BackgroundService
             if (!result.Succeeded)
             {
                 Console.Error.WriteLine($"[master] Submit failed: runId={result.RunId} {result.Message}");
+                if (string.IsNullOrWhiteSpace(result.JobFolder))
+                {
+                    var failureFolder = await _submitQueue.FailAsync(
+                        claim,
+                        result.Message ?? "Submit failed before a durable job artifact could be created.",
+                        ct);
+                    Console.Error.WriteLine($"[master] Moved failed submit claim to failed submissions: {failureFolder}");
+                }
+                else
+                {
+                    _submitQueue.Complete(claim);
+                }
                 return;
             }
 
