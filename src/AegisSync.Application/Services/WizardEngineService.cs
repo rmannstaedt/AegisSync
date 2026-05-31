@@ -281,6 +281,7 @@ public sealed class WizardEngineService
                 a.Reason.ToString(),
                 a.ExpectedSizeBytes,
                 a.Approval.ToString(),
-                a.ExpectedDestinationSizeBytes)).ToArray());
+                a.ExpectedDestinationSizeBytes,
+                a.Message)).ToArray());
     }
 }

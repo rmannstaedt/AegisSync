@@ -125,6 +125,23 @@ public class OneWayLeftToRightPlanGeneratorTests
     }
 
     [Fact]
+    public void Generate_NameConflict_BecomesIgnoredReportAction()
+    {
+        var diff = BuildDiff(CompareMode.Fast,
+            new DiffEntry(RelativeFilePath.Parse("Photo.jpg"), DiffKind.NameConflict,
+                Entry("Photo.jpg", 10, T1), null));
+
+        var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
+
+        var action = Assert.Single(plan.Actions);
+        Assert.Equal(SyncActionType.Report, action.Type);
+        Assert.Equal(ActionReason.NameConflict, action.Reason);
+        Assert.Equal(PlanActionApproval.Ignore, action.Approval);
+        Assert.Contains("Name conflict", action.Message);
+        Assert.Contains("left side", action.Message);
+    }
+
+    [Fact]
     public void Generate_OneWayLeftToRight_CopyAction_CarriesLeftSideMetadata()
     {
         var leftEntry = Entry("a.txt", 10, T2, checksum: "abc");

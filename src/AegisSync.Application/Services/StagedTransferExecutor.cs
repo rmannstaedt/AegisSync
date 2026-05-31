@@ -81,28 +81,22 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         JobHandle job, SyncAction action, string endpointJobs,
         Action<ActionState> recordState, CancellationToken ct)
     {
+        if (action.Approval == PlanActionApproval.Ignore)
+        {
+            await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
+                "Skipped by user during plan review.",
+                new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
+            return;
+        }
+
         switch (action.Type)
         {
             case SyncActionType.CopyNew:
             case SyncActionType.CopyOverwrite:
-                if (action.Approval == PlanActionApproval.Ignore)
-                {
-                    await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                        "Skipped by user during plan review.",
-                        new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
-                    return;
-                }
                 await ExecuteCopyAsync(job, action, endpointJobs, recordState, ct);
                 break;
 
             case SyncActionType.Verify:
-                if (action.Approval == PlanActionApproval.Ignore)
-                {
-                    await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Skipped,
-                        "Skipped by user during plan review.",
-                        new() { ["approval"] = action.Approval.ToString() }, recordState, ct);
-                    return;
-                }
                 await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.Failed,
                     "Verify actions are not supported in staged mode yet.", null, recordState, ct);
                 break;

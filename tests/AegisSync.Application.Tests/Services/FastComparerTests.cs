@@ -133,4 +133,24 @@ public class FastComparerTests
         var diff = new FastComparer().Compare(left, right);
         Assert.Equal(DiffKind.Same, Assert.Single(diff.Entries).Kind);
     }
+
+    [Fact]
+    public void Compare_CaseOnlyCollision_BecomesNameConflictInsteadOfThrowing()
+    {
+        var left = new[]
+        {
+            Entry("photos/Photo.jpg", 10, T1),
+            Entry("photos/photo.jpg", 11, T1),
+            Entry("safe.txt", 1, T1)
+        };
+        var right = new[] { Entry("safe.txt", 1, T1) };
+
+        var diff = new FastComparer().Compare(left, right);
+
+        var conflicts = diff.Entries.Where(e => e.Kind == DiffKind.NameConflict).ToArray();
+        Assert.Equal(2, conflicts.Length);
+        Assert.Contains(conflicts, e => e.RelativePath.Value == "photos/Photo.jpg" && e.Left is not null);
+        Assert.Contains(conflicts, e => e.RelativePath.Value == "photos/photo.jpg" && e.Left is not null);
+        Assert.Contains(diff.Entries, e => e.RelativePath.Value == "safe.txt" && e.Kind == DiffKind.Same);
+    }
 }

@@ -379,6 +379,26 @@ public class StagedTransferExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_IgnoredReportAction_LogsSkipped()
+    {
+        var plan = PlanWith(new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("conflict.bin"),
+            Type = SyncActionType.Report,
+            Reason = ActionReason.NameConflict,
+            Approval = PlanActionApproval.Ignore
+        });
+        var harness = Build(plan, new PathAllowlist([RightRoot]));
+
+        await harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+
+        var ev = Assert.Single(harness.EventLog.Events);
+        Assert.Equal(ActionState.Skipped, ev.ToState);
+        Assert.Contains("Skipped by user", ev.Message);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_VerifyAction_FailsExplicitly()
     {
         var plan = PlanWith(new SyncAction

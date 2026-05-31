@@ -317,6 +317,27 @@ public class LocalSyncExecutorTests
     }
 
     [Fact]
+    public async Task Execute_IgnoredReport_LogsSkipped()
+    {
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("conflict.txt"),
+            Type = SyncActionType.Report,
+            Reason = ActionReason.NameConflict,
+            Approval = PlanActionApproval.Ignore
+        };
+
+        var (executor, _, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action));
+
+        await executor.ExecuteAsync(job);
+
+        var ev = Assert.Single(log.Events);
+        Assert.Equal(ActionState.Skipped, ev.ToState);
+        Assert.Contains("Skipped by user", ev.Message);
+    }
+
+    [Fact]
     public async Task Execute_AppendsEventsPerActionInOrder()
     {
         var bytes = "data"u8.ToArray();

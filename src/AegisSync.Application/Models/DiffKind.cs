@@ -6,5 +6,6 @@ public enum DiffKind
     OnlyInLeft,
     OnlyInRight,
     Different,
-    Unstable
+    Unstable,
+    NameConflict
 }

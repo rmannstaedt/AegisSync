@@ -41,7 +41,8 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
                 ExpectedChecksum = ReadNullableString(actionEl, "expectedChecksum"),
                 ExpectedChecksumAlgorithm = ReadNullableString(actionEl, "expectedChecksumAlgorithm"),
                 ExpectedDestinationSizeBytes = ReadNullableLong(actionEl, "expectedDestinationSizeBytes"),
-                ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedDestinationLastModifiedUtc")
+                ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedDestinationLastModifiedUtc"),
+                Message = ReadNullableString(actionEl, "message")
             });
         }
 

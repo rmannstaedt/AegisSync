@@ -220,7 +220,8 @@ public sealed record PlanActionDto(
     string Reason,
     long? ExpectedSizeBytes,
     string Approval = "Process",
-    long? ExpectedDestinationSizeBytes = null);
+    long? ExpectedDestinationSizeBytes = null,
+    string? Message = null);
 
 public sealed record PlanApprovalRequestDto(
     string PlanPath,

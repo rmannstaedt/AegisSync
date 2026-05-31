@@ -8,5 +8,6 @@ public enum ActionReason
     OnlyInLeft,
     OnlyInRight,
     Different,
-    Unstable
+    Unstable,
+    NameConflict
 }

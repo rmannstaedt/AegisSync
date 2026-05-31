@@ -1101,7 +1101,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
         Reason = ParseOrDefault(action.Reason, ActionReason.Different),
         ExpectedSizeBytes = action.ExpectedSizeBytes,
         ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes,
-        Approval = ParseOrDefault(action.Approval, PlanActionApproval.Process)
+        Approval = ParseOrDefault(action.Approval, PlanActionApproval.Process),
+        Message = action.Message
     };
 
     private static TEnum ParseOrDefault<TEnum>(string? value, TEnum fallback)
@@ -1539,6 +1540,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
         RelativePath = action.RelativePath;
         Type = action.Type;
         Reason = action.Reason;
+        Message = action.Message;
         ExpectedSizeBytes = action.ExpectedSizeBytes;
         ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes;
         PlanIndex = identity?.PlanIndex ?? 0;
@@ -1556,6 +1558,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string RelativePath { get; }
     public string Type { get; }
     public string Reason { get; }
+    public string? Message { get; }
     public long? ExpectedSizeBytes { get; }
     public long? ExpectedDestinationSizeBytes { get; }
     public int PlanIndex { get; }
@@ -1569,8 +1572,10 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string LeftFullPath => LeftFileExists ? CombineForDisplay(LeftRoot, RelativePath) : "<not present>";
     public string RightFullPath => RightFileExists ? CombineForDisplay(RightRoot, RelativePath) : "<not present>";
     public string FileKindLabel => GetFileKindLabel(_fileName);
-    public bool LeftFileExists => !string.Equals(Reason, "OnlyInRight", StringComparison.OrdinalIgnoreCase);
-    public bool RightFileExists => !string.Equals(Reason, "OnlyInLeft", StringComparison.OrdinalIgnoreCase);
+    public bool LeftFileExists => !string.Equals(Reason, "OnlyInRight", StringComparison.OrdinalIgnoreCase) &&
+        !IsNameConflictOnSide("right");
+    public bool RightFileExists => !string.Equals(Reason, "OnlyInLeft", StringComparison.OrdinalIgnoreCase) &&
+        !IsNameConflictOnSide("left");
     public string LeftFileName => LeftFileExists ? _fileName : "";
     public string RightFileName => RightFileExists ? _fileName : "";
     public string LeftDetail => LeftFileExists ? _parentPath : "<not present>";
@@ -1635,6 +1640,10 @@ public partial class PlanActionReviewViewModel : ObservableObject
                 "This file exists on both sides, but the compare step found that the two versions are different.",
             "Unstable" =>
                 "This file changed while AegisSync was scanning it, so it is not safe to treat the scan result as stable.",
+            "NameConflict" =>
+                string.IsNullOrWhiteSpace(Message)
+                    ? ManifestNameConflictClassifier.BaseMessage
+                    : Message,
             "Same" =>
                 "This file appears to match on both sides. It is shown because the current plan includes verification or reporting for matching files.",
             _ =>
@@ -1649,6 +1658,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
                 "AegisSync will not modify the left/source side for this reason.",
             "Unstable" =>
                 "Review or rerun the plan after the file stops changing.",
+            "NameConflict" =>
+                "Resolve the name conflict and rebuild the plan before allowing AegisSync to act on this path.",
             _ =>
                 $"Planned action: {OperationLabel}."
         };
@@ -1667,7 +1678,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
             Reason,
             ExpectedSizeBytes,
             Approval,
-            ExpectedDestinationSizeBytes);
+            ExpectedDestinationSizeBytes,
+            Message);
 
     public bool IsIncluded
     {
@@ -1751,9 +1763,14 @@ public partial class PlanActionReviewViewModel : ObservableObject
         "OnlyInRight" => "Only on right",
         "Different" => "Files differ",
         "Unstable" => "Changed during scan",
+        "NameConflict" => "Name conflict",
         "Same" => "Same file",
         _ => SplitIdentifier(value)
     };
+
+    private bool IsNameConflictOnSide(string side) =>
+        string.Equals(Reason, "NameConflict", StringComparison.OrdinalIgnoreCase) &&
+        Message?.Contains($"{side} side", StringComparison.OrdinalIgnoreCase) == true;
 
     private static string SplitIdentifier(string value)
     {
