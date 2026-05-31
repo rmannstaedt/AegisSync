@@ -1,6 +1,7 @@
 # AegisSync Persistence and Artifact Standards
 
-Use this file for changes involving profiles, manifests, plans, job state, endpoint results, reports, staging metadata, baseline state, or format changes.
+Use this file for changes involving profiles, manifests, plans, job state, endpoint results, reports, staging metadata,
+baseline state, or format changes.
 
 ## General principles
 
