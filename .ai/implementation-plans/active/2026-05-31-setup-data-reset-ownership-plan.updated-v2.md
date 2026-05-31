@@ -7,6 +7,7 @@ Owner/context: Ruben / Aven / Codex
 Source plan: `2026-05-31-setup-data-reset-ownership-plan.md`
 Related skills:
 - refactor-planning
+- implementation-plan-runner
 - code-review
 - documentation-refresh
 - architecture-review
@@ -129,6 +130,26 @@ Codex must stop before proceeding when:
 
 Open questions are decision gates. Codex must ask the user for input before implementing behavior that depends on them.
 
+The runner may continue automatically from one stage to the next only when the completed stage explicitly allows it,
+verification passes, and no stop condition applies.
+
+## Runner State
+
+Next stage: Stage 1 — Move Reset Policy to Application
+Last runner update: None yet
+
+Stage statuses:
+
+- Stage 1 — Pending
+- Stage 2 — Pending
+- Stage 3 — Pending
+- Stage 4 — Pending
+- Stage 5 — Pending
+- Stage 6 — Pending
+
+Runner note: Stage 1 is blocked until the open questions that affect HTTP status mapping,
+default-root ownership, and empty-root deletion timing are answered or explicitly deferred.
+
 ## Open Questions Requiring User Input
 
 Codex must ask the user for input before implementing behavior that depends on these decisions.
@@ -170,7 +191,20 @@ Stop for user review before proceeding when a stage:
 ## Stage 1 — Move Reset Policy to Application
 
 Stage type: Implementation
+Status: Pending
 Recommended implementation run size: one focused run
+
+User input required before this stage:
+- Yes. Resolve or explicitly defer the open questions that affect HTTP status mapping,
+  transitional default-root ownership, and empty-root deletion behavior.
+
+Review stop after this stage:
+- Yes.
+- Reason: changes destructive reset policy, endpoint response semantics, and Application/Service ownership.
+
+Runner may continue automatically after this stage:
+- No.
+- Reason: this stage changes safety-sensitive destructive behavior and must be reviewed before marker/root deletion work.
 
 ### Goal
 
@@ -270,10 +304,35 @@ safety docs if this changes the described ownership model.
 Stop after Stage 1 if any open decisions affected HTTP status mapping, default-root ownership, or
 nonterminal task handling.
 
+### Runner completion/update
+
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
 ## Stage 2 — Ownership Markers and Empty Owned Root Deletion
 
 Stage type: Implementation
+Status: Pending
 Recommended implementation run size: one focused run after Stage 1
+
+User input required before this stage:
+- Yes, if ownership-marker semantics or empty-root deletion timing remain unresolved.
+
+Review stop after this stage:
+- Yes.
+- Reason: introduces or changes durable ownership-marker format and enables root-folder deletion.
+
+Runner may continue automatically after this stage:
+- No.
+- Reason: root deletion and marker proof are safety-sensitive and should be reviewed before UI/reporting polish.
 
 ### Goal
 
@@ -344,10 +403,35 @@ Document the marker format and ownership semantics if marker support is implemen
 
 Stop before enabling root-folder deletion from marker proof.
 
+### Runner completion/update
+
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
 ## Stage 3 — Diagnostics and UI Reporting
 
 Stage type: Implementation
+Status: Pending
 Recommended implementation run size: small follow-up run
+
+User input required before this stage:
+- No, unless Stage 1 or Stage 2 discovers new user-facing reset semantics.
+
+Review stop after this stage:
+- Yes.
+- Reason: updates user-facing reset result reporting and should be checked for overpromising safety.
+
+Runner may continue automatically after this stage:
+- No.
+- Reason: follow-on code review is required after implementation stages.
 
 ### Goal
 
@@ -408,11 +492,36 @@ After DTOs are extended but before UI wording changes are finalized.
 
 Update UI behavior or setup/reset documentation if user-facing behavior changes.
 
+### Runner completion/update
+
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
 ## Stage 4 — Code Review Follow-up
 
 Stage type: Follow-on review
+Status: Pending
 Required: Yes, because this plan changes destructive behavior, reset policy, filesystem deletion,
 HTTP mapping, and cross-layer ownership.
+
+User input required before this stage:
+- No, if Stages 1-3 are implemented.
+
+Review stop after this stage:
+- Yes.
+- Reason: code-review findings may require fixes before documentation or architecture review.
+
+Runner may continue automatically after this stage:
+- No.
+- Reason: review findings must be triaged explicitly.
 
 Run the `code-review` skill after implementation, focusing on:
 
@@ -429,11 +538,35 @@ Run the `code-review` skill after implementation, focusing on:
 The code review should read this implementation plan and verify that implementation matches the
 staged plan or explicitly documents deviations.
 
+### Runner completion/update
+
+- Completed on:
+- Files changed:
+- Review summary:
+- Findings:
+- Verification run:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
 ## Stage 5 — Documentation Refresh Follow-up
 
 Stage type: Follow-on documentation
+Status: Pending
 Required: Yes, because this plan changes durable reset policy, safety behavior, architecture
 ownership, and possibly marker/artifact semantics.
+
+User input required before this stage:
+- No, after code-review findings are handled or intentionally deferred.
+
+Review stop after this stage:
+- Yes.
+- Reason: documentation must be checked against implemented reset behavior before completing the plan.
+
+Runner may continue automatically after this stage:
+- No.
+- Reason: the architecture-review condition should be evaluated explicitly.
 
 Run the `documentation-refresh` skill after implementation.
 
@@ -451,10 +584,33 @@ Update or verify:
 Documentation refresh should correlate documented reset behavior against the actual implementation
 rather than merely copying this plan into docs.
 
+### Runner completion/update
+
+- Completed on:
+- Files changed:
+- Documentation summary:
+- Verification run:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
 ## Stage 6 — Architecture Review Follow-up
 
 Stage type: Conditional follow-on review
+Status: Pending
 Required: Conditional.
+
+User input required before this stage:
+- No, unless the documentation refresh surfaces an unresolved architecture decision.
+
+Review stop after this stage:
+- Yes.
+- Reason: this stage determines whether the ownership refactor introduced acceptable or unacceptable drift.
+
+Runner may continue automatically after this stage:
+- No.
+- Reason: this is the final review gate before marking the plan complete.
 
 Run the `architecture-review` skill if implementation materially changes:
 
@@ -467,6 +623,18 @@ Run the `architecture-review` skill if implementation materially changes:
 
 If implementation follows the plan narrowly and the architectural ownership remains as planned, this
 can be recorded as not required.
+
+### Runner completion/update
+
+- Completed on:
+- Files changed:
+- Review summary:
+- Findings:
+- Verification run:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
 
 ## Overall Verification Strategy
 

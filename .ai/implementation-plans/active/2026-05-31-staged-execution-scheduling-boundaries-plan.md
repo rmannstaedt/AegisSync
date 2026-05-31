@@ -1,0 +1,605 @@
+# Implementation Plan: Staged Execution Scheduling Boundaries
+
+Status: Active
+Created: 2026-05-31
+Last updated: 2026-05-31
+Owner/context: AegisSync Phase 9.2/9.3 safety and concurrency planning
+Plan file: `.ai/implementation-plans/active/2026-05-31-staged-execution-scheduling-boundaries-plan.md`
+
+## Related Docs
+
+- `README.md`
+- `AGENTS.md`
+- `docs/PROJECT-GUIDE.md`
+- `docs/AegisSync-ImplementationPlan.md`
+- `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-SafetyRequirements.md`
+- `docs/AegisSync-Performance-Evaluation-Design.md`
+- `.ai/context/architecture.md`
+- `.ai/context/decisions.md`
+- `.ai/context/progress.md`
+- `.ai/standards/architecture-principles.md`
+- `.ai/standards/service-and-job-design.md`
+- `.ai/skills/refactor-planning.md`
+- `.ai/skills/implementation-plan-runner.md`
+- `.ai/skills/code-review.md`
+- `.ai/skills/documentation-refresh.md`
+
+## Goal
+
+Prepare Phase 9.2 destination-space scheduling and Phase 9.3 bounded staged concurrency without turning `StagedTransferExecutor` into a broad orchestrator.
+
+The end state is an Application-owned scheduling boundary where:
+
+- destination-space safety and action ordering are handled by a focused scheduler/planner component;
+- bounded staged execution scheduling is handled by a focused execution scheduler;
+- per-action staging, checksum proof, endpoint polling, and action state mapping remain cohesive and testable;
+- service, CLI, and WPF stay translation/composition layers.
+
+## Non-goals
+
+- Do not implement full Phase 9.3 parallel transfer behavior in the first stage.
+- Do not weaken checksum proof, source drift checks, endpoint verification, ready-marker rules, or finalization safety.
+- Do not move scheduling policy into Infrastructure, WPF, or HTTP endpoints.
+- Do not change user-visible run behavior until a stage explicitly says it may.
+- Do not introduce broad concurrency before pause, cancel, recovery, ETA/progress, and endpoint-polling semantics are characterized.
+
+## Assumptions
+
+- Phase 9.2 destination-space safety should be implemented before Phase 9.3 bounded concurrency.
+- The current sequential `StagedTransferExecutor` behavior is coherent and should be preserved until replacement behavior is explicitly tested.
+- A bounded execution scheduler can initially run with a sequential implementation, creating the seam before enabling concurrency.
+- Per-action execution should remain the smallest cohesive unit that knows how to stage, verify with the endpoint, and map results back to action state.
+
+## Current Problem
+
+`src/AegisSync.Application/Services/StagedTransferExecutor.cs` currently owns a sequential loop plus per-action execution details:
+
+- pause/cancel gates between actions;
+- source validation and source checksum proof;
+- staging copy;
+- progress emission;
+- endpoint verification/finalization polling;
+- result-to-action-state mapping.
+
+That is acceptable while execution is sequential. Phase 9.2 destination-space scheduling and Phase 9.3 bounded concurrency would add action ordering, capacity simulation, in-flight limits, and concurrent polling. Adding all of that directly to `StagedTransferExecutor` would make it an orchestration hub with too many reasons to change.
+
+## Refactor Verdict
+
+Refactor is justified before Phase 9.3.
+
+The safe path is staged and behavior-preserving first: introduce scheduling boundaries and tests while keeping execution sequential, then add destination-space scheduling, and only then add bounded concurrency.
+
+## Desired End State
+
+Application layer owns these roles explicitly:
+
+- `DestinationSpaceScheduler` or equivalent: decides safe action ordering and validates projected destination free space, including delete-first and shrinking-overwrite-first behavior.
+- `StagedExecutionScheduler` or equivalent: schedules approved executable actions, initially sequential and later bounded-concurrent.
+- `StagedTransferExecutor` or a renamed per-action executor: performs one staged action safely and reports durable action progress/results.
+
+The HTTP service, CLI, and WPF remain callers/observers. They do not decide action ordering, free-space policy, or concurrency policy.
+
+## Correct Ownership / Boundary
+
+- Domain: stable concepts only if new value objects are truly domain concepts.
+- Application: destination-space scheduling policy, execution scheduling policy, per-action transfer orchestration, progress semantics.
+- Infrastructure: filesystem free-space reads, file operations, HTTP client/server plumbing, persistence implementations.
+- Service host/CLI: composition and request/response translation.
+- Presentation: display only.
+
+## Behavior-Preserving Boundary
+
+The first implementation stage must preserve current sequential behavior. Any changed ordering, concurrency, status text, event sequence, report content, or progress semantics must be deferred until a stage explicitly permits and tests it.
+
+## Affected Areas
+
+- `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
+- `src/AegisSync.Application/Services/PreflightService.cs`
+- `src/AegisSync.Application/Services/ResumableStagedExecutor.cs`
+- `src/AegisSync.Application/Services/StagedTransferExecutorOptions.cs`
+- Service and CLI composition roots
+- Application tests for staged transfer execution and preflight/free-space behavior
+- Infrastructure/service integration tests that exercise staged execution and recovery
+
+## Risks
+
+- Concurrency can break pause/cancel semantics if in-flight actions are not accounted for.
+- Concurrency can produce misleading progress/ETA if copy and verification streams are not represented separately.
+- Reordering actions for free-space safety can change user expectations if plan review does not expose the final execution order clearly enough.
+- Endpoint polling can become noisy or unfair if multiple in-flight actions poll independently without coordination.
+- Resume/recovery can become ambiguous if scheduler state is not durable or reconstructable.
+
+## Execution Control
+
+Use `.ai/skills/implementation-plan-runner.md` when executing this plan.
+
+Run only this active plan unless the user explicitly approves combining it with another active plan.
+
+After each stage:
+
+1. update the stage status;
+2. update Runner State;
+3. record verification;
+4. stop for review unless the stage explicitly allows automatic continuation.
+
+Open questions are decision gates. Ask the user before implementing behavior that depends on them.
+
+## Runner State
+
+- Next stage: Stage 1 - Characterize and Draw Scheduling Boundaries
+- Last runner update: None yet
+- Stage 1 status: Pending
+- Stage 2 status: Pending
+- Stage 3 status: Pending
+- Stage 4 status: Pending
+- Stage 5 status: Pending
+- Stage 6 status: Pending
+- Notes: Stage 1 is behavior-preserving and may proceed without answering the Phase 9.3 concurrency-limit question. Stage 3 must not enable actual parallel execution until the user approves the concurrency policy.
+
+## Review Stop Points
+
+- Stop after Stage 1 to confirm the proposed seams before moving code.
+- Stop after Stage 2 to confirm destination-space ordering behavior before it affects runs.
+- Stop before enabling any non-sequential execution.
+- Stop after Stage 4 code review findings before documentation refresh.
+
+## Implementation Stages
+
+### Stage 1 - Characterize and Draw Scheduling Boundaries
+
+Status: Pending
+
+User input required before work starts: No
+
+Review stop after stage: Yes
+
+Runner may continue automatically after this stage: No
+
+Goal: Establish behavior-preserving tests and identify the minimum Application interfaces/classes needed for scheduling.
+
+Affected files:
+
+- `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
+- `tests/AegisSync.Application.Tests/Services/StagedTransferExecutorTests.cs`
+- `tests/AegisSync.Application.Tests/Services/ExecutorOuterCatchStateTests.cs`
+- new Application test files if useful
+
+Concrete steps:
+
+1. Read existing staged execution tests and identify coverage for action order, pause, cancel, failure, checksum mismatch, endpoint verification failure, and terminal job status.
+2. Add characterization tests for any important sequential behavior that is currently implicit.
+3. Sketch Application-owned interfaces/classes for destination scheduling and staged execution scheduling without changing runtime behavior.
+4. Keep the current sequential loop intact unless a small extraction is necessary and covered by tests.
+
+Behavior that must stay unchanged:
+
+- Actions run in the same order as today.
+- One action is active at a time.
+- Existing event states and report content remain unchanged.
+- Existing pause, resume, cancel, and terminal status behavior remains unchanged.
+
+Tests:
+
+- `dotnet test AegisSync.slnx -nodeReuse:false`
+- If time is tight, run targeted Application staged execution tests first, then full solution before completion.
+
+Verification:
+
+- Characterization tests fail before the behavior is changed and pass after.
+- No production behavior changes are introduced in this stage.
+
+Risks:
+
+- Tests may over-specify incidental event ordering. Keep assertions focused on safety and externally meaningful behavior.
+
+Rollback:
+
+- Remove new characterization tests/interfaces if the seam proves wrong before production code depends on them.
+
+Stop criteria:
+
+- Stop if the current execution behavior is not understood well enough to preserve it.
+- Stop if a proposed seam would require service or UI policy ownership.
+
+Docs impact:
+
+- None expected unless a new boundary is accepted.
+
+Follow-on:
+
+- Stage 2 introduces destination-space scheduling.
+
+Completion criteria:
+
+- Sequential behavior is covered by focused tests.
+- Proposed scheduling boundaries are visible in code or in a short design note in the plan completion log.
+
+Runner completion update:
+
+- Mark Stage 1 complete, set Next stage to Stage 2, and summarize any added characterization tests or discovered gaps.
+
+### Stage 2 - Add Destination-Space Scheduling Component
+
+Status: Pending
+
+User input required before work starts: No, unless implementation discovers a policy gap not covered by the Phase 9.2 plan.
+
+Review stop after stage: Yes
+
+Runner may continue automatically after this stage: No
+
+Goal: Add an Application-owned scheduler for destination-space safety and run-order planning.
+
+Affected files:
+
+- `src/AegisSync.Application/Services/PreflightService.cs`
+- `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
+- new Application scheduler/model files
+- Application tests for free-space scheduling
+
+Concrete steps:
+
+1. Model per-destination-volume projected space deltas for approved executable actions.
+2. Apply the hard minimum free-space buffer policy.
+3. Order safe space-releasing actions first: deletes, then shrinking overwrites, then copies and growing overwrites.
+4. Ensure user-chosen `Ignore` actions do not contribute executable deltas.
+5. Return an explicit failure result if no safe ordering can satisfy the space requirement.
+6. Wire the scheduler into preflight/execution only after tests prove behavior.
+
+Behavior that must stay unchanged:
+
+- Existing plan approval semantics remain unchanged.
+- Destructive actions remain explicit planned actions.
+- A failed free-space schedule blocks execution rather than silently weakening safety.
+
+Tests:
+
+- Unit tests for single-volume and multi-volume projected free-space scheduling.
+- Tests for missing destination folders using nearest existing parent/root behavior.
+- Tests for ignored actions and shrinking overwrites.
+- Existing preflight and staged execution tests.
+
+Verification:
+
+- `dotnet test tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj -nodeReuse:false`
+- `dotnet test AegisSync.slnx -nodeReuse:false`
+
+Risks:
+
+- Reordering execution can surprise users if visible plan ordering and execution ordering diverge.
+
+Rollback:
+
+- Disable wiring and keep scheduler tests/model for review if behavior needs UX discussion.
+
+Stop criteria:
+
+- Stop if user-visible execution order needs a plan-review display decision.
+- Stop if destination volume identity cannot be determined safely through current abstractions.
+
+Docs impact:
+
+- Update Phase 9.2 implementation plan/progress docs if behavior ships.
+
+Follow-on:
+
+- Stage 3 introduces a sequential execution scheduler seam.
+
+Completion criteria:
+
+- Destination-space scheduling is Application-owned, tested, and not implemented in HTTP/WPF.
+
+Runner completion update:
+
+- Mark Stage 2 complete, set Next stage to Stage 3, and record any execution-order UX follow-up.
+
+### Stage 3 - Introduce Sequential Staged Execution Scheduler Seam
+
+Status: Pending
+
+User input required before work starts: No
+
+Review stop after stage: Yes
+
+Runner may continue automatically after this stage: No
+
+Goal: Move outer execution scheduling out of per-action execution while preserving sequential behavior.
+
+Affected files:
+
+- `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
+- new Application scheduler files
+- Application tests
+- Service/CLI composition roots if constructor wiring changes
+
+Concrete steps:
+
+1. Extract a scheduler that receives approved scheduled actions and invokes per-action execution.
+2. Keep the implementation sequential.
+3. Keep pause/cancel gates equivalent to current behavior.
+4. Keep event emission, action states, and report content equivalent.
+5. Ensure recovery/resume still identifies active and terminal actions correctly.
+
+Behavior that must stay unchanged:
+
+- No parallel execution yet.
+- Current pause/cancel semantics remain unchanged.
+- Current progress and report semantics remain unchanged.
+
+Tests:
+
+- Existing staged executor tests.
+- New tests proving sequential scheduler order and pause/cancel gate behavior.
+
+Verification:
+
+- `dotnet test tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj -nodeReuse:false`
+- `dotnet test AegisSync.slnx -nodeReuse:false`
+
+Risks:
+
+- Splitting classes can accidentally duplicate responsibility between scheduler and executor.
+
+Rollback:
+
+- Collapse the seam if it does not simplify ownership before bounded concurrency work begins.
+
+Stop criteria:
+
+- Stop if the scheduler starts knowing details of staging protocol or endpoint finalization.
+
+Docs impact:
+
+- Update architecture/progress docs if the seam is accepted.
+
+Follow-on:
+
+- Stage 4 designs and gates bounded concurrency.
+
+Completion criteria:
+
+- Per-action execution and run-level scheduling are separable and tested.
+
+Runner completion update:
+
+- Mark Stage 3 complete, set Next stage to Stage 4, and summarize the final ownership split.
+
+### Stage 4 - Gate Bounded Concurrency Design
+
+Status: Pending
+
+User input required before work starts: Yes. Confirm concurrency limits, default behavior, and whether concurrency is opt-in or default for Phase 9.3.
+
+Review stop after stage: Yes
+
+Runner may continue automatically after this stage: No
+
+Goal: Convert the scheduler seam into a bounded-concurrency design only after policy decisions are explicit.
+
+Affected files:
+
+- Application scheduler files
+- progress/ETA services
+- endpoint polling client abstractions
+- recovery and job state tests
+
+Concrete steps:
+
+1. Decide maximum in-flight copies and maximum in-flight endpoint verifications.
+2. Decide fairness and back-pressure rules.
+3. Decide how pause/cancel affects already in-flight actions.
+4. Decide what state must be durable for recovery.
+5. Add tests before enabling non-sequential behavior.
+
+Behavior that must stay unchanged:
+
+- Checksum proof and endpoint-local verification remain mandatory.
+- Pause/cancel remain explicit and visible.
+- Recovery remains conservative.
+
+Tests:
+
+- Scheduler unit tests with bounded workers.
+- Integration tests for concurrent copy/verify and endpoint polling.
+- Pause/cancel/recovery tests with in-flight work.
+
+Verification:
+
+- Full solution tests.
+- Manual run with multiple files and visible progress, if WPF/service behavior is affected.
+
+Risks:
+
+- Concurrency can create hard-to-debug timing bugs.
+- ETA/progress can become misleading without projection support.
+
+Rollback:
+
+- Keep sequential scheduler as default; disable bounded implementation by configuration.
+
+Stop criteria:
+
+- Stop if progress projection is not ready to represent concurrent copy and verify streams.
+- Stop if recovery cannot safely distinguish in-flight actions.
+
+Docs impact:
+
+- Update implementation plan, system architecture, performance/ETA design, and progress docs.
+
+Follow-on:
+
+- Stage 5 code review.
+
+Completion criteria:
+
+- A bounded concurrency design is approved, tested, and either implemented behind a safe default or explicitly deferred.
+
+Runner completion update:
+
+- Mark Stage 4 complete, set Next stage to Stage 5, and record any deferred Phase 9.3 work.
+
+### Stage 5 - Code Review Follow-up
+
+Status: Pending
+
+User input required before work starts: No
+
+Review stop after stage: Yes
+
+Runner may continue automatically after this stage: No
+
+Goal: Run `.ai/skills/code-review.md` on the scheduling changes.
+
+Affected files:
+
+- All files changed in Stages 1-4
+
+Concrete steps:
+
+1. Perform a code-review pass focused on safety, ownership, concurrency, recovery, and tests.
+2. Record findings.
+3. Fix accepted findings or create follow-up plans.
+
+Behavior that must stay unchanged:
+
+- No new behavior unless fixing a reviewed bug.
+
+Tests:
+
+- Re-run relevant tests after fixes.
+
+Verification:
+
+- Review findings are resolved or explicitly deferred.
+
+Risks:
+
+- Review may uncover deeper coupling requiring a separate plan.
+
+Rollback:
+
+- Revert only changes made in this plan if a stage is rejected; never revert unrelated user work.
+
+Stop criteria:
+
+- Stop if high-severity findings remain unresolved.
+
+Docs impact:
+
+- Update this plan completion log with review outcome.
+
+Follow-on:
+
+- Stage 6 documentation refresh.
+
+Completion criteria:
+
+- Code review is complete and accepted findings have clear disposition.
+
+Runner completion update:
+
+- Mark Stage 5 complete, set Next stage to Stage 6, and summarize findings disposition.
+
+### Stage 6 - Documentation Refresh
+
+Status: Pending
+
+User input required before work starts: No
+
+Review stop after stage: Yes
+
+Runner may continue automatically after this stage: No
+
+Goal: Update project documentation after accepted scheduling boundary changes.
+
+Affected files:
+
+- `docs/AegisSync-ImplementationPlan.md`
+- `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-Performance-Evaluation-Design.md`
+- `.ai/context/progress.md`
+- `.ai/context/architecture.md`
+- `.ai/context/HANDOFF.md`
+
+Concrete steps:
+
+1. Use `.ai/skills/documentation-refresh.md`.
+2. Update architecture and progress docs to reflect accepted Application-owned schedulers.
+3. Archive or close this active plan when complete.
+
+Behavior that must stay unchanged:
+
+- Documentation-only stage.
+
+Tests:
+
+- No build required unless source files changed in this stage.
+
+Verification:
+
+- Cross-reference paths and terminology.
+
+Risks:
+
+- Docs can overstate deferred Phase 9.3 behavior. Keep shipped behavior distinct from planned behavior.
+
+Rollback:
+
+- Revert only documentation changes from this stage if inaccurate.
+
+Stop criteria:
+
+- Stop if implementation and docs disagree.
+
+Docs impact:
+
+- This is the docs stage.
+
+Follow-on:
+
+- Consider architecture review if concurrency was enabled.
+
+Completion criteria:
+
+- Docs reflect implemented boundaries and remaining Phase 9.3 work.
+
+Runner completion update:
+
+- Mark Stage 6 complete and move/archive the plan according to repository convention.
+
+## Overall Verification Strategy
+
+- Start with characterization tests around existing sequential behavior.
+- Add isolated unit tests for destination-space scheduling.
+- Add scheduler tests before any concurrency is enabled.
+- Run full solution tests after meaningful code changes.
+- Perform manual WPF/service verification only when user-visible execution behavior changes.
+
+## Follow-on Reviews and Documentation
+
+- Run `.ai/skills/code-review.md` after Stage 4 or earlier if Stage 2 changes execution ordering.
+- Run `.ai/skills/documentation-refresh.md` after accepted implementation changes.
+- Run `.ai/skills/architecture-review.md` if bounded concurrency is implemented rather than only planned.
+
+## Documentation Impact
+
+Expected documentation updates:
+
+- Phase 9.2 free-space scheduling status.
+- Phase 9.3 bounded concurrency architecture.
+- Service/job safety checklist if new scheduler responsibilities are introduced.
+- Progress/ETA design if concurrency changes rate semantics.
+
+## Open Questions
+
+1. Should execution-order changes be visible in plan review before Stage 2 ships?
+   - Suggested answer: Yes, if the final execution order can differ from the reviewed action order in a meaningful way.
+2. Should Phase 9.3 bounded concurrency be opt-in at first?
+   - Suggested answer: Yes, use sequential as the default until recovery and progress behavior have been exercised.
+3. What initial concurrency limits should be used?
+   - Suggested answer: decide in Stage 4 after progress projection and recovery behavior are ready.
+
+## Completion Log
+
+- 2026-05-31: Plan created from architectural review action item. No implementation started.
