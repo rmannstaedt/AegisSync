@@ -51,4 +51,5 @@ If a durable format changes:
 
 ## Cleanup
 
-Cleanup of job, staging, failed, abandoned, and report artifacts must be conservative and reportable. Never treat these artifacts as disposable build output.
+Cleanup of job, staging, failed, abandoned, and report artifacts must be conservative and reportable.
+Never treat these artifacts as disposable build output.

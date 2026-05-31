@@ -1,0 +1,226 @@
+# Implementation Plan: <Title>
+
+Status: Active
+Created: YYYY-MM-DD
+Last updated: YYYY-MM-DD
+Owner/context: Codex / Aven / Ruben
+Plan file: `.ai/implementation-plans/active/YYYY-MM-DD-short-topic.md`
+
+Related docs:
+- `AGENTS.md`
+- `docs/PROJECT-GUIDE.md`
+- ...
+
+Related skills:
+- `refactor-planning`
+- `code-review`
+- `documentation-refresh`
+- `architecture-review` when ownership, dependency direction, topology, or workflow boundaries may change
+
+## Goal
+
+What this plan is trying to accomplish.
+
+## Non-goals
+
+What this plan must not change.
+
+## Assumptions
+
+Assumptions this plan relies on.
+
+Before continuing from this plan in a later session, verify that these assumptions still match the current code,
+tests, documentation, and git status.
+
+## Current Problem
+
+What is wrong, risky, unclear, duplicated, fragmented, overloaded, or hard to change.
+
+## Refactor Verdict
+
+Justified / Not justified / Needs more investigation first.
+
+Explain why.
+
+## Desired End State
+
+What the structure should look like after the plan is complete.
+
+## Correct Ownership / Boundary
+
+State the target owner, layer, component, service, contract, or boundary.
+
+Examples:
+
+- Domain rule
+- Application policy
+- Infrastructure implementation detail
+- Presentation/UI behavior
+- CLI translation concern
+- service/job orchestration concern
+- endpoint/transport concern
+- persistence/artifact concern
+- reporting/diagnostic concern
+
+## Behavior-Preserving Boundary
+
+Behavior that must remain unchanged.
+
+Include relevant:
+
+- public APIs or CLI behavior;
+- UI behavior;
+- persistence schema or data behavior;
+- file formats, artifacts, manifests, logs, or reports;
+- error handling and failure reporting;
+- tests or scenarios that should pass before and after.
+
+## Affected Areas
+
+Files/classes/interfaces/tests/docs/registrations likely affected.
+
+## Risks
+
+Main risks and how to contain them.
+
+Include:
+
+- highest-risk step;
+- likely regression points;
+- data or artifact compatibility risks;
+- dependency-injection or runtime topology risks;
+- user-visible behavior risks;
+- tests that should catch regressions;
+- rollback strategy.
+
+## Execution Control
+
+Codex may execute this plan stage by stage using the `implementation-plan-runner` skill.
+
+Codex must stop before proceeding when:
+
+* an open question affects the current or next stage;
+* tests or verification fail;
+* verification cannot be run and the stage is risky;
+* implementation differs materially from the plan;
+* a new design or safety decision is discovered;
+* public behavior, durable formats, safety guarantees, dependency direction, or runtime topology may change;
+* a review stop point is reached;
+* user testing or manual verification is required.
+
+Open questions are decision gates. Codex must ask the user for input before implementing behavior that depends on them.
+
+## Review Stop Points
+
+List stages where Codex should stop and ask for review before continuing.
+
+Mark a stage as a review stop point if it changes public behavior, durable formats, safety guarantees,
+dependency direction, runtime topology, or major workflow ownership.
+
+## Implementation Stages
+
+Each stage should be suitable for one focused implementation run.
+
+Use one stage if the work is small enough. Use multiple stages if that makes implementation, testing, review,
+or rollback safer.
+
+### Stage 1 — <Name>
+
+Stage type: Implementation / Verification / Review / Documentation / Decision / Cleanup
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes/No
+- Reason:
+
+Goal:
+
+Affected files/classes:
+
+Concrete implementation steps:
+
+Behavior that must remain unchanged:
+
+Tests to add/update:
+
+Verification commands or manual checks:
+
+Risks:
+
+Rollback point:
+
+Stop/review criteria:
+
+Documentation impact:
+
+Follow-on actions:
+
+Completion criteria:
+
+### Stage 2 — <Name>
+
+Stage type:
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes/No
+- Reason:
+
+Goal:
+
+Affected files/classes:
+
+Concrete implementation steps:
+
+Behavior that must remain unchanged:
+
+Tests to add/update:
+
+Verification commands or manual checks:
+
+Risks:
+
+Rollback point:
+
+Stop/review criteria:
+
+Documentation impact:
+
+Follow-on actions:
+
+Completion criteria:
+
+## Overall Verification Strategy
+
+Builds, tests, focused test filters, static analysis, analyzer/nullable/compiler warning checks, and manual scenarios.
+
+Do not claim verification passed unless it was actually run.
+
+## Follow-on Reviews and Documentation
+
+Include when warranted:
+
+- `code-review` after non-trivial, safety-sensitive, cross-layer, contract-sensitive, persistence/artifact, service/job,
+  endpoint, verification, or UI-behavior changes.
+- `documentation-refresh` after durable architecture, rules, public behavior, CLI behavior, UI behavior, safety guarantees,
+  runtime topology, project structure, or important project state changes.
+- `architecture-review` after ownership, dependency direction, runtime topology, service boundary, or major workflow
+  boundary changes.
+
+If a follow-on review is omitted, state why.
+
+## Documentation Impact
+
+Docs/context/standards to update after implementation, if any.
+
+## Open Questions
+
+Decisions still needed.
+
+## Completion Log
+
+- YYYY-MM-DD: Created plan.

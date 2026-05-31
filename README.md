@@ -34,9 +34,12 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
-- **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports. It does not perform long-running file transfers.
-- **FIREBIRD master service** owns durable approved jobs, transfer, source-side hash calculation where practical, coordination with endpoint services, job-level resume, logs, and status.
-- **AEGIS endpoint service** owns trusted-master authorization, optional restricted-path enforcement, local checksum calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
+- **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports.
+  It does not perform long-running file transfers.
+- **FIREBIRD master service** owns durable approved jobs, transfer, source-side hash calculation where practical,
+  coordination with endpoint services, job-level resume, logs, and status.
+- **AEGIS endpoint service** owns trusted-master authorization, optional restricted-path enforcement, local checksum
+  calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
 
 ## Key safety principles
 
@@ -125,7 +128,8 @@ Command-line tool for development, diagnostics, automation, and isolated engine 
 
 ### `AegisSync.Presentation`
 
-WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan review, progress/status, and report-opening state. Targets `net10.0`; contains no WPF dependencies.
+WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan review, progress/status,
+and report-opening state. Targets `net10.0`; contains no WPF dependencies.
 
 ### `AegisSync.Presentation.Wpf`
 
@@ -196,9 +200,11 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 
 ## Initial milestones
 
-1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a one-way left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
+1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a
+   one-way left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
 2. **Service-based execution**: introduce the FIREBIRD master service, durable approved jobs, job-level resume, and service-owned execution.
-3. **Endpoint verification**: introduce the AEGIS endpoint service, staged payloads, ready markers, local hashing, verified finalization, and failure artifacts.
+3. **Endpoint verification**: introduce the AEGIS endpoint service, staged payloads, ready markers, local hashing, verified finalization,
+   and failure artifacts.
 4. **WPF control surface**: manage profiles, folder pairs, compare, plan review, job approval, monitoring, and reports.
 5. **Deep verification, progress, and hardening**: deep checksums, live copy/verify throughput,
    cautious ETA, fail-closed artifact parsing, durable failed-submission records, cleanup policy,
@@ -231,7 +237,8 @@ See `.ai/context/progress.md` for the up-to-date breakdown and current limitatio
 - `docs/AegisSync-NumberedRules-Index.md` — index of numbered rule catalogs.
 - `docs/AegisSync-BusinessRules.md` — stable product and workflow rules.
 - `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.
-- `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability, and operational quality requirements.
+- `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability,
+  and operational quality requirements.
 - `docs/AegisSync-UIBehaviour.md` — stable UI behaviour independent of exact screen layout.
 
 ## Development philosophy

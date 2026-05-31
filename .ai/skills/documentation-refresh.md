@@ -40,7 +40,8 @@ Read the relevant subset of:
 * `README.md`
 * `AGENTS.md`
 * `docs/PROJECT-GUIDE.md`
-* project design, requirements, implementation-plan, architecture, business-rule, safety-rule, quality-rule, UI, CLI, and numbered-rule documents under `docs/`
+* project design, requirements, implementation-plan, architecture, business-rule, safety-rule, quality-rule, UI, CLI,
+  and numbered-rule documents under `docs/`
 * `.ai/context/*`
 * `.ai/standards/*`
 * `.ai/prompts/*` when onboarding or recurring prompt guidance may be affected
@@ -63,6 +64,15 @@ Pay special attention to documentation that describes:
 * background services and job flow;
 * UI control-surface behavior.
 
+When implementation plans exist under `.ai/implementation-plans/`, check whether active plans are still current when refreshing
+documentation after related work.
+
+Do not convert implementation plans into permanent architecture documentation automatically. Instead:
+
+- move completed plans to `completed/` when the work is done;
+- move obsolete plans to `superseded/`;
+- update formal docs only with durable decisions, implemented behavior, changed rules, or current project state.
+
 ## Documentation Roles
 
 Keep documentation responsibilities separated:
@@ -83,12 +93,16 @@ When documentation describes behavior that should already exist, inspect the act
 Use these categories:
 
 * **Implemented** — the code appears to perform the documented behavior.
-* **Partially implemented** — the code performs some of the documented behavior, but important cases, checks, flows, or guarantees are missing.
+* **Partially implemented** — the code performs some of the documented behavior, but important cases, checks, flows, or guarantees
+  are missing.
 * **Not implemented** — the documentation describes planned or desired behavior that the current code does not appear to support.
-* **Implemented but undocumented** — the code contains behavior, constraints, commands, file formats, safety checks, or edge cases not described in the relevant documentation.
+* **Implemented but undocumented** — the code contains behavior, constraints, commands, file formats, safety checks, or edge cases
+  not described in the relevant documentation.
 * **Unclear** — the implementation could not be verified confidently from the inspected files.
 
-When a documented feature is not implemented or only partially implemented, do not silently rewrite the docs to pretend it works. Instead, make the documentation honest by marking the behavior as planned, partial, pending, limited, or requiring follow-up, depending on what the evidence supports.
+When a documented feature is not implemented or only partially implemented, do not silently rewrite the docs to pretend it works.
+Instead, make the documentation honest by marking the behavior as planned, partial, pending, limited, or requiring follow-up,
+depending on what the evidence supports.
 
 When code behavior differs from documentation, prefer truthfulness over aspiration.
 
@@ -106,7 +120,8 @@ When code behavior differs from documentation, prefer truthfulness over aspirati
 10. Keep root files concise; move detailed guidance into `docs/` or `.ai/context/`.
 11. Keep `.ai/context/*` current enough for future sessions.
 12. Check cross-references, filenames, terminology, and duplicated statements.
-13. Do not invent requirements, implementation progress, safety guarantees, or design decisions unsupported by the codebase or project context.
+13. Do not invent requirements, implementation progress, safety guarantees, or design decisions unsupported by the codebase or
+	project context.
 
 ## Consistency Checks
 
@@ -145,9 +160,11 @@ If documentation and implementation disagree, choose the smallest truthful docum
 Use this guidance:
 
 * If the code is correct and docs are stale, update the docs.
-* If the docs describe intended future behavior and code does not yet implement it, mark the docs as planned, pending, or not yet implemented.
+* If the docs describe intended future behavior and code does not yet implement it, mark the docs as planned, pending, or not
+  yet implemented.
 * If the code has behavior missing from docs, add concise documentation in the appropriate location.
-* If the code appears wrong or incomplete, document the gap and recommend code review, architecture review, or refactor planning rather than changing code.
+* If the code appears wrong or incomplete, document the gap and recommend code review, architecture review, or refactor planning
+  rather than changing code.
 * If the evidence is uncertain, state the uncertainty and recommend the next verification step.
 
 Do not “fix” code during documentation refresh unless explicitly asked.

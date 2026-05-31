@@ -54,8 +54,8 @@ The UI controls and observes jobs. It must not perform long-running transfer, ha
 
 ## Current user-facing capabilities
 
-The current implemented solution is a core Phase-8.6 command-line, console-service, and WPF
-control-surface system. Phase 7 job-level resume is wired for master and endpoint restart recovery.
+The current implemented solution is a Phase 9.1 command-line, console-service, and WPF
+control-surface system. Job-level resume is wired for master and endpoint restart recovery.
 
 You can currently:
 

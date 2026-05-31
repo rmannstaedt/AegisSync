@@ -38,7 +38,8 @@ Use this skill:
 * after several smaller changes may have caused design drift;
 * before implementing a feature that touches multiple layers, services, runtimes, or subsystems;
 * when ownership is unclear between Domain, Application, Infrastructure, Presentation, CLI, services, jobs, adapters, or endpoints;
-* when a ViewModel, service, repository, job, controller, handler, projector, adapter, or code-behind file is becoming large or difficult to reason about;
+* when a ViewModel, service, repository, job, controller, handler, projector, adapter, or code-behind file is becoming large or
+  difficult to reason about;
 * when business logic may be leaking into UI, infrastructure, persistence, or transport code;
 * when infrastructure or framework concerns may be leaking into Domain or Application code;
 * when runtime topology or deployment boundaries may be unclear;
@@ -70,7 +71,8 @@ Read the relevant subset of:
 * `README.md`
 * `AGENTS.md`
 * `docs/PROJECT-GUIDE.md`
-* relevant architecture, design, requirements, business-rule, safety-rule, quality-rule, UI, CLI, and implementation-plan documents under `docs/`
+* relevant architecture, design, requirements, business-rule, safety-rule, quality-rule, UI, CLI, and implementation-plan documents
+  under `docs/`
 * relevant numbered rule catalogs under `docs/`
 * `.ai/context/architecture.md`
 * `.ai/context/decisions.md`
@@ -140,7 +142,8 @@ Check whether:
 * cross-cutting concerns such as logging, clocks, configuration, telemetry, retry, and cancellation are handled consistently;
 * tests exercise important architectural seams rather than requiring fragile end-to-end coverage for every policy.
 * decomposition creates coherent components rather than a proliferation of overlapping miniature services;
-* runtime topology and communication boundaries are explicit, intentional, and safe, including which components may call, command, observe, or mutate which other components;
+* runtime topology and communication boundaries are explicit, intentional, and safe, including which components may call, command,
+  observe, or mutate which other components;
 
 ## Ownership and Policy Checks
 
@@ -249,15 +252,19 @@ Check whether:
 * the design has been split into many small classes that are not independently meaningful;
 * several classes have nearly identical responsibilities, names, inputs, outputs, or lifecycle;
 * responsibilities are fragmented across many objects in a way that makes the actual workflow harder to understand;
-* abstractions exist because of a pattern rather than because there is a real policy boundary, substitution need, dependency boundary, or test seam;
+* abstractions exist because of a pattern rather than because there is a real policy boundary, substitution need, dependency boundary,
+  or test seam;
 * interfaces have only one implementation and add no clear ownership, boundary, or stability benefit;
 * multiple miniature services always change together, are always used together, or cannot be understood independently;
-* a concept that should be cohesive has been scattered across validators, handlers, mappers, factories, coordinators, strategies, and helpers without a clear architectural reason;
+* a concept that should be cohesive has been scattered across validators, handlers, mappers, factories, coordinators, strategies,
+  and helpers without a clear architectural reason;
 * orchestration code has become complex mainly because it must stitch together too many tiny collaborators;
 * the class graph is deeper or wider than the domain problem justifies;
 * responsibility boundaries are numerous but blurry;
-* inheritance, composition, strategies, or service extraction are being used mechanically rather than to express real domain or architectural structure;
-* a simpler class hierarchy, cohesive service, discriminated workflow model, strategy family, or bounded component would express the design more clearly;
+* inheritance, composition, strategies, or service extraction are being used mechanically rather than to express real domain or
+  architectural structure;
+* a simpler class hierarchy, cohesive service, discriminated workflow model, strategy family, or bounded component would express
+  the design more clearly;
 * the design optimizes for isolated unit testing at the cost of conceptual integrity;
 * code navigation requires following many trivial indirections before reaching meaningful behavior;
 * “single responsibility” has been interpreted as “one tiny operation per class” rather than “one coherent reason to change.”
@@ -294,10 +301,15 @@ If the architecture is acceptable but documentation is stale, recommend `documen
 
 Classify findings as:
 
-* **Critical** — architecture permits or causes likely data loss, corruption, false verification success, unsafe destructive behavior, serious security/trust-boundary failure, or severe dependency inversion failure that invalidates core guarantees.
-* **High** — significant boundary violation, misplaced policy ownership, unsafe runtime topology, serious workflow/safety drift, or structural issue likely to block near-term change.
-* **Medium** — maintainability concern, unclear ownership, responsibility accumulation, weak abstraction, testability problem, or drift that should be planned before it becomes costly.
-* **Low** — minor naming, organization, documentation, or clarity issue that does not currently threaten correctness or change safety.
+* **Critical** — architecture permits or causes likely data loss, corruption, false verification success,
+  unsafe destructive behavior, serious security/trust-boundary failure, or severe dependency inversion failure
+  that invalidates core guarantees.
+* **High** — significant boundary violation, misplaced policy ownership, unsafe runtime topology,
+  serious workflow/safety drift, or structural issue likely to block near-term change.
+* **Medium** — maintainability concern, unclear ownership, responsibility accumulation, weak abstraction,
+  testability problem, or drift that should be planned before it becomes costly.
+* **Low** — minor naming, organization, documentation, or clarity issue that does not currently threaten
+  correctness or change safety.
 
 Do not inflate severity. If something is acceptable but worth monitoring, mark it as Medium or Low.
 
@@ -356,6 +368,7 @@ Report:
    * architectural impact;
    * suggested smallest safe change;
    * whether this should be documented only, code-reviewed, refactor-planned, or fixed immediately.
+
 5. Affected files, projects, layers, or runtime areas.
 6. Relevant rule IDs when useful.
 7. Documentation/code mismatches, if any.

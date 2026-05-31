@@ -23,12 +23,15 @@ They should not be applied mechanically or used to justify unnecessary rewrites.
 * Prefer cohesive design over both god-classes and excessive micro-class fragmentation.
 * Prefer composition over inheritance unless inheritance expresses a real and stable “is-a” relationship.
 * Keep interfaces narrow, meaningful, and use-case focused.
-* Add abstractions only when they clarify ownership, isolate dependencies, protect a policy/detail boundary, create a meaningful substitution point, or remove real duplication.
+* Add abstractions only when they clarify ownership, isolate dependencies, protect a policy/detail boundary, create a meaningful
+  substitution point, or remove real duplication.
 * Do not add interfaces, factories, base classes, or helper layers merely because a pattern suggests them.
 * Preserve existing patterns unless there is a clear correctness, safety, testability, maintainability, or ownership reason to change them.
 * Prefer code that makes the next likely change safer and easier.
-* Avoid boolean mode flags, broad optional-parameter sets, or vague “manager/helper” objects when they cause one method or class to perform several different jobs.
-* Keep orchestration, validation, persistence, transformation, reporting, UI mechanics, and side effects separated when mixing them would obscure ownership or make testing fragile.
+* Avoid boolean mode flags, broad optional-parameter sets, or vague “manager/helper” objects when they cause one method or class to
+  perform several different jobs.
+* Keep orchestration, validation, persistence, transformation, reporting, UI mechanics, and side effects separated when mixing them
+  would obscure ownership or make testing fragile.
 * Keep code easy to read, reason about, and change correctly.
 
 ## Dependency Injection and Service Lifetimes
@@ -36,8 +39,10 @@ They should not be applied mechanically or used to justify unnecessary rewrites.
 * Use dependency injection as the normal composition mechanism.
 * Constructor injection is preferred for required dependencies.
 * Large DI constructors are design signals, not automatic findings.
-* A large constructor is acceptable when dependencies are coherent, stable, at the right abstraction level, and aligned with one clear responsibility.
-* A large constructor is suspicious when dependencies span unrelated concerns, reveal hidden orchestration, or make the class difficult to test meaningfully.
+* A large constructor is acceptable when dependencies are coherent, stable, at the right abstraction level, and aligned with one clear
+  responsibility.
+* A large constructor is suspicious when dependencies span unrelated concerns, reveal hidden orchestration, or make the class difficult
+  to test meaningfully.
 * Avoid captive scoped services, unintended singletons, or services holding mutable operation state.
 * Prefer stateless services unless state is part of the service’s explicit responsibility.
 * Operation-specific state must not leak between calls, jobs, sessions, tests, or users.
@@ -46,9 +51,11 @@ They should not be applied mechanically or used to justify unnecessary rewrites.
 ## Contracts and Result Models
 
 * Method names, interface names, parameter names, and result names should accurately describe behavior and guarantees.
-* Avoid names that overpromise, such as `Verify`, `Ensure`, `Commit`, `Finalize`, `Safe`, `Atomic`, or `Complete`, unless the implementation actually provides that guarantee.
+* Avoid names that overpromise, such as `Verify`, `Ensure`, `Commit`, `Finalize`, `Safe`, `Atomic`, or `Complete`, unless the
+  implementation actually provides that guarantee.
 * Prefer explicit result models over ambiguous boolean return values when multiple outcomes matter.
-* Distinguish success, partial success, failure, cancellation, skipped work, validation failure, and not-found cases where those states matter.
+* Distinguish success, partial success, failure, cancellation, skipped work, validation failure, and not-found cases where those
+  states matter.
 * Contracts should define what happens for null, empty, missing, duplicate, malformed, unsupported, unknown, or future values.
 * Failure information should be durable and detailed enough for later diagnosis.
 * DTOs and result models must preserve information needed by later stages.
@@ -63,7 +70,8 @@ They should not be applied mechanically or used to justify unnecessary rewrites.
 * Validate external input at boundaries.
 * Validate internal invariants where failure would otherwise create misleading state.
 * Prefer guard clauses for invalid inputs when they clarify flow.
-* Do not use `null`, empty strings, default enum values, or missing values as hidden control signals unless the contract explicitly defines them.
+* Do not use `null`, empty strings, default enum values, or missing values as hidden control signals unless the contract explicitly
+  defines them.
 * Handle unknown or future enum values safely.
 
 ## Async, Cancellation, and Long-Running Work
@@ -82,7 +90,8 @@ They should not be applied mechanically or used to justify unnecessary rewrites.
 * Use streaming APIs for file hashing, copying, and verification.
 * Never load large file contents into memory.
 * Treat filesystem operations as fallible.
-* Handle missing files, missing directories, already-existing paths, permission-denied cases, locked files, long paths, and transient I/O failures where relevant.
+* Handle missing files, missing directories, already-existing paths, permission-denied cases, locked files, long paths,
+  and transient I/O failures where relevant.
 * Normalize and validate paths before safety-sensitive use.
 * Do not allow path traversal, unsafe relative paths, unexpected root changes, or bypass of allowlists/restricted roots.
 * Consider casing, symlinks, junctions, reparse points, and network-share behavior where relevant to safety.
@@ -130,7 +139,8 @@ They should not be applied mechanically or used to justify unnecessary rewrites.
 
 * Use MVVM for WPF.
 * Keep ViewModels focused on UI state, commands, presentation logic, and interaction with Application abstractions.
-* ViewModels must not perform backend execution work such as transfer, hashing, verification, finalization, durable job execution, or endpoint processing.
+* ViewModels must not perform backend execution work such as transfer, hashing, verification, finalization, durable job execution,
+  or endpoint processing.
 * Code-behind should remain limited to WPF-specific mechanics that are awkward or inappropriate in the ViewModel.
 * UI should request, control, and observe work; services execute work.
 * Preserve user-visible behavior unless a behavior change is explicitly requested.
@@ -148,7 +158,8 @@ They should not be applied mechanically or used to justify unnecessary rewrites.
 
 ## Tests
 
-* Add or update tests for non-trivial behavior changes, bug fixes, parsing, validation, data transformation, contracts, safety checks, and architectural seams.
+* Add or update tests for non-trivial behavior changes, bug fixes, parsing, validation, data transformation, contracts, safety checks,
+  and architectural seams.
 * Prefer tests that assert observable behavior rather than implementation details.
 * Include edge cases, failure paths, cancellation paths, retry/resume paths, and boundary conditions where relevant.
 * Use characterization tests before refactoring risky behavior.

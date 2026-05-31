@@ -171,16 +171,19 @@ Check for:
 * unnecessary buffering of large data;
 * non-streaming file or network operations where streaming is required;
 * race conditions around shared state, files, directories, markers, manifests, persistence, background jobs, or finalization;
-* concurrency issues, including unsafe shared mutable state, missing synchronization, deadlocks, and assumptions that code is single-threaded when it may not be;
+* concurrency issues, including unsafe shared mutable state, missing synchronization, deadlocks, and assumptions that code is
+  single-threaded when it may not be;
 * mutable shared state that can leak across operations, requests, sessions, tests, or users;
 * missing validation before irreversible, destructive, externally visible, or expensive work;
 * logging, diagnostics, or reporting that omit enough context to diagnose failures;
 * tests that assert implementation details rather than observable behavior;
 * tests that miss important edge cases, failure paths, cancellation paths, retry paths, or boundary conditions;
-* dead code, duplicated logic, confusing control flow, or unnecessary complexity when it affects correctness, readability, maintainability, or change safety;
+* dead code, duplicated logic, confusing control flow, or unnecessary complexity when it affects correctness, readability, maintainability,
+  or change safety;
 * code that is hard to read, hard to reason about, or hard to change correctly;
 * code logic that happens to work now but is brittle, under-specified, or likely to cause bugs when the next feature is added;
-* patterns that commonly lead to logic errors, such as duplicated conditionals, inverted boolean meaning, mixed inclusive/exclusive bounds, fall-through defaults, hidden side effects, or partially updated state.
+* patterns that commonly lead to logic errors, such as duplicated conditionals, inverted boolean meaning, mixed inclusive/exclusive bounds,
+  fall-through defaults, hidden side effects, or partially updated state.
 * compiler, analyzer, nullable, or code-style warnings that indicate real correctness, contract, maintainability, or safety issues;
 
 ## Contract and API Checks
@@ -195,11 +198,13 @@ Check whether:
 * interface names, method names, parameter names, and result names accurately describe their behavior and guarantees;
 * method signatures make invalid or unsafe use difficult;
 * preconditions, postconditions, invariants, and ownership expectations are clear;
-* return values distinguish success, partial success, failure, cancellation, skipped work, validation failure, and not-found cases where those states matter;
+* return values distinguish success, partial success, failure, cancellation, skipped work, validation failure, and not-found cases where
+  those states matter;
 * failure information is durable and detailed enough for later diagnosis;
 * error handling is consistent across related APIs;
 * exceptions versus result objects are used deliberately rather than inconsistently;
-* cancellation behavior is explicit: whether cancellation is best-effort, immediate, leaves partial state, or produces durable failure/cancellation records;
+* cancellation behavior is explicit: whether cancellation is best-effort, immediate, leaves partial state, or produces durable
+  failure/cancellation records;
 * retry and idempotency behavior is clear for operations that may be repeated, resumed, or partially completed;
 * contracts define what happens for null, empty, missing, duplicate, malformed, unsupported, or unknown values;
 * nullable values, empty values, and missing values are handled explicitly;
@@ -211,7 +216,8 @@ Check whether:
 * callers rely on assumptions not expressed in the interface;
 * implementations fulfill the documented and implied contract;
 * multiple implementations of the same interface provide compatible behavior;
-* method names do not overpromise, such as `Verify`, `Ensure`, `Commit`, `Finalize`, `Atomic`, `Safe`, or `Complete` when the implementation only performs a weaker operation;
+* method names do not overpromise, such as `Verify`, `Ensure`, `Commit`, `Finalize`, `Atomic`, `Safe`, or `Complete` when the
+  implementation only performs a weaker operation;
 * boolean return values are not hiding important result states;
 * optional parameters, default values, and overloads cannot accidentally select unsafe behavior;
 * ownership and lifetime of returned streams, buffers, contexts, handles, entities, or disposable objects is clear;
@@ -245,7 +251,8 @@ Check whether:
 * methods are doing orchestration, validation, persistence, transformation, reporting, and side effects in one place;
 * dependencies are stable, purposeful, and aligned with the class’s responsibility;
 * dependencies are at the appropriate abstraction level for the class’s layer and responsibility;
-* large DI constructors are treated as design signals, not automatic findings; report them only when the dependency set suggests mixed responsibilities, unclear ownership, hidden orchestration, missing intermediate collaborators, or difficult testing;
+* large DI constructors are treated as design signals, not automatic findings; report them only when the dependency set suggests mixed
+  responsibilities, unclear ownership, hidden orchestration, missing intermediate collaborators, or difficult testing;
 * interfaces are narrow, meaningful, and named after the role they provide;
 * abstractions clarify ownership, seams, or substitution needs rather than adding ceremony;
 * abstractions are not created only to satisfy a pattern or make everything mockable;
@@ -269,7 +276,8 @@ Check whether:
 * side effects are explicit and occur at the expected layer;
 * command/query separation is respected where it matters for clarity and safety;
 * result models and DTOs are not being used as dumping grounds for unrelated concerns;
-* domain models are neither anemic data bags when behavior belongs with them, nor overstuffed objects that know about infrastructure or UI concerns;
+* domain models are neither anemic data bags when behavior belongs with them, nor overstuffed objects that know about infrastructure
+  or UI concerns;
 * code duplication is not encoding subtly different business rules in multiple places;
 * local design makes the next likely change easier and safer rather than harder;
 * code style follows the repository standards.
@@ -332,9 +340,12 @@ If the review cannot cover the whole solution completely, explicitly state the r
 
 Classify findings as:
 
-* **Critical** — likely data loss, corruption, security issue, false verification success, destructive action without proper guard, broken build, or severe correctness failure.
-* **High** — likely runtime bug, serious safety/workflow bug, important contract flaw, major test gap around risky behavior, or significant local ownership/design drift.
-* **Medium** — plausible edge-case failure, maintainability issue, incomplete verification, unclear contract, SOLID/coding-standard concern, or missing tests that should be addressed soon.
+* **Critical** — likely data loss, corruption, security issue, false verification success, destructive action without proper guard,
+  broken build, or severe correctness failure.
+* **High** — likely runtime bug, serious safety/workflow bug, important contract flaw, major test gap around risky behavior, or
+  significant local ownership/design drift.
+* **Medium** — plausible edge-case failure, maintainability issue, incomplete verification, unclear contract, SOLID/coding-standard
+  concern, or missing tests that should be addressed soon.
 * **Low** — minor clarity, naming, style, or small cleanup issue worth fixing only if nearby.
 
 Do not inflate severity.
@@ -377,7 +388,8 @@ Do not claim verification passed unless it was actually run.
 
 If tests cannot be run, explain why and state what remains unverified.
 
-For code changes involving safety, verification, persistence, artifacts, services, or jobs, ordinary build success is not enough. Identify the behavioral tests or scenario checks needed.
+For code changes involving safety, verification, persistence, artifacts, services, or jobs, ordinary build success is not enough.
+Identify the behavioral tests or scenario checks needed.
 
 ## Output Format
 

@@ -7,8 +7,10 @@ failed payloads, endpoint trust, optional restricted-path policy, suspicious-bat
 
 - UI controls and observes jobs.
 - FIREBIRD master service owns approved job execution, durable job state, transfer, coordination, resume, logs, and status.
-- AEGIS endpoint service owns trusted-master authorization, optional restricted-path enforcement, local hashing, staged payload verification, finalization, failed payload handling, and result artifacts.
-- FIREBIRD master service owns suspicious-batch detection because planning, approval, submission, and automation policy are master-side responsibilities.
+- AEGIS endpoint service owns trusted-master authorization, optional restricted-path enforcement, local hashing, staged payload
+  verification, finalization, failed payload handling, and result artifacts.
+- FIREBIRD master service owns suspicious-batch detection because planning, approval, submission, and automation policy are
+  master-side responsibilities.
 
 ## Job model
 

@@ -3,8 +3,12 @@
 Use this skill before making structural changes, moving responsibilities, splitting or consolidating classes,
 changing abstraction boundaries, or altering dependency flow.
 
-This skill is for diagnosis and planning. It should not edit code unless the user explicitly asks for implementation
-after the plan.
+This skill is for diagnosis and planning. It should not edit code unless the user explicitly asks for
+implementation after the plan.
+
+For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, or work likely to
+continue across sessions, this skill should automatically create or update a persistent implementation plan
+under `.ai/implementation-plans/active/`. The persistent plan is the main automation artifact produced by this skill.
 
 ## Goal
 
@@ -14,6 +18,9 @@ or change safety without changing behavior unless explicitly requested.
 The purpose is controlled structural debt reduction, not beautification.
 
 A good refactor plan should make the next intended change safer, simpler, or more obvious.
+
+A good persistent implementation plan should be detailed enough that Codex can execute it in later implementation
+runs without relying on chat memory.
 
 ## When to Use
 
@@ -47,13 +54,43 @@ By default, this skill plans only.
 In planning mode:
 
 * do not edit source code;
-* do not reorganize files;
+* do not reorganize source files;
 * do not rename symbols;
-* do not update documentation;
+* do not update formal documentation unless explicitly asked;
 * do not run broad automated rewrites;
 * produce a clear plan the user can approve, reject, or split into smaller prompts.
 
+Creating or updating a file under `.ai/implementation-plans/active/` is allowed when this skill determines that
+a persistent implementation plan is warranted. That file is the planning artifact produced by this skill, not a
+source-code edit and not authoritative architecture documentation.
+
 Only enter implementation mode if the user explicitly asks for the plan to be implemented.
+
+## Automation Policy
+
+Move toward automation without skipping safety gates.
+
+When refactoring is justified and the work is non-trivial, cross-layer, safety-sensitive, multi-stage, or likely
+to continue across sessions, automatically create or update a persistent implementation plan under:
+
+`.ai/implementation-plans/active/`
+
+Do not ask for a separate confirmation merely to create the plan file unless the requested planning scope is
+ambiguous or creating the file would overwrite unrelated existing work.
+
+The persistent implementation plan must include follow-on actions when warranted:
+
+* include a `code-review` follow-on step for non-trivial, safety-sensitive, cross-layer, contract-sensitive,
+  persistence/artifact, service/job, endpoint, verification, or UI-behavior changes;
+* include a `documentation-refresh` follow-on step when implementation may change durable architecture, rules,
+  public behavior, CLI behavior, UI behavior, safety guarantees, runtime topology, project structure, or important
+  project state;
+* include an `architecture-review` follow-on step when the refactor may change layer ownership, dependency direction,
+  runtime topology, service boundaries, or major workflow ownership;
+* include additional verification stages when build success alone is not enough.
+
+The plan should be executable by Codex in later runs. Each stage should be suitable for one focused implementation
+run and should include its own verification and stop criteria.
 
 ## Read First
 
@@ -62,7 +99,8 @@ Read the relevant subset of:
 * `AGENTS.md`
 * `README.md`
 * `docs/PROJECT-GUIDE.md`
-* relevant architecture, design, requirements, business-rule, safety-rule, quality-rule, UI, CLI, and implementation-plan documents under `docs/`
+* relevant architecture, design, requirements, business-rule, safety-rule, quality-rule, UI, CLI, and implementation-plan documents
+  under `docs/`
 * relevant numbered rule catalogs under `docs/`
 * `.ai/context/architecture.md`
 * `.ai/context/decisions.md`
@@ -74,8 +112,10 @@ Read the relevant subset of:
 * `.ai/standards/ui-mechanics.md` when Presentation, WPF, commands, state, or ViewModels are involved
 * relevant source and test files
 * current git diff/status when available
+* existing active implementation plans under `.ai/implementation-plans/active/` when the task may overlap them
 
-Do not read every document mechanically. Read what is relevant to the refactor question and state any important scope limits.
+Do not read every document mechanically. Read what is relevant to the refactor question and state any important
+scope limits.
 
 ## First Question: Is Refactoring Justified?
 
@@ -113,6 +153,9 @@ If refactoring is not justified, say so clearly and recommend one of:
 * architecture review;
 * documentation refresh;
 * no action.
+
+Do not create a persistent implementation plan when refactoring is not justified unless the user explicitly asks for
+an investigation or cleanup plan.
 
 ## Planning Principles
 
@@ -234,6 +277,9 @@ If the required behavior is unclear, ask or mark the uncertainty before planning
 10. Identify documentation or agent-context updates needed after the refactor.
 11. Call out risks, rollback points, and stop points.
 12. Identify any decisions needed from the user.
+13. Decide whether a persistent implementation plan is warranted.
+14. Create or update the persistent implementation plan when warranted.
+15. Add follow-on `code-review`, `documentation-refresh`, and/or `architecture-review` stages when warranted.
 
 ## Test and Verification Planning
 
@@ -270,10 +316,11 @@ Consider:
 * `.ai/context/progress.md`
 * relevant `.ai/standards/*`
 
-Do not update documentation during planning unless explicitly asked.
+Do not update documentation during planning unless explicitly asked, except for the persistent implementation plan
+produced by this skill.
 
-Recommend `documentation-refresh` after implementation when architecture, durable decisions, public behavior,
-CLI behavior, safety guarantees, or important project state changed.
+Recommend or include a `documentation-refresh` follow-on stage after implementation when architecture, durable decisions,
+public behavior, CLI behavior, UI behavior, safety guarantees, runtime topology, or important project state changed.
 
 ## Risk and Rollback Planning
 
@@ -291,12 +338,107 @@ For each plan, call out:
 
 Prefer plans where each step can be committed or reverted independently.
 
+If a stage changes public behavior, durable formats, safety guarantees, dependency direction, or runtime topology,
+mark it as a review stop point before proceeding to later stages.
+
+## Implementation Plan Requirements
+
+The core output is the implementation plan.
+
+It should be detailed in stages: one stage if the refactor is small enough to implement safely
+in a single, focused run. Use multiple stages if that makes implementation, testing, review, or rollback safer.
+
+Each stage should be sized for an effective implementation run: small enough to understand, implement, test,
+review, and roll back independently.
+
+For each implementation stage, include:
+
+* stage type: implementation, verification, review, documentation, decision, or cleanup;
+* goal;
+* affected files/classes;
+* concrete implementation steps;
+* behavior that must remain unchanged;
+* tests to add or update;
+* verification commands or manual checks;
+* risks;
+* rollback point;
+* stop/review criteria;
+* documentation impact, if any;
+* follow-on actions, if any.
+
+Prefer stages that are independently buildable and testable.
+
+Do not combine unrelated refactor goals into one stage merely because they touch nearby files.
+
+If a stage is too large, split it into smaller stages before proposing implementation.
+
+## Persistent Implementation Plans
+
+For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, or work likely to continue
+across sessions, create or update a persistent implementation plan under:
+
+`.ai/implementation-plans/active/`
+
+Use a dated, descriptive filename such as:
+
+`YYYY-MM-DD-short-topic.md`
+
+Creating or updating this plan file is allowed for non-trivial refactors because it is the planning artifact produced by
+this skill. Do not change source code or formal documentation unless explicitly asked.
+
+The plan should be detailed enough that a future Codex session can continue without relying on chat memory.
+
+Persistent implementation plans must include:
+
+* status: `Active`, `Completed`, `Superseded`, or `Abandoned`;
+* created date;
+* last updated date;
+* owner/context;
+* related docs;
+* related skills;
+* goal;
+* non-goals;
+* assumptions;
+* current problem;
+* desired end state;
+* behavior-preserving boundary;
+* risks;
+* staged implementation plan;
+* verification strategy;
+* follow-on review and documentation stages;
+* review stop points;
+* open questions;
+* completion log.
+
+Before continuing work from an existing implementation plan, verify that its assumptions still match the current code,
+tests, documentation, and git status. If the plan is stale, update it before using it or recommend moving it to
+`.ai/implementation-plans/superseded/`.
+
+When the work is completed, recommend moving the plan to:
+
+`.ai/implementation-plans/completed/`
+
+If the plan is abandoned or replaced, recommend moving it to:
+
+`.ai/implementation-plans/superseded/`
+
+Do not treat implementation plans as authoritative architecture. They are execution guidance.
+
+If implementation changes durable architecture, rules, public behavior, safety guarantees, runtime topology, or project
+state, the implementation plan should include a `documentation-refresh` stage or follow-up step.
+
+If the implementation involves non-trivial, safety-sensitive, cross-layer, contract-sensitive, persistence/artifact,
+service/job, endpoint, verification, or UI-behavior changes, the implementation plan should include a `code-review`
+stage or follow-up step.
+
+If implementation may change ownership, dependency direction, runtime topology, or major workflow boundaries, the
+implementation plan should include an `architecture-review` stage or follow-up step.
+
 ## Output Format
 
 Provide:
 
 1. Refactor verdict:
-
    * justified;
    * not justified;
    * needs more investigation first.
@@ -305,13 +447,28 @@ Provide:
 4. Correct ownership/layer/component target.
 5. Affected files, classes, interfaces, tests, docs, and registrations.
 6. Behavior-preserving boundary.
-7. Recommended plan.
-8. Smallest safe first step.
-9. Alternatives considered.
-10. Risks and rollback points.
-11. Verification strategy.
-12. Documentation impact.
-13. Decisions needed from the user, if any.
+7. Implementation plan, divided into one or more stages.
+8. For each stage:
+   * stage type;
+   * goal;
+   * affected files/classes;
+   * concrete implementation steps;
+   * expected behavior-preserving outcome;
+   * tests to add or update;
+   * verification command or manual check;
+   * risks;
+   * rollback point;
+   * stop/review criteria;
+   * documentation impact;
+   * follow-on actions.
+9. Smallest safe first step.
+10. Alternatives considered.
+11. Risks and rollback points.
+12. Overall verification strategy.
+13. Overall documentation impact.
+14. Decisions needed from the user, if any.
+15. Whether a persistent implementation plan was created, updated, completed, superseded, or not warranted.
+16. Follow-on `code-review`, `documentation-refresh`, or `architecture-review` stages included or intentionally omitted.
 
 If refactoring is not justified, say so clearly and recommend the smaller appropriate action.
 
