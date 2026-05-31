@@ -31,6 +31,8 @@ public sealed class MasterStagingService
         FinalizationMode finalizationMode = FinalizationMode.CreateNew,
         long? expectedDestinationSizeBytes = null,
         DateTimeOffset? expectedDestinationLastModifiedUtc = null,
+        string? expectedSourceChecksum = null,
+        string? expectedSourceChecksumAlgorithm = null,
         CancellationToken cancellationToken = default,
         IProgress<CopyProgress>? copyProgress = null)
     {
@@ -68,6 +70,26 @@ public sealed class MasterStagingService
             try { _fs.Delete(stagedPath); } catch { /* best-effort */ }
             throw new InvalidOperationException(
                 $"Source file was unstable during streaming; staged payload abandoned (status={copyOutcome.Status}).");
+        }
+
+        if (!string.IsNullOrWhiteSpace(expectedSourceChecksum))
+        {
+            var algorithmMismatch = !string.IsNullOrWhiteSpace(expectedSourceChecksumAlgorithm) &&
+                !string.Equals(expectedSourceChecksumAlgorithm, copyOutcome.AlgorithmName, StringComparison.OrdinalIgnoreCase);
+            var checksumMismatch = !string.Equals(expectedSourceChecksum, copyOutcome.Hash, StringComparison.OrdinalIgnoreCase);
+            if (algorithmMismatch || checksumMismatch)
+            {
+                // SR-FILE-003/SR-VERIFY-001: do not publish a ready marker for bytes that
+                // differ from the checksum approved in the plan.
+                try { _fs.Delete(stagedPath); } catch { /* best-effort */ }
+                throw new PlannedSourceChecksumMismatchException(
+                    expectedSourceChecksum,
+                    copyOutcome.Hash,
+                    string.IsNullOrWhiteSpace(expectedSourceChecksumAlgorithm)
+                        ? copyOutcome.AlgorithmName
+                        : expectedSourceChecksumAlgorithm,
+                    copyOutcome.AlgorithmName);
+            }
         }
 
         var marker = new ReadyMarker
@@ -108,3 +130,24 @@ public sealed class MasterStagingService
 }
 
 public sealed record StageOutcome(ReadyMarker Marker, string StagedPayloadPath, string MarkerPath);
+
+public sealed class PlannedSourceChecksumMismatchException : InvalidOperationException
+{
+    public PlannedSourceChecksumMismatchException(
+        string expectedChecksum,
+        string? actualChecksum,
+        string expectedAlgorithm,
+        string? actualAlgorithm)
+        : base("Staged source checksum did not match the checksum approved in the plan.")
+    {
+        ExpectedChecksum = expectedChecksum;
+        ActualChecksum = actualChecksum;
+        ExpectedAlgorithm = expectedAlgorithm;
+        ActualAlgorithm = actualAlgorithm;
+    }
+
+    public string ExpectedChecksum { get; }
+    public string? ActualChecksum { get; }
+    public string ExpectedAlgorithm { get; }
+    public string? ActualAlgorithm { get; }
+}

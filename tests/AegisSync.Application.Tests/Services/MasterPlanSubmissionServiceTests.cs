@@ -45,6 +45,57 @@ public sealed class MasterPlanSubmissionServiceTests
         Assert.Contains("report.md", store.Reports.Keys);
         Assert.Contains("report.json", store.Reports.Keys);
         Assert.Equal(1, result.Summary?.Finalized);
+        Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_SafetySkippedAction_MarksJobFailed()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(Plan()), new SafetySkippedExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-skip",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, result.Summary?.Skipped);
+        Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_UserIgnoredAction_MarksJobCompleted()
+    {
+        var basePlan = Plan();
+        var plan = basePlan with
+        {
+            Actions =
+            [
+                basePlan.Actions[0] with { Approval = PlanActionApproval.Ignore }
+            ]
+        };
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(plan), new SafetySkippedExecutor());
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-ignore",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(1, result.Summary?.Skipped);
+        Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
     }
 
     [Fact]
@@ -291,6 +342,24 @@ public sealed class MasterPlanSubmissionServiceTests
             throw new OperationCanceledException("Cancelled via control channel.");
     }
 
+    private sealed class SafetySkippedExecutor : IStagedPlanExecutor
+    {
+        public async Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default)
+        {
+            await job.EventLog.AppendAsync(new ActionEvent
+            {
+                ActionId = "act-0001",
+                Timestamp = Now,
+                FromState = ActionState.Approved,
+                ToState = ActionState.Skipped,
+                Message = "Source drifted from plan."
+            }, cancellationToken);
+        }
+    }
+
     private sealed class PartiallyFinalizingCancelExecutor : IStagedPlanExecutor
     {
         public async Task ExecuteAsync(
@@ -366,7 +435,7 @@ public sealed class MasterPlanSubmissionServiceTests
 
         public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>(
-                CreatedJob is null || CreatedJob.Metadata.Status == JobStatus.Completed
+                CreatedJob is null || JobStatuses.IsTerminal(CreatedJob.Metadata.Status)
                     ? []
                     : [new JobSummary(CreatedJob.RunId, CreatedJob.Metadata.CreatedAt, CreatedJob.JobFolder,
                         CreatedJob.Metadata.Status)]);

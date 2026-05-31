@@ -136,6 +136,65 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
     }
 
     [Fact]
+    public async Task Reader_InvalidApproval_Throws()
+    {
+        var path = PlanPath();
+        const string invalid = """
+            {
+              "schemaVersion": "1",
+              "runIdCandidate": "r",
+              "leftRoot": "L",
+              "rightRoot": "R",
+              "syncMode": "OneWayLeftToRight",
+              "compareMode": "Fast",
+              "generatedAt": "2025-01-01T00:00:00+00:00",
+              "actions": [
+                {
+                  "actionId": "act-0001",
+                  "relativePath": "a.txt",
+                  "type": "CopyNew",
+                  "reason": "OnlyInLeft",
+                  "approval": "Ignoree"
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(path, invalid);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(path));
+        Assert.Contains("approval", ex.Message);
+    }
+
+    [Fact]
+    public async Task Reader_MissingApproval_Throws()
+    {
+        var path = PlanPath();
+        const string missing = """
+            {
+              "schemaVersion": "1",
+              "runIdCandidate": "r",
+              "leftRoot": "L",
+              "rightRoot": "R",
+              "syncMode": "OneWayLeftToRight",
+              "compareMode": "Fast",
+              "generatedAt": "2025-01-01T00:00:00+00:00",
+              "actions": [
+                {
+                  "actionId": "act-0001",
+                  "relativePath": "a.txt",
+                  "type": "CopyNew",
+                  "reason": "OnlyInLeft"
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(path, missing);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(path));
+        Assert.Contains("approval", ex.Message);
+    }
+
+    [Fact]
     public async Task Writer_ProducesIndentedReadableJson()
     {
         var plan = new SyncPlan { RunIdCandidate = "r" };

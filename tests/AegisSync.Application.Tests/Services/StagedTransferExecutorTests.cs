@@ -105,8 +105,13 @@ public class StagedTransferExecutorTests
             Type = type,
             Reason = type == SyncActionType.CopyOverwrite ? ActionReason.Different : ActionReason.OnlyInLeft,
             ExpectedSizeBytes = bytes.Length,
-            ExpectedLastModifiedUtc = T1
+            ExpectedLastModifiedUtc = T1,
+            ExpectedChecksum = Sha256Hex(bytes),
+            ExpectedChecksumAlgorithm = "SHA-256"
         };
+
+    private static string Sha256Hex(byte[] bytes) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
 
     private static SyncPlan PlanWith(params SyncAction[] actions) => new()
     {
@@ -138,6 +143,33 @@ public class StagedTransferExecutorTests
         Assert.Equal((ActionState.DestinationVerifying, ActionState.Finalized), transitions[3]);
 
         Assert.True(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "file.bin")));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_PlanChecksumMismatch_FailsBeforePublishingReadyMarker()
+    {
+        var approvedBytes = "approved"u8.ToArray();
+        var actualBytes = "tamper!!"u8.ToArray();
+        var plan = PlanWith(CopyAction("act-0001", "file.bin", approvedBytes));
+        var harness = Build(plan, new PathAllowlist([RightRoot]), seed =>
+        {
+            seed.AddFile(System.IO.Path.Combine(LeftRoot, "file.bin"), actualBytes, T1);
+        });
+
+        await harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+
+        var states = await CurrentStateReplay.ReplayAsync(plan, harness.EventLog);
+        Assert.Equal(ActionState.Failed, Assert.Single(states).State);
+
+        var failure = Assert.Single(harness.EventLog.Events, e => e.ToState == ActionState.Failed);
+        Assert.Contains("approved plan", failure.Message);
+        Assert.Equal(plan.Actions[0].ExpectedChecksum, failure.Details?["expectedHash"]);
+        Assert.Equal(Sha256Hex(actualBytes), failure.Details?["actualHash"]);
+        Assert.DoesNotContain(harness.Fs.AllPaths,
+            p => p.EndsWith(".ready.json", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(harness.Fs.AllPaths,
+            p => p.Contains(@"\.AegisSyncStaging\incoming\", StringComparison.OrdinalIgnoreCase));
+        Assert.False(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "file.bin")));
     }
 
     [Fact]

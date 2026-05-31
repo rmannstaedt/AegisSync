@@ -92,7 +92,7 @@ public sealed class MasterRecoveryIntegrationTests : IDisposable
     }
 
     [Fact]
-    public async Task Recovery_IsIdempotent_RunningRecoveryTwiceDoesNotDuplicateEvents()
+    public async Task Recovery_IsIdempotent_TerminalOutcomeDoesNotDuplicateEvents()
     {
         var jobsRoot = Path.Combine(_dir.Root, "Jobs");
         var endpointJobs = Path.Combine(_dir.Root, "EndpointJobs");
@@ -128,9 +128,9 @@ public sealed class MasterRecoveryIntegrationTests : IDisposable
         var eventsAfterSecond = new List<ActionEvent>();
         await foreach (var ev in reloaded2.EventLog.ReadAllAsync()) eventsAfterSecond.Add(ev);
 
-        // After both runs the job is Completed; the second run sees no non-terminal jobs and
-        // therefore appends nothing.
-        Assert.Equal(JobStatus.Completed, reloaded2.Metadata.Status);
+        // After both runs the job is terminal; the second run sees no non-terminal jobs and
+        // therefore appends nothing. The missing source is now a failed safety outcome.
+        Assert.Equal(JobStatus.Failed, reloaded2.Metadata.Status);
         Assert.Equal(eventsAfterFirst.Count, eventsAfterSecond.Count);
     }
 

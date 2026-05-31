@@ -64,7 +64,41 @@ public sealed class ExecuteCommandTests
             Assert.NotEqual("plan-candidate", jobStore.CreatedPlan!.RunIdCandidate);
             Assert.Matches("^[a-f0-9]{32}$", jobStore.CreatedPlan.RunIdCandidate);
             Assert.Equal(jobStore.CreatedPlan.RunIdCandidate, jobStore.CreatedRunId);
+            Assert.Equal([JobStatus.Running, JobStatus.Completed], jobStore.StatusTransitions);
             Assert.Contains($"Run id:    {jobStore.CreatedRunId}", output.ToString());
+        }
+        finally
+        {
+            Console.SetOut(originalOut);
+        }
+    }
+
+    [Fact]
+    public async Task Execute_SafetySkippedAction_MarksJobFailedAndReturnsTwo()
+    {
+        var jobStore = new SuccessfulJobStore();
+        var command = ExecuteCommand.Build(
+            new FakePlanReader(SingleActionPlan("plan-candidate")),
+            jobStore,
+            new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
+            _ => new SafetySkippedStagedExecutor(),
+            new ReportBuilder(new FakeClock()),
+            new NoOpMarkdownReportWriter(),
+            new NoOpJsonReportWriter(),
+            new SuspiciousBatchPlanSafetyGuard());
+
+        var originalOut = Console.Out;
+        using var output = new StringWriter();
+        try
+        {
+            Console.SetOut(output);
+
+            var exitCode = await command.Parse(
+                "--plan plan.json --mode staged --endpoint-jobs C:\\Jobs --pairing-key local-dev").InvokeAsync();
+
+            Assert.Equal(2, exitCode);
+            Assert.Equal([JobStatus.Running, JobStatus.Failed], jobStore.StatusTransitions);
+            Assert.Contains("Skipped:   1", output.ToString());
         }
         finally
         {
@@ -99,6 +133,20 @@ public sealed class ExecuteCommandTests
         SyncMode = SyncMode.OneWayLeftToRight,
         CompareMode = CompareMode.Checksum,
         Actions = []
+    };
+
+    private static SyncPlan SingleActionPlan(string runIdCandidate) => EmptyPlan(runIdCandidate) with
+    {
+        Actions =
+        [
+            new SyncAction
+            {
+                ActionId = "act-0001",
+                RelativePath = RelativeFilePath.Parse("file.txt"),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft
+            }
+        ]
     };
 
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
@@ -153,6 +201,7 @@ public sealed class ExecuteCommandTests
 
         public SyncPlan? CreatedPlan { get; private set; }
         public string? CreatedRunId { get; private set; }
+        public List<JobStatus> StatusTransitions { get; } = [];
 
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
@@ -186,8 +235,11 @@ public sealed class ExecuteCommandTests
         public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
-        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default)
+        {
+            StatusTransitions.Add(status);
+            return Task.CompletedTask;
+        }
 
         public Task WriteCurrentStateAsync(
             JobHandle job,
@@ -237,6 +289,24 @@ public sealed class ExecuteCommandTests
             string endpointJobsFolder,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+    }
+
+    private sealed class SafetySkippedStagedExecutor : IStagedPlanExecutor
+    {
+        public async Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default)
+        {
+            await job.EventLog.AppendAsync(new ActionEvent
+            {
+                ActionId = "act-0001",
+                Timestamp = Now,
+                FromState = ActionState.Approved,
+                ToState = ActionState.Skipped,
+                Message = "Source drifted from plan."
+            }, cancellationToken);
+        }
     }
 
     private sealed class ThrowingMarkdownReportWriter : IMarkdownReportWriter

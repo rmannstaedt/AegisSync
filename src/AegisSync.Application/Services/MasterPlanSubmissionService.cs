@@ -84,7 +84,7 @@ public sealed class MasterPlanSubmissionService
             await _executor.ExecuteAsync(job, endpointJobsFolder, cancellationToken);
 
             var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
-            await _jobStore.UpdateStatusAsync(job, JobStatus.Completed, cancellationToken);
+            await _jobStore.UpdateStatusAsync(job, JobOutcomeClassifier.TerminalStatusFor(report), cancellationToken);
             return MasterPlanSubmissionResult.Success(job, report);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)

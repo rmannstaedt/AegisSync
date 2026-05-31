@@ -6,7 +6,7 @@ namespace AegisSync.Application;
 //   Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized
 //                                                                         → DestinationVerificationFailed
 //                                                                         → Failed
-// Source drift or missing source short-circuits to Skipped.
+// Source drift or missing source short-circuits to Skipped; planned-checksum mismatch fails.
 public sealed class StagedTransferExecutor : IStagedPlanExecutor
 {
     private readonly IFileSystem _fs;
@@ -156,6 +156,8 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
                     : FinalizationMode.CreateNew,
                 expectedDestinationSizeBytes: action.ExpectedDestinationSizeBytes,
                 expectedDestinationLastModifiedUtc: action.ExpectedDestinationLastModifiedUtc,
+                expectedSourceChecksum: action.ExpectedChecksum,
+                expectedSourceChecksumAlgorithm: action.ExpectedChecksumAlgorithm,
                 cancellationToken: ct,
                 copyProgress: progress);
             stage = await AwaitStageWithProgressAsync(job, action, stageTask, progress, ct);
@@ -163,6 +165,20 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         catch (OperationCanceledException)
         {
             throw;
+        }
+        catch (PlannedSourceChecksumMismatchException ex)
+        {
+            await EmitAndTrackAsync(job, action, ActionState.CopyingToStaging, ActionState.Failed,
+                "Source checksum no longer matches the approved plan.",
+                new()
+                {
+                    ["expectedHash"] = ex.ExpectedChecksum,
+                    ["actualHash"] = ex.ActualChecksum ?? "",
+                    ["expectedHashAlgorithm"] = ex.ExpectedAlgorithm,
+                    ["actualHashAlgorithm"] = ex.ActualAlgorithm ?? ""
+                },
+                recordState, ct);
+            return;
         }
         catch (Exception ex)
         {
