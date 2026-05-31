@@ -74,8 +74,61 @@ public sealed class ExecuteCommandTests
     }
 
     [Fact]
+    public async Task Execute_UpdatesDurableJobJsonStatus()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "AegisSync.Cli.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var jobsRoot = Path.Combine(root, "jobs");
+            var jobStore = new AegisSync.Infrastructure.FileSystemJobStore(jobsRoot, new FakeClock());
+            var command = ExecuteCommand.Build(
+                new FakePlanReader(EmptyPlan("plan-candidate")),
+                jobStore,
+                new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
+                _ => new ThrowingStagedExecutor(),
+                new ReportBuilder(new FakeClock()),
+                new NoOpMarkdownReportWriter(),
+                new NoOpJsonReportWriter(),
+                new SuspiciousBatchPlanSafetyGuard());
+
+            var originalOut = Console.Out;
+            using var output = new StringWriter();
+            try
+            {
+                Console.SetOut(output);
+
+                var exitCode = await command.Parse("--plan plan.json").InvokeAsync();
+
+                Assert.Equal(0, exitCode);
+            }
+            finally
+            {
+                Console.SetOut(originalOut);
+            }
+
+            var jobFolder = Assert.Single(Directory.EnumerateDirectories(jobsRoot));
+            using var jobJson = System.Text.Json.JsonDocument.Parse(
+                await File.ReadAllTextAsync(Path.Combine(jobFolder, "job.json")));
+
+            Assert.Equal("Completed", jobJson.RootElement.GetProperty("status").GetString());
+            Assert.True(File.Exists(Path.Combine(jobFolder, "current-state.json")));
+            Assert.True(File.Exists(Path.Combine(jobFolder, "reports", "report.md")));
+            Assert.True(File.Exists(Path.Combine(jobFolder, "reports", "report.json")));
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public async Task Execute_SafetySkippedAction_MarksJobFailedAndReturnsTwo()
     {
+        var root = Path.Combine(Path.GetTempPath(), "AegisSync.Cli.Tests", Guid.NewGuid().ToString("N"));
+        var endpointJobs = Path.Combine(root, "endpoint-jobs");
+        Directory.CreateDirectory(endpointJobs);
         var jobStore = new SuccessfulJobStore();
         var command = ExecuteCommand.Build(
             new FakePlanReader(SingleActionPlan("plan-candidate")),
@@ -94,7 +147,12 @@ public sealed class ExecuteCommandTests
             Console.SetOut(output);
 
             var exitCode = await command.Parse(
-                "--plan plan.json --mode staged --endpoint-jobs C:\\Jobs --pairing-key local-dev").InvokeAsync();
+                [
+                    "--plan", "plan.json",
+                    "--mode", "staged",
+                    "--endpoint-jobs", endpointJobs,
+                    "--pairing-key", "local-dev"
+                ]).InvokeAsync();
 
             Assert.Equal(2, exitCode);
             Assert.Equal([JobStatus.Running, JobStatus.Failed], jobStore.StatusTransitions);
@@ -103,6 +161,8 @@ public sealed class ExecuteCommandTests
         finally
         {
             Console.SetOut(originalOut);
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
         }
     }
 

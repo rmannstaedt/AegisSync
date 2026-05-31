@@ -14,90 +14,238 @@ public sealed class FileSystemReader : IFileSystemReader
         string rootPath,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        var pending = new Stack<string>();
-        pending.Push(rootPath);
+        var pending = new Stack<DirectoryFrame>();
+        pending.Push(new DirectoryFrame(rootPath));
 
-        while (pending.Count > 0)
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var directory = pending.Pop();
-            IEnumerable<string>? files = null;
-            FileSystemEntry? directoryError = null;
-            try
-            {
-                files = Directory.EnumerateFiles(directory, "*", EnumOptions).ToArray();
-            }
-            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
-            {
-                directoryError = ErrorEntry(rootPath, directory, ex.Message);
-            }
-            if (directoryError is not null)
-            {
-                yield return directoryError;
-                continue;
-            }
-
-            foreach (var fullPath in files!)
+            while (pending.Count > 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
 
-                long size = 0;
-                DateTimeOffset lastModified = default;
-                FileSystemEntry? fileError = null;
-                try
+                var frame = pending.Peek();
+                if (!frame.FilesCompleted)
                 {
-                    var info = new FileInfo(fullPath);
-                    if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                    var openError = frame.EnsureFileEnumerator(rootPath);
+                    if (openError is not null)
+                    {
+                        yield return openError;
+                        DisposeTopFrame(pending);
+                        await Task.Yield();
                         continue;
-                    size = info.Length;
-                    lastModified = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+                    }
+
+                    var hasFile = frame.TryMoveNextFile(rootPath, out var fullPath, out var enumerationError);
+                    if (enumerationError is not null)
+                    {
+                        yield return enumerationError;
+                        DisposeTopFrame(pending);
+                        await Task.Yield();
+                        continue;
+                    }
+
+                    if (hasFile)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+
+                        long size = 0;
+                        DateTimeOffset lastModified = default;
+                        FileSystemEntry? fileError = null;
+                        try
+                        {
+                            var info = new FileInfo(fullPath!);
+                            if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                                continue;
+                            size = info.Length;
+                            lastModified = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+                        }
+                        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+                        {
+                            fileError = ErrorEntry(rootPath, fullPath!, ex.Message);
+                        }
+                        if (fileError is not null)
+                        {
+                            yield return fileError;
+                            await Task.Yield();
+                            continue;
+                        }
+
+                        var relative = Path.GetRelativePath(rootPath, fullPath!);
+                        var relativePath = RelativeFilePath.Parse(relative);
+
+                        yield return new FileSystemEntry(
+                            relativePath,
+                            fullPath!,
+                            size,
+                            lastModified);
+
+                        await Task.Yield();
+                        continue;
+                    }
+
+                    frame.CompleteFiles();
                 }
-                catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+
+                if (!frame.DirectoriesCompleted)
                 {
-                    fileError = ErrorEntry(rootPath, fullPath, ex.Message);
+                    var openError = frame.EnsureDirectoryEnumerator(rootPath);
+                    if (openError is not null)
+                    {
+                        yield return openError;
+                        DisposeTopFrame(pending);
+                        await Task.Yield();
+                        continue;
+                    }
+
+                    var hasSubdirectory = frame.TryMoveNextDirectory(
+                        rootPath,
+                        out var subdirectory,
+                        out var enumerationError);
+                    if (enumerationError is not null)
+                    {
+                        yield return enumerationError;
+                        DisposeTopFrame(pending);
+                        await Task.Yield();
+                        continue;
+                    }
+
+                    if (hasSubdirectory)
+                    {
+                        pending.Push(new DirectoryFrame(subdirectory!));
+                        continue;
+                    }
+
+                    frame.CompleteDirectories();
                 }
-                if (fileError is not null)
-                {
-                    yield return fileError;
-                    continue;
-                }
 
-                var relative = Path.GetRelativePath(rootPath, fullPath);
-                var relativePath = RelativeFilePath.Parse(relative);
-
-                yield return new FileSystemEntry(
-                    relativePath,
-                    fullPath,
-                    size,
-                    lastModified);
-
+                DisposeTopFrame(pending);
                 await Task.Yield();
             }
+        }
+        finally
+        {
+            while (pending.Count > 0)
+            {
+                DisposeTopFrame(pending);
+            }
+        }
+    }
 
-            IEnumerable<string>? subdirectories = null;
-            FileSystemEntry? subdirectoryError = null;
+    private static void DisposeTopFrame(Stack<DirectoryFrame> pending)
+    {
+        if (pending.Count == 0)
+            return;
+        pending.Pop().Dispose();
+    }
+
+    private sealed class DirectoryFrame(string currentDirectory) : IDisposable
+    {
+        private IEnumerator<string>? _files;
+        private IEnumerator<string>? _directories;
+
+        public bool FilesCompleted { get; private set; }
+        public bool DirectoriesCompleted { get; private set; }
+
+        public FileSystemEntry? EnsureFileEnumerator(string rootPath)
+        {
+            if (_files is not null)
+                return null;
+
             try
             {
-                subdirectories = Directory.EnumerateDirectories(directory, "*", EnumOptions).ToArray();
+                _files = Directory.EnumerateFiles(currentDirectory, "*", EnumOptions).GetEnumerator();
+                return null;
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
             {
-                subdirectoryError = ErrorEntry(rootPath, directory, ex.Message);
+                FilesCompleted = true;
+                DirectoriesCompleted = true;
+                return ErrorEntry(rootPath, currentDirectory, ex.Message);
             }
-            if (subdirectoryError is not null)
-            {
-                yield return subdirectoryError;
-                continue;
-            }
+        }
 
-            foreach (var subdirectory in subdirectories!)
+        public bool TryMoveNextFile(
+            string rootPath,
+            out string? fullPath,
+            out FileSystemEntry? error)
+        {
+            fullPath = null;
+            error = null;
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                pending.Push(subdirectory);
-            }
+                if (_files is null || !_files.MoveNext())
+                    return false;
 
-            await Task.Yield();
+                fullPath = _files.Current;
+                return true;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                FilesCompleted = true;
+                DirectoriesCompleted = true;
+                error = ErrorEntry(rootPath, currentDirectory, ex.Message);
+                return false;
+            }
+        }
+
+        public void CompleteFiles()
+        {
+            FilesCompleted = true;
+            _files?.Dispose();
+            _files = null;
+        }
+
+        public FileSystemEntry? EnsureDirectoryEnumerator(string rootPath)
+        {
+            if (_directories is not null)
+                return null;
+
+            try
+            {
+                _directories = Directory.EnumerateDirectories(currentDirectory, "*", EnumOptions).GetEnumerator();
+                return null;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                DirectoriesCompleted = true;
+                return ErrorEntry(rootPath, currentDirectory, ex.Message);
+            }
+        }
+
+        public bool TryMoveNextDirectory(
+            string rootPath,
+            out string? subdirectory,
+            out FileSystemEntry? error)
+        {
+            subdirectory = null;
+            error = null;
+            try
+            {
+                if (_directories is null || !_directories.MoveNext())
+                    return false;
+
+                subdirectory = _directories.Current;
+                return true;
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                DirectoriesCompleted = true;
+                error = ErrorEntry(rootPath, currentDirectory, ex.Message);
+                return false;
+            }
+        }
+
+        public void CompleteDirectories()
+        {
+            DirectoriesCompleted = true;
+            _directories?.Dispose();
+            _directories = null;
+        }
+
+        public void Dispose()
+        {
+            _files?.Dispose();
+            _directories?.Dispose();
         }
     }
 
