@@ -239,7 +239,9 @@ Destructive operations are not forbidden. Deletes and overwrites are allowed whe
 sync/copy policy produces explicit plan actions and the user or automation policy accepts that plan.
 The current implementation blocks suspicious overwrite waves, excessive overwrite bytes, same-size
 overwrite waves, and suspicious new-extension waves. Delete-wave checks follow when plans can
-represent explicit delete actions.
+represent explicit delete actions. The implemented thresholds are master runtime policy and can be
+edited from WPF `Configuration`; invalid values fail closed. A configured value of `0` is the
+explicit operator-controlled disable value for that specific guard field or threshold.
 
 ## ADR-020 — Generated endpoint setup packages for deployment
 
@@ -384,9 +386,10 @@ Decisions:
   endpoints.
 - CLI `execute` and master submit processing require a `DestinationSpaceScheduler`; this is not an
   optional safety add-on.
-- Approved copy actions are modeled per destination volume with staging peaks, a hard 1 MB
-  post-step buffer, ignored/report-only actions excluded, shrinking overwrites accounted only after
-  finalization, and nearest-existing-parent probing when the destination folder does not yet exist.
+- Approved copy actions are modeled per destination volume with staging peaks, the configured
+  post-step free-space buffer (1 MB by default), ignored/report-only actions excluded, shrinking
+  overwrites accounted only after finalization, and nearest-existing-parent probing when the
+  destination folder does not yet exist.
 - If required source sizes are missing, destination free space cannot be read, projected free space
   would fall below the buffer, or safety requires an execution order the current executor cannot
   apply, the run is blocked.

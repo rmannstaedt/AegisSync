@@ -191,9 +191,9 @@ expected source hash, finalization mode, and quarantine/replacement policy.
 
 Before CLI `execute` or master submit processing creates runnable work, the Application layer proves
 destination-space safety for approved copy actions. `DestinationSpaceScheduler` models actions per
-destination volume, including staging peaks, a hard 1 MB post-step buffer, ignored/report-only
-actions, shrinking overwrites, and nearest-existing-parent probing for destination folders that do
-not yet exist.
+destination volume, including staging peaks, the configured post-step free-space buffer (1 MB by
+default), ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing
+for destination folders that do not yet exist.
 
 If required source sizes are missing, destination free space cannot be read, projected space would
 fall below the buffer, or safety would require an execution order the current executor cannot apply,
@@ -476,4 +476,8 @@ ransomware. Scheduled jobs obey the same guard as interactive jobs.
 
 The current guard blocks suspicious overwrite waves, excessive overwrite bytes, same-size overwrite
 waves, and suspicious new-extension waves in the current non-delete plan model. Delete-wave
-detection follows when explicit delete actions are introduced.
+detection follows when explicit delete actions are introduced. The implemented thresholds are
+runtime policy values stored in the master service configuration and editable from the WPF
+`Configuration` dialog; invalid policy values are rejected rather than defaulting to permissive
+behaviour. A configured `0` is the deliberate operator-controlled disable value for one
+suspicious-plan guard field or threshold, not an implicit fallback.

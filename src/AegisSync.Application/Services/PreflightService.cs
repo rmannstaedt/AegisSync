@@ -25,7 +25,8 @@ public sealed class PreflightService
         SyncProfile profile,
         string jobRootPath,
         SyncPlan? plan = null,
-        string? endpointJobsFolder = null)
+        string? endpointJobsFolder = null,
+        DestinationCapacityEstimate? destinationCapacityEstimate = null)
     {
         var results = new List<PreflightCheckResult>();
         results.AddRange(ProfileValidator.Validate(profile));
@@ -58,6 +59,10 @@ public sealed class PreflightService
                 DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
             {
                 results.AddRange(RunDestinationSpaceSchedule(pair, plan));
+            }
+            else if (destinationCapacityEstimate is not null)
+            {
+                results.AddRange(RunDestinationCapacityEstimate(pair, destinationCapacityEstimate));
             }
             else
             {
@@ -148,6 +153,41 @@ public sealed class PreflightService
         return results;
     }
 
+    private IReadOnlyList<PreflightCheckResult> RunDestinationCapacityEstimate(
+        FolderPair pair,
+        DestinationCapacityEstimate estimate)
+    {
+        var results = new List<PreflightCheckResult>();
+        var available = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
+        if (available is null)
+        {
+            results.Add(new PreflightCheckResult(
+                PreflightSeverity.Error,
+                "PREFLIGHT_DESTINATION_SPACE_UNKNOWN",
+                "Available destination free space could not be read.",
+                Subject: pair.RightPath));
+            return results;
+        }
+
+        var requiredBytes = Math.Max(estimate.RequiredBytes, 0L);
+        var requiredWithBuffer = SaturatingAdd(
+            requiredBytes,
+            DestinationSpaceScheduler.DefaultMinimumFreeBytes);
+        if (available >= requiredWithBuffer)
+            return results;
+
+        var reason = string.IsNullOrWhiteSpace(estimate.Reason)
+            ? "the estimated copy set"
+            : estimate.Reason.Trim();
+        results.Add(new PreflightCheckResult(
+            PreflightSeverity.Error,
+            "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
+            $"Destination volume has {FormatBytes(available.Value)} free, but {reason} requires " +
+            $"{FormatBytes(requiredBytes)} plus a {FormatBytes(DestinationSpaceScheduler.DefaultMinimumFreeBytes)} buffer.",
+            Subject: pair.RightPath));
+        return results;
+    }
+
     private static string PreflightCodeFor(DestinationSpaceScheduleFinding finding) =>
         finding.Code switch
         {
@@ -206,4 +246,11 @@ public sealed class PreflightService
         if (bytes >= KiB) return string.Format(inv, "{0:0.##} KiB", bytes / (double)KiB);
         return $"{bytes} B";
     }
+
+    private static long SaturatingAdd(long left, long right) =>
+        left > long.MaxValue - right ? long.MaxValue : left + right;
 }
+
+public sealed record DestinationCapacityEstimate(
+    long RequiredBytes,
+    string? Reason = null);

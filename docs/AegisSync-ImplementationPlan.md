@@ -89,7 +89,7 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 | 8.7 | Implemented for current product surface | Combined run-level review, grouped-folder and folder-tree modes, detached large review, filters/search, explicit missing-side markers, explanatory hover text, keyboard navigation, selected-row details, and final run summary. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories. |
 | 9 | Implemented | Deep verification service, CLI/WPF deep verification, durable wizard-task orchestration, Markdown/JSON deep-audit reports, focused tests, and opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains later work. |
 | 9.1 | Implemented for current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, current and one-minute throughput, cautious structured ETA, paused ETA display, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
-| 9.2 | Implemented for current copy-action safety | Application-owned destination-space proof runs in preflight, CLI `execute`, and master submit processing. It models per-volume staging peaks, a hard 1 MB post-step buffer, ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing for destinations that do not yet exist. | Execution still preserves reviewed action order. Plans that are safe only if actions are reordered are blocked until reordered execution can be reviewed and applied. Delete/quarantine/rename space-release cases await those action phases. |
+| 9.2 | Implemented for current copy-action safety | Application-owned destination-space proof runs in preflight, CLI `execute`, and master submit processing. It models per-volume staging peaks, the configured post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing for destinations that do not yet exist. | Execution still preserves reviewed action order. Plans that are safe only if actions are reordered are blocked until reordered execution can be reviewed and applied. Delete/quarantine/rename space-release cases await those action phases. |
 | 9.3 | Outstanding | Current staged executor is sequential and waits for endpoint verification/finalization before starting the next copy. | Add bounded concurrent staged execution with deterministic pause/cancel/resume/recovery and pipelined ETA. |
 | 10 | Outstanding | Preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -133,9 +133,9 @@ Older completed phases are summarized here so the active plan remains readable.
 
 Status: implemented for current one-way copy-action safety. Preflight, CLI `execute`, and master
 submit processing now use an Application-owned `DestinationSpaceScheduler` as a hard gate before
-runnable work is created. The proof accounts for destination-volume staging peaks, the 1 MB
-post-step buffer, ignored/report-only actions, shrinking overwrites, and nearest-existing-parent
-probing when the configured destination folder does not exist.
+runnable work is created. The proof accounts for destination-volume staging peaks, the configured
+post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking overwrites,
+and nearest-existing-parent probing when the configured destination folder does not exist.
 
 The current executor still preserves the reviewed action order. If a plan can be proved safe only
 by changing action order, AegisSync blocks the run instead of silently reordering it. Applying a
@@ -145,8 +145,8 @@ reviewable reordered schedule remains follow-up work.
 
 Prevent AegisSync from starting a run that cannot safely fit on the affected destination volume.
 The check must account for staging peaks, not only net final size, and must preserve at least a
-hard 1 MB free-space buffer after every scheduled step. When space is tight, the master may choose a
-safe execution order, but it must never invent destructive work or treat report-only files as
+configured free-space buffer after every scheduled step. When space is tight, the master may choose
+a safe execution order, but it must never invent destructive work or treat report-only files as
 deletions.
 
 ### Engineering work
@@ -158,8 +158,8 @@ deletions.
 - Continue computing peak required space for destination-volume staging. An overwrite that replaces
   a 10 GB destination file with a 9 GB source still needs room to stage the 9 GB payload while the
   existing destination file remains in place.
-- Continue requiring at least a 1 MB free-space buffer after each simulated step, not merely after
-  the final run state.
+- Continue requiring at least the configured free-space buffer after each simulated step, not
+  merely after the final run state.
 - Treat space-releasing work conservatively:
   - only explicit approved destination-side delete actions may release space;
   - report-only right-side files and default/no-delete policy outputs do not release space;
@@ -429,8 +429,8 @@ reports/history, and perform conservative setup-data cleanup.
 - **Files changing during sync**: capture metadata before and after reads; revalidate before copy;
   mark unstable files (`SR-FILE-003`).
 - **Destination volume exhaustion**: preflight must model destination-volume staging peaks,
-  preserve a hard 1 MB free-space buffer after every scheduled step, and block execution when no
-  safe schedule exists.
+  preserve the configured free-space buffer after every scheduled step, and block execution when
+  no safe schedule exists.
 - **Network verification bottleneck**: use endpoint hashing; transfer manifests and result files
   instead of destination content (`QR-NET-001`).
 - **Partial copy artifacts**: stage payloads; use ready markers; finalize only after checksum

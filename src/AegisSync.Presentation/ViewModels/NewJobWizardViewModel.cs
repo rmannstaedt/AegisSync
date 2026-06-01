@@ -127,6 +127,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     public event EventHandler? ReturnToJobsRequested;
     public event EventHandler<SubmittedRunEventArgs>? RunSubmitted;
 
+    public void ApplyRuntimeConfiguration(RuntimeConfigurationDto configuration) =>
+        PlanReviewStep.ConfigurePlanSafety(configuration.PlanSafety);
+
     public string CurrentPairLabel
     {
         get
@@ -524,6 +527,8 @@ public partial class NewJobWizardViewModel : ObservableObject
             {
                 EndpointJobsFolder = health.EndpointJobsFolder;
             }
+            if (health.Configuration is not null)
+                ApplyRuntimeConfiguration(health.Configuration);
         }
         catch
         {

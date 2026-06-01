@@ -61,8 +61,8 @@ Recent safety/code-review hardening now in the tree:
 - Preflight checks destination volume free space through the nearest existing parent/root when the
   configured destination folder does not exist.
 - Destination-space proof is a hard Application-owned gate before CLI `execute` or master submit
-  processing creates runnable copy work. It models staging peaks, a 1 MB post-step buffer,
-  ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing. Missing
+  processing creates runnable copy work. It models staging peaks, the configured post-step buffer
+  (1 MB by default), ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing. Missing
   source sizes, unreadable free space, insufficient projected space, or safety that requires
   currently unsupported action reordering blocks the run.
 - Failed file-based submissions become normal failed job artifacts when safe/readable, or
@@ -77,6 +77,9 @@ Recent safety/code-review hardening now in the tree:
   be deleted after cleanup, while malformed markers and unrecognized leftovers keep roots in place.
   Valid markers are preserved when unrecognized leftovers keep a root so future cleanup can still
   prove ownership.
+- WPF `Configuration` edits master runtime safety policy through the HTTP control channel.
+  Suspicious-plan guard fields use `0` as the explicit disable value for that guard/threshold; the
+  destination-space buffer uses `0` for no extra buffer while destination-space proof still runs.
 
 Recent planning/context work now in the tree:
 

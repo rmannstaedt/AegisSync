@@ -72,6 +72,11 @@ When preparation produces proposed actions, the UI should pause on the Prepare-r
 combined review ready, then let the user explicitly advance to Plan review. This keeps preflight,
 scan, and plan-generation results readable instead of flashing directly into the action grid.
 
+For checksum one-way preparation, the UI may run a metadata-only empty-destination capacity check
+before expensive hash compare. This early check may block only when destination scanning proves
+there are no existing destination files to count as overwrite/delete space savings; otherwise the
+full compare/plan stage must run before a space decision is made.
+
 ### UI-PREFLIGHT-001 — Preflight problems are separated by severity
 
 The UI should distinguish blocking errors from warnings, but the primary preflight view should use
@@ -280,6 +285,22 @@ affected counts before the user can change, cancel, or run the plan. A wizard-re
 final `Run` command is pressed may carry that operator decision to the master as the human escalation
 for the guard; direct/manual submissions remain blocked unless they have an explicit safety approval
 and must surface the concrete guard findings.
+
+Suspicious-batch thresholds are master runtime configuration, not hidden UI constants. The WPF
+`Configuration` surface should edit those values through the master control channel, and plan-review
+warnings should use the same values that the master will use when deciding whether to block a
+submission.
+
+## Configuration behaviour
+
+### UI-CONFIG-001 — Runtime safety configuration is explicit
+
+The gear menu should expose `Configuration` for operator-editable safety policy. It should show and
+save suspicious-plan thresholds and the destination free-space buffer through the master service,
+not through a separate UI-only settings file. Save failures and validation problems must be visible
+to the user. Each suspicious-plan guard field must explain its default and that `0 = disabled` for
+that guard; the destination free-space buffer must explain that `0` removes only the extra buffer
+and does not disable destination-space proof.
 
 ## Setup cleanup behaviour
 

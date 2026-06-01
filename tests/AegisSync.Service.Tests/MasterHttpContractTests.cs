@@ -115,6 +115,36 @@ public sealed class MasterHttpContractTests
     }
 
     [Fact]
+    public async Task Configuration_UpdateChangesSuspiciousPlanThresholdsImmediately()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var configuration = await client.GetConfigurationAsync();
+        Assert.Equal(50, configuration.PlanSafety.MinimumActionCountForNewExtensionWave);
+
+        var updated = await client.UpdateConfigurationAsync(configuration with
+        {
+            PlanSafety = configuration.PlanSafety with
+            {
+                MinimumActionCountForNewExtensionWave = 100
+            }
+        });
+
+        Assert.Equal(100, updated.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.Contains("minimumActionCountForNewExtensionWave", File.ReadAllText(host.ServiceConfigPath));
+
+        var planPath = Path.Combine(host.JobsRoot, "new-extension-under-custom-threshold.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
+
+        var result = await client.SubmitAsync(new SubmitDto(
+            PlanPath: planPath,
+            EndpointJobsFolder: host.EndpointJobsFolder));
+
+        Assert.True(File.Exists(result.SubmitFile));
+    }
+
+    [Fact]
     public async Task SubmitGroup_WritesSubmitFilesAndReturnsAggregatedGroup()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

@@ -29,6 +29,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<string> CancelCalls { get; } = [];
     public List<string> PauseCalls { get; } = [];
     public List<string> ResumeCalls { get; } = [];
+    public RuntimeConfigurationDto Configuration { get; set; } = new();
+    public int GetConfigurationCalls { get; private set; }
+    public List<RuntimeConfigurationDto> UpdateConfigurationCalls { get; } = [];
     public int PreviewClearAllDataCalls { get; private set; }
     public int ClearAllDataCalls { get; private set; }
     public List<IReadOnlyList<string>> PreviewClearAllDataTargetKindCalls { get; } = [];
@@ -139,6 +142,22 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     {
         ResumeCalls.Add(runId);
         return Task.FromResult(new JobControlResult(runId, "resumed", false, false));
+    }
+
+    public Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default)
+    {
+        GetConfigurationCalls++;
+        return Task.FromResult(Configuration);
+    }
+
+    public Task<RuntimeConfigurationDto> UpdateConfigurationAsync(
+        RuntimeConfigurationDto configuration,
+        CancellationToken cancellationToken = default)
+    {
+        UpdateConfigurationCalls.Add(configuration);
+        Configuration = configuration.Validate();
+        Health = Health with { Configuration = Configuration };
+        return Task.FromResult(Configuration);
     }
 
     public Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default)

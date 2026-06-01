@@ -125,19 +125,7 @@
             <TextBlock Text="Jobs" FontSize="22" FontWeight="Bold" />
             <Button AutomationProperties.AutomationId="Jobs.AddDefinition"
                     Content="Add job" Click="OnAddDefinitionClick"
-                    Margin="16,0,0,0" Padding="10,3" />
-            <Button AutomationProperties.AutomationId="Jobs.Run"
-                    Content="Run" Command="{Binding RunCommand}" Margin="8,0,0,0" Padding="10,3" />
-            <Button AutomationProperties.AutomationId="Jobs.DeepVerify"
-                    Content="Deep verify" Command="{Binding StartDeepVerificationCommand}"
-                    Margin="8,0,0,0" Padding="10,3" />
-            <TextBlock AutomationProperties.AutomationId="Jobs.StatusMessage"
-                       Margin="16,0,0,0" Foreground="DarkGreen" Text="{Binding StatusMessage}" />
-            <TextBlock AutomationProperties.AutomationId="Jobs.ErrorMessage"
-                       Margin="16,0,0,0" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
-        </StackPanel>
-
-        <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Margin="0,0,0,8" HorizontalAlignment="Right">
+                    Margin="16,0,8,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.EditDefinition"
                     Content="Edit" Click="OnEditDefinitionClick" IsEnabled="{Binding CanEditDefinition}"
                     Margin="0,0,8,0" Padding="10,3" />
@@ -146,6 +134,18 @@
                     Margin="0,0,8,0" Padding="10,3" />
             <Button AutomationProperties.AutomationId="Jobs.DeleteDefinition"
                     Content="Delete" Click="OnDeleteDefinitionClick" IsEnabled="{Binding CanDeleteDefinition}"
+                    Padding="10,3" />
+            <TextBlock AutomationProperties.AutomationId="Jobs.StatusMessage"
+                       Margin="16,0,0,0" Foreground="DarkGreen" Text="{Binding StatusMessage}" />
+            <TextBlock AutomationProperties.AutomationId="Jobs.ErrorMessage"
+                       Margin="16,0,0,0" Foreground="DarkRed" Text="{Binding ErrorMessage}" />
+        </StackPanel>
+
+        <StackPanel Grid.Row="0" Grid.Column="2" Orientation="Horizontal" Margin="0,0,0,8" HorizontalAlignment="Left">
+            <Button AutomationProperties.AutomationId="Jobs.Run"
+                    Content="Run" Command="{Binding RunCommand}" Margin="0,0,8,0" Padding="10,3" />
+            <Button AutomationProperties.AutomationId="Jobs.DeepVerify"
+                    Content="Deep verify" Command="{Binding StartDeepVerificationCommand}"
                     Padding="10,3" />
         </StackPanel>
 

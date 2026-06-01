@@ -136,6 +136,11 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             masterId: pr.GetValue(masterIdOption) ?? config?.MasterId ?? "master",
             endpointId: pr.GetValue(endpointIdOption) ?? config?.EndpointId ?? "endpoint",
             keyId: pr.GetValue(keyIdOption) ?? config?.KeyId ?? "default",
+            runtimeConfiguration: new RuntimeConfigurationDto
+            {
+                PlanSafety = config?.PlanSafety ?? new PlanSafetyGuardOptions(),
+                DestinationSpace = config?.DestinationSpace ?? new DestinationSpaceSchedulerOptions()
+            },
             serviceConfigPath: configPath,
             serviceCommandLine: BuildSanitizedCommandLine(),
             ct),
@@ -168,6 +173,7 @@ static async Task<int> RunMasterAsync(
     string masterId,
     string endpointId,
     string keyId,
+    RuntimeConfigurationDto runtimeConfiguration,
     string serviceConfigPath,
     string serviceCommandLine,
     CancellationToken ct)
@@ -194,6 +200,22 @@ static async Task<int> RunMasterAsync(
         return 1;
     }
 
+    RuntimeConfigurationStore runtimeConfigurationStore;
+    try
+    {
+        runtimeConfigurationStore = new RuntimeConfigurationStore(serviceConfigPath, runtimeConfiguration);
+    }
+    catch (ArgumentOutOfRangeException ex)
+    {
+        Console.Error.WriteLine($"Invalid service configuration: {ex.ParamName}: {ex.Message}");
+        return 1;
+    }
+    catch (ArgumentException ex)
+    {
+        Console.Error.WriteLine($"Invalid service configuration: {ex.Message}");
+        return 1;
+    }
+
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
     var jobStore = new FileSystemJobStore(jobsRoot, clock);
@@ -206,7 +228,7 @@ static async Task<int> RunMasterAsync(
     var hashCalculator = new StreamingSha256HashCalculator();
     var fileSystemReader = new FileSystemReader();
     var scanService = new ScanService(fileSystemReader, hashCalculator, manifestWriter, clock);
-    var destinationSpaceScheduler = new DestinationSpaceScheduler(fs);
+    var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
     var preflightService = new PreflightService(fs, destinationSpaceScheduler);
     var markerWriter = new JsonReadyMarkerWriter();
     var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);
@@ -226,7 +248,7 @@ static async Task<int> RunMasterAsync(
     var jsonWriter = new JsonReportWriter();
     var deepVerificationService = new DeepVerificationService(fileSystemReader, hashCalculator, clock);
     var deepVerificationReportStore = new FileSystemDeepVerificationReportStore();
-    var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard();
+    var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard(runtimeConfigurationStore);
     var processor = new MasterPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
         destinationSpaceScheduler, planSafetyGuard);
@@ -304,6 +326,7 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton<IDeepVerificationReportStore>(deepVerificationReportStore);
     builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
     builder.Services.AddSingleton(destinationSpaceScheduler);
+    builder.Services.AddSingleton(runtimeConfigurationStore);
     builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(wizardWorkspace);
@@ -324,6 +347,7 @@ static async Task<int> RunMasterAsync(
         MasterHttpEndpoints.MapAll(app);
         MasterEngineEndpoints.MapAll(app);
         MasterSetupEndpoints.MapAll(app);
+        MasterConfigurationEndpoints.MapAll(app);
         Console.WriteLine($"[master] HTTP control channel: http://127.0.0.1:{httpPort.Value}");
         if (!string.IsNullOrWhiteSpace(profilesFolder))
             Console.WriteLine($"[master] Profiles folder:       {profilesFolder}");
@@ -480,6 +504,8 @@ public sealed class ServiceHostConfig
     public int? HttpPort { get; init; }
     public string? ProfilesFolder { get; init; }
     public string? ScratchFolder { get; init; }
+    public PlanSafetyGuardOptions? PlanSafety { get; init; }
+    public DestinationSpaceSchedulerOptions? DestinationSpace { get; init; }
 
     public static ServiceHostConfig? LoadIfExists(string path)
     {

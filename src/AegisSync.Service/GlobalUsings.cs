@@ -1,6 +1,7 @@
 global using AegisSync.Application;
 global using AegisSync.Domain;
 global using AegisSync.Infrastructure;
+global using AegisSync.Service.Configuration;
 global using AegisSync.Service.Http;
 global using AegisSync.Service.Roles;
 global using Microsoft.AspNetCore.Builder;

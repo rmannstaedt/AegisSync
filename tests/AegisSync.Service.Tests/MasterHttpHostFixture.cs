@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using AegisSync.Service.Http;
+using AegisSync.Service.Configuration;
 using AegisSync.Service.Roles;
 
 namespace AegisSync.Service.Tests;
@@ -18,6 +19,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
     public string BaseAddress { get; }
     public string SubmitFolder { get; }
     public string JobsRoot { get; }
+    public string ServiceConfigPath { get; }
     public string EndpointJobsFolder { get; }
     public string ProfilesFolder { get; }
     public string ScratchFolder { get; }
@@ -32,6 +34,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         string baseAddress,
         string submitFolder,
         string jobsRoot,
+        string serviceConfigPath,
         string endpointJobsFolder,
         string profilesFolder,
         string scratchFolder,
@@ -45,6 +48,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         BaseAddress = baseAddress;
         SubmitFolder = submitFolder;
         JobsRoot = jobsRoot;
+        ServiceConfigPath = serviceConfigPath;
         EndpointJobsFolder = endpointJobsFolder;
         ProfilesFolder = profilesFolder;
         ScratchFolder = scratchFolder;
@@ -91,6 +95,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             EndpointId = "test-endpoint",
             KeyId = "test-key"
         };
+        var runtimeConfigurationStore = new RuntimeConfigurationStore(
+            options.ServiceConfigPath,
+            new RuntimeConfigurationDto());
         var wizardWorkspace = new WizardWorkspaceOptions(
             jobsRoot,
             scratchFolder,
@@ -115,15 +122,16 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
         builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
-        builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard());
+        builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard(runtimeConfigurationStore));
         builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
         builder.Services.AddSingleton(new ScanService(
             new FileSystemReader(),
             new StreamingSha256HashCalculator(),
             manifestWriter,
             clock));
-        var destinationSpaceScheduler = new DestinationSpaceScheduler(fs);
+        var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
         builder.Services.AddSingleton(destinationSpaceScheduler);
+        builder.Services.AddSingleton(runtimeConfigurationStore);
         builder.Services.AddSingleton(new PreflightService(fs, destinationSpaceScheduler));
         builder.Services.AddSingleton(new DeepVerificationService(
             new FileSystemReader(),
@@ -149,6 +157,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         MasterHttpEndpoints.MapAll(app);
         MasterEngineEndpoints.MapAll(app);
         MasterSetupEndpoints.MapAll(app);
+        MasterConfigurationEndpoints.MapAll(app);
         await app.StartAsync();
 
         // Resolve the bound port.
@@ -157,7 +166,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var address = addressesFeature!.Addresses.First();
 
         return new MasterHttpHostFixture(
-            app, tmp, address, submitFolder, jobsRoot, endpointJobs,
+            app, tmp, address, submitFolder, jobsRoot, options.ServiceConfigPath, endpointJobs,
             profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore, wizardTaskStore);
     }
 

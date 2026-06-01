@@ -57,6 +57,9 @@
                             <MenuItem Header="About AegisSync"
                                       AutomationProperties.AutomationId="Shell.About"
                                       Click="AboutAegisSync_Click" />
+                            <MenuItem Header="Configuration"
+                                      AutomationProperties.AutomationId="Shell.Configuration"
+                                      Click="Configuration_Click" />
                             <MenuItem Header="Runtime details"
                                       AutomationProperties.AutomationId="Shell.RuntimeDetails"
                                       Click="RuntimeDetails_Click" />

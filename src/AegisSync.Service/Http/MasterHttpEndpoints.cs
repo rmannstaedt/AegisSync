@@ -380,7 +380,10 @@ public static class MasterHttpEndpoints
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
-    private static IResult GetHealth(MasterServiceOptions options, WizardWorkspaceOptions workspace) => Results.Ok(new MasterHealth(
+    private static IResult GetHealth(
+        MasterServiceOptions options,
+        WizardWorkspaceOptions workspace,
+        RuntimeConfigurationStore configuration) => Results.Ok(new MasterHealth(
         Status: "ok",
         Role: "master",
         Version: DisplayVersion,
@@ -396,7 +399,8 @@ public static class MasterHttpEndpoints
         JobsRoot: options.JobsRoot,
         ProfilesFolder: options.ProfilesFolder,
         ScratchFolder: workspace.ResolveScratchFolder(),
-        DeepVerificationRoot: workspace.ResolveDeepVerificationRoot()));
+        DeepVerificationRoot: workspace.ResolveDeepVerificationRoot(),
+        Configuration: configuration.GetSnapshot()));
 
     private static string DisplayVersion =>
         typeof(MasterHttpEndpoints).Assembly

@@ -80,10 +80,15 @@ You can currently:
 - Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can start a Run flow, prepare all enabled folder pairs, review one combined folder-structured action list, switch between Grouped by Folder and Folder tree review modes, filter the per-file action list by path/action/reason/approval, detach the review into a large resizable window, inspect selected folder/file decision details, use keyboard navigation to move and expand/collapse folder rows, view action statistics and run-summary text, and persist per-file `Process` / `Ignore` choices into the correct plan artifact before execution.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Block preflight and execution when destination-space safety for approved copy actions cannot be
-  proved. The Application-owned proof models destination-volume staging peaks, a hard 1 MB
-  post-step buffer, ignored/report-only actions, shrinking overwrites, and nearest-existing-parent
-  probing when the destination folder does not yet exist. If a plan can be safe only by changing
-  execution order, AegisSync blocks instead of running until reordered execution is implemented.
+  proved. The Application-owned proof models destination-volume staging peaks, the configured
+  post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking overwrites,
+  and nearest-existing-parent probing when the destination folder does not yet exist. If a plan can
+  be safe only by changing execution order, AegisSync blocks instead of running until reordered
+  execution is implemented.
+- For checksum one-way preparation, allow an early metadata-only capacity gate before expensive
+  hash compare only when the destination scan proves there are no destination files that could
+  release space through overwrite or future delete actions. If destination files exist, continue to
+  full compare/plan generation before deciding whether destination space is sufficient.
 - Start reviewed multi-pair work with one user-facing `Run` command. Internally, the master still writes grouped parent job artifacts with child run IDs and per-folder-pair status streams on the Jobs page.
 - Treat the wizard's final `Run` command from the reviewed plan surface as the operator escalation
   for suspicious-batch findings, while leaving direct/manual submissions blocked unless they have an
@@ -116,6 +121,13 @@ You can currently:
   can prove ownership with `.aegissync-owned-root.json`; only a valid matching marker allows an
   empty root folder itself to be removed. If unrecognized entries keep a marked root in place, the
   marker is preserved so future cleanup can still prove ownership.
+- Use WPF `Configuration` from the gear menu to view and update master-service runtime safety
+  policy: suspicious overwrite/new-extension/same-size overwrite thresholds, large-overwrite byte
+  threshold, and the destination free-space buffer. The UI writes these settings through the master
+  HTTP control channel so the same values drive WPF plan-review warnings and master submission
+  blocking. For suspicious-plan guard fields, `0` intentionally disables that specific guard or
+  threshold; the destination-space buffer uses `0` to mean no extra buffer while space proof still
+  runs.
 
 Still not implemented:
 
@@ -395,6 +407,9 @@ Use this when you want the current target topology: a master host and endpoint h
 Both service roles also support `--config <file>`; when omitted, the host reads
 `%ProgramData%\AegisSync\Config\service.json` if present, and command-line options override the
 configuration file.
+The master also persists operator-editable runtime safety policy in the same file under
+`planSafety` and `destinationSpace`; invalid policy values are rejected instead of being made more
+permissive.
 
 Window A, endpoint service host:
 

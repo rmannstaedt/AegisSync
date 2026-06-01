@@ -643,9 +643,9 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
    - `PREFLIGHT_RIGHT_MISSING` (Warning) if the destination folder doesn't exist (it will be created when the run starts).
    - Free-space check on the right volume:
      - With `--plan`: Error if destination-space safety cannot be proved for approved
-       `CopyNew`/`CopyOverwrite` actions. The proof models staging peaks, a hard 1 MB post-step
-       buffer, ignored/report-only actions, shrinking overwrites, and missing destination folders
-       through the nearest existing parent/root.
+       `CopyNew`/`CopyOverwrite` actions. The proof models staging peaks, the configured
+       post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking
+       overwrites, and missing destination folders through the nearest existing parent/root.
      - If the proof is safe only by changing execution order, preflight reports an error because
        current execution preserves the reviewed action order.
      - Without `--plan`: Error if `available < 1 GiB`; Warning if `< 2 GiB`.
@@ -1378,9 +1378,29 @@ configuration property names; JSON property casing is not significant:
   "pairingKey": "local-dev-pairing-key",
   "masterId": "master",
   "endpointId": "endpoint",
-  "keyId": "default"
+  "keyId": "default",
+  "planSafety": {
+    "minimumActionCountForOverwriteWave": 20,
+    "maximumOverwriteRatio": 0.8,
+    "maximumOverwriteBytes": 1099511627776,
+    "minimumActionCountForNewExtensionWave": 50,
+    "maximumSingleExtensionNewFileRatio": 0.8,
+    "minimumActionCountForSameSizeOverwriteWave": 50,
+    "maximumSameSizeOverwriteRatio": 0.8
+  },
+  "destinationSpace": {
+    "minimumFreeBytes": 1048576
+  }
 }
 ```
+
+The `planSafety` and `destinationSpace` sections are master runtime policy. They can also be edited
+from WPF `Configuration`; successful updates are applied immediately to master submission blocking
+and reflected in WPF plan-review warnings. Invalid values fail closed: action-count thresholds must
+be zero or greater, ratios must be between 0 and 1, and byte thresholds/buffers must not be
+negative. For suspicious-plan guard fields, `0` intentionally disables that specific guard or
+threshold; for the destination-space buffer, `0` means no extra buffer while destination-space proof
+itself still runs.
 
 #### Phase 8 HTTP control channel (`--http-port`)
 
@@ -1390,7 +1410,9 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 
 | Method | Path                          | Purpose                                                       |
 |--------|-------------------------------|---------------------------------------------------------------|
-| GET    | `/health`                     | Master alive, version, ready-marker signing status, and configured endpoint jobs folder. |
+| GET    | `/health`                     | Master alive, version, ready-marker signing status, configured endpoint jobs folder, and runtime configuration snapshot. |
+| GET    | `/configuration`              | Returns runtime safety policy (`planSafety`, `destinationSpace`). |
+| PUT    | `/configuration`              | Updates runtime safety policy and persists it into the service configuration file. |
 | GET    | `/jobs`                       | All jobs newest-first.                                        |
 | GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
 | GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |

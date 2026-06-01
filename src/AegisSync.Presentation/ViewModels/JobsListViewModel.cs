@@ -61,36 +61,27 @@ public partial class JobsListViewModel : ObservableObject
         ErrorMessage = null;
         try
         {
-            var selectedDefinitionKey = SelectedDefinition?.Key;
-            var selectedRunId = SelectedRun?.RunId;
-            var selectedRunIsGroup = SelectedRun?.IsGroup;
-            var selectionVersion = _selectionChangeVersion;
+            var refreshStartedSelectedDefinitionKey = SelectedDefinition?.Key;
+            var refreshStartedSelectedRunId = SelectedRun?.RunId;
+            var refreshStartedSelectedRunIsGroup = SelectedRun?.IsGroup;
+            var refreshStartedSelectionVersion = _selectionChangeVersion;
 
             var profiles = await _client.ListProfilesAsync(ct);
-            var selectionChangedDuringRefresh = selectionVersion != _selectionChangeVersion;
-            var pendingRunSelection = _pendingRunSelection;
-            var desiredDefinitionKey = pendingRunSelection?.JobDefinitionName ??
-                (selectionChangedDuringRefresh
-                ? SelectedDefinition?.Key
-                : selectedDefinitionKey);
-            var desiredRunId = pendingRunSelection?.RunId ??
-                (selectionChangedDuringRefresh
-                ? SelectedRun?.RunId
-                : selectedRunId);
-            var desiredRunIsGroup = pendingRunSelection?.IsGroup ??
-                (selectionChangedDuringRefresh
-                ? SelectedRun?.IsGroup
-                : selectedRunIsGroup);
 
             if (isInitialLoad)
             {
+                var selection = ResolveRefreshSelection(
+                    refreshStartedSelectionVersion,
+                    refreshStartedSelectedDefinitionKey,
+                    refreshStartedSelectedRunId,
+                    refreshStartedSelectedRunIsGroup);
                 ApplyRefreshSnapshot(
                     profiles,
                     profileDetails: new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase),
                     runs: [],
-                    desiredDefinitionKey,
-                    desiredRunId,
-                    desiredRunIsGroup,
+                    selection.DefinitionKey,
+                    selection.RunId,
+                    selection.RunIsGroup,
                     allowDefaultRunSelection: false);
                 IsLoading = false;
             }
@@ -111,13 +102,18 @@ public partial class JobsListViewModel : ObservableObject
                 statusHints: new Dictionary<string, JobStatusDto>(StringComparer.Ordinal),
                 wizardTasks);
 
+            var fullSelection = ResolveRefreshSelection(
+                refreshStartedSelectionVersion,
+                refreshStartedSelectedDefinitionKey,
+                refreshStartedSelectedRunId,
+                refreshStartedSelectedRunIsGroup);
             ApplyRefreshSnapshot(
                 profiles,
                 profileDetails,
                 runs,
-                desiredDefinitionKey,
-                desiredRunId,
-                desiredRunIsGroup,
+                fullSelection.DefinitionKey,
+                fullSelection.RunId,
+                fullSelection.RunIsGroup,
                 allowDefaultRunSelection: true);
             IsRunsLoading = false;
 
@@ -127,13 +123,14 @@ public partial class JobsListViewModel : ObservableObject
             if (statusHints.Count > 0)
             {
                 runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints, wizardTasks);
+                var statusSelection = ResolveCurrentRefreshSelection();
                 ApplyRefreshSnapshot(
                     profiles,
                     profileDetails,
                     runs,
-                    SelectedDefinition?.Key,
-                    SelectedRun?.RunId,
-                    SelectedRun?.IsGroup,
+                    statusSelection.DefinitionKey,
+                    statusSelection.RunId,
+                    statusSelection.RunIsGroup,
                     allowDefaultRunSelection: true);
                 EnsureSelectedRunDetailsLoaded();
             }
@@ -409,6 +406,38 @@ public partial class JobsListViewModel : ObservableObject
         version == _selectionLoadVersion &&
         ReferenceEquals(SelectedRun, selected);
 
+    private RefreshSelection ResolveRefreshSelection(
+        int refreshStartedSelectionVersion,
+        string? refreshStartedSelectedDefinitionKey,
+        string? refreshStartedSelectedRunId,
+        bool? refreshStartedSelectedRunIsGroup)
+    {
+        var selectionChangedDuringRefresh = refreshStartedSelectionVersion != _selectionChangeVersion;
+        var selectedDefinitionKey = selectionChangedDuringRefresh
+            ? SelectedDefinition?.Key
+            : refreshStartedSelectedDefinitionKey;
+        var selectedRunId = selectionChangedDuringRefresh
+            ? SelectedRun?.RunId
+            : refreshStartedSelectedRunId;
+        var selectedRunIsGroup = selectionChangedDuringRefresh
+            ? SelectedRun?.IsGroup
+            : refreshStartedSelectedRunIsGroup;
+
+        return _pendingRunSelection is { } pendingRunSelection
+            ? new RefreshSelection(
+                pendingRunSelection.JobDefinitionName ?? selectedDefinitionKey,
+                pendingRunSelection.RunId,
+                pendingRunSelection.IsGroup)
+            : new RefreshSelection(selectedDefinitionKey, selectedRunId, selectedRunIsGroup);
+    }
+
+    private RefreshSelection ResolveCurrentRefreshSelection() =>
+        ResolveRefreshSelection(
+            _selectionChangeVersion,
+            SelectedDefinition?.Key,
+            SelectedRun?.RunId,
+            SelectedRun?.IsGroup);
+
     private void ApplyRefreshSnapshot(
         IReadOnlyList<ProfileSummaryDto> profiles,
         IReadOnlyDictionary<string, ProfileDto> profileDetails,
@@ -571,6 +600,11 @@ public partial class JobsListViewModel : ObservableObject
         bool IsGroup,
         string? JobDefinitionName,
         string? DisplayName);
+
+    private readonly record struct RefreshSelection(
+        string? DefinitionKey,
+        string? RunId,
+        bool? RunIsGroup);
 }
 
 public sealed class JobDefinitionRowViewModel : ObservableObject

@@ -61,12 +61,16 @@ public sealed class WizardStepViewModelsTests
             SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum
         });
 
-        Assert.Equal(2, client.ScanCalls.Count);
-        Assert.True(client.ScanCalls[0].Hash);
-        Assert.Equal(@"C:\L", client.ScanCalls[0].Folder);
-        Assert.Equal(@"C:\R", client.ScanCalls[1].Folder);
-        Assert.False(client.ScanCalls[0].AllowMissingAsEmpty);
-        Assert.True(client.ScanCalls[1].AllowMissingAsEmpty);
+        Assert.Equal(3, client.ScanCalls.Count);
+        Assert.False(client.ScanCalls[0].Hash);
+        Assert.Equal(@"C:\R", client.ScanCalls[0].Folder);
+        Assert.True(client.ScanCalls[0].AllowMissingAsEmpty);
+        Assert.False(client.ScanCalls[1].Hash);
+        Assert.Equal(@"C:\L", client.ScanCalls[1].Folder);
+        Assert.False(client.ScanCalls[1].AllowMissingAsEmpty);
+        Assert.True(client.ScanCalls[2].Hash);
+        Assert.Equal(@"C:\L", client.ScanCalls[2].Folder);
+        Assert.False(client.ScanCalls[2].AllowMissingAsEmpty);
         Assert.Single(client.PlanCalls);
         Assert.Equal("OneWayLeftToRight", client.PlanCalls[0].SyncMode);
         Assert.True(vm.HasResult);
@@ -106,6 +110,79 @@ public sealed class WizardStepViewModelsTests
             SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Fast
         });
         Assert.All(client.ScanCalls, c => Assert.False(c.Hash));
+    }
+
+    [Fact]
+    public async Task CompareStep_ChecksumEmptyDestinationStopsBeforeHashingWhenCapacityCannotFit()
+    {
+        var client = new FakeMasterControlClient
+        {
+            ScanResultFactory = request =>
+            {
+                if (request.Hash)
+                    throw new InvalidOperationException("Hash scan should not run.");
+
+                return request.Folder == @"C:\R"
+                    ? new ScanResultDto("right-empty.manifest.jsonl", 0, 0, 0)
+                    : new ScanResultDto("left-size.manifest.jsonl", 33, 0, 98L * 1024 * 1024 * 1024);
+            },
+            PreflightResultFactory = request => request.EstimatedDestinationBytes is not null
+                ? new PreflightResultDto(
+                    [new PreflightIssueDto(
+                        "Error",
+                        "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
+                        "Destination volume has 7.7 GiB free, but the destination is empty, so the source file set requires 98 GiB plus a 1 MiB buffer.",
+                        @"C:\R")])
+                : new PreflightResultDto([])
+        };
+        var vm = new CompareStepViewModel(client);
+
+        await vm.RunAsync(new WizardPair
+        {
+            LeftPath = @"C:\L",
+            RightPath = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum
+        });
+
+        Assert.False(vm.HasResult);
+        Assert.NotNull(vm.ErrorMessage);
+        Assert.Contains("Destination capacity check failed", vm.ErrorMessage);
+        Assert.Contains("PREFLIGHT_INSUFFICIENT_FREE_SPACE", vm.ErrorMessage);
+        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.All(client.ScanCalls, c => Assert.False(c.Hash));
+        Assert.Empty(client.PlanCalls);
+    }
+
+    [Fact]
+    public async Task CompareStep_ChecksumNonEmptyDestinationContinuesToFullCompare()
+    {
+        var client = new FakeMasterControlClient
+        {
+            ScanResultFactory = request => request.Folder == @"C:\R" && !request.Hash
+                ? new ScanResultDto("right-sizing.manifest.jsonl", 1, 0, 10)
+                : new ScanResultDto($"{request.Folder}-{request.Hash}.manifest.jsonl", 1, 0, 10)
+        };
+        var vm = new CompareStepViewModel(client);
+
+        await vm.RunAsync(new WizardPair
+        {
+            LeftPath = @"C:\L",
+            RightPath = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum
+        });
+
+        Assert.True(vm.HasResult);
+        Assert.Equal(3, client.ScanCalls.Count);
+        Assert.False(client.ScanCalls[0].Hash);
+        Assert.Equal(@"C:\R", client.ScanCalls[0].Folder);
+        Assert.True(client.ScanCalls[1].Hash);
+        Assert.Equal(@"C:\L", client.ScanCalls[1].Folder);
+        Assert.True(client.ScanCalls[2].Hash);
+        Assert.Equal(@"C:\R", client.ScanCalls[2].Folder);
+        Assert.Empty(client.PreflightCalls);
+        Assert.Single(client.PlanCalls);
     }
 
     [Fact]
@@ -607,6 +684,33 @@ public sealed class WizardStepViewModelsTests
 
         Assert.True(vm.HasSafetyWarning);
         Assert.Contains("SUSPICIOUS_NEW_EXTENSION_WAVE", vm.SafetyWarningText);
+    }
+
+    [Fact]
+    public void PlanReviewStep_ConfigurePlanSafety_UsesConfiguredThreshold()
+    {
+        var vm = new PlanReviewStepViewModel();
+
+        vm.ConfigurePlanSafety(new PlanSafetyGuardOptions
+        {
+            MinimumActionCountForNewExtensionWave = 100
+        });
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 5000,
+            Actions: Enumerable.Range(1, 50)
+                .Select(i => new PlanActionDto(
+                    $"act-{i:0000}",
+                    $"photos/photo-{i:0000}.jpg",
+                    "CopyNew",
+                    "OnlyInLeft",
+                    100))
+                .ToArray()));
+
+        Assert.False(vm.HasSafetyWarning);
+        Assert.Null(vm.SafetyWarningText);
     }
 
     [Fact]

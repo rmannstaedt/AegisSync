@@ -158,8 +158,18 @@ public sealed class WizardEngineService
         var plan = string.IsNullOrWhiteSpace(request.PlanPath)
             ? null
             : await _planReader.ReadAsync(request.PlanPath, cancellationToken);
+        var estimate = request.EstimatedDestinationBytes is { } estimatedBytes
+            ? new DestinationCapacityEstimate(
+                estimatedBytes,
+                request.EstimatedDestinationReason)
+            : null;
 
-        var results = _preflight.Run(profile, workspace.JobsRoot, plan, workspace.EndpointJobsFolder);
+        var results = _preflight.Run(
+            profile,
+            workspace.JobsRoot,
+            plan,
+            workspace.EndpointJobsFolder,
+            estimate);
         return new PreflightResultDto(results.Select(r => new PreflightIssueDto(
             r.Severity.ToString(),
             r.Code,

@@ -112,6 +112,22 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
     public Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default) =>
         PostControlAsync(runId, "resume", cancellationToken);
 
+    public async Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync("configuration", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RuntimeConfigurationDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<RuntimeConfigurationDto> UpdateConfigurationAsync(
+        RuntimeConfigurationDto configuration,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PutAsJsonAsync("configuration", configuration, JsonOptions, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RuntimeConfigurationDto>(JsonOptions, cancellationToken))!;
+    }
+
     public async Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default)
     {
         var response = await _http.GetAsync(BuildSetupDataPath(preview: true, []), cancellationToken);

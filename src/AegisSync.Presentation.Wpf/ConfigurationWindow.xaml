@@ -1,0 +1,242 @@
+<Window x:Class="AegisSync.Presentation.Wpf.ConfigurationWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Configuration"
+        Width="720"
+        Height="520"
+        MinWidth="640"
+        MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        SnapsToDevicePixels="True"
+        UseLayoutRounding="True">
+    <Window.Resources>
+        <Style x:Key="ConfigTextBoxStyle" TargetType="TextBox">
+            <Setter Property="Width" Value="76" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+            <Setter Property="Padding" Value="4,2" />
+            <Setter Property="Margin" Value="0,2,8,2" />
+        </Style>
+        <Style x:Key="ConfigLabelStyle" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Margin" Value="0,2,12,2" />
+            <Setter Property="ToolTipService.InitialShowDelay" Value="350" />
+            <Setter Property="ToolTipService.ShowDuration" Value="60000" />
+        </Style>
+        <Style x:Key="UnitTextStyle" TargetType="TextBlock">
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Foreground" Value="#57606A" />
+            <Setter Property="Margin" Value="0,2,0,2" />
+        </Style>
+        <Style x:Key="ConfigurationStatusTextStyle" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,8,0,0" />
+            <Setter Property="Foreground" Value="#1f4b7a" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasConfigurationStatusMessage}" Value="False">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="ConfigurationErrorTextStyle" TargetType="TextBlock">
+            <Setter Property="Margin" Value="0,4,0,0" />
+            <Setter Property="Foreground" Value="DarkRed" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Visibility" Value="Visible" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding HasConfigurationErrorMessage}" Value="False">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0">
+            <TextBlock FontSize="20" FontWeight="SemiBold" Text="Configuration" />
+            <TextBlock Style="{StaticResource ConfigurationStatusTextStyle}"
+                       Text="{Binding ConfigurationStatusMessage}"
+                       TextWrapping="Wrap" />
+            <TextBlock Style="{StaticResource ConfigurationErrorTextStyle}"
+                       Text="{Binding ConfigurationErrorMessage}"
+                       TextWrapping="Wrap" />
+        </StackPanel>
+
+        <ScrollViewer Grid.Row="1" Margin="0,16,0,12" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+                <GroupBox Header="Suspicious plan review" Padding="10" Margin="0,0,0,12">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="280" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock x:Name="OverwriteWaveMinimumLabel"
+                                   Grid.Row="0" Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
+                                   Text="Overwrite wave minimum actions">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="520">
+                                    <TextBlock TextWrapping="Wrap"
+                                               Text="Default: 20 actions. 0 = disabled for the overwrite-wave guard. This guard can only trigger when the reviewed plan has at least this many included actions and the overwrite ratio is also met. Higher than default makes the guard less sensitive to small overwrite batches. Lower than default makes it flag smaller overwrite batches sooner." />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <TextBox Grid.Row="0" Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
+                                 ToolTip="{Binding ToolTip, ElementName=OverwriteWaveMinimumLabel}"
+                                 Text="{Binding MinimumActionCountForOverwriteWave, UpdateSourceTrigger=LostFocus}" />
+                        <TextBlock Grid.Row="0" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="actions" />
+
+                        <TextBlock x:Name="OverwriteWaveRatioLabel"
+                                   Grid.Row="1" Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
+                                   Text="Overwrite wave ratio">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="520">
+                                    <TextBlock TextWrapping="Wrap"
+                                               Text="Default: 80%. 0 = disabled for the overwrite-wave guard. This is the share of included plan actions that must be overwrites before AegisSync treats the plan as an overwrite wave. Higher than default means the plan must be more dominated by overwrites before it is flagged. Lower than default flags mixed plans sooner." />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <TextBox Grid.Row="1" Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
+                                 ToolTip="{Binding ToolTip, ElementName=OverwriteWaveRatioLabel}"
+                                 Text="{Binding MaximumOverwriteRatioPercent, UpdateSourceTrigger=LostFocus}" />
+                        <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="%" />
+
+                        <TextBlock x:Name="LargeOverwriteThresholdLabel"
+                                   Grid.Row="2" Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
+                                   Text="Large overwrite data threshold">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="520">
+                                    <TextBlock TextWrapping="Wrap"
+                                               Text="Default: 1024 GiB. 0 = disabled for this byte-volume guard. This guard adds up the expected size of included overwrite actions and flags the plan when the total reaches this amount. Higher than default allows larger overwrite volume before the safety review trips. Lower than default catches large overwrite runs earlier. Disabling this field affects only the byte-volume guard; the overwrite-wave and same-size guards still apply." />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <TextBox Grid.Row="2" Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
+                                 ToolTip="{Binding ToolTip, ElementName=LargeOverwriteThresholdLabel}"
+                                 Text="{Binding MaximumOverwriteBytesGiB, UpdateSourceTrigger=LostFocus}" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="GiB" />
+
+                        <TextBlock x:Name="NewExtensionMinimumLabel"
+                                   Grid.Row="3" Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
+                                   Text="New-extension wave minimum actions">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="520">
+                                    <TextBlock TextWrapping="Wrap"
+                                               Text="Default: 50 actions. 0 = disabled for the new-extension wave guard. This guard can only trigger when the plan creates at least this many included new files and one extension dominates those new files. Higher than default lets larger new-file batches pass before this guard can trip. Lower than default catches smaller same-extension creation waves." />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <TextBox Grid.Row="3" Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
+                                 ToolTip="{Binding ToolTip, ElementName=NewExtensionMinimumLabel}"
+                                 Text="{Binding MinimumActionCountForNewExtensionWave, UpdateSourceTrigger=LostFocus}" />
+                        <TextBlock Grid.Row="3" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="actions" />
+
+                        <TextBlock x:Name="NewExtensionRatioLabel"
+                                   Grid.Row="4" Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
+                                   Text="Single-extension new-file ratio">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="520">
+                                    <TextBlock TextWrapping="Wrap"
+                                               Text="Default: 80%. 0 = disabled for the new-extension wave guard. This is the share of included new files that must have the same extension before AegisSync flags a new-extension wave. Higher than default requires a stronger single-extension pattern. Lower than default flags less uniform batches, which is safer but can be noisier for normal photo, music, or document imports." />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <TextBox Grid.Row="4" Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
+                                 ToolTip="{Binding ToolTip, ElementName=NewExtensionRatioLabel}"
+                                 Text="{Binding MaximumSingleExtensionNewFileRatioPercent, UpdateSourceTrigger=LostFocus}" />
+                        <TextBlock Grid.Row="4" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="%" />
+
+                        <TextBlock x:Name="SameSizeOverwriteMinimumLabel"
+                                   Grid.Row="5" Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
+                                   Text="Same-size overwrite minimum actions">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="520">
+                                    <TextBlock TextWrapping="Wrap"
+                                               Text="Default: 50 overwrite actions. 0 = disabled for the same-size overwrite guard. This guard looks for overwrites where source and destination have the same byte size, which can be suspicious because content may have changed without size changing. Higher than default makes this guard less sensitive. Lower than default makes it catch smaller same-size overwrite waves." />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <TextBox Grid.Row="5" Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
+                                 ToolTip="{Binding ToolTip, ElementName=SameSizeOverwriteMinimumLabel}"
+                                 Text="{Binding MinimumActionCountForSameSizeOverwriteWave, UpdateSourceTrigger=LostFocus}" />
+                        <TextBlock Grid.Row="5" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="actions" />
+
+                        <TextBlock x:Name="SameSizeOverwriteRatioLabel"
+                                   Grid.Row="6" Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
+                                   Text="Same-size overwrite ratio">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="520">
+                                    <TextBlock TextWrapping="Wrap"
+                                               Text="Default: 80%. 0 = disabled for the same-size overwrite guard. This is the share of overwrite actions that must have identical source and destination sizes before AegisSync flags a same-size overwrite wave. Higher than default requires a stronger pattern. Lower than default flags same-size overwrite patterns sooner." />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <TextBox Grid.Row="6" Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
+                                 ToolTip="{Binding ToolTip, ElementName=SameSizeOverwriteRatioLabel}"
+                                 Text="{Binding MaximumSameSizeOverwriteRatioPercent, UpdateSourceTrigger=LostFocus}" />
+                        <TextBlock Grid.Row="6" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="%" />
+                    </Grid>
+                </GroupBox>
+
+                <GroupBox Header="Destination space" Padding="10">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="280" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="FreeSpaceBufferLabel"
+                                   Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
+                                   Text="Free-space buffer">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="520">
+                                    <TextBlock TextWrapping="Wrap"
+                                               Text="Default: 1 MiB. 0 = no extra buffer; this does not disable destination-space proof. During destination-space proof, AegisSync requires this much free space to remain after each staging and finalization step. Higher than default leaves a larger cushion and may block tight plans earlier. Lower than default permits tighter runs but reduces safety margin. The destination still must have enough room for staging and final file state." />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
+                        <TextBox Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
+                                 ToolTip="{Binding ToolTip, ElementName=FreeSpaceBufferLabel}"
+                                 Text="{Binding DestinationMinimumFreeMiB, UpdateSourceTrigger=LostFocus}" />
+                        <TextBlock Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="MiB" />
+                    </Grid>
+                </GroupBox>
+            </StackPanel>
+        </ScrollViewer>
+
+        <DockPanel Grid.Row="2">
+            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                <Button AutomationProperties.AutomationId="Configuration.ResetDefaults"
+                        Content="Reset to default"
+                        Command="{Binding ResetConfigurationDefaultsCommand}"
+                        Margin="0,0,8,0"
+                        Padding="12,4" />
+                <Button AutomationProperties.AutomationId="Configuration.Save"
+                        Content="Save"
+                        Command="{Binding SaveConfigurationCommand}"
+                        Padding="12,4" />
+            </StackPanel>
+            <Button AutomationProperties.AutomationId="Configuration.Close"
+                    Content="Close"
+                    HorizontalAlignment="Right"
+                    IsCancel="True"
+                    Padding="12,4" />
+        </DockPanel>
+    </Grid>
+</Window>

@@ -90,6 +90,51 @@ public class PreflightFreeSpaceTests
     }
 
     [Fact]
+    public void Run_WithDestinationCapacityEstimate_RaisesError_WhenEstimatePlusBufferExceedsFree()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 500L * 1024 * 1024; // 500 MiB
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+
+        var results = new PreflightService(fs).Run(
+            profile,
+            @"C:\Jobs",
+            destinationCapacityEstimate: new DestinationCapacityEstimate(
+                2L * 1024 * 1024 * 1024,
+                "the destination is empty, so the source file set"));
+
+        var err = Assert.Single(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
+        Assert.Equal(PreflightSeverity.Error, err.Severity);
+        Assert.Contains("source file set", err.Message);
+        Assert.Contains("2 GiB", err.Message);
+        Assert.Contains("1 MiB", err.Message);
+    }
+
+    [Fact]
+    public void Run_WithDestinationCapacityEstimate_AmpleSpace_NoFreeSpaceFindings()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 3L * 1024 * 1024 * 1024; // 3 GiB
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+
+        var results = new PreflightService(fs).Run(
+            profile,
+            @"C:\Jobs",
+            destinationCapacityEstimate: new DestinationCapacityEstimate(
+                2L * 1024 * 1024 * 1024,
+                "the destination is empty, so the source file set"));
+
+        Assert.DoesNotContain(results, r =>
+            r.Code is "PREFLIGHT_INSUFFICIENT_FREE_SPACE" or "PREFLIGHT_LOW_FREE_SPACE");
+    }
+
+    [Fact]
     public void Run_WithPlan_RaisesError_WhenPlanExceedsAvailableSpace()
     {
         var fs = new FakeFileSystem();

@@ -340,4 +340,116 @@ public sealed class SettingsViewModelTests
         Assert.Equal(@"<destination volume>\.AegisSyncStaging", vm.RuntimeDestinationStagingRoot);
         Assert.Null(vm.RuntimeDetailsErrorMessage);
     }
+
+    [Fact]
+    public async Task LoadConfiguration_PopulatesEditableFields()
+    {
+        var client = new FakeMasterControlClient
+        {
+            Configuration = new RuntimeConfigurationDto
+            {
+                PlanSafety = new PlanSafetyGuardOptions
+                {
+                    MinimumActionCountForNewExtensionWave = 125,
+                    MaximumSingleExtensionNewFileRatio = 0.60
+                },
+                DestinationSpace = new DestinationSpaceSchedulerOptions
+                {
+                    MinimumFreeBytes = 64L * 1024 * 1024
+                }
+            }
+        };
+        var vm = new SettingsViewModel(client);
+        RuntimeConfigurationDto? changed = null;
+        vm.ConfigurationChanged += (_, config) => changed = config;
+
+        await vm.LoadConfigurationAsync();
+
+        Assert.Equal(1, client.GetConfigurationCalls);
+        Assert.Equal(125, vm.MinimumActionCountForNewExtensionWave);
+        Assert.Equal(60, vm.MaximumSingleExtensionNewFileRatioPercent);
+        Assert.Equal(64, vm.DestinationMinimumFreeMiB);
+        Assert.NotNull(changed);
+        Assert.False(vm.HasConfigurationStatusMessage);
+    }
+
+    [Fact]
+    public async Task SaveConfiguration_SendsValidatedConfiguration()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new SettingsViewModel(client)
+        {
+            MinimumActionCountForOverwriteWave = 30,
+            MaximumOverwriteRatioPercent = 75,
+            MaximumOverwriteBytesGiB = 512,
+            MinimumActionCountForNewExtensionWave = 200,
+            MaximumSingleExtensionNewFileRatioPercent = 95,
+            MinimumActionCountForSameSizeOverwriteWave = 75,
+            MaximumSameSizeOverwriteRatioPercent = 70,
+            DestinationMinimumFreeMiB = 128
+        };
+
+        await vm.SaveConfigurationAsync();
+
+        var saved = Assert.Single(client.UpdateConfigurationCalls);
+        Assert.Equal(200, saved.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.Equal(0.95, saved.PlanSafety.MaximumSingleExtensionNewFileRatio);
+        Assert.Equal(512L * 1024 * 1024 * 1024, saved.PlanSafety.MaximumOverwriteBytes);
+        Assert.Equal(128L * 1024 * 1024, saved.DestinationSpace.MinimumFreeBytes);
+        Assert.Contains("active", vm.ConfigurationStatusMessage);
+        Assert.Null(vm.ConfigurationErrorMessage);
+    }
+
+    [Fact]
+    public async Task SaveConfiguration_AllowsZeroDisabledGuardValues()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new SettingsViewModel(client)
+        {
+            MinimumActionCountForOverwriteWave = 0,
+            MaximumOverwriteRatioPercent = 0,
+            MaximumOverwriteBytesGiB = 0,
+            MinimumActionCountForNewExtensionWave = 0,
+            MaximumSingleExtensionNewFileRatioPercent = 0,
+            MinimumActionCountForSameSizeOverwriteWave = 0,
+            MaximumSameSizeOverwriteRatioPercent = 0,
+            DestinationMinimumFreeMiB = 0
+        };
+
+        await vm.SaveConfigurationAsync();
+
+        var saved = Assert.Single(client.UpdateConfigurationCalls);
+        Assert.Equal(0, saved.PlanSafety.MinimumActionCountForOverwriteWave);
+        Assert.Equal(0, saved.PlanSafety.MaximumOverwriteRatio);
+        Assert.Equal(0, saved.PlanSafety.MaximumOverwriteBytes);
+        Assert.Equal(0, saved.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.Equal(0, saved.PlanSafety.MaximumSingleExtensionNewFileRatio);
+        Assert.Equal(0, saved.PlanSafety.MinimumActionCountForSameSizeOverwriteWave);
+        Assert.Equal(0, saved.PlanSafety.MaximumSameSizeOverwriteRatio);
+        Assert.Equal(0, saved.DestinationSpace.MinimumFreeBytes);
+        Assert.Null(vm.ConfigurationErrorMessage);
+    }
+
+    [Fact]
+    public void ResetConfigurationDefaults_PopulatesDefaultsWithoutSaving()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new SettingsViewModel(client)
+        {
+            MinimumActionCountForNewExtensionWave = 200,
+            MaximumSingleExtensionNewFileRatioPercent = 95,
+            DestinationMinimumFreeMiB = 128
+        };
+        var notified = false;
+        vm.ConfigurationChanged += (_, _) => notified = true;
+
+        vm.ResetConfigurationDefaults();
+
+        Assert.Equal(50, vm.MinimumActionCountForNewExtensionWave);
+        Assert.Equal(80, vm.MaximumSingleExtensionNewFileRatioPercent);
+        Assert.Equal(1, vm.DestinationMinimumFreeMiB);
+        Assert.Empty(client.UpdateConfigurationCalls);
+        Assert.False(notified);
+        Assert.Contains("Press Save", vm.ConfigurationStatusMessage);
+    }
 }

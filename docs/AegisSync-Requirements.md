@@ -291,6 +291,11 @@ overwrite waves, delete waves, extension-change waves, or timestamp-change waves
 shall be blocked or escalated for explicit human/operator approval. Scheduled jobs shall obey the
 same guard.
 
+Implemented guard thresholds shall be user/operator-configurable through master runtime
+configuration. A value of `0` shall intentionally disable that specific suspicious-plan guard field
+or threshold. Other invalid threshold values shall be rejected rather than silently weakening the
+guard.
+
 ### FR-051 — Failed submission durability
 
 File-based master submissions that fail before execution shall leave durable, inactive artifacts.
@@ -384,6 +389,15 @@ The GUI shall expose setup-data cleanup as `Clear setup`. It shall show reset-ar
 complete list of files/folders that will be removed, application-effect help text, and separate
 `Clear selected` and `Clear all` commands. After a successful clear, the preview shall refresh
 automatically.
+
+### GUI-013 — Configuration
+
+The GUI shall expose a `Configuration` surface from the gear menu for master runtime safety policy,
+including suspicious-plan thresholds and the destination free-space buffer. The GUI shall save these
+settings through the master service so displayed plan-review warnings and master submission blocking
+use the same values. Suspicious-plan guard tooltips shall state that `0 = disabled`; the
+destination-space buffer shall state that `0` removes only the extra buffer and does not disable
+space proof.
 
 ## 6. CLI requirements
 

@@ -44,6 +44,7 @@ public partial class MainWindowViewModel : ObservableObject
         NewJob.PropertyChanged += OnNewJobPropertyChanged;
         JobDetails.RunAgainRequested += OnRunAgainRequested;
         Settings.DataCleared += OnDataCleared;
+        Settings.ConfigurationChanged += OnConfigurationChanged;
     }
 
     public bool ShowShellChrome => CurrentPage != AppPage.NewJob || !NewJob.UseFocusedRunShell;
@@ -122,6 +123,9 @@ public partial class MainWindowViewModel : ObservableObject
         await Reports.RefreshAsync();
         CurrentPage = AppPage.Jobs;
     }
+
+    private void OnConfigurationChanged(object? sender, RuntimeConfigurationDto configuration) =>
+        NewJob.ApplyRuntimeConfiguration(configuration);
 
     partial void OnCurrentPageChanged(AppPage value) =>
         OnPropertyChanged(nameof(ShowShellChrome));

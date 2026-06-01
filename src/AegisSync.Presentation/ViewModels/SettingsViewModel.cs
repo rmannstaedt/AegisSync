@@ -95,6 +95,42 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string? _runtimeDetailsErrorMessage;
 
+    [ObservableProperty]
+    private bool _isLoadingConfiguration;
+
+    [ObservableProperty]
+    private bool _isSavingConfiguration;
+
+    [ObservableProperty]
+    private string _configurationStatusMessage = "";
+
+    [ObservableProperty]
+    private string? _configurationErrorMessage;
+
+    [ObservableProperty]
+    private int _minimumActionCountForOverwriteWave = 20;
+
+    [ObservableProperty]
+    private double _maximumOverwriteRatioPercent = 80;
+
+    [ObservableProperty]
+    private double _maximumOverwriteBytesGiB = 1024;
+
+    [ObservableProperty]
+    private int _minimumActionCountForNewExtensionWave = 50;
+
+    [ObservableProperty]
+    private double _maximumSingleExtensionNewFileRatioPercent = 80;
+
+    [ObservableProperty]
+    private int _minimumActionCountForSameSizeOverwriteWave = 50;
+
+    [ObservableProperty]
+    private double _maximumSameSizeOverwriteRatioPercent = 80;
+
+    [ObservableProperty]
+    private double _destinationMinimumFreeMiB = 1;
+
     public SettingsViewModel(IMasterControlClient client, UiRuntimeDetails? uiRuntimeDetails = null)
     {
         _client = client;
@@ -105,6 +141,7 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     public event EventHandler? DataCleared;
+    public event EventHandler<RuntimeConfigurationDto>? ConfigurationChanged;
 
     public bool CanClearAll => !IsBusy && !IsLoadingClearAllPreview;
     public bool CanRefreshClearAllPreview => !IsBusy && !IsLoadingClearAllPreview;
@@ -134,6 +171,10 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     public bool CanRefreshRuntimeDetails => !IsLoadingRuntimeDetails;
+    public bool CanLoadConfiguration => !IsLoadingConfiguration && !IsSavingConfiguration;
+    public bool CanSaveConfiguration => !IsLoadingConfiguration && !IsSavingConfiguration;
+    public bool HasConfigurationStatusMessage => !string.IsNullOrWhiteSpace(ConfigurationStatusMessage);
+    public bool HasConfigurationErrorMessage => !string.IsNullOrWhiteSpace(ConfigurationErrorMessage);
 
     [RelayCommand(CanExecute = nameof(CanRefreshClearAllPreview))]
     public async Task RefreshClearAllPreviewAsync(CancellationToken ct = default)
@@ -252,6 +293,59 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
+    [RelayCommand(CanExecute = nameof(CanLoadConfiguration))]
+    public async Task LoadConfigurationAsync(CancellationToken ct = default)
+    {
+        IsLoadingConfiguration = true;
+        ConfigurationErrorMessage = null;
+
+        try
+        {
+            ApplyConfiguration(await _client.GetConfigurationAsync(ct), statusMessage: "");
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            ConfigurationErrorMessage = $"Could not load configuration: {ex.Message}";
+        }
+        finally
+        {
+            IsLoadingConfiguration = false;
+        }
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSaveConfiguration))]
+    public async Task SaveConfigurationAsync(CancellationToken ct = default)
+    {
+        IsSavingConfiguration = true;
+        ConfigurationErrorMessage = null;
+
+        try
+        {
+            var request = BuildConfigurationFromFields();
+            var saved = await _client.UpdateConfigurationAsync(request, ct);
+            ApplyConfiguration(saved, "Configuration saved. New safety settings are active for new plan reviews and submissions.");
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            ConfigurationErrorMessage = $"Could not save configuration: {ex.Message}";
+        }
+        finally
+        {
+            IsSavingConfiguration = false;
+        }
+    }
+
+    [RelayCommand]
+    public void ResetConfigurationDefaults()
+    {
+        ApplyConfiguration(
+            new RuntimeConfigurationDto(),
+            "Default values selected. Press Save to apply them.",
+            notifyChanged: false);
+    }
+
     public async Task ClearSelectedAsync(IReadOnlyList<string> targetKinds, CancellationToken ct = default)
     {
         IsBusy = true;
@@ -302,8 +396,112 @@ public partial class SettingsViewModel : ObservableObject
         OnPropertyChanged(nameof(CanRefreshRuntimeDetails));
     }
 
+    partial void OnIsLoadingConfigurationChanged(bool value) => NotifyConfigurationCommandStateChanged();
+    partial void OnIsSavingConfigurationChanged(bool value) => NotifyConfigurationCommandStateChanged();
+    partial void OnConfigurationStatusMessageChanged(string value) =>
+        OnPropertyChanged(nameof(HasConfigurationStatusMessage));
+    partial void OnConfigurationErrorMessageChanged(string? value) =>
+        OnPropertyChanged(nameof(HasConfigurationErrorMessage));
+
+    private void NotifyConfigurationCommandStateChanged()
+    {
+        LoadConfigurationCommand.NotifyCanExecuteChanged();
+        SaveConfigurationCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanLoadConfiguration));
+        OnPropertyChanged(nameof(CanSaveConfiguration));
+    }
+
     private static string ValueOrUnknown(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "Unknown" : value;
+
+    private void ApplyConfiguration(
+        RuntimeConfigurationDto configuration,
+        string statusMessage,
+        bool notifyChanged = true)
+    {
+        var normalized = configuration.Validate();
+        MinimumActionCountForOverwriteWave = normalized.PlanSafety.MinimumActionCountForOverwriteWave;
+        MaximumOverwriteRatioPercent = RatioToPercent(normalized.PlanSafety.MaximumOverwriteRatio);
+        MaximumOverwriteBytesGiB = normalized.PlanSafety.MaximumOverwriteBytes is > 0 and var bytes
+            ? BytesToGiB(bytes)
+            : 0;
+        MinimumActionCountForNewExtensionWave = normalized.PlanSafety.MinimumActionCountForNewExtensionWave;
+        MaximumSingleExtensionNewFileRatioPercent =
+            RatioToPercent(normalized.PlanSafety.MaximumSingleExtensionNewFileRatio);
+        MinimumActionCountForSameSizeOverwriteWave = normalized.PlanSafety.MinimumActionCountForSameSizeOverwriteWave;
+        MaximumSameSizeOverwriteRatioPercent = RatioToPercent(normalized.PlanSafety.MaximumSameSizeOverwriteRatio);
+        DestinationMinimumFreeMiB = BytesToMiB(normalized.DestinationSpace.MinimumFreeBytes);
+        ConfigurationStatusMessage = statusMessage;
+        if (notifyChanged)
+            ConfigurationChanged?.Invoke(this, normalized);
+    }
+
+    private RuntimeConfigurationDto BuildConfigurationFromFields() =>
+        new RuntimeConfigurationDto
+        {
+            PlanSafety = new PlanSafetyGuardOptions
+            {
+                MinimumActionCountForOverwriteWave = RequireNonNegativeCount(
+                    MinimumActionCountForOverwriteWave,
+                    "Minimum overwrite-wave action count"),
+                MaximumOverwriteRatio = PercentToRatio(
+                    MaximumOverwriteRatioPercent,
+                    "Overwrite-wave ratio"),
+                MaximumOverwriteBytes = ToBytes(MaximumOverwriteBytesGiB, GiB, "Maximum overwrite data"),
+                MinimumActionCountForNewExtensionWave = RequireNonNegativeCount(
+                    MinimumActionCountForNewExtensionWave,
+                    "Minimum new-extension action count"),
+                MaximumSingleExtensionNewFileRatio = PercentToRatio(
+                    MaximumSingleExtensionNewFileRatioPercent,
+                    "New-extension ratio"),
+                MinimumActionCountForSameSizeOverwriteWave = RequireNonNegativeCount(
+                    MinimumActionCountForSameSizeOverwriteWave,
+                    "Minimum same-size overwrite action count"),
+                MaximumSameSizeOverwriteRatio = PercentToRatio(
+                    MaximumSameSizeOverwriteRatioPercent,
+                    "Same-size overwrite ratio")
+            },
+            DestinationSpace = new DestinationSpaceSchedulerOptions
+            {
+                MinimumFreeBytes = ToBytes(DestinationMinimumFreeMiB, MiB, "Destination free-space buffer")
+            }
+        }.Validate();
+
+    private const long MiB = 1024L * 1024;
+    private const long GiB = 1024L * MiB;
+
+    private static int RequireNonNegativeCount(int value, string label)
+    {
+        if (value < 0)
+            throw new ArgumentException($"{label} must be zero or greater.");
+
+        return value;
+    }
+
+    private static double PercentToRatio(double value, string label)
+    {
+        if (double.IsNaN(value) || value < 0 || value > 100)
+            throw new ArgumentException($"{label} must be between 0% and 100%.");
+
+        return value / 100.0;
+    }
+
+    private static double RatioToPercent(double value) => value * 100.0;
+
+    private static long ToBytes(double value, long unit, string label)
+    {
+        if (double.IsNaN(value) || value < 0)
+            throw new ArgumentException($"{label} must be zero or greater.");
+
+        var bytes = value * unit;
+        if (bytes > long.MaxValue)
+            throw new ArgumentException($"{label} is too large.");
+
+        return (long)Math.Round(bytes, MidpointRounding.AwayFromZero);
+    }
+
+    private static double BytesToMiB(long bytes) => bytes / (double)MiB;
+    private static double BytesToGiB(long bytes) => bytes / (double)GiB;
 
     private void ApplyClearAllPreview(
         ClearAllDataPreviewDto preview,

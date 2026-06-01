@@ -5,14 +5,23 @@ public sealed class DestinationSpaceScheduler
     public const long DefaultMinimumFreeBytes = 1024L * 1024;
 
     private readonly IFileSystem _fileSystem;
-    private readonly DestinationSpaceSchedulerOptions _options;
+    private readonly IDestinationSpaceSchedulerOptionsProvider _optionsProvider;
 
     public DestinationSpaceScheduler(
         IFileSystem fileSystem,
         DestinationSpaceSchedulerOptions? options = null)
+        : this(fileSystem, new StaticDestinationSpaceSchedulerOptionsProvider(
+            options ?? new DestinationSpaceSchedulerOptions()))
+    {
+    }
+
+    public DestinationSpaceScheduler(
+        IFileSystem fileSystem,
+        IDestinationSpaceSchedulerOptionsProvider optionsProvider)
     {
         _fileSystem = fileSystem;
-        _options = options ?? new DestinationSpaceSchedulerOptions();
+        _optionsProvider = optionsProvider ?? throw new ArgumentNullException(nameof(optionsProvider));
+        _optionsProvider.DestinationSpaceOptions.Validate();
     }
 
     public DestinationSpaceScheduleResult Schedule(SyncPlan plan)
@@ -151,6 +160,7 @@ public sealed class DestinationSpaceScheduler
         long availableBytes,
         IReadOnlyList<ModeledAction> orderedActions)
     {
+        var options = _optionsProvider.DestinationSpaceOptions.Validate();
         var freeBytes = availableBytes;
         var minimumFreeBytes = availableBytes;
         var peakStagingBytes = 0L;
@@ -165,28 +175,30 @@ public sealed class DestinationSpaceScheduler
             var freeAfterStaging = freeBytes - stageBytes;
             minimumFreeBytes = Math.Min(minimumFreeBytes, freeAfterStaging);
 
-            if (freeAfterStaging < _options.MinimumFreeBytes)
+            if (freeAfterStaging < options.MinimumFreeBytes)
             {
                 findings.Add(InsufficientFinding(
                     action,
                     volumeKey,
                     freeBytes,
                     stageBytes,
-                    _options.MinimumFreeBytes - freeAfterStaging));
+                    options.MinimumFreeBytes - freeAfterStaging,
+                    options));
                 break;
             }
 
             freeBytes = FinalFreeBytesAfterAction(freeBytes, action);
             minimumFreeBytes = Math.Min(minimumFreeBytes, freeBytes);
 
-            if (freeBytes < _options.MinimumFreeBytes)
+            if (freeBytes < options.MinimumFreeBytes)
             {
                 findings.Add(InsufficientFinding(
                     action,
                     volumeKey,
                     freeBytes,
                     stageBytes,
-                    _options.MinimumFreeBytes - freeBytes));
+                    options.MinimumFreeBytes - freeBytes,
+                    options));
                 break;
             }
         }
@@ -195,7 +207,7 @@ public sealed class DestinationSpaceScheduler
             VolumeKey: volumeKey,
             ProbePath: probePath,
             AvailableBytes: availableBytes,
-            MinimumFreeBytes: _options.MinimumFreeBytes,
+            MinimumFreeBytes: options.MinimumFreeBytes,
             MinimumProjectedFreeBytes: minimumFreeBytes,
             PeakStagingBytes: peakStagingBytes,
             OrderedActionIds: orderedActions.Select(a => a.Action.ActionId).ToArray());
@@ -207,6 +219,7 @@ public sealed class DestinationSpaceScheduler
         IReadOnlyList<ModeledAction> actions,
         long availableBytes)
     {
+        var options = _optionsProvider.DestinationSpaceOptions.Validate();
         var remaining = actions.ToList();
         var ordered = new List<ModeledAction>(actions.Count);
         var freeBytes = availableBytes;
@@ -215,7 +228,7 @@ public sealed class DestinationSpaceScheduler
         {
             var candidates = remaining
                 .Where(a => a.ExpectedSizeBytes is { } stageBytes &&
-                            freeBytes - stageBytes >= _options.MinimumFreeBytes)
+                            freeBytes - stageBytes >= options.MinimumFreeBytes)
                 .ToArray();
 
             if (candidates.Length == 0)
@@ -249,13 +262,14 @@ public sealed class DestinationSpaceScheduler
         string volumeKey,
         long freeBeforeAction,
         long stageBytes,
-        long missingBytes) =>
+        long missingBytes,
+        DestinationSpaceSchedulerOptions options) =>
         new(
             Code: "DESTINATION_SPACE_INSUFFICIENT",
             Message:
                 $"Destination volume cannot keep the required buffer; this plan needs action '{action.Action.ActionId}' " +
                 $"on volume '{volumeKey}' to stage {PreflightService.FormatBytes(stageBytes)} " +
-                $"of staging space plus a {PreflightService.FormatBytes(_options.MinimumFreeBytes)} buffer; " +
+                $"of staging space plus a {PreflightService.FormatBytes(options.MinimumFreeBytes)} buffer; " +
                 $"{PreflightService.FormatBytes(Math.Max(freeBeforeAction, 0))} was projected before the action.",
             VolumeKey: volumeKey,
             ActionId: action.Action.ActionId,
@@ -354,11 +368,34 @@ public sealed class DestinationSpaceScheduler
         DestinationSpaceVolumeSchedule Volume,
         IReadOnlyList<ModeledAction> OrderedActions,
         IReadOnlyList<DestinationSpaceScheduleFinding> Findings);
+
+    private sealed class StaticDestinationSpaceSchedulerOptionsProvider : IDestinationSpaceSchedulerOptionsProvider
+    {
+        public StaticDestinationSpaceSchedulerOptionsProvider(DestinationSpaceSchedulerOptions options)
+        {
+            DestinationSpaceOptions = options.Validate();
+        }
+
+        public DestinationSpaceSchedulerOptions DestinationSpaceOptions { get; }
+    }
+}
+
+public interface IDestinationSpaceSchedulerOptionsProvider
+{
+    DestinationSpaceSchedulerOptions DestinationSpaceOptions { get; }
 }
 
 public sealed record DestinationSpaceSchedulerOptions
 {
     public long MinimumFreeBytes { get; init; } = DestinationSpaceScheduler.DefaultMinimumFreeBytes;
+
+    public DestinationSpaceSchedulerOptions Validate()
+    {
+        if (MinimumFreeBytes < 0)
+            throw new ArgumentOutOfRangeException(nameof(MinimumFreeBytes), "Minimum free bytes must be zero or greater.");
+
+        return this;
+    }
 }
 
 public sealed record DestinationSpaceAction(

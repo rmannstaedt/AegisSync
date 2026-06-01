@@ -143,4 +143,16 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
+    private void Configuration_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        var window = new ConfigurationWindow
+        {
+            Owner = this,
+            DataContext = vm.Settings
+        };
+        window.ShowDialog();
+    }
 }

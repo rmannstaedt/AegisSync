@@ -12,6 +12,11 @@ public sealed record PlanSafetyAssessment(bool IsBlocked, IReadOnlyList<PlanSafe
     public static PlanSafetyAssessment Clear { get; } = new(false, []);
 }
 
+public interface IPlanSafetyGuardOptionsProvider
+{
+    PlanSafetyGuardOptions PlanSafetyOptions { get; }
+}
+
 public sealed record PlanSafetyGuardOptions
 {
     public int MinimumActionCountForOverwriteWave { get; init; } = 20;
@@ -21,19 +26,51 @@ public sealed record PlanSafetyGuardOptions
     public double MaximumSingleExtensionNewFileRatio { get; init; } = 0.80;
     public int MinimumActionCountForSameSizeOverwriteWave { get; init; } = 50;
     public double MaximumSameSizeOverwriteRatio { get; init; } = 0.80;
+
+    public PlanSafetyGuardOptions Validate()
+    {
+        RequireZeroOrGreater(MinimumActionCountForOverwriteWave, nameof(MinimumActionCountForOverwriteWave));
+        RequireRatio(MaximumOverwriteRatio, nameof(MaximumOverwriteRatio));
+        if (MaximumOverwriteBytes is < 0)
+            throw new ArgumentOutOfRangeException(nameof(MaximumOverwriteBytes), "Maximum overwrite bytes must be zero or greater, or null.");
+        RequireZeroOrGreater(MinimumActionCountForNewExtensionWave, nameof(MinimumActionCountForNewExtensionWave));
+        RequireRatio(MaximumSingleExtensionNewFileRatio, nameof(MaximumSingleExtensionNewFileRatio));
+        RequireZeroOrGreater(MinimumActionCountForSameSizeOverwriteWave, nameof(MinimumActionCountForSameSizeOverwriteWave));
+        RequireRatio(MaximumSameSizeOverwriteRatio, nameof(MaximumSameSizeOverwriteRatio));
+        return this;
+    }
+
+    private static void RequireZeroOrGreater(int value, string name)
+    {
+        if (value < 0)
+            throw new ArgumentOutOfRangeException(name, "Action-count thresholds must be zero or greater.");
+    }
+
+    private static void RequireRatio(double value, string name)
+    {
+        if (double.IsNaN(value) || value < 0 || value > 1)
+            throw new ArgumentOutOfRangeException(name, "Ratio thresholds must be zero or greater and no more than 1.");
+    }
 }
 
 public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
 {
-    private readonly PlanSafetyGuardOptions _options;
+    private readonly IPlanSafetyGuardOptionsProvider _optionsProvider;
 
     public SuspiciousBatchPlanSafetyGuard(PlanSafetyGuardOptions? options = null)
+        : this(new StaticPlanSafetyGuardOptionsProvider(options ?? new PlanSafetyGuardOptions()))
     {
-        _options = options ?? new PlanSafetyGuardOptions();
+    }
+
+    public SuspiciousBatchPlanSafetyGuard(IPlanSafetyGuardOptionsProvider optionsProvider)
+    {
+        _optionsProvider = optionsProvider ?? throw new ArgumentNullException(nameof(optionsProvider));
+        _optionsProvider.PlanSafetyOptions.Validate();
     }
 
     public PlanSafetyAssessment Assess(SyncPlan plan)
     {
+        var options = _optionsProvider.PlanSafetyOptions.Validate();
         var processActions = plan.Actions
             .Where(a => a.Approval == PlanActionApproval.Process)
             .ToArray();
@@ -45,8 +82,10 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
             .ToArray();
         var overwriteBytes = SumBytes(overwriteActions);
 
-        if (processActions.Length >= _options.MinimumActionCountForOverwriteWave &&
-            overwriteActions.Length / (double)processActions.Length >= _options.MaximumOverwriteRatio)
+        if (options.MinimumActionCountForOverwriteWave > 0 &&
+            options.MaximumOverwriteRatio > 0 &&
+            processActions.Length >= options.MinimumActionCountForOverwriteWave &&
+            overwriteActions.Length / (double)processActions.Length >= options.MaximumOverwriteRatio)
         {
             findings.Add(new PlanSafetyFinding(
                 Code: "SUSPICIOUS_OVERWRITE_WAVE",
@@ -55,7 +94,7 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
                 Bytes: overwriteBytes));
         }
 
-        if (_options.MaximumOverwriteBytes is { } maxBytes &&
+        if (options.MaximumOverwriteBytes is > 0 and var maxBytes &&
             overwriteBytes is { } bytes &&
             bytes >= maxBytes)
         {
@@ -71,8 +110,10 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
                         a.ExpectedDestinationSizeBytes is { } destinationSize &&
                         sourceSize == destinationSize)
             .ToArray();
-        if (overwriteActions.Length >= _options.MinimumActionCountForSameSizeOverwriteWave &&
-            sameSizeOverwrites.Length / (double)overwriteActions.Length >= _options.MaximumSameSizeOverwriteRatio)
+        if (options.MinimumActionCountForSameSizeOverwriteWave > 0 &&
+            options.MaximumSameSizeOverwriteRatio > 0 &&
+            overwriteActions.Length >= options.MinimumActionCountForSameSizeOverwriteWave &&
+            sameSizeOverwrites.Length / (double)overwriteActions.Length >= options.MaximumSameSizeOverwriteRatio)
         {
             findings.Add(new PlanSafetyFinding(
                 Code: "SUSPICIOUS_SAME_SIZE_OVERWRITE_WAVE",
@@ -84,7 +125,9 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
         var copyNewActions = processActions
             .Where(a => a.Type == SyncActionType.CopyNew)
             .ToArray();
-        if (copyNewActions.Length >= _options.MinimumActionCountForNewExtensionWave)
+        if (options.MinimumActionCountForNewExtensionWave > 0 &&
+            options.MaximumSingleExtensionNewFileRatio > 0 &&
+            copyNewActions.Length >= options.MinimumActionCountForNewExtensionWave)
         {
             var dominantExtension = copyNewActions
                 .GroupBy(a => ExtensionOf(a.RelativePath.Value), StringComparer.OrdinalIgnoreCase)
@@ -93,7 +136,7 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
                 .FirstOrDefault();
 
             if (dominantExtension is not null &&
-                dominantExtension.Count() / (double)copyNewActions.Length >= _options.MaximumSingleExtensionNewFileRatio)
+                dominantExtension.Count() / (double)copyNewActions.Length >= options.MaximumSingleExtensionNewFileRatio)
             {
                 findings.Add(new PlanSafetyFinding(
                     Code: "SUSPICIOUS_NEW_EXTENSION_WAVE",
@@ -125,5 +168,15 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
     {
         var fileName = Path.GetFileName(relativePath.Replace('\\', Path.DirectorySeparatorChar));
         return Path.GetExtension(fileName);
+    }
+
+    private sealed class StaticPlanSafetyGuardOptionsProvider : IPlanSafetyGuardOptionsProvider
+    {
+        public StaticPlanSafetyGuardOptionsProvider(PlanSafetyGuardOptions options)
+        {
+            PlanSafetyOptions = options.Validate();
+        }
+
+        public PlanSafetyGuardOptions PlanSafetyOptions { get; }
     }
 }

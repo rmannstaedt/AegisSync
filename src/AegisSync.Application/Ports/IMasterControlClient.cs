@@ -19,6 +19,10 @@ public interface IMasterControlClient
     Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default);
+    Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default);
+    Task<RuntimeConfigurationDto> UpdateConfigurationAsync(
+        RuntimeConfigurationDto configuration,
+        CancellationToken cancellationToken = default);
     Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default);
     Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(
         IReadOnlyList<string> targetKinds,
@@ -67,7 +71,20 @@ public sealed record MasterHealth(
     string? JobsRoot = null,
     string? ProfilesFolder = null,
     string? ScratchFolder = null,
-    string? DeepVerificationRoot = null);
+    string? DeepVerificationRoot = null,
+    RuntimeConfigurationDto? Configuration = null);
+
+public sealed record RuntimeConfigurationDto
+{
+    public PlanSafetyGuardOptions PlanSafety { get; init; } = new();
+    public DestinationSpaceSchedulerOptions DestinationSpace { get; init; } = new();
+
+    public RuntimeConfigurationDto Validate() => this with
+    {
+        PlanSafety = (PlanSafety ?? new PlanSafetyGuardOptions()).Validate(),
+        DestinationSpace = (DestinationSpace ?? new DestinationSpaceSchedulerOptions()).Validate()
+    };
+}
 
 public sealed record JobSummaryDto(
     string RunId,
@@ -261,7 +278,9 @@ public sealed record PreflightRequestDto(
     string? LeftPath,        // ad-hoc pair: when ProfilePath is null, the wizard supplies these
     string? RightPath,
     string? PlanPath,
-    string? FolderPairId = null);
+    string? FolderPairId = null,
+    long? EstimatedDestinationBytes = null,
+    string? EstimatedDestinationReason = null);
 
 public sealed record PreflightResultDto(IReadOnlyList<PreflightIssueDto> Issues);
 

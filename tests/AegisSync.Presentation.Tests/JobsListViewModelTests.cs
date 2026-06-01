@@ -395,6 +395,30 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_KeepsDefinitionSelectedWhenSelectionChangesAfterProfilesLoad()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        SeedDefinition(client, "zyxel", "Zyxel");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "photos");
+        var zyxel = vm.JobDefinitions.Single(d => d.Key == "zyxel");
+        client.ListJobsDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var refresh = vm.RefreshAsync();
+        await client.ListJobsRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        vm.SelectedDefinition = zyxel;
+        client.ListJobsDelayGate.SetResult();
+        await refresh;
+
+        Assert.Same(zyxel, vm.SelectedDefinition);
+        Assert.Equal("zyxel", vm.SelectedDefinition?.Key);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsGroupAndHidesGroupedChildRuns()
     {
         var client = new FakeMasterControlClient();

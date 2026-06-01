@@ -496,6 +496,12 @@ public partial class CompareStepViewModel : ObservableObject
             // Always hash for the wizard's first cut — checksum compare is the safe default.
             // Tests can drive non-hash mode by setting pair.CompareMode = Fast.
             var hash = pair.CompareMode == CompareMode.Checksum;
+            ScanResultDto? knownEmptyRightManifest = null;
+
+            if (hash && pair.SyncMode == SyncMode.OneWayLeftToRight)
+            {
+                knownEmptyRightManifest = await TryRunEmptyDestinationCapacityGateAsync(pair, ct);
+            }
 
             LeftManifest = await RunScanStepAsync(
                 "Source scan",
@@ -505,13 +511,13 @@ public partial class CompareStepViewModel : ObservableObject
                 "Scanning left side...",
                 ct);
 
-            RightManifest = await RunScanStepAsync(
-                "Destination scan",
-                pair.RightPath,
-                hash,
-                allowMissingAsEmpty: true,
-                "Scanning right side...",
-                ct);
+            RightManifest = knownEmptyRightManifest ?? await RunScanStepAsync(
+                    "Destination scan",
+                    pair.RightPath,
+                    hash,
+                    allowMissingAsEmpty: true,
+                    "Scanning right side...",
+                    ct);
 
             PlanResult = await RunPlanStepAsync(pair, LeftManifest, RightManifest, ct);
 
@@ -543,6 +549,100 @@ public partial class CompareStepViewModel : ObservableObject
 
     private static string FormatCount(long count, string singular, string plural) =>
         $"{count:N0} {(count == 1 ? singular : plural)}";
+
+    private async Task<ScanResultDto?> TryRunEmptyDestinationCapacityGateAsync(
+        WizardPair pair,
+        CancellationToken ct)
+    {
+        ScanResultDto rightSizing;
+        try
+        {
+            rightSizing = await RunScanStepAsync(
+                "Destination capacity scan",
+                pair.RightPath,
+                hash: false,
+                allowMissingAsEmpty: true,
+                "Checking destination contents...",
+                ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (rightSizing is not { FileCount: 0, ErrorCount: 0 })
+            return null;
+
+        ScanResultDto leftSizing;
+        try
+        {
+            leftSizing = await RunScanStepAsync(
+                "Source size scan",
+                pair.LeftPath,
+                hash: false,
+                allowMissingAsEmpty: false,
+                "Checking source size...",
+                ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return rightSizing;
+        }
+
+        if (leftSizing.ErrorCount > 0 || leftSizing.TotalBytes <= 0)
+            return rightSizing;
+
+        await RunEmptyDestinationCapacityPreflightAsync(pair, leftSizing.TotalBytes, ct);
+        return rightSizing;
+    }
+
+    private async Task RunEmptyDestinationCapacityPreflightAsync(
+        WizardPair pair,
+        long sourceBytes,
+        CancellationToken ct)
+    {
+        const string operation = "Destination capacity check";
+        var subject = $"{pair.LeftPath} -> {pair.RightPath}";
+
+        try
+        {
+            StatusMessage = "Checking destination capacity...";
+            var result = await _client.PreflightAsync(new PreflightRequestDto(
+                ProfilePath: pair.ProfilePath,
+                LeftPath: pair.ProfilePath is null ? pair.LeftPath : null,
+                RightPath: pair.ProfilePath is null ? pair.RightPath : null,
+                PlanPath: null,
+                FolderPairId: pair.ProfilePath is null ? null : pair.Id,
+                EstimatedDestinationBytes: sourceBytes,
+                EstimatedDestinationReason: "the destination is empty, so the source file set"), ct);
+            var errors = result.Issues
+                .Where(i => string.Equals(i.Severity, "Error", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+            if (errors.Length > 0)
+                throw new InvalidOperationException(FormatPreflightIssueFailure(operation, subject, errors));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (InvalidOperationException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            throw new InvalidOperationException(FormatStepFailure(operation, subject, ex), ex);
+        }
+    }
 
     private async Task<ScanResultDto> RunScanStepAsync(
         string operation,
@@ -607,6 +707,26 @@ public partial class CompareStepViewModel : ObservableObject
         return string.IsNullOrWhiteSpace(subject)
             ? $"{operation} failed.{Environment.NewLine}{message}"
             : $"{operation} failed for {subject}.{Environment.NewLine}{message}";
+    }
+
+    private static string FormatPreflightIssueFailure(
+        string operation,
+        string subject,
+        IReadOnlyList<PreflightIssueDto> issues)
+    {
+        var details = string.Join(
+            Environment.NewLine,
+            issues.Select(issue =>
+            {
+                var subjectText = string.IsNullOrWhiteSpace(issue.Subject)
+                    ? ""
+                    : $" ({issue.Subject})";
+                return $"{issue.Code}{subjectText}: {issue.Message}";
+            }));
+
+        return string.IsNullOrWhiteSpace(subject)
+            ? $"{operation} failed.{Environment.NewLine}{details}"
+            : $"{operation} failed for {subject}.{Environment.NewLine}{details}";
     }
 
     private static string BuildErrorSummary(string? errorMessage)
@@ -721,7 +841,7 @@ public partial class CompareStepViewModel : ObservableObject
 
 public partial class PlanReviewStepViewModel : ObservableObject
 {
-    private static readonly IPlanSafetyGuard SafetyGuard = new SuspiciousBatchPlanSafetyGuard();
+    private IPlanSafetyGuard _safetyGuard = new SuspiciousBatchPlanSafetyGuard();
     private bool _suspendActionFilterRefresh;
 
     public SyncPlanReviewViewModel Review { get; } = new();
@@ -772,6 +892,13 @@ public partial class PlanReviewStepViewModel : ObservableObject
         new("Ignore", "Skip (ignore)")
     ];
     public ObservableCollection<PlanActionReasonFilterOption> ReasonFilters { get; } = [];
+
+    public void ConfigurePlanSafety(PlanSafetyGuardOptions options)
+    {
+        _safetyGuard = new SuspiciousBatchPlanSafetyGuard(options);
+        if (Review.HasPlan)
+            SafetyWarningText = BuildSafetyWarning(CurrentReviewSources());
+    }
 
     public void Load(PlanResultDto plan)
     {
@@ -1047,7 +1174,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(RightReviewHeaderText));
     }
 
-    private static string? BuildSafetyWarning(IReadOnlyList<SyncPlanReviewSource> sources)
+    private IReadOnlyList<SyncPlanReviewSource> CurrentReviewSources() =>
+        Review.Plans
+            .Select(p => new SyncPlanReviewSource(
+                p.PlanIndex,
+                p.FolderPairId,
+                p.FolderPairDisplayName,
+                p.Plan))
+            .ToArray();
+
+    private string? BuildSafetyWarning(IReadOnlyList<SyncPlanReviewSource> sources)
     {
         var warnings = sources
             .Select(source => new
@@ -1064,7 +1200,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         return warnings.Length == 0 ? null : string.Join(Environment.NewLine, warnings);
     }
 
-    private static string? BuildSafetyWarning(PlanResultDto plan)
+    private string? BuildSafetyWarning(PlanResultDto plan)
     {
         SyncPlan syncPlan;
         try
@@ -1085,7 +1221,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
             return null;
         }
 
-        var assessment = SafetyGuard.Assess(syncPlan);
+        var assessment = _safetyGuard.Assess(syncPlan);
         if (!assessment.IsBlocked)
             return null;
 

@@ -147,6 +147,11 @@ same-size overwrite waves, and suspicious new-extension waves in the current non
 Wizard-reviewed HTTP submissions may carry explicit safety approval as the human/operator
 escalation for a legitimate suspicious batch. Delete-wave checks are required when explicit delete
 actions become part of the plan model.
+Thresholds for the implemented suspicious-batch checks are operator-configurable through the master
+runtime configuration. Invalid threshold values must fail closed and must not silently disable or
+weaken the guard. A configured value of `0` is the explicit exception: it intentionally disables
+only that specific suspicious-plan guard field or threshold and must be surfaced clearly to the
+operator.
 
 ### SR-JOB-007 — Safety-sensitive artifacts fail closed
 

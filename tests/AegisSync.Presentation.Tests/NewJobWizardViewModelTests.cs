@@ -142,7 +142,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Review plan", vm.NextButtonText);
         Assert.True(vm.HasWizardStatus);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
-        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.Equal(3, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Equal(@"C:\scratch\out.plan.json", vm.PlanPath);
         Assert.Equal(3, vm.PlanReviewStep.Actions.Count);
@@ -246,7 +246,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.False(vm.ShowRunButton);
         Assert.Equal("Review plan", vm.NextButtonText);
         Assert.Equal(2, client.PreflightCalls.Count);
-        Assert.Equal(4, client.ScanCalls.Count);
+        Assert.Equal(6, client.ScanCalls.Count);
         Assert.Equal(2, client.PlanCalls.Count);
         Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
         Assert.DoesNotContain("plan review skipped", vm.WizardStatusText);
@@ -425,6 +425,43 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task RefreshProfiles_AppliesPlanSafetyConfigurationFromMasterHealth()
+    {
+        var client = new FakeMasterControlClient
+        {
+            Health = new MasterHealth(
+                "ok",
+                "master",
+                "8.0.0",
+                Configuration: new RuntimeConfigurationDto
+                {
+                    PlanSafety = new PlanSafetyGuardOptions
+                    {
+                        MinimumActionCountForNewExtensionWave = 100
+                    }
+                })
+        };
+
+        var vm = new NewJobWizardViewModel(client);
+        await vm.RefreshProfilesAsync();
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 50, CopyNew: 50, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 5000,
+            Actions: Enumerable.Range(1, 50)
+                .Select(i => new PlanActionDto(
+                    $"act-{i:0000}",
+                    $"photos/photo-{i:0000}.jpg",
+                    "CopyNew",
+                    "OnlyInLeft",
+                    100))
+                .ToArray()));
+
+        Assert.False(vm.PlanReviewStep.HasSafetyWarning);
+    }
+
+    [Fact]
     public async Task InitializeFreshDefinition_ClearsAllWizardTasksAndLocalDefinition()
     {
         var client = new FakeMasterControlClient();
@@ -528,7 +565,7 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         Assert.Single(client.PreflightCalls);
-        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.Equal(3, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Equal(1, client.ClearCompletedWizardTaskCalls);
         Assert.Empty(client.SaveProfileCalls);
@@ -564,7 +601,7 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         Assert.Single(client.PreflightCalls);
-        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.Equal(3, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Empty(client.SaveProfileCalls);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
@@ -679,7 +716,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.True(vm.ShowRunButton);
         Assert.Equal(2, vm.PlanReviewStep.Actions.Count);
         Assert.Equal(2, client.PreflightCalls.Count);
-        Assert.Equal(4, client.ScanCalls.Count);
+        Assert.Equal(6, client.ScanCalls.Count);
         Assert.Equal(2, client.PlanCalls.Count);
         Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
         Assert.Contains("2 action", vm.PlanReviewStep.Summary);
@@ -730,7 +767,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Photos", vm.JobName);
         Assert.Single(vm.PairsStep.JobPairs);
         Assert.Single(client.PreflightCalls);
-        Assert.Equal(2, client.ScanCalls.Count);
+        Assert.Equal(3, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);

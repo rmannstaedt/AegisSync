@@ -1,0 +1,75 @@
+using System.Text.Json.Nodes;
+
+namespace AegisSync.Service.Configuration;
+
+public sealed class RuntimeConfigurationStore :
+    IPlanSafetyGuardOptionsProvider,
+    IDestinationSpaceSchedulerOptionsProvider
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        WriteIndented = true
+    };
+
+    private readonly object _gate = new();
+    private readonly string _configPath;
+    private RuntimeConfigurationDto _current;
+
+    public RuntimeConfigurationStore(string configPath, RuntimeConfigurationDto initialConfiguration)
+    {
+        _configPath = configPath;
+        _current = initialConfiguration.Validate();
+    }
+
+    public PlanSafetyGuardOptions PlanSafetyOptions => GetSnapshot().PlanSafety;
+    public DestinationSpaceSchedulerOptions DestinationSpaceOptions => GetSnapshot().DestinationSpace;
+
+    public RuntimeConfigurationDto GetSnapshot()
+    {
+        lock (_gate)
+        {
+            return _current;
+        }
+    }
+
+    public RuntimeConfigurationDto Update(RuntimeConfigurationDto configuration, CancellationToken ct = default)
+    {
+        var normalized = configuration.Validate();
+        lock (_gate)
+        {
+            Persist(normalized, ct);
+            _current = normalized;
+            return _current;
+        }
+    }
+
+    private void Persist(RuntimeConfigurationDto configuration, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+
+        var directory = Path.GetDirectoryName(_configPath);
+        if (!string.IsNullOrWhiteSpace(directory))
+            Directory.CreateDirectory(directory);
+
+        var root = LoadExistingRoot();
+        root["planSafety"] = JsonSerializer.SerializeToNode(configuration.PlanSafety, JsonOptions);
+        root["destinationSpace"] = JsonSerializer.SerializeToNode(configuration.DestinationSpace, JsonOptions);
+
+        var tempPath = _configPath + ".tmp";
+        File.WriteAllText(tempPath, root.ToJsonString(JsonOptions));
+        File.Move(tempPath, _configPath, overwrite: true);
+    }
+
+    private JsonObject LoadExistingRoot()
+    {
+        if (!File.Exists(_configPath))
+            return new JsonObject();
+
+        var node = JsonNode.Parse(File.ReadAllText(_configPath));
+        if (node is JsonObject obj)
+            return obj;
+
+        throw new InvalidDataException("Service configuration must be a JSON object.");
+    }
+}

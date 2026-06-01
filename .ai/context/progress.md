@@ -21,7 +21,8 @@ Recent code-review hardening is also in the current tree:
 - Preflight checks destination free space through the nearest existing parent/root even when the
   destination folder does not exist.
 - Destination-space proof is a hard Application-owned gate before CLI `execute` or master submit
-  processing creates runnable copy work. It models staging peaks, a 1 MB post-step buffer,
+  processing creates runnable copy work. It models staging peaks, the configured post-step buffer
+  (1 MB by default),
   ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing. Missing
   source sizes, unreadable free space, insufficient projected space, or safety that requires
   currently unsupported action reordering blocks the run.
@@ -70,7 +71,7 @@ The repository was clean at the start of the 2026-05-31 documentation refresh.
   current and last-minute MB/s, cautious sequential ETA with confidence/ranges, paused ETA display,
   and WPF formatting/display.
 - **Phase 9.2** — Application-owned destination-space proof before preflight/execution for current
-  copy plans, including staging peaks, a 1 MB post-step buffer, ignored/report-only actions,
+  copy plans, including staging peaks, the configured post-step buffer (1 MB by default), ignored/report-only actions,
   shrinking overwrites, nearest-existing-parent probing, and hard CLI/master execution blocking
   when proof fails or would require reordered execution.
 
@@ -90,6 +91,11 @@ The repository was clean at the start of the 2026-05-31 documentation refresh.
 - Runtime details exposes `Clear setup` for explicit previewed cleanup of submit queue records,
   job/run history, scratch artifacts, endpoint job/result artifacts, saved profiles, and
   deep-verification reports, including marker-proven empty owned-root removal.
+- The gear menu exposes `Configuration` for master runtime safety policy. It edits suspicious-plan
+  thresholds and the destination free-space buffer through the master HTTP control channel, so WPF
+  plan-review warnings and master submission blocking use the same values. Suspicious-plan guard
+  fields use `0` as the explicit disable value for that guard/threshold; the destination buffer uses
+  `0` for no extra buffer while space proof still runs.
 
 ## CLI Surface Today
 

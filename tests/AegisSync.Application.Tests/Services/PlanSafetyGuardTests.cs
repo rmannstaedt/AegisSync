@@ -125,6 +125,45 @@ public sealed class PlanSafetyGuardTests
         Assert.False(assessment.IsBlocked);
     }
 
+    [Fact]
+    public void Assess_ZeroGuardThresholds_DisableSuspiciousPlanGuards()
+    {
+        var overwriteActions = Enumerable.Range(1, 20)
+            .Select(i => Action(i, SyncActionType.CopyOverwrite) with
+            {
+                ExpectedSizeBytes = 10_000,
+                ExpectedDestinationSizeBytes = 10_000
+            });
+        var copyNewActions = Enumerable.Range(21, 20)
+            .Select(i => Action(i, SyncActionType.CopyNew) with
+            {
+                RelativePath = RelativeFilePath.Parse($"file-{i}.locked")
+            });
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-1",
+            LeftRoot = @"C:\Left",
+            RightRoot = @"D:\Right",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            Actions = overwriteActions.Concat(copyNewActions).ToArray()
+        };
+        var guard = new SuspiciousBatchPlanSafetyGuard(new PlanSafetyGuardOptions
+        {
+            MinimumActionCountForOverwriteWave = 0,
+            MaximumOverwriteRatio = 0,
+            MaximumOverwriteBytes = 0,
+            MinimumActionCountForNewExtensionWave = 0,
+            MaximumSingleExtensionNewFileRatio = 0,
+            MinimumActionCountForSameSizeOverwriteWave = 0,
+            MaximumSameSizeOverwriteRatio = 0
+        });
+
+        var assessment = guard.Assess(plan);
+
+        Assert.False(assessment.IsBlocked);
+        Assert.Empty(assessment.Findings);
+    }
+
     private static SyncPlan Plan(int count, SyncActionType actionType) => new()
     {
         RunIdCandidate = "run-1",
