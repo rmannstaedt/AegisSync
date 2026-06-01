@@ -47,6 +47,27 @@ Explain why.
 
 What the structure should look like after the plan is complete.
 
+## Final User Test Instructions
+
+How the user can test the fully implemented result after the plan is complete.
+
+Keep these instructions concrete and update them before closing or archiving the plan.
+The runner must surface this section in the final response under **How To Test The Completed Plan**.
+
+Include:
+
+- Prerequisites/setup:
+- User actions or CLI commands:
+- Expected successful result:
+- Expected safety/failure result, if relevant:
+- Artifacts, reports, logs, or UI state to inspect:
+- Cleanup/reset steps:
+- Post-completion user test: Mandatory. This is not a runner-blocking gate because the runner has
+  no remaining implementation work after plan completion.
+
+If no meaningful manual test exists, state that directly and list the automated verification
+commands that prove the completed result.
+
 ## Correct Ownership / Boundary
 
 State the target owner, layer, component, service, contract, or boundary.
@@ -114,6 +135,10 @@ Open questions are decision gates. Codex must ask the user for input before impl
 The runner may continue automatically from one stage to the next only when the completed stage explicitly allows it,
 verification passes, and no stop condition applies.
 
+Before the plan is completed or archived, the runner must update **Final User Test Instructions**
+so the user knows exactly how to test the fully implemented result and whether that user test is
+mandatory after completion.
+
 ## Runner State
 
 Next stage: Stage 1 — <Name>
@@ -176,6 +201,8 @@ Documentation impact:
 
 Follow-on actions:
 
+Final user test instructions impact:
+
 Completion criteria:
 
 Runner completion/update:
@@ -185,6 +212,7 @@ Runner completion/update:
 - Tests added or updated:
 - Verification run:
 - Verification result:
+- Final user test instructions updated:
 - Deviations from plan:
 - New risks or assumptions:
 - New open questions:
@@ -228,6 +256,8 @@ Documentation impact:
 
 Follow-on actions:
 
+Final user test instructions impact:
+
 Completion criteria:
 
 Runner completion/update:
@@ -237,6 +267,7 @@ Runner completion/update:
 - Tests added or updated:
 - Verification run:
 - Verification result:
+- Final user test instructions updated:
 - Deviations from plan:
 - New risks or assumptions:
 - New open questions:
@@ -247,6 +278,10 @@ Runner completion/update:
 Builds, tests, focused test filters, static analysis, analyzer/nullable/compiler warning checks, and manual scenarios.
 
 Do not claim verification passed unless it was actually run.
+
+Automated verification must be paired with the final user test instructions above before the plan is
+closed. The final user-facing runner report must tell the user how to test the completed result and
+state that the post-completion user test is mandatory.
 
 ## Follow-on Reviews and Documentation
 

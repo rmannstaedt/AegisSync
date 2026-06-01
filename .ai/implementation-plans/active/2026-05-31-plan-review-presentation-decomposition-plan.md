@@ -91,6 +91,61 @@ Potential structure:
 
 Names may change if existing local conventions suggest better ones.
 
+## Final User Test Instructions
+
+After this plan is fully implemented, the runner must surface these instructions under
+**How To Test The Completed Plan**.
+
+Prerequisites/setup:
+
+- Build the solution and run the normal automated verification listed in this plan.
+- Start the master and endpoint service hosts with a temporary development configuration, then
+  start `AegisSync.Presentation.Wpf` against the master HTTP URL.
+- Use or create a named job with multiple enabled folder pairs if possible, and test data that
+  produces a mixed plan: `CopyNew`, `CopyOverwrite`, right-only/report-only rows, ignored rows,
+  nested folders, and at least one suspicious-batch or safety-warning scenario when practical.
+
+User actions:
+
+1. Open the WPF Jobs page, select the test named job, and start `Run`.
+2. Continue through scan/preflight/plan preparation until the combined plan-review screen opens.
+3. In both `Grouped by Folder` and `Folder tree` modes, confirm the same rows, hierarchy, counts,
+   ordering, and summaries as before the refactor.
+4. Use path/action/reason/approval filters and search. Confirm visible rows, filter options,
+   counts, and selected-row details remain correct.
+5. Expand/collapse folders, change filters, select rows, and switch review modes. Confirm selection
+   and collapse behavior are preserved where the current UI preserves them.
+6. Toggle selected actions between `Process` and `Ignore`, then confirm row text, details, summary
+   counts, warnings, and command enablement update correctly.
+7. Detach the review window and repeat a smaller filter/selection/action-toggle pass. Confirm the
+   detached and embedded review surfaces stay coherent.
+8. Submit the run from the final `Run` command and confirm the job appears on the Jobs page with
+   the expected submitted actions.
+
+Expected successful result:
+
+- The plan-review experience behaves the same as before the decomposition.
+- No backend policy decisions move into Presentation; safety warnings and action decisions still
+  reflect Application/master-provided facts.
+- No binding names, command enablement, row text, warning text, or approval persistence regressions
+  are visible to the user.
+
+Artifacts/UI state to inspect:
+
+- WPF combined plan-review screen, detached review window, final run summary, and Jobs page.
+- The generated plan artifacts if action approval persistence looks suspicious.
+- Presentation tests for the extracted helper classes and existing wizard view-model tests.
+
+Cleanup/reset:
+
+- Cancel or finish the test run, then use WPF `Runtime details > Clear setup` for temporary
+  scratch/jobs/endpoint-job artifacts, or delete only the temporary development folders created for
+  this test.
+
+Post-completion user test: Mandatory. This is not a runner-blocking gate because the runner has no
+remaining implementation work after plan completion, but the final runner report must make clear
+that the user is expected to perform this acceptance test.
+
 ## Correct Ownership / Boundary
 
 - Application/master: plan policy, action classification, safety decisions, suspicious-batch guard, execution eligibility.
@@ -136,7 +191,8 @@ After each stage:
 2. update Runner State;
 3. record verification;
 4. classify the end-of-stage user action as blocking or non-blocking;
-5. continue automatically to the next stage when verification passes and no blocking action remains.
+5. keep **Final User Test Instructions** current;
+6. continue automatically to the next stage when verification passes and no blocking action remains.
 
 Open questions are decision gates. Ask the user before implementing behavior that depends on them.
 Questions with accepted defaults in this plan are non-blocking unless implementation evidence contradicts
@@ -544,7 +600,9 @@ Concrete steps:
 
 1. Use `.ai/skills/documentation-refresh.md` if source structure changed materially.
 2. Document the plan-review helper structure as a Presentation/MVVM convention only if useful.
-3. Archive or close this active plan when complete.
+3. Update **Final User Test Instructions** if the implemented structure changes the WPF test path,
+   expected behavior, or cleanup steps.
+4. Archive or close this active plan when complete.
 
 Behavior that must stay unchanged:
 
@@ -581,6 +639,7 @@ Follow-on:
 Completion criteria:
 
 - Documentation is either updated or explicitly deemed unnecessary.
+- Final user test instructions are accurate and are surfaced in the runner's completion report.
 
 Runner completion update:
 
@@ -593,6 +652,8 @@ Runner completion update:
 - Run Presentation tests after each stage.
 - Run full solution tests before closing if production source changed.
 - Use manual WPF verification only if binding or layout behavior appears affected.
+- Before closing the plan, provide the user with the final manual test procedure for the completed
+  plan-review behavior and state that the post-completion user test is mandatory.
 
 ## Follow-on Reviews and Documentation
 
@@ -619,3 +680,6 @@ that they are unsafe or incompatible with the codebase.
 - 2026-06-01: Updated runner gates for explicit end-of-stage user-action classification. Stages
   now auto-continue when verification passes and no concrete blocking action remains; suggested
   answers are recorded as non-blocking defaults.
+- 2026-06-01: Added mandatory post-completion user test instructions. The runner must surface
+  these instructions when the plan is fully implemented; the test is mandatory for user acceptance
+  but is not a runner-blocking gate after implementation is complete.

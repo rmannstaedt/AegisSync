@@ -26,7 +26,8 @@ public class StagedTransferExecutorTests
         SyncPlan plan,
         IPathAllowlist allowlist,
         Action<FakeFileSystem>? seed = null,
-        Func<StageOutcome, FakeFileSystem, Task>? onBeforeEndpointPump = null)
+        Func<StageOutcome, FakeFileSystem, Task>? onBeforeEndpointPump = null,
+        IJobPauseController? pauseController = null)
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(LeftRoot);
@@ -64,6 +65,7 @@ public class StagedTransferExecutorTests
             resultReader,
             clock,
             options,
+            pauseController: pauseController,
             endpointClaimLog: claimLog);
         var eventLog = new FakeActionEventLog();
         var job = new JobHandle
@@ -223,6 +225,103 @@ public class StagedTransferExecutorTests
         Assert.True(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "a.bin")));
         Assert.True(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "b.bin")));
         Assert.True(harness.Fs.HasFile(System.IO.Path.Combine(RightRoot, "c.bin")));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_MultipleActions_StartsNextActionOnlyAfterPreviousFinalizes()
+    {
+        var a = "alpha"u8.ToArray();
+        var b = "beta"u8.ToArray();
+        var c = "gamma"u8.ToArray();
+        var plan = PlanWith(
+            CopyAction("act-0001", "a.bin", a),
+            CopyAction("act-0002", "b.bin", b),
+            CopyAction("act-0003", "c.bin", c));
+
+        var harness = Build(plan, new PathAllowlist([RightRoot]), seed =>
+        {
+            seed.AddFile(System.IO.Path.Combine(LeftRoot, "a.bin"), a, T1);
+            seed.AddFile(System.IO.Path.Combine(LeftRoot, "b.bin"), b, T1);
+            seed.AddFile(System.IO.Path.Combine(LeftRoot, "c.bin"), c, T1);
+        });
+
+        await harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+
+        var events = harness.EventLog.Events;
+        var firstFinalized = events.FindIndex(e =>
+            e.ActionId == "act-0001" && e.ToState == ActionState.Finalized);
+        var secondStarted = events.FindIndex(e => e.ActionId == "act-0002");
+        var secondFinalized = events.FindIndex(e =>
+            e.ActionId == "act-0002" && e.ToState == ActionState.Finalized);
+        var thirdStarted = events.FindIndex(e => e.ActionId == "act-0003");
+
+        Assert.True(firstFinalized >= 0);
+        Assert.True(secondStarted > firstFinalized);
+        Assert.True(secondFinalized >= 0);
+        Assert.True(thirdStarted > secondFinalized);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_PauseControllerBlocksBetweenActionsBeforeNextActionStarts()
+    {
+        var a = "alpha"u8.ToArray();
+        var b = "beta"u8.ToArray();
+        var pause = new BlockingSecondWaitPauseController();
+        var plan = PlanWith(
+            CopyAction("act-0001", "a.bin", a),
+            CopyAction("act-0002", "b.bin", b));
+
+        var harness = Build(
+            plan,
+            new PathAllowlist([RightRoot]),
+            seed =>
+            {
+                seed.AddFile(System.IO.Path.Combine(LeftRoot, "a.bin"), a, T1);
+                seed.AddFile(System.IO.Path.Combine(LeftRoot, "b.bin"), b, T1);
+            },
+            pauseController: pause);
+
+        var executeTask = harness.Executor.ExecuteAsync(harness.Job, EndpointJobs);
+        await pause.SecondWaitEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Contains(harness.EventLog.Events, e =>
+            e.ActionId == "act-0001" && e.ToState == ActionState.Finalized);
+        Assert.DoesNotContain(harness.EventLog.Events, e => e.ActionId == "act-0002");
+
+        pause.ReleaseSecondWait();
+        await executeTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Contains(harness.EventLog.Events, e =>
+            e.ActionId == "act-0002" && e.ToState == ActionState.Finalized);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_CancelRequestedBetweenActionsStopsBeforeNextActionStarts()
+    {
+        var a = "alpha"u8.ToArray();
+        var b = "beta"u8.ToArray();
+        var cancel = new CancelOnSecondActionGateController();
+        var plan = PlanWith(
+            CopyAction("act-0001", "a.bin", a),
+            CopyAction("act-0002", "b.bin", b));
+
+        var harness = Build(
+            plan,
+            new PathAllowlist([RightRoot]),
+            seed =>
+            {
+                seed.AddFile(System.IO.Path.Combine(LeftRoot, "a.bin"), a, T1);
+                seed.AddFile(System.IO.Path.Combine(LeftRoot, "b.bin"), b, T1);
+            },
+            pauseController: cancel);
+
+        var ex = await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            harness.Executor.ExecuteAsync(harness.Job, EndpointJobs));
+
+        Assert.Contains("Cancelled via control channel", ex.Message);
+        Assert.Contains(harness.EventLog.Events, e =>
+            e.ActionId == "act-0001" && e.ToState == ActionState.Finalized);
+        Assert.DoesNotContain(harness.EventLog.Events, e => e.ActionId == "act-0002");
     }
 
     [Fact]
@@ -415,5 +514,52 @@ public class StagedTransferExecutorTests
         var last = harness.EventLog.Events[^1];
         Assert.Equal(ActionState.Failed, last.ToState);
         Assert.Contains("not supported", last.Message);
+    }
+
+    private sealed class BlockingSecondWaitPauseController : IJobPauseController
+    {
+        private readonly TaskCompletionSource _secondWaitEntered =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _releaseSecondWait =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _waitCalls;
+
+        public TaskCompletionSource SecondWaitEntered => _secondWaitEntered;
+
+        public bool IsPaused(string runId) => !_releaseSecondWait.Task.IsCompleted &&
+            _secondWaitEntered.Task.IsCompleted;
+
+        public bool IsCancelRequested(string runId) => false;
+        public void Pause(string runId) { }
+        public void Resume(string runId) => ReleaseSecondWait();
+        public void RequestCancel(string runId) => ReleaseSecondWait();
+
+        public async Task WaitWhilePausedAsync(string runId, CancellationToken ct)
+        {
+            var call = Interlocked.Increment(ref _waitCalls);
+            if (call != 2)
+                return;
+
+            _secondWaitEntered.TrySetResult();
+            await _releaseSecondWait.Task.WaitAsync(ct);
+        }
+
+        public void ReleaseSecondWait() => _releaseSecondWait.TrySetResult();
+    }
+
+    private sealed class CancelOnSecondActionGateController : IJobPauseController
+    {
+        private int _cancelChecks;
+        private bool _explicitCancelRequested;
+
+        public bool IsPaused(string runId) => false;
+
+        public bool IsCancelRequested(string runId) =>
+            _explicitCancelRequested || Interlocked.Increment(ref _cancelChecks) >= 3;
+
+        public void Pause(string runId) { }
+        public void Resume(string runId) { }
+        public void RequestCancel(string runId) => _explicitCancelRequested = true;
+        public Task WaitWhilePausedAsync(string runId, CancellationToken ct) => Task.CompletedTask;
     }
 }

@@ -9,6 +9,7 @@ public sealed class MasterPlanSubmissionService
     private readonly IMarkdownReportWriter _markdownReportWriter;
     private readonly IJsonReportWriter _jsonReportWriter;
     private readonly IPlanSafetyGuard _planSafetyGuard;
+    private readonly DestinationSpaceScheduler _destinationSpaceScheduler;
 
     public MasterPlanSubmissionService(
         IJobStore jobStore,
@@ -17,6 +18,7 @@ public sealed class MasterPlanSubmissionService
         ReportBuilder reportBuilder,
         IMarkdownReportWriter markdownReportWriter,
         IJsonReportWriter jsonReportWriter,
+        DestinationSpaceScheduler destinationSpaceScheduler,
         IPlanSafetyGuard? planSafetyGuard = null)
     {
         _jobStore = jobStore;
@@ -25,6 +27,7 @@ public sealed class MasterPlanSubmissionService
         _reportBuilder = reportBuilder;
         _markdownReportWriter = markdownReportWriter;
         _jsonReportWriter = jsonReportWriter;
+        _destinationSpaceScheduler = destinationSpaceScheduler ?? throw new ArgumentNullException(nameof(destinationSpaceScheduler));
         _planSafetyGuard = planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard();
     }
 
@@ -84,6 +87,19 @@ public sealed class MasterPlanSubmissionService
                 "Plan blocked by suspicious-batch guard: " +
                 string.Join("; ", safety.Findings.Select(f => $"{f.Code}: {f.Message}")),
                 cancellationToken);
+        }
+
+        if (DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
+        {
+            var destinationSpace = _destinationSpaceScheduler.Schedule(plan);
+            if (!destinationSpace.IsSafe || destinationSpace.RequiresReordering)
+            {
+                return await FailBeforeExecutionWithJobArtifactAsync(
+                    request,
+                    plan,
+                    DestinationSpaceScheduler.FormatBlockReason(destinationSpace),
+                    cancellationToken);
+            }
         }
 
         JobHandle job;

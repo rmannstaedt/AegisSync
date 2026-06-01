@@ -1,10 +1,10 @@
 # Implementation Plan: Staged Execution Scheduling Boundaries
 
-Status: Active
+Status: Completed
 Created: 2026-05-31
 Last updated: 2026-06-01
 Owner/context: AegisSync Phase 9.2/9.3 safety and concurrency planning
-Plan file: `.ai/implementation-plans/active/2026-05-31-staged-execution-scheduling-boundaries-plan.md`
+Plan file: `.ai/implementation-plans/completed/2026-05-31-staged-execution-scheduling-boundaries-plan.md`
 
 ## Related Docs
 
@@ -131,15 +131,18 @@ questions are blocking before non-sequential execution may be implemented or ena
 
 ## Runner State
 
-- Next stage: Stage 1 - Characterize and Draw Scheduling Boundaries
-- Last runner update: None yet
-- Stage 1 status: Pending
-- Stage 2 status: Pending
-- Stage 3 status: Pending
-- Stage 4 status: Pending
-- Stage 5 status: Pending
-- Stage 6 status: Pending
-- Notes: Stage 1 is behavior-preserving and may proceed without answering the Phase 9.3 concurrency-limit question. Stage 3 must not enable actual parallel execution until the user approves the concurrency policy.
+- Next stage: None - plan completed
+- Last runner update: 2026-06-01 - Stage 6 documentation refresh completed and plan archived.
+- Stage 1 status: Complete
+- Stage 2 status: Complete
+- Stage 3 status: Complete
+- Stage 4 status: Complete
+- Stage 5 status: Complete
+- Stage 6 status: Complete
+- Notes: Destination-space proof is now a required execution dependency for CLI `execute` and
+  master submit processing. Stage 4 policy is a single ordered operation track plus a single
+  ordered validation track; actual non-sequential execution remains deferred until durable
+  in-flight state, destination-space back-pressure, and progress projection are implemented.
 
 ## End-of-Stage Gates
 
@@ -158,7 +161,7 @@ questions are blocking before non-sequential execution may be implemented or ena
 
 ### Stage 1 - Characterize and Draw Scheduling Boundaries
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -236,7 +239,7 @@ Runner completion update:
 
 ### Stage 2 - Add Destination-Space Scheduling Component
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No, unless implementation discovers a policy gap not covered by the Phase 9.2 plan.
 
@@ -316,7 +319,7 @@ Runner completion update:
 
 ### Stage 3 - Introduce Sequential Staged Execution Scheduler Seam
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -392,7 +395,7 @@ Runner completion update:
 
 ### Stage 4 - Gate Bounded Concurrency Design
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: Yes. Confirm concurrency limits, default behavior, and whether concurrency is opt-in or default for Phase 9.3.
 
@@ -473,7 +476,7 @@ Runner completion update:
 
 ### Stage 5 - Code Review Follow-up
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -540,7 +543,7 @@ Runner completion update:
 
 ### Stage 6 - Documentation Refresh
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -653,3 +656,97 @@ Expected documentation updates:
 - 2026-06-01: Updated runner gates for explicit end-of-stage user-action classification. Stages
   now auto-continue when verification passes and no concrete blocking action remains, except the
   Stage 4 bounded-concurrency policy decision, which remains explicitly blocking.
+- 2026-06-01: Stage 1 complete. Added staged-transfer characterization tests in
+  `tests/AegisSync.Application.Tests/Services/StagedTransferExecutorTests.cs` for sequential
+  multi-action ordering, pause blocking between actions, and cancel-before-next-action behavior.
+  No production behavior was changed. Targeted verification
+  `dotnet test tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj -nodeReuse:false`
+  passed with 274 tests. Full verification `dotnet test AegisSync.slnx -nodeReuse:false` passed
+  with Domain 62, Application 274, Infrastructure 100 passed/1 skipped, Presentation 130, Service
+  42, and WPF smoke tests 2 skipped. Proposed Application seams remain: a destination-space
+  scheduler owns free-space/action-order policy; a staged execution scheduler owns action dispatch
+  and pause/cancel/concurrency gates; the staged transfer executor remains the per-action component
+  for staging, checksum proof, endpoint polling, and result-to-action-state mapping. No blocking
+  user action. Continuing automatically to Stage 2.
+- 2026-06-01: Stage 2 complete. Added
+  `src/AegisSync.Application/Services/DestinationSpaceScheduler.cs` as an Application-owned hard
+  destination-space proof for approved copy actions. The scheduler accounts for destination-volume
+  staging peaks, a 1 MiB minimum free-space buffer after each simulated step, ignored actions,
+  report-only actions, missing destination folders via nearest-existing-parent probing, shrinking
+  overwrites, and independent destination roots. `PreflightService`, CLI execute, and master plan
+  submission now block when destination-space safety cannot be proved. If the scheduler can prove
+  safety only by reordering actions, Stage 2 blocks with `PREFLIGHT_DESTINATION_SPACE_REORDER_REQUIRED`
+  / the matching execution failure instead of silently allowing a run that the current executor
+  would still execute in reviewed plan order. This leaves an explicit execution-order UX/follow-up
+  for later scheduler work without changing run order in this stage. Added Application tests for
+  scheduler behavior, preflight reorder-required blocking, and master submission failure artifacts;
+  added `tests/AegisSync.Cli.Tests/AssemblyInfo.cs` to disable parallel CLI tests because existing
+  CLI tests redirect global console streams. Verification:
+  `dotnet test tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj -nodeReuse:false`
+  passed with 283 tests; `dotnet test AegisSync.slnx -nodeReuse:false` passed with Domain 62,
+  Application 283, Infrastructure 100 passed/1 skipped, Presentation 130, Service 42, and WPF smoke
+  tests 2 skipped; `dotnet test tests/AegisSync.Cli.Tests/AegisSync.Cli.Tests.csproj -nodeReuse:false`
+  passed with 7 tests; `git diff --check` passed with line-ending warnings only. No blocking user
+  action. Continuing automatically to Stage 3.
+- 2026-06-01: Stage 3 complete. Added
+  `src/AegisSync.Application/Services/StagedExecutionScheduler.cs` with
+  `IStagedExecutionScheduler` and `SequentialStagedExecutionScheduler`. The scheduler now owns
+  run-level action dispatch and the between-action pause/cancel gate. `StagedTransferExecutor`
+  delegates action iteration to the scheduler and remains responsible for per-action staging,
+  source checksum proof, endpoint result polling, and action-state/failure mapping. No parallel
+  execution was enabled and existing constructor behavior is preserved by defaulting to the
+  sequential scheduler. Added
+  `tests/AegisSync.Application.Tests/Services/SequentialStagedExecutionSchedulerTests.cs` for
+  scheduler order, pause blocking, and cancel-before-next-action behavior. Verification:
+  `dotnet test tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj -nodeReuse:false`
+  passed with 286 tests; `dotnet test AegisSync.slnx -nodeReuse:false` passed with Domain 62,
+  Application 286, Infrastructure 100 passed/1 skipped, Presentation 130, Service 42, and WPF smoke
+  tests 2 skipped; `dotnet test tests/AegisSync.Cli.Tests/AegisSync.Cli.Tests.csproj -nodeReuse:false`
+  passed with 7 tests; `git diff --check` passed with line-ending warnings only. User action
+  required before Stage 4: confirm concurrency limits, default behavior, and whether bounded
+  concurrency is opt-in or default for Phase 9.3.
+- 2026-06-01: Stage 4 complete. User confirmed the bounded-concurrency policy as pipelined staged
+  execution rather than broad parallel file operations. Initial Phase 9.3 target: one ordered
+  operation/staging track and one ordered endpoint validation/finalization track, both in the
+  approved plan order. Operations may advance ahead of validations, but validations must not
+  overtake earlier approved actions. Destination-space handling should use scheduler back-pressure:
+  if projected free space would grow too tight because staged actions are queued/in flight, dispatch
+  of further staging pauses while endpoint validation/finalization continues. The user-facing file
+  report remains ordered exactly as approved and should use one derived status column, with labels
+  equivalent to skipped/ready/transferring/validating/OK/failed rather than separate operation and
+  validation columns. A durable scheduler-side in-flight state artifact is required before enabling
+  non-sequential execution, complementing the endpoint's incoming/working/completed/failed claim
+  flow. Progress/ETA may initially be approximate but should be refined to represent the operation
+  and validation pipeline as precisely as practical. Endpoint multi-threaded validation is a
+  possible later performance option, but not part of the first pipelined default. No production
+  non-sequential execution was enabled in Stage 4 because durable in-flight scheduler state and
+  concurrent progress/recovery support are not implemented yet. No blocking user action. Continuing
+  automatically to Stage 5 code review.
+- 2026-06-01: Stage 5 code-review pass started and found a blocking safety wiring issue:
+  `MasterPlanSubmissionService` and CLI `ExecuteCommand.Build` treat `DestinationSpaceScheduler`
+  as optional, and the execution paths skip the hard destination-space proof when it is not supplied.
+  Production composition currently wires it, but the contract allows future execution hosts/tests to
+  bypass Phase 9.2 by omission. Recommended fix: make destination-space scheduling/proofing a
+  required execution dependency, or provide a required `IDestinationSpaceScheduler` abstraction with
+  an explicit test-only/no-op implementation only where a test intentionally does not exercise
+  execution safety. User action required: approve fixing this review finding before Stage 5 can be
+  marked complete and before documentation refresh continues.
+- 2026-06-01: Stage 5 complete. User confirmed that AegisSync must not allow execution when
+  destination-space safety cannot be proved. `MasterPlanSubmissionService` now requires
+  `DestinationSpaceScheduler`; CLI `ExecuteCommand.Build` also requires it and throws if it is
+  omitted. Execution gates always run the destination-space proof for space-affecting actions.
+  Tests now provide explicit generous fake space only when the test is not exercising the space
+  gate, and plan fixtures include expected source sizes where execution should proceed.
+  Verification passed:
+  `dotnet test tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj -nodeReuse:false`
+  with 286 tests; `dotnet test tests/AegisSync.Cli.Tests/AegisSync.Cli.Tests.csproj -nodeReuse:false`
+  with 7 tests; `dotnet test AegisSync.slnx -nodeReuse:false`; and `git diff --check` with
+  line-ending warnings only. No blocking user action. Continuing automatically to Stage 6.
+- 2026-06-01: Stage 6 complete. Documentation was refreshed to reflect the implemented hard
+  destination-space execution gate and the accepted Phase 9.3 ordered-pipeline policy. Updated
+  `README.md`, `docs/PROJECT-GUIDE.md`, `docs/AegisSync-ImplementationPlan.md`,
+  `docs/AegisSync-SystemArchitecture.md`, `docs/AegisSync-CliReference.md`,
+  `docs/AegisSync-Performance-Evaluation-Design.md`, `.ai/context/architecture.md`,
+  `.ai/context/decisions.md`, `.ai/context/progress.md`, and `.ai/context/HANDOFF.md`.
+  The plan was moved to `.ai/implementation-plans/completed/` and `AegisSync.slnx` was updated so
+  Visual Studio shows it under completed. No blocking user action. Plan complete.

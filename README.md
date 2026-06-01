@@ -52,6 +52,8 @@ AEGIS
 - Deep verification can checksum all files when needed.
 - Staged payloads are not trusted until a ready marker exists.
 - Receiver-side finalization requires successful destination-local checksum verification.
+- Destination-space safety is proved before execution for copy actions; execution is blocked when
+  required source sizes, destination free space, or the current approved order cannot be proved safe.
 - Safety-affecting artifact values fail closed: invalid plan approvals or profile enum values are rejected rather than silently defaulted.
 - Jobs are resumable at job level.
 - Interrupted individual file transfers may be redone from the beginning.
@@ -241,10 +243,11 @@ progress/ETA are implemented for the current product surface. Recent safety hard
 strict plan/profile enum parsing, terminal `Failed` job status, source-checksum proof before staged
 execution, case-only name-conflict report actions, durable failed-submission artifacts, streaming
 directory enumeration, reference-aware scratch cleanup, explicit previewed `Clear setup` with
-owned-root marker proof, and CLI `execute` job-status persistence. The primary GUI review surface now prepares all enabled folder
+owned-root marker proof, hard destination-space proof before CLI/master execution, and CLI `execute`
+job-status persistence. The primary GUI review surface now prepares all enabled folder
 pairs, presents one combined run-level review, and starts execution with a final `Run` command after
-approval. The next planned product slices are Phase 9.2
-destination-space preflight scheduling and Phase 9.3 bounded concurrent staged execution.
+approval. The next planned product slices are remaining Phase 9.2 execution-order polish for
+space-releasing plans and Phase 9.3 bounded concurrent staged execution.
 Active implementation plans, when present, live under `.ai/implementation-plans/active/`.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 

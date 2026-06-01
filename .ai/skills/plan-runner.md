@@ -1,4 +1,4 @@
-# Skill: Implementation Plan Runner
+# Skill: Plan Runner
 
 Use this skill to execute a persistent implementation plan stage by stage.
 
@@ -22,6 +22,7 @@ It should:
 * execute the plan one stage at a time;
 * update the plan after each completed stage;
 * run or recommend the stage’s verification;
+* keep and surface final user test instructions for the fully implemented plan result;
 * stop at required decision, explicit approval, manual testing, or verification gates;
 * continue automatically to the next stage when no blocking action remains;
 * trigger follow-on skills such as `code-review`, `documentation-refresh`, or `architecture-review` when the plan calls for them.
@@ -95,6 +96,7 @@ Check:
 * assumptions still match current code, tests, docs, and git status;
 * affected files/classes still exist or have obvious current equivalents;
 * prior stages marked complete appear to be reflected in the code;
+* the plan contains final user test instructions, or the current run will add them before the plan is completed;
 * the working tree state is understood.
 
 If the plan is stale, ambiguous, contradicted by current code, or missing important decisions, stop and ask the user before implementing.
@@ -131,7 +133,8 @@ For each stage:
 7. Run or recommend the stage’s verification.
 8. Update the implementation plan with results.
 9. Classify the end-of-stage user action as described in **End-of-Stage Action Classification**.
-10. Continue automatically to the next stage when no blocking action remains and the next stage is clear.
+10. If this is the final implementation/documentation stage, prepare the completed-plan user test instructions.
+11. Continue automatically to the next stage when no blocking action remains and the next stage is clear.
 
 Do not skip stages unless the user approves or the plan is updated to explain why the stage is unnecessary.
 
@@ -161,6 +164,8 @@ Non-blocking actions include:
 
 * reading the summary;
 * optional review when verification passed and no user decision is needed;
+* mandatory post-completion user testing after the plan is fully implemented, because the runner has
+  no remaining implementation stage to unblock;
 * awareness of residual risks that do not affect the next stage;
 * review stop points whose only purpose is to make the completed work visible, provided there is no explicit approval requirement.
 
@@ -207,6 +212,39 @@ When stopping, explain:
 Do not stop merely to ask for a generic OK when verification passed, the plan is updated, no unresolved decision remains,
 and the next stage is clear.
 
+## Final Result Test Instructions
+
+The runner must make the user's final test path obvious and concrete.
+
+Every active implementation plan should contain a **Final User Test Instructions** section, either
+from the template or added by the runner before the plan is completed. If the section is missing,
+add it as soon as the completed behavior is clear enough to describe safely.
+
+Before marking a plan complete or moving it to `completed/`, the runner must:
+
+1. Review the plan's final user test instructions against the actual implemented result.
+2. Update the instructions if implementation changed the expected user-visible path, artifact name,
+   command, setup, cleanup, or expected result.
+3. Treat final manual testing as **mandatory post-completion user testing**, not as a blocking
+   runner gate. The runner may complete/archive the plan after implementation and verification are
+   done, but it must clearly tell the user that their final acceptance test is still required.
+4. Include a user-facing section titled **How To Test The Completed Plan** in the final report.
+
+The final test instructions must be clear enough that the user can perform them without reading the
+implementation diff. Include:
+
+* prerequisites and setup, including service/UI commands when relevant;
+* exact user actions or CLI commands;
+* expected successful result;
+* expected failure or safety result, when the feature is a blocker/guard;
+* where to inspect artifacts, reports, logs, or UI state;
+* cleanup/reset instructions when the scenario creates files, jobs, profiles, scratch data, or reports;
+* the sentence: `Post-completion user test: mandatory.`
+
+If no meaningful manual test exists, say that directly and explain which automated verification
+commands prove the result instead, then state what the user should inspect to accept the work.
+Do not leave the user with a vague "please test" or a generic "review the result" instruction.
+
 ## Plan Updates
 
 After each stage, update the implementation plan.
@@ -219,6 +257,7 @@ Record:
 * tests added or updated;
 * verification commands run;
 * verification results;
+* final user test instructions when the plan is complete or when they change;
 * deviations from the plan;
 * new risks or assumptions;
 * new open questions;
@@ -296,6 +335,12 @@ Do not claim verification passed unless it was actually run.
 
 If verification cannot be run, record why in the plan and report what remains unverified.
 
+Automated verification is not a substitute for surfacing user test instructions. When a plan is
+finished, report both:
+
+* automated verification that was run by Codex; and
+* how the user must test the completed behavior themselves after the runner finishes.
+
 ## Output Format
 
 After each stage, report:
@@ -313,6 +358,11 @@ After each stage, report:
 11. If blocked, the exact user action required.
 12. If not blocked, whether the runner is continuing automatically and to which stage.
 13. Recommended next stage.
+
+When reporting final plan completion, also include:
+
+14. **How To Test The Completed Plan** with the concrete final user test instructions.
+15. The explicit note: `Post-completion user test: mandatory.`
 
 If execution cannot begin, report:
 

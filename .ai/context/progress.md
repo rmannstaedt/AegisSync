@@ -2,7 +2,8 @@
 
 ## Current state
 
-AegisSync is implemented through Phase 9.1 for the current product surface. The local verified
+AegisSync is implemented through Phase 9.2 hard destination-space safety for the current copy-plan
+surface. The local verified
 one-way engine, staged master/endpoint protocol, job-level resume, HTTP control channel, WPF
 control surface, durable wizard tasks, combined multi-pair plan review, deep verification, and live
 progress/ETA are all present. The CLI, console-runnable `AegisSync.Service`, `AegisSync.Presentation`
@@ -19,6 +20,11 @@ Recent code-review hardening is also in the current tree:
   `ActionReason.NameConflict`, visible in plan review with the grey skip marker.
 - Preflight checks destination free space through the nearest existing parent/root even when the
   destination folder does not exist.
+- Destination-space proof is a hard Application-owned gate before CLI `execute` or master submit
+  processing creates runnable copy work. It models staging peaks, a 1 MB post-step buffer,
+  ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing. Missing
+  source sizes, unreadable free space, insufficient projected space, or safety that requires
+  currently unsupported action reordering blocks the run.
 - Failed file-based submissions become either a normal failed job artifact or a durable
   `failed-submissions/<timestamp-safe-id>/failure.json` record.
 - `FileSystemReader` streams directory traversal from live enumerators instead of materializing
@@ -63,6 +69,10 @@ The repository was clean at the start of the 2026-05-31 documentation refresh.
 - **Phase 9.1** — Application/master-service-owned live copy and verification progress snapshots,
   current and last-minute MB/s, cautious sequential ETA with confidence/ranges, paused ETA display,
   and WPF formatting/display.
+- **Phase 9.2** — Application-owned destination-space proof before preflight/execution for current
+  copy plans, including staging peaks, a 1 MB post-step buffer, ignored/report-only actions,
+  shrinking overwrites, nearest-existing-parent probing, and hard CLI/master execution blocking
+  when proof fails or would require reordered execution.
 
 ## Current UI Surface
 
@@ -97,9 +107,10 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`.
 
 ## Not Yet Implemented
 
-- **Phase 9.2 destination-space preflight safety** — only the missing-destination free-space probe
-  foundation exists. The hard per-volume peak-space proof, required 1 MB post-step buffer, and
-  scheduler that can reorder approved deletes/shrinking overwrites ahead of copies remain planned.
+- **Remaining Phase 9.2 execution-order polish** — current execution preserves reviewed action
+  order. Plans that can be safe only by reordering approved space-releasing work are blocked until
+  a reviewable/applied reordered schedule exists. Delete/quarantine/rename space-release handling
+  awaits those action phases.
 - **Phase 9.3 bounded concurrent staged execution** — current staged execution is sequential and
   waits for endpoint verification/finalization before starting the next copy. Pipelined copy/verify
   concurrency and pipelined ETA remain planned.
@@ -116,7 +127,7 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`.
 Continue the planned path:
 
 1. Active implementation plans in `.ai/implementation-plans/active/`.
-2. Phase 9.2 destination-space preflight safety and execution ordering.
+2. Remaining Phase 9.2 execution-order polish for reorder-required space-constrained plans.
 3. Phase 9.3 bounded concurrent staged execution.
 4. Phase 10 quarantine/rename-incoming policies.
 5. Phase 11 right-to-left, Phase 12 baseline, Phase 13 two-way, and Phase 14 operational hardening.

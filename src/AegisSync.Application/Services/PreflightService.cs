@@ -2,17 +2,24 @@ namespace AegisSync.Application;
 
 // Runs profile validation plus filesystem-level checks (path existence, writable directories, free space).
 //
-// When a plan is supplied, free-space checks compare available space on each enabled pair's
-// right volume against the sum of ExpectedSizeBytes for CopyNew/CopyOverwrite actions
-// rooted under that pair. Without a plan, a conservative 1 GiB floor is used.
+// When a plan is supplied, destination-space checks prove the approved space-affecting actions
+// preserve a hard post-step free-space buffer on the destination volume. Without a plan, a
+// conservative 1 GiB floor is used.
 public sealed class PreflightService
 {
     // 1 GiB = 1024^3 bytes (binary-prefix interpretation).
     private const long DefaultLowFreeSpaceThresholdBytes = 1024L * 1024 * 1024;
 
     private readonly IFileSystem _fileSystem;
+    private readonly DestinationSpaceScheduler _destinationSpaceScheduler;
 
-    public PreflightService(IFileSystem fileSystem) => _fileSystem = fileSystem;
+    public PreflightService(
+        IFileSystem fileSystem,
+        DestinationSpaceScheduler? destinationSpaceScheduler = null)
+    {
+        _fileSystem = fileSystem;
+        _destinationSpaceScheduler = destinationSpaceScheduler ?? new DestinationSpaceScheduler(fileSystem);
+    }
 
     public IReadOnlyList<PreflightCheckResult> Run(
         SyncProfile profile,
@@ -22,8 +29,6 @@ public sealed class PreflightService
     {
         var results = new List<PreflightCheckResult>();
         results.AddRange(ProfileValidator.Validate(profile));
-
-        var requiredByPair = ComputeRequiredBytesByPair(profile, plan);
 
         foreach (var pair in profile.FolderPairs.Where(p => p.IsEnabled))
         {
@@ -48,28 +53,32 @@ public sealed class PreflightService
                     Subject: pair.RightPath));
             }
 
-            var free = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
-            if (free is not { } available) continue;
-
-            var planSized = requiredByPair.TryGetValue(pair.Id, out var required);
-            if (!planSized) required = DefaultLowFreeSpaceThresholdBytes;
-
-            if (available < required)
+            if (plan is not null &&
+                PathsEqual(pair.RightPath, plan.RightRoot) &&
+                DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
             {
-                results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Error, "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
-                    planSized
-                        ? $"Destination volume has {FormatBytes(available)} free; this plan needs {FormatBytes(required)}."
-                        : $"Destination volume has {FormatBytes(available)} free; the recommended floor is {FormatBytes(required)}.",
-                    Subject: pair.RightPath));
+                results.AddRange(RunDestinationSpaceSchedule(pair, plan));
             }
-            else if (!planSized && available < DefaultLowFreeSpaceThresholdBytes * 2)
+            else
             {
-                // No plan supplied; raise a Warning when free space is near the floor.
-                results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
-                    $"Destination volume has {FormatBytes(available)} free.",
-                    Subject: pair.RightPath));
+                var free = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
+                if (free is not { } available) continue;
+
+                if (available < DefaultLowFreeSpaceThresholdBytes)
+                {
+                    results.Add(new PreflightCheckResult(
+                        PreflightSeverity.Error, "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
+                        $"Destination volume has {FormatBytes(available)} free; the recommended floor is {FormatBytes(DefaultLowFreeSpaceThresholdBytes)}.",
+                        Subject: pair.RightPath));
+                }
+                else if (available < DefaultLowFreeSpaceThresholdBytes * 2)
+                {
+                    // No plan supplied; raise a Warning when free space is near the floor.
+                    results.Add(new PreflightCheckResult(
+                        PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
+                        $"Destination volume has {FormatBytes(available)} free.",
+                        Subject: pair.RightPath));
+                }
             }
         }
 
@@ -108,24 +117,45 @@ public sealed class PreflightService
         return results;
     }
 
-    private static Dictionary<string, long> ComputeRequiredBytesByPair(SyncProfile profile, SyncPlan? plan)
+    private IReadOnlyList<PreflightCheckResult> RunDestinationSpaceSchedule(
+        FolderPair pair,
+        SyncPlan plan)
     {
-        var byPair = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        if (plan is null) return byPair;
+        var schedule = _destinationSpaceScheduler.Schedule(plan);
+        var results = new List<PreflightCheckResult>();
 
-        var planBytes = plan.Actions
-            .Where(a => a.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
-            .Sum(a => a.ExpectedSizeBytes ?? 0L);
-        if (planBytes <= 0) return byPair;
-
-        foreach (var pair in profile.FolderPairs.Where(p => p.IsEnabled))
+        if (!schedule.IsSafe)
         {
-            if (PathsEqual(pair.RightPath, plan.RightRoot))
-                byPair[pair.Id] = planBytes;
+            foreach (var finding in schedule.Findings)
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Error,
+                    PreflightCodeFor(finding),
+                    finding.Message,
+                    Subject: pair.RightPath));
+            }
         }
 
-        return byPair;
+        if (schedule.IsSafe && schedule.RequiresReordering)
+        {
+            results.Add(new PreflightCheckResult(
+                PreflightSeverity.Error,
+                "PREFLIGHT_DESTINATION_SPACE_REORDER_REQUIRED",
+                DestinationSpaceScheduler.FormatBlockReason(schedule),
+                Subject: pair.RightPath));
+        }
+
+        return results;
     }
+
+    private static string PreflightCodeFor(DestinationSpaceScheduleFinding finding) =>
+        finding.Code switch
+        {
+            "DESTINATION_SPACE_INSUFFICIENT" => "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
+            "DESTINATION_SPACE_UNAVAILABLE" => "PREFLIGHT_DESTINATION_SPACE_UNKNOWN",
+            "DESTINATION_SPACE_SIZE_UNKNOWN" => "PREFLIGHT_DESTINATION_SPACE_SIZE_UNKNOWN",
+            _ => "PREFLIGHT_DESTINATION_SPACE_UNPROVED"
+        };
 
     private static bool PathsEqual(string? a, string? b)
     {

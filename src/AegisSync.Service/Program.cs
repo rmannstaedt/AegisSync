@@ -206,7 +206,8 @@ static async Task<int> RunMasterAsync(
     var hashCalculator = new StreamingSha256HashCalculator();
     var fileSystemReader = new FileSystemReader();
     var scanService = new ScanService(fileSystemReader, hashCalculator, manifestWriter, clock);
-    var preflightService = new PreflightService(fs);
+    var destinationSpaceScheduler = new DestinationSpaceScheduler(fs);
+    var preflightService = new PreflightService(fs, destinationSpaceScheduler);
     var markerWriter = new JsonReadyMarkerWriter();
     var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);
     var endpointResultReader = new JsonEndpointResultReader();
@@ -227,7 +228,8 @@ static async Task<int> RunMasterAsync(
     var deepVerificationReportStore = new FileSystemDeepVerificationReportStore();
     var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard();
     var processor = new MasterPlanSubmissionService(
-        jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter, planSafetyGuard);
+        jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
+        destinationSpaceScheduler, planSafetyGuard);
     var reconciliation = new MasterJobReconciliationService(endpointResultReader, abandonedReader, clock);
     var recoveryService = new MasterJobRecoveryService(
         jobStore, executor, reconciliation, reportBuilder, mdWriter, jsonWriter);
@@ -301,6 +303,7 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
     builder.Services.AddSingleton<IDeepVerificationReportStore>(deepVerificationReportStore);
     builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
+    builder.Services.AddSingleton(destinationSpaceScheduler);
     builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(wizardWorkspace);

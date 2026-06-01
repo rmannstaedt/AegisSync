@@ -74,6 +74,63 @@ Each run has a compact durable progress projection, for example `progress.json`,
 
 Application services update this projection during execution and recovery. HTTP endpoints read it through an Application service. If the projection is missing or invalid, Application rebuilds it from the event log and current state.
 
+## Final User Test Instructions
+
+After this plan is fully implemented, the runner must surface these instructions under
+**How To Test The Completed Plan**.
+
+Prerequisites/setup:
+
+- Build the solution and run the normal automated verification listed in this plan.
+- Start the endpoint and master service hosts with a temporary jobs root, endpoint jobs folder,
+  profiles folder, and scratch folder. Use the same local development topology documented in
+  `README.md`, with a pairing key shared by both services.
+- Start `AegisSync.Presentation.Wpf` against the master `--http-port`.
+- Use a test named job/profile with at least one folder pair containing several files and at least
+  one file large enough that copy progress is visible for a few seconds.
+
+User actions:
+
+1. Start a reviewed run from the WPF Jobs page.
+2. Open the run details pane while the run is active.
+3. Confirm copy/verify counts, copied/verified bytes, current MB/s, last-minute MB/s, latest
+   activity, and ETA update without requiring manual refresh and without repeated "Loading" flashes.
+4. Pause and resume the run during copy or verification. Confirm the paused ETA display remains
+   understandable and progress resumes after resume.
+5. Detach the run details window while the run is active. Confirm the detached window remains tied
+   to the selected run and continues showing coherent progress.
+6. After completion, refresh/reopen the Jobs page and confirm the completed run still shows the
+   final status and report links.
+7. Inspect the job folder and confirm the final projection artifact named by the completion log
+   exists, is valid JSON, and agrees with the final job status. The expected artifact name is
+   `progress.json` unless implementation records a different name.
+8. Stop and restart the master service. Confirm the run details can still be opened from durable
+   state and that missing/corrupt projection fallback behavior matches the completion log.
+
+Expected successful result:
+
+- The UI remains responsive and progress values are stable/coherent during polling.
+- The event log remains the authoritative audit trail, but normal status reads use the projection
+  path described by the implementation.
+- Missing or invalid projection data does not break job status; it rebuilds or falls back as
+  documented.
+
+Artifacts/UI state to inspect:
+
+- Job folder: `job.json`, `action-events.jsonl`, `current-state.json`, reports, and the progress
+  projection artifact.
+- WPF Jobs page run details and detached run details.
+- Master service output only if a failure occurs.
+
+Cleanup/reset:
+
+- Use WPF `Runtime details > Clear setup`, selecting the temporary jobs/scratch/endpoint-job areas,
+  or delete only the temporary development folders created for this test.
+
+Post-completion user test: Mandatory. This is not a runner-blocking gate because the runner has no
+remaining implementation work after plan completion, but the final runner report must make clear
+that the user is expected to perform this acceptance test.
+
 ## Correct Ownership / Boundary
 
 - Application: progress projection model, update semantics, rate/ETA policy, fallback/repair behavior.
@@ -115,7 +172,8 @@ After each stage:
 2. update Runner State;
 3. record verification;
 4. classify the end-of-stage user action as blocking or non-blocking;
-5. continue automatically to the next stage when verification passes and no blocking action remains.
+5. keep **Final User Test Instructions** current;
+6. continue automatically to the next stage when verification passes and no blocking action remains.
 
 Open questions are decision gates. Ask the user before implementing behavior that depends on them.
 Questions with accepted defaults in this plan are non-blocking unless implementation evidence contradicts
@@ -541,7 +599,9 @@ Concrete steps:
 1. Use `.ai/skills/documentation-refresh.md`.
 2. Document projection as the normal live-progress read path.
 3. Document event replay as fallback/repair, not the normal polling path.
-4. Archive or close this active plan when complete.
+4. Update **Final User Test Instructions** if the implemented artifact name, UI path, service
+   setup, fallback behavior, or cleanup steps differ from the plan.
+5. Archive or close this active plan when complete.
 
 Behavior that must stay unchanged:
 
@@ -578,6 +638,7 @@ Follow-on:
 Completion criteria:
 
 - Docs correctly describe projection, fallback, and ownership.
+- Final user test instructions are accurate and are surfaced in the runner's completion report.
 
 Runner completion update:
 
@@ -590,6 +651,8 @@ Runner completion update:
 - Test projection-first HTTP behavior with replay fallback.
 - Avoid wall-clock performance assertions where deterministic store-call assertions are possible.
 - Run full solution tests before closing implementation.
+- Before closing the plan, provide the user with the final manual test procedure for the completed
+  projection path and state that the post-completion user test is mandatory.
 
 ## Follow-on Reviews and Documentation
 
@@ -621,3 +684,6 @@ that they are unsafe or incompatible with the codebase.
 - 2026-06-01: Updated runner gates for explicit end-of-stage user-action classification. Stages
   now auto-continue when verification passes and no concrete blocking action remains; suggested
   answers are recorded as non-blocking defaults.
+- 2026-06-01: Added mandatory post-completion user test instructions. The runner must surface
+  these instructions when the plan is fully implemented; the test is mandatory for user acceptance
+  but is not a runner-blocking gate after implementation is complete.

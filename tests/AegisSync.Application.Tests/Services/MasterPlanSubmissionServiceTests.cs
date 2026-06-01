@@ -183,6 +183,52 @@ public sealed class MasterPlanSubmissionServiceTests
     }
 
     [Fact]
+    public async Task ProcessAsync_InsufficientDestinationSpace_CreatesFailedJobArtifactBeforeExecution()
+    {
+        var plan = Plan() with
+        {
+            RightRoot = @"C:\right",
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("big.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    ExpectedSizeBytes = 10L * 1024 * 1024
+                }
+            ]
+        };
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\right");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 5L * 1024 * 1024;
+        var store = new FakeJobStore();
+        var service = BuildService(
+            store,
+            new FakePlanReader(plan),
+            new FinalizingExecutor(),
+            new DestinationSpaceScheduler(fs));
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-space",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Destination-space safety", result.Message);
+        Assert.NotNull(result.JobFolder);
+        Assert.NotNull(store.CreatedJob);
+        Assert.Equal([JobStatus.Failed], store.StatusTransitions);
+        Assert.Contains("Destination-space safety", store.Reports["failure.md"]);
+    }
+
+    [Fact]
     public async Task ProcessAsync_UnreadablePlan_FailsWithoutCreatingJobArtifact()
     {
         var store = new FakeJobStore();
@@ -305,14 +351,16 @@ public sealed class MasterPlanSubmissionServiceTests
     private static MasterPlanSubmissionService BuildService(
         FakeJobStore store,
         ISyncPlanReader planReader,
-        IStagedPlanExecutor executor) =>
+        IStagedPlanExecutor executor,
+        DestinationSpaceScheduler? destinationSpaceScheduler = null) =>
         new(
             store,
             planReader,
             executor,
             new ReportBuilder(new FakeClock(Now)),
             new FakeMarkdownReportWriter(),
-            new FakeJsonReportWriter());
+            new FakeJsonReportWriter(),
+            destinationSpaceScheduler ?? new DestinationSpaceScheduler(new FakeFileSystem()));
 
     private static SyncPlan Plan() => new()
     {
@@ -328,7 +376,8 @@ public sealed class MasterPlanSubmissionServiceTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("file.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft
+                Reason = ActionReason.OnlyInLeft,
+                ExpectedSizeBytes = 100
             }
         ]
     };
@@ -342,14 +391,16 @@ public sealed class MasterPlanSubmissionServiceTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("done.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft
+                Reason = ActionReason.OnlyInLeft,
+                ExpectedSizeBytes = 100
             },
             new SyncAction
             {
                 ActionId = "act-0002",
                 RelativePath = RelativeFilePath.Parse("not-started.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft
+                Reason = ActionReason.OnlyInLeft,
+                ExpectedSizeBytes = 100
             }
         ]
     };

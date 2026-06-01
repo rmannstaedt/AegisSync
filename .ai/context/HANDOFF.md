@@ -31,14 +31,14 @@ AEGIS
 ## Restart Handoff — 2026-06-01
 
 Treat the current worktree and repository docs as the source of truth. The latest implementation
-cycle completed the setup-data reset ownership plan and moved it to
-`.ai/implementation-plans/completed/`. Run `git status --short` at the start of the next session,
-because the current tree intentionally contains implementation, test, documentation, runner, and
-plan updates that have not been committed.
+cycles completed the setup-data reset ownership plan and the staged execution scheduling
+boundaries plan, and moved both to `.ai/implementation-plans/completed/`. Run
+`git status --short` at the start of the next session, because the current tree intentionally
+contains implementation, test, documentation, runner, and plan updates that have not been committed.
 
 Current implementation state:
 
-- Implemented through Phase 9.1 for the current product surface.
+- Implemented through Phase 9.2 hard destination-space safety for the current copy-plan surface.
 - The WPF visible shell is now centered on the Jobs hub; the old left navigation rail is no longer
   the primary UI model.
 - Jobs load quickly with an initial loading state, then populate run/details/task context in staged
@@ -60,6 +60,11 @@ Recent safety/code-review hardening now in the tree:
 - Case-only path conflicts become ignored `Report` actions with `ActionReason.NameConflict`.
 - Preflight checks destination volume free space through the nearest existing parent/root when the
   configured destination folder does not exist.
+- Destination-space proof is a hard Application-owned gate before CLI `execute` or master submit
+  processing creates runnable copy work. It models staging peaks, a 1 MB post-step buffer,
+  ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing. Missing
+  source sizes, unreadable free space, insufficient projected space, or safety that requires
+  currently unsupported action reordering blocks the run.
 - Failed file-based submissions become normal failed job artifacts when safe/readable, or
   `failed-submissions/<timestamp-safe-id>/failure.json` records when unsafe/unreadable.
 - `FileSystemReader` streams scan/deep-verification enumeration and no longer materializes each
@@ -79,16 +84,16 @@ Recent planning/context work now in the tree:
 - `AGENTS.md`, `docs/PROJECT-GUIDE.md`, and related `.ai` context now point agents toward active
   implementation plans and the runner process.
 - Active implementation plans exist under `.ai/implementation-plans/active/`:
-  - `2026-05-31-staged-execution-scheduling-boundaries-plan.md`
   - `2026-05-31-live-progress-projection-plan.md`
   - `2026-05-31-plan-review-presentation-decomposition-plan.md`
 - Completed implementation plans exist under `.ai/implementation-plans/completed/`:
   - `2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
+  - `2026-05-31-staged-execution-scheduling-boundaries-plan.md`
 - The setup-data reset ownership plan completed Stages 1-6 on 2026-06-01. Code review resolved
   marker preservation for kept owned roots; documentation was aligned; architecture review found no
   blocking drift.
-- The other plans start with behavior-preserving characterization/design stages unless their active
-  plan files say otherwise.
+- The remaining active plans start with behavior-preserving characterization/design stages unless
+  their active plan files say otherwise.
 
 ## Current Recommended Next Step
 
@@ -98,23 +103,21 @@ active plans without explicit approval.
 
 The strongest candidates are:
 
-1. Run Stage 1 of the staged execution scheduling boundaries plan to characterize and protect the
-   sequential executor before Phase 9.2/9.3 work.
-2. Run Stage 1 of the live progress projection plan if progress polling cost or Phase 9.3 readiness
+1. Run Stage 1 of the live progress projection plan if progress polling cost or Phase 9.3 readiness
    is the priority.
-3. Run Stage 1 of the plan-review Presentation decomposition plan if UI refactor risk is the
+2. Run Stage 1 of the plan-review Presentation decomposition plan if UI refactor risk is the
    priority.
 
-If no active plan is selected, the next product slice is still Phase 9.2:
+If no active plan is selected, the next product slice is Phase 9.3:
 
-1. Implement hard destination-space preflight safety with per-volume peak-space accounting.
-2. Preserve a minimum 1 MB free-space buffer after every simulated step.
-3. Allow only explicit approved deletes or shrinking overwrites to release space.
-4. Keep the model in Application/master-service code, not WPF.
+1. Add durable scheduler-side in-flight state for pipelined staged execution.
+2. Keep one ordered operation/staging track and one ordered endpoint validation/finalization track.
+3. Preserve approved plan order in reports with one derived action status column.
+4. Add destination-space back-pressure before dispatching more staged payloads.
 
-After Phase 9.2, implement Phase 9.3 bounded concurrent staged execution so the master can copy
-later files while the endpoint verifies/finalizes earlier files. The current executor is still
-sequential, and ETA should remain sequential until that execution model changes.
+Remaining Phase 9.2 polish is to expose/apply a reviewable reordered schedule for plans that can
+be safe only after approved space-releasing work. Until then, such plans are blocked. ETA should
+remain sequential until the Phase 9.3 execution model changes.
 
 ## Must-Read Files For Code Work
 
@@ -132,8 +135,10 @@ sequential, and ETA should remain sequential until that execution model changes.
 - `.ai/context/progress.md`
 - relevant `.ai/standards/*`
 
-For Phase 9.2, start with:
+For remaining Phase 9.2 or Phase 9.3 execution scheduling work, start with:
 
+- `src/AegisSync.Application/Services/DestinationSpaceScheduler.cs`
+- `src/AegisSync.Application/Services/StagedExecutionScheduler.cs`
 - `src/AegisSync.Application/Services/PreflightService.cs`
 - `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
 - `src/AegisSync.Application/Services/ResumableStagedExecutor.cs`
@@ -141,7 +146,7 @@ For Phase 9.2, start with:
 - `src/AegisSync.Domain` plan/action/job models
 - existing Application and Service tests around preflight, staged execution, submit, and job status
 
-For Phase 9.3, also inspect:
+For Phase 9.3 progress/ETA work, also inspect:
 
 - `docs/AegisSync-Performance-Evaluation-Design.md`
 - `src/AegisSync.Application/Services/JobExecutionProgressCalculator.cs`
@@ -158,6 +163,7 @@ For Phase 9.3, also inspect:
   on master-service shutdown.
 - Modified/new files are checksum-verified by default.
 - Staged execution must prove the reviewed plan checksum before trusting copied bytes.
+- Staged execution must prove destination-space safety before creating runnable copy work.
 - Endpoint services verify staged payloads locally before finalization.
 - Ready markers are written only after payload copy is complete and closed.
 - Endpoint work is authorized by trusted-pair ready-marker signatures in the service-host topology.
@@ -172,8 +178,8 @@ For Phase 9.3, also inspect:
 
 ## Verification Status
 
-The setup-data reset implementation cycle ran focused tests and a full solution build. Commands
-run during the recent implementation cycle included:
+The recent implementation cycles ran focused tests and full solution verification. Commands run
+during the recent implementation cycle included:
 
 ```powershell
 git status --short
@@ -183,12 +189,14 @@ dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.
 dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
 dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
 dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
 git diff --check
 dotnet test AegisSync.slnx -nodeReuse:false
 ```
 
 The final solution test passed for Domain, Application, Infrastructure, Presentation, and Service
-tests; the WPF smoke tests were skipped by their default environment gate.
+tests; the WPF smoke tests were skipped by their default environment gate. CLI tests were run
+separately and passed.
 
 ## Session Completion Checklist
 

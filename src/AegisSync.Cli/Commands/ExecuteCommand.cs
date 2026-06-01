@@ -10,8 +10,11 @@ public static class ExecuteCommand
         ReportBuilder reportBuilder,
         IMarkdownReportWriter mdWriter,
         IJsonReportWriter jsonWriter,
-        IPlanSafetyGuard planSafetyGuard)
+        IPlanSafetyGuard planSafetyGuard,
+        DestinationSpaceScheduler destinationSpaceScheduler)
     {
+        ArgumentNullException.ThrowIfNull(destinationSpaceScheduler);
+
         var trustOptions = new ReadyMarkerTrustCommandOptions();
         var planOption = new Option<FileInfo>("--plan", [])
         {
@@ -80,6 +83,16 @@ public static class ExecuteCommand
                 foreach (var finding in safety.Findings)
                     Console.Error.WriteLine($"  {finding.Code}: {finding.Message}");
                 return 2;
+            }
+
+            if (DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
+            {
+                var destinationSpace = destinationSpaceScheduler.Schedule(plan);
+                if (!destinationSpace.IsSafe || destinationSpace.RequiresReordering)
+                {
+                    Console.Error.WriteLine(DestinationSpaceScheduler.FormatBlockReason(destinationSpace));
+                    return 2;
+                }
             }
 
             plan = plan with { RunIdCandidate = Guid.NewGuid().ToString("N") };

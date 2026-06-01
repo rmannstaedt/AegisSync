@@ -14,7 +14,7 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
     private readonly IEndpointResultReader _resultReader;
     private readonly IClock _clock;
     private readonly StagedTransferExecutorOptions _options;
-    private readonly IJobPauseController? _pauseController;
+    private readonly IStagedExecutionScheduler _executionScheduler;
     private readonly IEndpointClaimEventLog? _endpointClaimLog;
 
     public StagedTransferExecutor(
@@ -24,14 +24,15 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         IClock clock,
         StagedTransferExecutorOptions? options = null,
         IJobPauseController? pauseController = null,
-        IEndpointClaimEventLog? endpointClaimLog = null)
+        IEndpointClaimEventLog? endpointClaimLog = null,
+        IStagedExecutionScheduler? executionScheduler = null)
     {
         _fs = fs;
         _stagingService = stagingService;
         _resultReader = resultReader;
         _clock = clock;
         _options = options ?? new StagedTransferExecutorOptions();
-        _pauseController = pauseController;
+        _executionScheduler = executionScheduler ?? new SequentialStagedExecutionScheduler(pauseController);
         _endpointClaimLog = endpointClaimLog;
     }
 
@@ -40,40 +41,38 @@ public sealed class StagedTransferExecutor : IStagedPlanExecutor
         string endpointJobsFolder,
         CancellationToken cancellationToken = default)
     {
-        foreach (var action in job.Plan.Actions)
+        await _executionScheduler.ExecuteAsync(
+            job,
+            job.Plan.Actions,
+            (action, ct) => ExecuteActionWithFailureBoundaryAsync(job, action, endpointJobsFolder, ct),
+            cancellationToken);
+    }
+
+    private async Task ExecuteActionWithFailureBoundaryAsync(
+        JobHandle job,
+        SyncAction action,
+        string endpointJobsFolder,
+        CancellationToken cancellationToken)
+    {
+        // Track the last state emitted so an outer-catch failure event records
+        // an accurate FromState (L1).
+        var last = ActionState.Approved;
+
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            // Phase 8 (ADR-016): honor soft pause/cancel between actions.
-            if (_pauseController is not null)
-            {
-                if (_pauseController.IsCancelRequested(job.RunId))
-                    throw new OperationCanceledException("Cancelled via control channel.");
-                await _pauseController.WaitWhilePausedAsync(job.RunId, cancellationToken);
-                if (_pauseController.IsCancelRequested(job.RunId))
-                    throw new OperationCanceledException("Cancelled via control channel.");
-            }
-
-            // Track the last state emitted so an outer-catch failure event records
-            // an accurate FromState (L1).
-            var last = ActionState.Approved;
-
-            try
-            {
-                await ExecuteSingleAsync(job, action, endpointJobsFolder, s => last = s, cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                // SR-FILE-005: contained per-action error.
-                await EmitAsync(job, action, last, ActionState.Failed,
-                    "Unhandled error",
-                    new Dictionary<string, string> { ["error"] = ex.Message },
-                    cancellationToken);
-            }
+            await ExecuteSingleAsync(job, action, endpointJobsFolder, s => last = s, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // SR-FILE-005: contained per-action error.
+            await EmitAsync(job, action, last, ActionState.Failed,
+                "Unhandled error",
+                new Dictionary<string, string> { ["error"] = ex.Message },
+                cancellationToken);
         }
     }
 

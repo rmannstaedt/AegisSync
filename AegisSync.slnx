@@ -47,11 +47,11 @@
   <Folder Name="/.ai/implementation-plans/active/">
     <File Path=".ai/implementation-plans/active/2026-05-31-live-progress-projection-plan.md" />
     <File Path=".ai/implementation-plans/active/2026-05-31-plan-review-presentation-decomposition-plan.md" />
-    <File Path=".ai/implementation-plans/active/2026-05-31-staged-execution-scheduling-boundaries-plan.md" />
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/completed/">
     <File Path=".ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md" />
+    <File Path=".ai/implementation-plans/completed/2026-05-31-staged-execution-scheduling-boundaries-plan.md" />
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/superseded/">
@@ -67,7 +67,7 @@
     <File Path=".ai/skills/documentation-refresh.md" />
     <File Path=".ai/skills/handoff-generation.md" />
     <File Path=".ai/skills/refactor-planning.md" />
-    <File Path="plan-runner.md" />
+    <File Path=".ai/skills/plan-runner.md" />
   </Folder>
 
   <Folder Name="/.ai/standards/">

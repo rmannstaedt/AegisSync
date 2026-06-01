@@ -16,7 +16,8 @@ public sealed class ExecuteCommandTests
             new ReportBuilder(new FakeClock()),
             new ThrowingMarkdownReportWriter(),
             new ThrowingJsonReportWriter(),
-            new SuspiciousBatchPlanSafetyGuard());
+            new SuspiciousBatchPlanSafetyGuard(),
+            GenerousDestinationSpaceScheduler());
 
         var originalError = Console.Error;
         using var error = new StringWriter();
@@ -49,7 +50,8 @@ public sealed class ExecuteCommandTests
             new ReportBuilder(new FakeClock()),
             new NoOpMarkdownReportWriter(),
             new NoOpJsonReportWriter(),
-            new SuspiciousBatchPlanSafetyGuard());
+            new SuspiciousBatchPlanSafetyGuard(),
+            GenerousDestinationSpaceScheduler());
 
         var originalOut = Console.Out;
         using var output = new StringWriter();
@@ -90,7 +92,8 @@ public sealed class ExecuteCommandTests
                 new ReportBuilder(new FakeClock()),
                 new NoOpMarkdownReportWriter(),
                 new NoOpJsonReportWriter(),
-                new SuspiciousBatchPlanSafetyGuard());
+                new SuspiciousBatchPlanSafetyGuard(),
+                GenerousDestinationSpaceScheduler());
 
             var originalOut = Console.Out;
             using var output = new StringWriter();
@@ -138,7 +141,8 @@ public sealed class ExecuteCommandTests
             new ReportBuilder(new FakeClock()),
             new NoOpMarkdownReportWriter(),
             new NoOpJsonReportWriter(),
-            new SuspiciousBatchPlanSafetyGuard());
+            new SuspiciousBatchPlanSafetyGuard(),
+            GenerousDestinationSpaceScheduler());
 
         var originalOut = Console.Out;
         using var output = new StringWriter();
@@ -204,10 +208,14 @@ public sealed class ExecuteCommandTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("file.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft
+                Reason = ActionReason.OnlyInLeft,
+                ExpectedSizeBytes = 100
             }
         ]
     };
+
+    private static DestinationSpaceScheduler GenerousDestinationSpaceScheduler() =>
+        new(new GenerousFileSystem());
 
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
     {
@@ -416,6 +424,26 @@ public sealed class ExecuteCommandTests
         public void EnsureDirectoryFor(string filePath) => throw new NotSupportedException();
         public void EnsureDirectory(string directoryPath) => throw new NotSupportedException();
         public long? GetAvailableFreeSpace(string anyPathOnVolume) => throw new NotSupportedException();
+        public IEnumerable<string> EnumerateFiles(string directory, string searchPattern) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class GenerousFileSystem : IFileSystem
+    {
+        public bool FileExists(string absolutePath) => false;
+        public bool DirectoryExists(string absolutePath) => true;
+        public FileMetadataSnapshot? TryGetMetadata(string absolutePath) => null;
+        public Task<CopyOutcome> CopyWithHashAsync(
+            string sourcePath,
+            string destinationStagingPath,
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
+            throw new NotSupportedException();
+        public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
+        public void Delete(string absolutePath) => throw new NotSupportedException();
+        public void EnsureDirectoryFor(string filePath) => throw new NotSupportedException();
+        public void EnsureDirectory(string directoryPath) => throw new NotSupportedException();
+        public long? GetAvailableFreeSpace(string anyPathOnVolume) => long.MaxValue;
         public IEnumerable<string> EnumerateFiles(string directory, string searchPattern) =>
             throw new NotSupportedException();
     }

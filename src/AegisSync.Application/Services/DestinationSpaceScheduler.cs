@@ -1,0 +1,407 @@
+namespace AegisSync.Application;
+
+public sealed class DestinationSpaceScheduler
+{
+    public const long DefaultMinimumFreeBytes = 1024L * 1024;
+
+    private readonly IFileSystem _fileSystem;
+    private readonly DestinationSpaceSchedulerOptions _options;
+
+    public DestinationSpaceScheduler(
+        IFileSystem fileSystem,
+        DestinationSpaceSchedulerOptions? options = null)
+    {
+        _fileSystem = fileSystem;
+        _options = options ?? new DestinationSpaceSchedulerOptions();
+    }
+
+    public DestinationSpaceScheduleResult Schedule(SyncPlan plan)
+    {
+        var actions = plan.Actions.Select((action, index) => new DestinationSpaceAction(
+            ActionId: action.ActionId,
+            DestinationPath: CombineUnderRoot(plan.RightRoot, action.RelativePath),
+            Type: action.Type,
+            Approval: action.Approval,
+            ExpectedSizeBytes: action.ExpectedSizeBytes,
+            ExpectedDestinationSizeBytes: action.ExpectedDestinationSizeBytes,
+            OriginalIndex: index)).ToArray();
+
+        return Schedule(actions);
+    }
+
+    public DestinationSpaceScheduleResult Schedule(IReadOnlyList<DestinationSpaceAction> actions)
+    {
+        var modeled = actions
+            .Where(IsSpaceAffecting)
+            .Select(ToModeledAction)
+            .ToArray();
+
+        if (modeled.Length == 0)
+            return DestinationSpaceScheduleResult.Safe([], [], RequiresReordering: false);
+
+        var failures = modeled
+            .Where(a => a.ExpectedSizeBytes is null)
+            .Select(a => new DestinationSpaceScheduleFinding(
+                Code: "DESTINATION_SPACE_SIZE_UNKNOWN",
+                Message: $"Action '{a.Action.ActionId}' has no expected source size, so destination-space safety cannot be proved.",
+                VolumeKey: a.VolumeKey,
+                ActionId: a.Action.ActionId,
+                MissingBytes: null))
+            .ToList();
+
+        var volumes = new List<DestinationSpaceVolumeSchedule>();
+        var orderedActions = new List<DestinationSpaceScheduledAction>();
+        var requiresReordering = false;
+
+        foreach (var group in modeled.GroupBy(a => a.VolumeKey, StringComparer.OrdinalIgnoreCase))
+        {
+            var volumeActions = group.OrderBy(a => a.Action.OriginalIndex).ToArray();
+            var probePath = volumeActions[0].ProbePath;
+            var available = _fileSystem.GetAvailableFreeSpace(probePath);
+
+            if (available is null)
+            {
+                failures.Add(new DestinationSpaceScheduleFinding(
+                    Code: "DESTINATION_SPACE_UNAVAILABLE",
+                    Message: $"Available destination free space could not be read for volume '{group.Key}'.",
+                    VolumeKey: group.Key,
+                    ActionId: null,
+                    MissingBytes: null));
+                continue;
+            }
+
+            var original = Simulate(group.Key, probePath, available.Value, volumeActions);
+            if (original.IsSafe)
+            {
+                volumes.Add(original.Volume);
+                orderedActions.AddRange(ToScheduledActions(original.OrderedActions));
+                continue;
+            }
+
+            var optimizedOrder = BuildOptimizedOrder(volumeActions, available.Value);
+            var optimized = Simulate(group.Key, probePath, available.Value, optimizedOrder);
+            if (optimized.IsSafe)
+            {
+                volumes.Add(optimized.Volume);
+                orderedActions.AddRange(ToScheduledActions(optimized.OrderedActions));
+                requiresReordering = true;
+                continue;
+            }
+
+            volumes.Add(optimized.Volume);
+            failures.AddRange(optimized.Findings);
+        }
+
+        if (failures.Count > 0)
+        {
+            return new DestinationSpaceScheduleResult(
+                IsSafe: false,
+                RequiresReordering: requiresReordering,
+                OrderedActions: orderedActions.ToArray(),
+                Volumes: volumes,
+                Findings: failures);
+        }
+
+        return new DestinationSpaceScheduleResult(
+            IsSafe: true,
+            RequiresReordering: requiresReordering,
+            OrderedActions: orderedActions.ToArray(),
+            Volumes: volumes,
+            Findings: []);
+    }
+
+    public static bool HasSpaceAffectingActions(SyncPlan plan) =>
+        plan.Actions.Any(IsSpaceAffecting);
+
+    public static string FormatBlockReason(DestinationSpaceScheduleResult result)
+    {
+        if (result.IsSafe && result.RequiresReordering)
+        {
+            return "Destination-space safety requires executing approved actions in a different order, but scheduled execution ordering is not enabled yet.";
+        }
+
+        if (result.Findings.Count == 0)
+            return "Destination-space safety could not be proved.";
+
+        return "Destination-space safety could not be proved: " +
+            string.Join("; ", result.Findings.Select(f => f.Message));
+    }
+
+    private static bool IsSpaceAffecting(SyncAction action) =>
+        action.Approval == PlanActionApproval.Process &&
+        action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
+
+    private static bool IsSpaceAffecting(DestinationSpaceAction action) =>
+        action.Approval == PlanActionApproval.Process &&
+        action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
+
+    private ModeledAction ToModeledAction(DestinationSpaceAction action)
+    {
+        var probePath = ResolveFreeSpaceProbePathForDestinationFile(action.DestinationPath);
+        var volumeKey = Path.GetPathRoot(probePath);
+        if (string.IsNullOrWhiteSpace(volumeKey))
+            volumeKey = probePath;
+
+        return new ModeledAction(action, probePath, volumeKey);
+    }
+
+    private SimulationResult Simulate(
+        string volumeKey,
+        string probePath,
+        long availableBytes,
+        IReadOnlyList<ModeledAction> orderedActions)
+    {
+        var freeBytes = availableBytes;
+        var minimumFreeBytes = availableBytes;
+        var peakStagingBytes = 0L;
+        var findings = new List<DestinationSpaceScheduleFinding>();
+
+        foreach (var action in orderedActions)
+        {
+            if (action.ExpectedSizeBytes is not { } stageBytes)
+                continue;
+
+            peakStagingBytes = Math.Max(peakStagingBytes, stageBytes);
+            var freeAfterStaging = freeBytes - stageBytes;
+            minimumFreeBytes = Math.Min(minimumFreeBytes, freeAfterStaging);
+
+            if (freeAfterStaging < _options.MinimumFreeBytes)
+            {
+                findings.Add(InsufficientFinding(
+                    action,
+                    volumeKey,
+                    freeBytes,
+                    stageBytes,
+                    _options.MinimumFreeBytes - freeAfterStaging));
+                break;
+            }
+
+            freeBytes = FinalFreeBytesAfterAction(freeBytes, action);
+            minimumFreeBytes = Math.Min(minimumFreeBytes, freeBytes);
+
+            if (freeBytes < _options.MinimumFreeBytes)
+            {
+                findings.Add(InsufficientFinding(
+                    action,
+                    volumeKey,
+                    freeBytes,
+                    stageBytes,
+                    _options.MinimumFreeBytes - freeBytes));
+                break;
+            }
+        }
+
+        var volume = new DestinationSpaceVolumeSchedule(
+            VolumeKey: volumeKey,
+            ProbePath: probePath,
+            AvailableBytes: availableBytes,
+            MinimumFreeBytes: _options.MinimumFreeBytes,
+            MinimumProjectedFreeBytes: minimumFreeBytes,
+            PeakStagingBytes: peakStagingBytes,
+            OrderedActionIds: orderedActions.Select(a => a.Action.ActionId).ToArray());
+
+        return new SimulationResult(findings.Count == 0, volume, orderedActions, findings);
+    }
+
+    private IReadOnlyList<ModeledAction> BuildOptimizedOrder(
+        IReadOnlyList<ModeledAction> actions,
+        long availableBytes)
+    {
+        var remaining = actions.ToList();
+        var ordered = new List<ModeledAction>(actions.Count);
+        var freeBytes = availableBytes;
+
+        while (remaining.Count > 0)
+        {
+            var candidates = remaining
+                .Where(a => a.ExpectedSizeBytes is { } stageBytes &&
+                            freeBytes - stageBytes >= _options.MinimumFreeBytes)
+                .ToArray();
+
+            if (candidates.Length == 0)
+            {
+                ordered.AddRange(remaining.OrderBy(a => a.Action.OriginalIndex));
+                break;
+            }
+
+            var next = candidates
+                .Where(IsShrinkingOverwrite)
+                .OrderByDescending(ReleaseBytes)
+                .ThenBy(a => a.ExpectedSizeBytes)
+                .ThenBy(a => a.Action.OriginalIndex)
+                .FirstOrDefault();
+
+            next ??= candidates
+                .OrderByDescending(a => a.ExpectedSizeBytes)
+                .ThenBy(a => a.Action.OriginalIndex)
+                .First();
+
+            ordered.Add(next);
+            remaining.Remove(next);
+            freeBytes = FinalFreeBytesAfterAction(freeBytes, next);
+        }
+
+        return ordered;
+    }
+
+    private DestinationSpaceScheduleFinding InsufficientFinding(
+        ModeledAction action,
+        string volumeKey,
+        long freeBeforeAction,
+        long stageBytes,
+        long missingBytes) =>
+        new(
+            Code: "DESTINATION_SPACE_INSUFFICIENT",
+            Message:
+                $"Destination volume cannot keep the required buffer; this plan needs action '{action.Action.ActionId}' " +
+                $"on volume '{volumeKey}' to stage {PreflightService.FormatBytes(stageBytes)} " +
+                $"of staging space plus a {PreflightService.FormatBytes(_options.MinimumFreeBytes)} buffer; " +
+                $"{PreflightService.FormatBytes(Math.Max(freeBeforeAction, 0))} was projected before the action.",
+            VolumeKey: volumeKey,
+            ActionId: action.Action.ActionId,
+            MissingBytes: Math.Max(missingBytes, 0));
+
+    private static long FinalFreeBytesAfterAction(long freeBytes, ModeledAction action)
+    {
+        var stageBytes = action.ExpectedSizeBytes ?? 0L;
+        return action.Action.Type switch
+        {
+            SyncActionType.CopyOverwrite => freeBytes + (action.Action.ExpectedDestinationSizeBytes ?? 0L) - stageBytes,
+            SyncActionType.CopyNew => freeBytes - stageBytes,
+            _ => freeBytes
+        };
+    }
+
+    private static bool IsShrinkingOverwrite(ModeledAction action) =>
+        action.Action.Type == SyncActionType.CopyOverwrite &&
+        action.Action.ExpectedDestinationSizeBytes is { } destinationBytes &&
+        action.ExpectedSizeBytes is { } sourceBytes &&
+        destinationBytes > sourceBytes;
+
+    private static long ReleaseBytes(ModeledAction action) =>
+        Math.Max(0L, (action.Action.ExpectedDestinationSizeBytes ?? 0L) - (action.ExpectedSizeBytes ?? 0L));
+
+    private static IReadOnlyList<DestinationSpaceScheduledAction> ToScheduledActions(
+        IEnumerable<ModeledAction> actions) =>
+        actions
+            .Select((a, order) => new DestinationSpaceScheduledAction(
+                a.Action.ActionId,
+                a.Action.OriginalIndex,
+                ScheduledIndex: order,
+                a.VolumeKey))
+            .ToArray();
+
+    private string ResolveFreeSpaceProbePathForDestinationFile(string destinationPath)
+    {
+        var fullPath = Path.IsPathRooted(destinationPath)
+            ? Path.GetFullPath(destinationPath)
+            : Path.GetFullPath(destinationPath);
+        var parent = Path.GetDirectoryName(fullPath);
+        return ResolveFreeSpaceProbePath(string.IsNullOrWhiteSpace(parent) ? fullPath : parent);
+    }
+
+    private string ResolveFreeSpaceProbePath(string path)
+    {
+        var full = Path.IsPathRooted(path) ? path : Path.GetFullPath(path);
+        var candidate = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+        while (!string.IsNullOrWhiteSpace(candidate))
+        {
+            if (_fileSystem.DirectoryExists(candidate))
+                return candidate;
+
+            var parent = Path.GetDirectoryName(candidate);
+            if (string.IsNullOrWhiteSpace(parent) ||
+                string.Equals(parent, candidate, StringComparison.OrdinalIgnoreCase))
+            {
+                break;
+            }
+
+            candidate = parent;
+        }
+
+        var root = Path.GetPathRoot(full);
+        return string.IsNullOrWhiteSpace(root) ? full : root;
+    }
+
+    private static string CombineUnderRoot(string root, RelativeFilePath rel)
+    {
+        var candidate = Path.GetFullPath(Path.Combine(
+            root,
+            rel.Value.Replace('/', Path.DirectorySeparatorChar)));
+        var normalizedRoot = Path.GetFullPath(root)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (!candidate.StartsWith(normalizedRoot + Path.DirectorySeparatorChar,
+                StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(candidate, normalizedRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Relative path escaped destination root.");
+        }
+
+        return candidate;
+    }
+
+    private sealed record ModeledAction(
+        DestinationSpaceAction Action,
+        string ProbePath,
+        string VolumeKey)
+    {
+        public long? ExpectedSizeBytes => Action.ExpectedSizeBytes;
+    }
+
+    private sealed record SimulationResult(
+        bool IsSafe,
+        DestinationSpaceVolumeSchedule Volume,
+        IReadOnlyList<ModeledAction> OrderedActions,
+        IReadOnlyList<DestinationSpaceScheduleFinding> Findings);
+}
+
+public sealed record DestinationSpaceSchedulerOptions
+{
+    public long MinimumFreeBytes { get; init; } = DestinationSpaceScheduler.DefaultMinimumFreeBytes;
+}
+
+public sealed record DestinationSpaceAction(
+    string ActionId,
+    string DestinationPath,
+    SyncActionType Type,
+    PlanActionApproval Approval,
+    long? ExpectedSizeBytes,
+    long? ExpectedDestinationSizeBytes,
+    int OriginalIndex);
+
+public sealed record DestinationSpaceScheduledAction(
+    string ActionId,
+    int OriginalIndex,
+    int ScheduledIndex,
+    string VolumeKey);
+
+public sealed record DestinationSpaceVolumeSchedule(
+    string VolumeKey,
+    string ProbePath,
+    long AvailableBytes,
+    long MinimumFreeBytes,
+    long MinimumProjectedFreeBytes,
+    long PeakStagingBytes,
+    IReadOnlyList<string> OrderedActionIds);
+
+public sealed record DestinationSpaceScheduleFinding(
+    string Code,
+    string Message,
+    string VolumeKey,
+    string? ActionId,
+    long? MissingBytes);
+
+public sealed record DestinationSpaceScheduleResult(
+    bool IsSafe,
+    bool RequiresReordering,
+    IReadOnlyList<DestinationSpaceScheduledAction> OrderedActions,
+    IReadOnlyList<DestinationSpaceVolumeSchedule> Volumes,
+    IReadOnlyList<DestinationSpaceScheduleFinding> Findings)
+{
+    public static DestinationSpaceScheduleResult Safe(
+        IReadOnlyList<DestinationSpaceScheduledAction> orderedActions,
+        IReadOnlyList<DestinationSpaceVolumeSchedule> volumes,
+        bool RequiresReordering) =>
+        new(true, RequiresReordering, orderedActions, volumes, []);
+}

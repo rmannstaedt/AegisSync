@@ -632,7 +632,7 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
 | Option      | Required | Type | Description                                                                                          |
 |-------------|----------|------|------------------------------------------------------------------------------------------------------|
 | `--profile` | yes      | file | Profile JSON.                                                                                        |
-| `--plan`    | no       | file | If supplied, free-space checks compare available space against the plan's expected payload per pair. |
+| `--plan`    | no       | file | If supplied, run destination-space proof against the plan's approved copy actions. |
 |-------------|----------|------|------------------------------------------------------------------------------------------------------|
 
 #### Behaviour
@@ -642,7 +642,12 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
    - `PREFLIGHT_LEFT_MISSING` (Error) if the left path doesn't exist.
    - `PREFLIGHT_RIGHT_MISSING` (Warning) if the destination folder doesn't exist (it will be created when the run starts).
    - Free-space check on the right volume:
-     - With `--plan`: Error if `available < sum(ExpectedSizeBytes of CopyNew/CopyOverwrite)`.
+     - With `--plan`: Error if destination-space safety cannot be proved for approved
+       `CopyNew`/`CopyOverwrite` actions. The proof models staging peaks, a hard 1 MB post-step
+       buffer, ignored/report-only actions, shrinking overwrites, and missing destination folders
+       through the nearest existing parent/root.
+     - If the proof is safe only by changing execution order, preflight reports an error because
+       current execution preserves the reviewed action order.
      - Without `--plan`: Error if `available < 1 GiB`; Warning if `< 2 GiB`.
      - If the destination folder does not exist yet, the check probes the nearest existing parent
        folder or the volume root.
@@ -654,9 +659,8 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
 
 Free-space numbers are reported with binary prefixes: GiB / MiB / KiB / B.
 
-This is not yet the full Phase 9.2 destination-space scheduler: hard per-volume peak-space
-accounting, a guaranteed 1 MB post-step buffer, and action reordering to use approved
-space-releasing operations remain planned work.
+CLI `execute` and master submit processing run the same destination-space proof again before
+creating runnable work. Preflight is a user-visible early warning, not the only safety gate.
 
 #### Exit codes
 
@@ -778,27 +782,32 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
    contains a suspicious overwrite or new-extension wave, execution is blocked and no job folder is
    created.
 
-3. Mint a fresh execution run id and create a durable job folder at
+3. Prove destination-space safety for approved copy actions before creating a job. Missing expected
+   source sizes, unreadable destination free space, insufficient projected free space, or a schedule
+   that would require currently unsupported action reordering blocks execution and returns exit
+   code 2.
+
+4. Mint a fresh execution run id and create a durable job folder at
    `%ProgramData%\AegisSync\Jobs\<runId>\` containing `job.json`, `plan.json`, an empty
    `action-events.jsonl`, and `logs/`/`reports/` subfolders. Reusing an existing run id is a
    recovery/resume concern, not a new execution concern. CLI `execute` updates `job.json` to
    `Running` before execution and to the terminal outcome (`Completed` or `Failed`) after reports
    are written.
 
-4. For each action:
+5. For each action:
    - **`local` mode**: pre-validate source (skip on drift), stream-copy to `<dest>.aegissync-part` while hashing,
      compare against `expectedChecksum`, atomic-move on match, delete staging on mismatch.
    - **`staged` mode**: stream-copy to `<destination-volume>\.AegisSyncStaging\incoming\` while hashing,
      write a ready marker, then poll the endpoint jobs folder for `completed/<runId>/<actionId>/result.json` or `failed/<runId>/<actionId>/failure.json`.
 
-5. Emit per-action events to `action-events.jsonl`. The state machine for each copy is:
+6. Emit per-action events to `action-events.jsonl`. The state machine for each copy is:
    ```
    Approved → CopyingToStaging → CopiedToStaging → DestinationVerifying → Finalized
                                                                         → DestinationVerificationFailed
                                                                         → Failed
                                                                         → Skipped
    ```
-6. Write `current-state.json` and both `reports/report.md` and `reports/report.json`.
+7. Write `current-state.json` and both `reports/report.md` and `reports/report.json`.
 
 The left (source) side is never written to. There is no delete action.
 
@@ -808,7 +817,7 @@ The left (source) side is never written to. There is no delete action.
 |------|---------------------------------------------------------------------------|
 | 0    | All actions ended in `Finalized`, `Reported`, or `Skipped`.               |
 | 1    | Usage error.                                                              |
-| 2    | Plan was blocked by the suspicious-batch guard, or at least one action ended in `Failed` or `DestinationVerificationFailed`. |
+| 2    | Plan was blocked by the suspicious-batch guard, destination-space safety could not be proved, or at least one action ended in `Failed` or `DestinationVerificationFailed`. |
 |------|---------------------------------------------------------------------------|
 
 #### Examples
@@ -1190,10 +1199,11 @@ aegissync submit --plan <plan.json> [--submit-folder <folder>] [--endpoint-jobs 
    submit artifact already exists for that run id.
 5. The master service claims it by renaming it to `<runId>.processing.json`.
 
-If the master can read the claim and plan safely but rejects the work before execution, it creates
-a normal failed job artifact. If the claim or required identifiers/paths are unsafe or unreadable,
-the claim is moved to `failed-submissions/<timestamp-safe-id>/` with a `failure.json` record and is
-removed from the active queue.
+If the master can read the claim and plan safely but rejects the work before execution, including
+because suspicious-batch or destination-space safety blocks the run, it creates a normal failed job
+artifact. If the claim or required identifiers/paths are unsafe or unreadable, the claim is moved
+to `failed-submissions/<timestamp-safe-id>/` with a `failure.json` record and is removed from the
+active queue.
 
 #### Exit codes
 

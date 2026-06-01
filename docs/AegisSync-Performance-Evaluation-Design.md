@@ -1,10 +1,11 @@
 # AegisSync Performance Evaluation and ETA Design Paper
 
-Status note (2026-05-31): Phase 9.1 implements the first live progress/ETA slice: UI-neutral
+Status note (2026-06-01): Phase 9.1 implements the first live progress/ETA slice: UI-neutral
 copy/verification progress snapshots, current and last-minute rates, cautious sequential ETA with
-confidence/ranges, and WPF display. Historical performance storage, anomaly detection, benchmark
-commands, report-level performance summaries, and pipelined ETA remain future work. Pipelined ETA
-should not be enabled until Phase 9.3 introduces bounded concurrent staged execution.
+confidence/ranges, and WPF display. Phase 9.2 adds hard destination-space proof before execution
+for current copy plans. Historical performance storage, anomaly detection, benchmark commands,
+report-level performance summaries, and pipelined ETA remain future work. Pipelined ETA should not
+be enabled until Phase 9.3 introduces bounded concurrent staged execution.
 
 ## 1. Purpose
 
@@ -686,6 +687,15 @@ copy file N
 endpoint verify file N-1
 finalize file N-2
 ```
+
+Decision note (2026-06-01): the first Phase 9.3 target is a bounded pipeline, not broad parallel
+file operations. It should have one ordered operation/staging track and one ordered endpoint
+validation/finalization track, both preserving approved plan order. Operations may advance ahead of
+validations, but validations must not overtake earlier approved actions. Destination-space
+back-pressure should pause dispatch of more staging work when queued/in-flight staged payloads
+would threaten the Phase 9.2 buffer while validation/finalization continues to drain the pipeline.
+Reports should remain in approved plan order and expose one derived status column with states such
+as skipped, ready, transferring, validating, OK, and failed.
 
 ETA calculation must be aware of concurrency if introduced.
 

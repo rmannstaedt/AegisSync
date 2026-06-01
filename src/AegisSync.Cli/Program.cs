@@ -7,7 +7,8 @@ var planReader = new JsonSyncPlanReader();
 var planWriter = new JsonSyncPlanWriter();
 var profileRepo = new JsonProfileRepository();
 var fs = new SystemFileSystem();
-var preflightService = new PreflightService(fs);
+var destinationSpaceScheduler = new DestinationSpaceScheduler(fs);
+var preflightService = new PreflightService(fs, destinationSpaceScheduler);
 var deepVerificationService = new DeepVerificationService(
     new FileSystemReader(),
     hashCalculator,
@@ -55,7 +56,8 @@ rootCommand.Add(ExecuteCommand.Build(
     reportBuilder,
     mdReportWriter,
     jsonReportWriter,
-    planSafetyGuard));
+    planSafetyGuard,
+    destinationSpaceScheduler));
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter));
 rootCommand.Add(MasterCommand.Build(trust => new MasterStagingService(fs, markerWriter, clock, trust)));
 rootCommand.Add(EndpointCommand.Build(trust =>

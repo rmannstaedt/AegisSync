@@ -371,3 +371,56 @@ Malformed, unknown, or mismatched markers do not grant ownership, and unrecogniz
 keep the root folder in place. If a marked root is kept because unrecognized entries remain, the
 valid marker is preserved so future cleanup can still prove ownership; the marker is deleted only
 when the root itself is deleted.
+
+## ADR-026 — Destination-space proof is a hard execution gate
+
+AegisSync must not start copy execution when destination-space safety cannot be proved. Preflight
+is useful early feedback, but execution must repeat the proof because plans and disks can drift
+between review and run.
+
+Decisions:
+
+- Destination-space policy belongs in Application, not Infrastructure, Presentation, CLI, or HTTP
+  endpoints.
+- CLI `execute` and master submit processing require a `DestinationSpaceScheduler`; this is not an
+  optional safety add-on.
+- Approved copy actions are modeled per destination volume with staging peaks, a hard 1 MB
+  post-step buffer, ignored/report-only actions excluded, shrinking overwrites accounted only after
+  finalization, and nearest-existing-parent probing when the destination folder does not yet exist.
+- If required source sizes are missing, destination free space cannot be read, projected free space
+  would fall below the buffer, or safety requires an execution order the current executor cannot
+  apply, the run is blocked.
+- The current executor preserves reviewed action order. Reordered execution for space-releasing
+  plans must be a reviewable Application/master-service scheduling feature before it is allowed.
+
+Consequences:
+
+- Some plans that might be safe after reordering will fail closed until reordered execution is
+  implemented.
+- Tests and future composition roots must provide the destination-space scheduler explicitly rather
+  than bypassing it by omission.
+
+## ADR-027 — Phase 9.3 concurrency is an ordered pipeline
+
+The first bounded-concurrency target is not broad parallel file operations. It is a pipeline that
+overlaps master staging work with endpoint validation/finalization while keeping ordering,
+readability, and recovery conservative.
+
+Decisions:
+
+- Use one ordered operation/staging track and one ordered endpoint validation/finalization track.
+- Both tracks preserve approved plan order. Operations may advance ahead of validations, but
+  validations must not overtake earlier approved actions.
+- Destination-space back-pressure pauses dispatch of more staging work when queued/in-flight staged
+  payloads would threaten the Phase 9.2 buffer, while validation/finalization continues to drain.
+- The user-facing file report remains in approved plan order and should expose one derived status
+  column, with labels equivalent to skipped, ready, transferring, validating, OK, and failed.
+- Durable scheduler-side in-flight state is required before non-sequential execution is enabled.
+- Endpoint multi-threaded validation can be considered later for performance, but it is not part of
+  the first pipelined default.
+
+Consequences:
+
+- Sequential execution remains the runtime default until durable in-flight state, recovery,
+  progress, and ETA behavior are implemented for the pipeline.
+- ETA must remain sequential until the execution model changes.

@@ -187,6 +187,23 @@ Safe sequence:
 The ready marker should include run ID, action ID, operation, relative path, staged payload path, final path, expected size, hash algorithm,
 expected source hash, finalization mode, and quarantine/replacement policy.
 
+## 8.1 Destination-space execution gate
+
+Before CLI `execute` or master submit processing creates runnable work, the Application layer proves
+destination-space safety for approved copy actions. `DestinationSpaceScheduler` models actions per
+destination volume, including staging peaks, a hard 1 MB post-step buffer, ignored/report-only
+actions, shrinking overwrites, and nearest-existing-parent probing for destination folders that do
+not yet exist.
+
+If required source sizes are missing, destination free space cannot be read, projected space would
+fall below the buffer, or safety would require an execution order the current executor cannot apply,
+the run is blocked. For file-based submit, a safe/readable rejected submission becomes a normal
+failed job artifact with a failure report. Preflight exposes the same proof earlier, but execution
+does not trust preflight alone; the hard gate is checked again at execution/submission time.
+
+The current staged executor still runs in reviewed action order. Reordered execution for
+space-releasing plans remains a future Application/master-service scheduling surface.
+
 ## 9. Transfer lifecycle: FIREBIRD to AEGIS
 
 ```text
@@ -432,6 +449,8 @@ work and diagnostics are not broken.
 - If optional restricted-mode roots are configured, do not allow endpoint jobs outside those roots.
 - Do not finalize staged files without checksum match.
 - Do not process staged payloads without ready markers.
+- Do not create runnable copy work unless destination-space safety can be proved for the current
+  approved execution order.
 - Do not require FIREBIRD to have direct write access to final AEGIS backup folders where staging/finalization can avoid it.
 - Do not perform silent destructive operations.
 - Do not let scheduled or automated jobs bypass suspicious-batch safety checks.

@@ -122,7 +122,9 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             new StreamingSha256HashCalculator(),
             manifestWriter,
             clock));
-        builder.Services.AddSingleton(new PreflightService(fs));
+        var destinationSpaceScheduler = new DestinationSpaceScheduler(fs);
+        builder.Services.AddSingleton(destinationSpaceScheduler);
+        builder.Services.AddSingleton(new PreflightService(fs, destinationSpaceScheduler));
         builder.Services.AddSingleton(new DeepVerificationService(
             new FileSystemReader(),
             new StreamingSha256HashCalculator(),

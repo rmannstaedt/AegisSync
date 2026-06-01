@@ -89,7 +89,7 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 | 8.7 | Implemented for current product surface | Combined run-level review, grouped-folder and folder-tree modes, detached large review, filters/search, explicit missing-side markers, explanatory hover text, keyboard navigation, selected-row details, and final run summary. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories. |
 | 9 | Implemented | Deep verification service, CLI/WPF deep verification, durable wizard-task orchestration, Markdown/JSON deep-audit reports, focused tests, and opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains later work. |
 | 9.1 | Implemented for current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, current and one-minute throughput, cautious structured ETA, paused ETA display, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
-| 9.2 | Partially started | Existing preflight has basic path/access/writability checks, estimated free-space checks where calculable, and nearest-existing-parent probing for destinations that do not yet exist. | Add hard per-volume peak-space proof, minimum 1 MB post-step buffer, and safe execution ordering. |
+| 9.2 | Implemented for current copy-action safety | Application-owned destination-space proof runs in preflight, CLI `execute`, and master submit processing. It models per-volume staging peaks, a hard 1 MB post-step buffer, ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing for destinations that do not yet exist. | Execution still preserves reviewed action order. Plans that are safe only if actions are reordered are blocked until reordered execution can be reviewed and applied. Delete/quarantine/rename space-release cases await those action phases. |
 | 9.3 | Outstanding | Current staged executor is sequential and waits for endpoint verification/finalization before starting the next copy. | Add bounded concurrent staged execution with deterministic pause/cancel/resume/recovery and pipelined ETA. |
 | 10 | Outstanding | Preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -101,8 +101,8 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 
 1. Keep deferred Phase 8.6 safety follow-ups queued until prerequisite surfaces exist:
    delete-wave detection and scheduled-job guard coverage.
-2. Complete Phase 9.2 destination-space preflight safety: prove each affected destination volume
-   can keep at least a 1 MB free-space buffer throughout the scheduled run.
+2. Finish remaining Phase 9.2 execution-order polish: expose and apply a reviewable reordered
+   schedule for plans that require approved space-releasing work before later copies.
 3. Complete Phase 9.3 bounded concurrent staged execution: overlap master copy work, endpoint
    verification, and finalization within peak-space-aware in-flight limits.
 4. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
@@ -131,10 +131,15 @@ Older completed phases are summarized here so the active plan remains readable.
 
 ## 8. Phase 9.2 - Destination-space preflight safety and execution ordering
 
-Status: partially started. Existing preflight includes a free-space estimate where calculable and
-checks the destination volume through the nearest existing parent/root when the configured
-destination folder does not exist. It is not yet a hard, peak-space-aware execution gate for
-destination-volume staging.
+Status: implemented for current one-way copy-action safety. Preflight, CLI `execute`, and master
+submit processing now use an Application-owned `DestinationSpaceScheduler` as a hard gate before
+runnable work is created. The proof accounts for destination-volume staging peaks, the 1 MB
+post-step buffer, ignored/report-only actions, shrinking overwrites, and nearest-existing-parent
+probing when the configured destination folder does not exist.
+
+The current executor still preserves the reviewed action order. If a plan can be proved safe only
+by changing action order, AegisSync blocks the run instead of silently reordering it. Applying a
+reviewable reordered schedule remains follow-up work.
 
 ### Purpose
 
@@ -146,16 +151,15 @@ deletions.
 
 ### Engineering work
 
-- Add an Application-owned destination-space preflight model that evaluates a reviewed plan against
-  affected destination volumes.
-- Extend the filesystem/application boundary as needed so Infrastructure can report destination
-  volume identity and available free bytes without moving OS-specific volume logic into Domain or
-  Presentation.
-- Compute peak required space for destination-volume staging. An overwrite that replaces a 10 GB
-  destination file with a 9 GB source still needs room to stage the 9 GB payload while the existing
-  destination file remains in place.
-- Require at least a 1 MB free-space buffer after each simulated step, not merely after the final
-  run state.
+- Keep the Application-owned destination-space scheduler as the only policy owner for
+  destination-volume proof.
+- Keep the filesystem/application boundary narrow: Infrastructure reports available free bytes;
+  Domain and Presentation do not own OS-specific volume logic.
+- Continue computing peak required space for destination-volume staging. An overwrite that replaces
+  a 10 GB destination file with a 9 GB source still needs room to stage the 9 GB payload while the
+  existing destination file remains in place.
+- Continue requiring at least a 1 MB free-space buffer after each simulated step, not merely after
+  the final run state.
 - Treat space-releasing work conservatively:
   - only explicit approved destination-side delete actions may release space;
   - report-only right-side files and default/no-delete policy outputs do not release space;
@@ -163,16 +167,16 @@ deletions.
     actually leave the constrained volume;
   - shrinking overwrites may improve later free space only after their staged payload has been
     copied, verified, and finalized.
-- Add an Application/master-service action scheduler for space-constrained runs. A safe ordering is:
-  explicit approved destination deletes first; then verified shrinking overwrites; then copies and
-  growing overwrites; then non-space-affecting work. The scheduler must remain deterministic and
-  inspectable.
+- Add a reviewable Application/master-service execution-order surface for space-constrained runs.
+  A safe ordering is: explicit approved destination deletes first; then verified shrinking
+  overwrites; then copies and growing overwrites; then non-space-affecting work. Until this order
+  can be shown and applied deterministically, reorder-required plans remain blocked.
 
 ### User-testable deliverable
 
-Before execution, a reviewed run with insufficient destination space is blocked with an explanation
-of the affected volume, expected peak staging pressure, required buffer, and whether any approved
-space-releasing actions could make a safe schedule possible.
+Before execution, a reviewed run with insufficient destination space, unknown required source size,
+unreadable destination free space, or reorder-required safety is blocked with an explanation of the
+affected volume/action and missing proof.
 
 ### Manual test procedure
 
@@ -194,7 +198,8 @@ space-releasing actions could make a safe schedule possible.
 
 - AegisSync can prove or reject destination-space safety before execution.
 - The proof accounts for staging peaks and preserves the 1 MB buffer after every simulated step.
-- Execution ordering remains Application/master-service-owned and inspectable.
+- Reorder-required plans are blocked until execution ordering is Application/master-service-owned,
+  reviewable, and inspectable.
 
 ## 9. Phase 9.3 - Bounded concurrent staged execution
 

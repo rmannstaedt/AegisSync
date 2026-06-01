@@ -79,6 +79,11 @@ You can currently:
 - Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, unreferenced scratch manifests/plans are garbage-collected during wizard-task cleanup while submit-referenced plans are retained, saved jobs always prepare a fresh reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
 - Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can start a Run flow, prepare all enabled folder pairs, review one combined folder-structured action list, switch between Grouped by Folder and Folder tree review modes, filter the per-file action list by path/action/reason/approval, detach the review into a large resizable window, inspect selected folder/file decision details, use keyboard navigation to move and expand/collapse folder rows, view action statistics and run-summary text, and persist per-file `Process` / `Ignore` choices into the correct plan artifact before execution.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
+- Block preflight and execution when destination-space safety for approved copy actions cannot be
+  proved. The Application-owned proof models destination-volume staging peaks, a hard 1 MB
+  post-step buffer, ignored/report-only actions, shrinking overwrites, and nearest-existing-parent
+  probing when the destination folder does not yet exist. If a plan can be safe only by changing
+  execution order, AegisSync blocks instead of running until reordered execution is implemented.
 - Start reviewed multi-pair work with one user-facing `Run` command. Internally, the master still writes grouped parent job artifacts with child run IDs and per-folder-pair status streams on the Jobs page.
 - Treat the wizard's final `Run` command from the reviewed plan surface as the operator escalation
   for suspicious-batch findings, while leaving direct/manual submissions blocked unless they have an
@@ -117,9 +122,10 @@ Still not implemented:
 - Advanced plan-review UI polish: click-to-drill folder summary rows, column customization, pinned
   or richer hover cards, and later action categories as Phases 10-13 introduce quarantine,
   right-to-left, and two-way choices.
-- Full Phase 9.2 destination-space scheduling: the current preflight can check the destination
-  volume even when the final destination folder does not exist, but the hard per-volume peak-space
-  proof, 1 MB post-step buffer, and reorder-to-free-space scheduler remain planned.
+- Remaining Phase 9.2 execution-order polish: the hard destination-space proof and execution block
+  are implemented for current copy plans, but the executor still preserves reviewed action order.
+  Plans that are safe only if actions are reordered are blocked until an approved/reviewable
+  reordered execution schedule exists.
 - Phase 9.3 bounded concurrent staged execution: the current staged executor is still sequential and
   waits for endpoint verification/finalization before starting the next copy.
 - Retry control channel.
@@ -205,6 +211,10 @@ Copy completion alone is not proof of success.
   including scheduled jobs. Reviewed WPF wizard submissions may include an explicit safety approval
   so legitimate first-sync or repair batches can proceed after the user has inspected the plan; direct
   submissions without that approval remain blocked with concrete findings.
+- The FIREBIRD master service and CLI `execute` also prove destination-space safety before creating
+  runnable work for copy actions. Unknown source sizes, unreadable destination free space,
+  insufficient projected free space, or a safe schedule that would require currently unsupported
+  action reordering block execution.
 - Payloads should be staged on the same destination volume as the final destination file.
 - FIREBIRD should not require direct write access to final AEGIS backup folders when receiver-side finalization is available.
 - Staged payloads use AegisSync-specific names and suffixes, not final user filenames.

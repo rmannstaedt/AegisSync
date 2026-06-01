@@ -168,6 +168,53 @@ public class PreflightFreeSpaceTests
         Assert.Equal(@"C:\ExistingParent\NewRight", err.Subject);
     }
 
+    [Fact]
+    public void Run_WithPlan_WhenOnlySafeScheduleRequiresReordering_BlocksUntilExecutionOrderCanBeApplied()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"C:\Left");
+        fs.AddDirectory(@"C:\Right");
+        fs.AddDirectory(@"C:\Jobs");
+        fs.AvailableFreeSpaceByRoot[@"C:\"] = 5L * 1024 * 1024; // 5 MiB
+
+        var profile = ProfileWithPair(@"C:\Left", @"C:\Right");
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "test",
+            LeftRoot = @"C:\Left",
+            RightRoot = @"C:\Right",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "copy",
+                    RelativePath = RelativeFilePath.Parse("copy.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    ExpectedSizeBytes = 7L * 1024 * 1024
+                },
+                new SyncAction
+                {
+                    ActionId = "shrink",
+                    RelativePath = RelativeFilePath.Parse("old.bin"),
+                    Type = SyncActionType.CopyOverwrite,
+                    Reason = ActionReason.Different,
+                    ExpectedSizeBytes = 4L * 1024 * 1024,
+                    ExpectedDestinationSizeBytes = 10L * 1024 * 1024
+                }
+            ]
+        };
+
+        var results = new PreflightService(fs).Run(profile, @"C:\Jobs", plan);
+
+        var err = Assert.Single(results, r => r.Code == "PREFLIGHT_DESTINATION_SPACE_REORDER_REQUIRED");
+        Assert.Equal(PreflightSeverity.Error, err.Severity);
+        Assert.Contains("different order", err.Message);
+    }
+
     [Theory]
     [InlineData(0L, "0 B")]
     [InlineData(1023L, "1023 B")]

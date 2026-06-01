@@ -44,8 +44,9 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 
 - `AegisSync.Domain`: sync profiles, folder pairs, endpoints, relative paths, manifests, plans, actions, jobs, states,
   verification results, conflicts, enums, and value objects.
-- `AegisSync.Application`: workflows, validation, plan generation, sync policy, orchestration, report model creation,
-  and abstractions for external concerns.
+- `AegisSync.Application`: workflows, validation, plan generation, sync policy, destination-space
+  scheduling, staged execution scheduling, orchestration, report model creation, and abstractions
+  for external concerns.
 - `AegisSync.Infrastructure`: filesystem scanning/copying, hashing, JSON/JSONL persistence, ready markers, endpoint job folders,
   report writing, OS abstractions.
 - `AegisSync.Service`: master and endpoint service host, preferably also runnable as a console process.
@@ -79,6 +80,9 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Staged payloads are not trusted without ready markers.
 - Ready markers are written only after payload copy is complete and closed.
 - Receiver-side finalization requires destination-local checksum match.
+- Destination-space safety is proved in Application before execution creates runnable copy work.
+  Unknown action sizes, unreadable destination free space, insufficient projected space, or
+  reorder-required safety block execution.
 - Endpoint jobs require trusted-master authorization. Optional restricted-path policy may further constrain local roots when enabled.
 - Endpoint services do not execute arbitrary remote commands.
 - Live progress/ETA belongs to Application/master-service code. WPF displays the UI-neutral snapshot
