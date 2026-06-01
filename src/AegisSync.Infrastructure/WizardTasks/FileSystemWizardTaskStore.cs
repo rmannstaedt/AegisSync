@@ -10,9 +10,14 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
     };
 
     private readonly string _tasksRoot;
+    private readonly string _scratchRoot;
     private readonly object _gate = new();
 
-    public FileSystemWizardTaskStore(string tasksRoot) => _tasksRoot = Path.GetFullPath(tasksRoot);
+    public FileSystemWizardTaskStore(string tasksRoot)
+    {
+        _tasksRoot = Path.GetFullPath(tasksRoot);
+        _scratchRoot = Path.GetDirectoryName(_tasksRoot) ?? _tasksRoot;
+    }
 
     public WizardTaskDto? Read(string taskId)
     {
@@ -70,6 +75,11 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
         lock (_gate)
         {
             var path = TaskPath(task.TaskId);
+            FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+                _scratchRoot,
+                SetupDataResetTargetKind.WizardScratch,
+                "Wizard scratch workspace.",
+                task.CreatedAt);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             WriteTaskFile(path, JsonSerializer.Serialize(task, JsonOptions));
         }

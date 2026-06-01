@@ -243,4 +243,7 @@ clear reason.
 Setup-data cleanup removes AegisSync-owned setup artifacts only after an exact preview. It may clear
 submit records, run-history folders, wizard scratch artifacts, endpoint job/result artifacts,
 profile/job-definition files, and deep-verification reports according to the selected reset areas.
-It must not remove user source or destination folders.
+It must not remove user source or destination folders. A setup-data root folder may be removed only
+when AegisSync-created ownership is proven by a valid `.aegissync-owned-root.json` marker and the
+approved cleanup leaves the root empty. If unrecognized leftovers keep a marked root in place, the
+valid marker remains for future cleanup attempts.

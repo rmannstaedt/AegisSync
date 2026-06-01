@@ -107,7 +107,48 @@ public sealed class SettingsViewModelTests
         Assert.Equal(["Profiles"], Assert.Single(client.ClearAllDataTargetKindCalls));
         Assert.Equal(1, client.PreviewClearAllDataCalls);
         Assert.Empty(client.PreviewClearAllDataTargetKindCalls);
-        Assert.Contains("Removed 1 service item", vm.StatusMessage);
+        Assert.Contains("Removed 1 setup-data item", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task ClearAll_SummarizesSkippedRejectedAndReasonedTargets()
+    {
+        var client = new FakeMasterControlClient
+        {
+            ClearAllDataResult = new ClearAllDataResultDto(
+            [
+                new ClearDataPathResultDto(
+                    "Scratch",
+                    @"C:\scratch",
+                    WasPresent: true,
+                    DeletedEntries: 2,
+                    Status: "Cleared",
+                    Reason: "Owned root contains unrecognized entries; the root folder will be kept."),
+                new ClearDataPathResultDto(
+                    "Submit queue",
+                    @"C:\submit",
+                    WasPresent: true,
+                    DeletedEntries: 0,
+                    Status: "Skipped",
+                    Reason: "No owned AegisSync artifacts were found."),
+                new ClearDataPathResultDto(
+                    "Profiles",
+                    @"C:\profiles",
+                    WasPresent: false,
+                    DeletedEntries: 0,
+                    Status: "Rejected",
+                    Reason: "Broad system or user roots are not reset targets.")
+            ])
+        };
+        var vm = new SettingsViewModel(client);
+
+        await vm.ClearAllAsync();
+
+        Assert.Contains("Removed 2 setup-data items", vm.StatusMessage);
+        Assert.Contains("Skipped 1 reset area: Submit queue", vm.StatusMessage);
+        Assert.Contains("Rejected 1 reset area: Profiles", vm.StatusMessage);
+        Assert.Contains("Scratch: Owned root contains unrecognized entries", vm.StatusMessage);
+        Assert.Contains("Profiles: Broad system or user roots are not reset targets", vm.StatusMessage);
     }
 
     [Fact]
@@ -219,6 +260,7 @@ public sealed class SettingsViewModelTests
         Assert.Contains("report links can point to removed files", target.HelpText);
         Assert.Contains("regenerate fresh reports", target.HelpText);
         Assert.Contains("Does not remove: saved job definitions", target.HelpText);
+        Assert.Contains("root folder may also be removed", target.HelpText);
     }
 
     [Fact]

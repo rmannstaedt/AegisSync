@@ -28,11 +28,13 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
-## Restart Handoff — 2026-05-31
+## Restart Handoff — 2026-06-01
 
-Treat the current worktree and repository docs as the source of truth. At the start of the latest
-handoff-generation run, `git status --short` and `git diff --stat` were clean. This handoff update
-modifies only `.ai/context/HANDOFF.md`.
+Treat the current worktree and repository docs as the source of truth. The latest implementation
+cycle completed the setup-data reset ownership plan and moved it to
+`.ai/implementation-plans/completed/`. Run `git status --short` at the start of the next session,
+because the current tree intentionally contains implementation, test, documentation, runner, and
+plan updates that have not been committed.
 
 Current implementation state:
 
@@ -63,6 +65,13 @@ Recent safety/code-review hardening now in the tree:
 - `FileSystemReader` streams scan/deep-verification enumeration and no longer materializes each
   directory level before yielding entries.
 - CLI `execute` updates `job.json` to `Running` and then to the terminal outcome.
+- WPF `Clear setup` is Application-policy backed, previews exact setup-data artifacts, supports
+  selected/all clearing, explains application effects, blocks active wizard-task cleanup,
+  auto-refreshes after clearing, and excludes source/destination folders. AegisSync-created setup
+  roots can carry `.aegissync-owned-root.json`; valid matching markers allow empty owned roots to
+  be deleted after cleanup, while malformed markers and unrecognized leftovers keep roots in place.
+  Valid markers are preserved when unrecognized leftovers keep a root so future cleanup can still
+  prove ownership.
 
 Recent planning/context work now in the tree:
 
@@ -70,14 +79,14 @@ Recent planning/context work now in the tree:
 - `AGENTS.md`, `docs/PROJECT-GUIDE.md`, and related `.ai` context now point agents toward active
   implementation plans and the runner process.
 - Active implementation plans exist under `.ai/implementation-plans/active/`:
-  - `2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
   - `2026-05-31-staged-execution-scheduling-boundaries-plan.md`
   - `2026-05-31-live-progress-projection-plan.md`
   - `2026-05-31-plan-review-presentation-decomposition-plan.md`
-- The setup-data reset plan has been started and the current worktree contains the Stage 1
-  Application/Infrastructure/Service/WPF cleanup surface, including previewed `Clear setup`,
-  selected/all clearing, application-effect help text, and reference-aware scratch cleanup.
-  Re-read the active plan before continuing later stages.
+- Completed implementation plans exist under `.ai/implementation-plans/completed/`:
+  - `2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
+- The setup-data reset ownership plan completed Stages 1-6 on 2026-06-01. Code review resolved
+  marker preservation for kept owned roots; documentation was aligned; architecture review found no
+  blocking drift.
 - The other plans start with behavior-preserving characterization/design stages unless their active
   plan files say otherwise.
 
@@ -89,13 +98,11 @@ active plans without explicit approval.
 
 The strongest candidates are:
 
-1. Re-read the setup-data reset plan and decide whether any later stages remain after the current
-   cleanup implementation/docs pass.
-2. Run Stage 1 of the staged execution scheduling boundaries plan to characterize and protect the
+1. Run Stage 1 of the staged execution scheduling boundaries plan to characterize and protect the
    sequential executor before Phase 9.2/9.3 work.
-3. Run Stage 1 of the live progress projection plan if progress polling cost or Phase 9.3 readiness
+2. Run Stage 1 of the live progress projection plan if progress polling cost or Phase 9.3 readiness
    is the priority.
-4. Run Stage 1 of the plan-review Presentation decomposition plan if UI refactor risk is the
+3. Run Stage 1 of the plan-review Presentation decomposition plan if UI refactor risk is the
    priority.
 
 If no active plan is selected, the next product slice is still Phase 9.2:
@@ -165,32 +172,23 @@ For Phase 9.3, also inspect:
 
 ## Verification Status
 
-No build or test run is required for documentation-only changes. The latest handoff-generation run
-performed documentation/status inspection only.
-
-Commands run during the latest handoff-generation update:
+The setup-data reset implementation cycle ran focused tests and a full solution build. Commands
+run during the recent implementation cycle included:
 
 ```powershell
 git status --short
 git diff --stat
-Get-Content .ai\skills\handoff-generation.md
-Get-Content .ai\context\HANDOFF.md
-Get-Content README.md
-Get-Content AGENTS.md
-Get-Content docs\PROJECT-GUIDE.md
-Get-Content .ai\context\architecture.md
-Get-Content .ai\context\decisions.md
-Get-Content .ai\context\progress.md
-Get-ChildItem .ai\implementation-plans\active
-```
-
-For the recent code hardening, the relevant source and tests exist in the tree; run focused tests
-plus a full solution test before the next implementation commit:
-
-```powershell
-dotnet build AegisSync.slnx -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+git diff --check
 dotnet test AegisSync.slnx -nodeReuse:false
 ```
+
+The final solution test passed for Domain, Application, Infrastructure, Presentation, and Service
+tests; the WPF smoke tests were skipped by their default environment gate.
 
 ## Session Completion Checklist
 

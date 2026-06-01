@@ -240,8 +240,8 @@ hardening, suspicious-plan guards, deep verification from CLI/WPF, and Phase 9.1
 progress/ETA are implemented for the current product surface. Recent safety hardening also added
 strict plan/profile enum parsing, terminal `Failed` job status, source-checksum proof before staged
 execution, case-only name-conflict report actions, durable failed-submission artifacts, streaming
-directory enumeration, reference-aware scratch cleanup, explicit previewed `Clear setup`, and CLI
-`execute` job-status persistence. The primary GUI review surface now prepares all enabled folder
+directory enumeration, reference-aware scratch cleanup, explicit previewed `Clear setup` with
+owned-root marker proof, and CLI `execute` job-status persistence. The primary GUI review surface now prepares all enabled folder
 pairs, presents one combined run-level review, and starts execution with a final `Run` command after
 approval. The next planned product slices are Phase 9.2
 destination-space preflight scheduling and Phase 9.3 bounded concurrent staged execution.

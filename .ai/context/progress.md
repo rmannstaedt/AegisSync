@@ -27,9 +27,15 @@ Recent code-review hardening is also in the current tree:
 - CLI `execute` persists `job.json` as `Running` and then as the terminal outcome.
 - WPF `Clear setup` previews exact setup-data artifacts before removal, supports selected/all
   clearing, explains application effects, blocks active wizard-task cleanup, auto-refreshes after
-  clearing, and does not remove source or destination folders.
+  clearing, and does not remove source or destination folders. AegisSync-created setup roots can
+  carry `.aegissync-owned-root.json`; valid matching markers allow empty owned roots to be deleted
+  after cleanup, while malformed markers and unrecognized leftovers keep roots in place. Valid
+  markers are preserved when unrecognized leftovers keep a root, so future cleanup can still prove
+  ownership.
 - Wizard-task cleanup garbage-collects unreferenced scratch manifests/plans while preserving plans
   referenced by pending, claimed, or failed submit records.
+- The setup-data reset ownership implementation plan completed on 2026-06-01 and was moved to
+  `.ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`.
 
 The repository was clean at the start of the 2026-05-31 documentation refresh.
 
@@ -73,7 +79,7 @@ The repository was clean at the start of the 2026-05-31 documentation refresh.
   surfaces rather than the primary left-pane navigation model.
 - Runtime details exposes `Clear setup` for explicit previewed cleanup of submit queue records,
   job/run history, scratch artifacts, endpoint job/result artifacts, saved profiles, and
-  deep-verification reports.
+  deep-verification reports, including marker-proven empty owned-root removal.
 
 ## CLI Surface Today
 
@@ -109,7 +115,7 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`.
 
 Continue the planned path:
 
-1. Active implementation plans in .ai/implementation-plans/*.
+1. Active implementation plans in `.ai/implementation-plans/active/`.
 2. Phase 9.2 destination-space preflight safety and execution ordering.
 3. Phase 9.3 bounded concurrent staged execution.
 4. Phase 10 quarantine/rename-incoming policies.

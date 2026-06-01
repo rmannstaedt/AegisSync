@@ -313,9 +313,12 @@ and exact files/folders to be removed.
 
 The cleanup model shall distinguish submit queue records, master job/run history, wizard scratch
 artifacts, endpoint job/result artifacts, saved profile/job-definition files, and deep-verification
-reports. Cleanup shall remove only AegisSync-owned artifacts or configured owned-root contents; it
+reports. Cleanup shall remove only AegisSync-owned artifacts or marker-proven owned-root contents; it
 shall not remove user source or destination folders. Active wizard tasks shall block cleanup when
-removing their artifacts would be unsafe.
+removing their artifacts would be unsafe. Root-folder deletion shall require valid
+`.aegissync-owned-root.json` proof for the matching reset area and shall occur only after cleanup
+leaves the root empty. When unrecognized leftovers keep a marked root in place, the valid ownership
+marker shall remain in place for future cleanup attempts.
 
 ## 5. GUI requirements
 

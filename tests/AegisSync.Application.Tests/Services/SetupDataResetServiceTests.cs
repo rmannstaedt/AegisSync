@@ -69,6 +69,21 @@ public sealed class SetupDataResetServiceTests
     }
 
     [Fact]
+    public async Task ResetAsync_UsesOwnedRootModeForValidOwnershipMarker()
+    {
+        var cleaner = new RecordingCleaner(hasValidOwnershipMarker: true);
+        var service = new SetupDataResetService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
+
+        var result = await service.ResetAsync(Request(Target("Scratch", "scratch", SetupDataResetTargetKind.WizardScratch)));
+
+        Assert.True(result.Succeeded);
+        var call = Assert.Single(cleaner.Calls);
+        Assert.Equal(SetupDataResetCleanupMode.OwnedRootContents, call.Mode);
+        var path = Assert.Single(result.Paths);
+        Assert.Equal(SetupDataResetCleanupMode.OwnedRootContents, path.Mode);
+    }
+
+    [Fact]
     public async Task ResetAsync_RejectsFilesystemRootWithoutCleaning()
     {
         var cleaner = new RecordingCleaner();
@@ -157,6 +172,7 @@ public sealed class SetupDataResetServiceTests
     {
         private readonly SetupDataResetCleanupResult _result;
         private readonly SetupDataResetCleanupPreview _preview;
+        private readonly bool _hasValidOwnershipMarker;
 
         public RecordingCleaner()
             : this(new SetupDataResetCleanupResult(
@@ -168,7 +184,8 @@ public sealed class SetupDataResetServiceTests
 
         public RecordingCleaner(
             SetupDataResetCleanupResult? result = null,
-            SetupDataResetCleanupPreview? preview = null)
+            SetupDataResetCleanupPreview? preview = null,
+            bool hasValidOwnershipMarker = false)
         {
             _result = result ?? new SetupDataResetCleanupResult(
                 WasPresent: true,
@@ -178,10 +195,17 @@ public sealed class SetupDataResetServiceTests
                 WasPresent: true,
                 Entries: [new SetupDataResetPreviewItem(TestPath("preview"), SetupDataResetPreviewItemKind.Directory)],
                 SetupDataResetPreviewPathStatus.WouldDelete);
+            _hasValidOwnershipMarker = hasValidOwnershipMarker;
         }
 
         public List<SetupDataResetCleanupTarget> Calls { get; } = [];
         public List<SetupDataResetCleanupTarget> PreviewCalls { get; } = [];
+
+        public Task<bool> HasValidOwnershipMarkerAsync(
+            string path,
+            SetupDataResetTargetKind kind,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(_hasValidOwnershipMarker);
 
         public Task<SetupDataResetCleanupPreview> PreviewAsync(
             SetupDataResetCleanupTarget target,

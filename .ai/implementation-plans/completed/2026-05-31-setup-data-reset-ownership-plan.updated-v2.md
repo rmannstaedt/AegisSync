@@ -1,8 +1,8 @@
 # Implementation Plan: Setup Data Reset Ownership
 
-Status: Active
+Status: Completed
 Created: 2026-05-31
-Last updated: 2026-05-31
+Last updated: 2026-06-01
 Owner/context: Ruben / Aven / Codex
 Source plan: `2026-05-31-setup-data-reset-ownership-plan.md`
 Related skills:
@@ -125,69 +125,64 @@ Codex must stop before proceeding when:
 * implementation differs materially from the plan;
 * a new design or safety decision is discovered;
 * public behavior, durable formats, safety guarantees, dependency direction, or runtime topology may change;
-* a review stop point is reached;
+* a review stop point has a concrete blocking user action;
 * user testing or manual verification is required.
 
 Open questions are decision gates. Codex must ask the user for input before implementing behavior that depends on them.
 
-The runner may continue automatically from one stage to the next only when the completed stage explicitly allows it,
-verification passes, and no stop condition applies.
+The runner must classify the end-of-stage user action after every stage. It should continue automatically
+from one stage to the next when verification passes and no concrete blocking action remains.
 
 ## Runner State
 
-Next stage: Stage 2 — Ownership Markers and Empty Owned Root Deletion
-Last runner update: 2026-05-31 — Stage 1 completed with the suggested defaults approved by the user.
+Next stage: None — plan completed
+Last runner update: 2026-06-01 — Stage 6 completed; plan ready to archive.
 
 Stage statuses:
 
 - Stage 1 — Completed
-- Stage 2 — Pending
-- Stage 3 — Pending
-- Stage 4 — Pending
-- Stage 5 — Pending
-- Stage 6 — Pending
+- Stage 2 — Completed
+- Stage 3 — Completed
+- Stage 4 — Completed
+- Stage 5 — Completed
+- Stage 6 — Completed
 
 Runner note: Stage 1 used `409 Conflict` for reset blocks, treats only known operational defaults
 as owned roots before marker support, treats other valid configured paths as containers with
-owned-artifact cleanup only, and defers root-folder deletion to Stage 2 marker proof.
+owned-artifact cleanup only, and defers root-folder deletion to Stage 2 marker proof. Stage 2 uses
+`.aegissync-owned-root.json` with `schemaVersion`, `application`, `category`, `purpose`, and
+`createdAt`; malformed or mismatched markers do not grant ownership.
 
-## Open Questions Requiring User Input
+## Resolved Decisions
 
-Codex must ask the user for input before implementing behavior that depends on these decisions.
-Do not silently choose defaults for these questions unless the user has already answered them in the
-current session or in an authoritative project document.
+These decisions were answered by the user before or during Stages 1-2 and are not current blockers.
+If implementation later needs behavior outside these decisions, add a new blocking question.
 
 1. **HTTP status for unsafe/unowned reset targets**
-   - Should unsafe/unowned reset targets return `409 Conflict`, `400 Bad Request`, or another status?
-   - Suggested default: `409 Conflict` when the request is structurally valid but cannot be safely
+   - Decision: use `409 Conflict` when the request is structurally valid but cannot be safely
      performed in the current state or against the current target.
 
 2. **Default-root ownership before marker support**
-   - Should existing well-known default operational roots be treated as AegisSync-owned before
-     `.aegissync-owned-root.json` marker support exists?
-   - If yes, which defaults qualify?
-   - Suggested default: allow only explicitly known operational defaults, not broad configured
+   - Decision: allow only explicitly known operational defaults, not broad configured
      containers, and document this as transitional behavior.
 
 3. **Empty owned-root deletion timing**
-   - Should Stage 1 delete empty owned roots for known defaults, or should root-folder deletion wait
-     until Stage 2 marker support exists?
-   - Suggested default: wait until Stage 2 for root deletion unless the root is a narrowly known
-     AegisSync-created operational default.
+   - Decision: wait until Stage 2 marker support.
 
-If these questions remain unresolved when Codex begins work, Codex should pause and ask the user to
-answer them before implementing the affected behavior.
+4. **Ownership marker schema**
+   - Decision: `.aegissync-owned-root.json` with `schemaVersion`, `application`, `category`,
+     `purpose`, and `createdAt`; malformed, unknown, or mismatched markers do not prove ownership.
 
-## Review Stop Points
+## End-of-Stage Gates
 
-Stop for user review before proceeding when a stage:
-
-- changes destructive deletion policy;
-- changes HTTP response semantics;
-- treats any unmarked path as owned;
-- changes root-folder deletion behavior;
-- changes safety guarantees or safety documentation;
-- introduces or changes durable marker/artifact formats.
+- Stages 1-2 are complete; the required decisions above are resolved and no longer block.
+- Stage 3 is non-blocking if result wording remains truthful, verification passes, and UI does not
+  overpromise cleanup safety. Stop only for a new user-facing behavior decision.
+- Stage 4 is non-blocking if code-review findings are resolved or clearly deferred without owner
+  decision. Stop if high-severity findings remain or require product/architecture input.
+- Stage 5 is non-blocking if docs match implementation. Stop if documentation and code disagree.
+- Stage 6 is conditional. Run it only if architecture ownership materially changed; otherwise record
+  it as not required and complete/archive the plan.
 
 ## Stage 1 — Move Reset Policy to Application
 
@@ -200,12 +195,15 @@ User input required before this stage:
   transitional default-root ownership, and empty-root deletion behavior.
 
 Review stop after this stage:
-- Yes.
-- Reason: changes destructive reset policy, endpoint response semantics, and Application/Service ownership.
+- Completed/resolved.
+- User action was required before/after this stage because it changed destructive reset policy,
+  endpoint response semantics, and Application/Service ownership.
 
 Runner may continue automatically after this stage:
-- No.
-- Reason: this stage changes safety-sensitive destructive behavior and must be reviewed before marker/root deletion work.
+- Completed/resolved. Future runs should continue automatically past this completed stage.
+
+End-of-stage user action:
+- Resolved during Stage 1. No current blocking user action remains for this stage.
 
 ### Goal
 
@@ -300,10 +298,11 @@ single unit.
 Document the new Application-owned reset policy after implementation. Update service topology or
 safety docs if this changes the described ownership model.
 
-### Review stop point
+### End-of-stage gate
 
-Stop after Stage 1 if any open decisions affected HTTP status mapping, default-root ownership, or
-nonterminal task handling.
+Completed/resolved. Stage 1 required user confirmation for HTTP status mapping, default-root
+ownership, and nonterminal task handling; those decisions are recorded above and no longer block
+future runner execution.
 
 ### Runner completion/update
 
@@ -397,27 +396,30 @@ nonterminal task handling.
     proven by expected result/failure artifact names; broader endpoint working-area cleanup should
     wait for marker or durable ownership proof.
 - New open questions:
-  - Stage 2 should confirm the exact ownership-marker schema before implementing
-    `.aegissync-owned-root.json`.
+  - None. Stage 2 marker schema was confirmed by the user before implementation.
 - Next recommended stage:
-  - Stop for review, then proceed to Stage 2 — Ownership Markers and Empty Owned Root Deletion.
+  - Completed. Future runs should continue past this stage automatically.
 
 ## Stage 2 — Ownership Markers and Empty Owned Root Deletion
 
 Stage type: Implementation
-Status: Pending
+Status: Completed
 Recommended implementation run size: one focused run after Stage 1
 
 User input required before this stage:
 - Yes, if ownership-marker semantics or empty-root deletion timing remain unresolved.
 
 Review stop after this stage:
-- Yes.
-- Reason: introduces or changes durable ownership-marker format and enables root-folder deletion.
+- Completed/resolved.
+- User action was required before/after this stage because it introduced a durable ownership-marker
+  format and enabled marker-proven empty root-folder deletion.
 
 Runner may continue automatically after this stage:
-- No.
-- Reason: root deletion and marker proof are safety-sensitive and should be reviewed before UI/reporting polish.
+- Yes. The user has confirmed the Stage 2 marker/root-deletion behavior; future runs should continue
+  automatically to Stage 3 when no new blocker is found.
+
+End-of-stage user action:
+- Resolved during Stage 2. No current blocking user action remains for this stage.
 
 ### Goal
 
@@ -486,37 +488,105 @@ Document the marker format and ownership semantics if marker support is implemen
 
 ### Review stop point
 
-Stop before enabling root-folder deletion from marker proof.
+Completed. The user-approved marker defaults were applied before root-folder deletion was enabled.
 
 ### Runner completion/update
 
-- Completed on:
+- Completed on: 2026-06-01
 - Files changed:
+  - `src/AegisSync.Application/Models/SetupDataResetModels.cs`
+  - `src/AegisSync.Application/Ports/ISetupDataCleaner.cs`
+  - `src/AegisSync.Application/Services/SetupDataResetService.cs`
+  - `src/AegisSync.Infrastructure/Setup/FileSystemSetupDataCleaner.cs`
+  - `src/AegisSync.Infrastructure/Setup/FileSystemSetupDataOwnershipMarkerStore.cs`
+  - `src/AegisSync.Infrastructure/Jobs/FileSystemJobStore.cs`
+  - `src/AegisSync.Infrastructure/Jobs/FileSystemJobGroupStore.cs`
+  - `src/AegisSync.Infrastructure/Submit/SubmitProtocol.cs`
+  - `src/AegisSync.Infrastructure/WizardTasks/FileSystemWizardTaskStore.cs`
+  - `src/AegisSync.Infrastructure/Reports/FileSystemDeepVerificationReportStore.cs`
+  - `src/AegisSync.Service/Program.cs`
+  - `src/AegisSync.Service/Http/MasterEngineEndpoints.cs`
+  - `tests/AegisSync.Application.Tests/Services/SetupDataResetServiceTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Setup/FileSystemSetupDataCleanerTests.cs`
+  - `README.md`
+  - `docs/PROJECT-GUIDE.md`
+  - `docs/AegisSync-Requirements.md`
+  - `docs/AegisSync-SystemArchitecture.md`
+  - `docs/AegisSync-SafetyRequirements.md`
+  - `docs/AegisSync-BusinessRules.md`
+  - `docs/AegisSync-CliReference.md`
+  - `docs/AegisSync-UIBehaviour.md`
+  - `.ai/context/decisions.md`
+  - `.ai/context/progress.md`
+  - `.ai/context/HANDOFF.md`
 - Implementation summary:
+  - Added Application-owned `SetupDataOwnershipMarker` semantics for
+    `.aegissync-owned-root.json`, using `schemaVersion`, `application`, `category`, `purpose`,
+    and `createdAt`.
+  - Extended `ISetupDataCleaner` with ownership-marker validation so Application reset
+    classification can treat valid markers as ownership proof while malformed or mismatched
+    markers fail closed.
+  - Added Infrastructure marker read/write support and wired marker creation when AegisSync creates
+    submit, jobs, scratch, endpoint-jobs, profiles, and deep-verification operational roots.
+  - Updated cleanup so marker-proven owned roots can delete the root folder itself only after
+    approved cleanup leaves it empty.
+  - Kept shared/configured containers conservative: they remove only recognized artifacts or
+    marked child roots for the selected reset area and never delete the container itself.
+  - Documented the marker format and setup-data ownership semantics in project docs and `.ai`
+    context.
 - Tests added or updated:
+  - Added Application coverage proving valid marker proof upgrades a configured target to
+    `OwnedRootContents`.
+  - Added Infrastructure coverage proving marked roots are deleted when empty, marked roots remain
+    when unrecognized entries remain, marked child roots can be removed from broad containers,
+    marked child roots are preserved when their own unrecognized entries remain, and invalid
+    markers do not grant root deletion.
 - Verification run:
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false`
 - Verification result:
+  - Infrastructure tests passed: 100 passed, 1 skipped.
+  - Application tests passed: 271 passed.
+  - Full solution build passed with 0 warnings and 0 errors.
+  - Service tests passed: 42 passed.
+  - Two parallel verification attempts hit shared intermediate DLL locks; each affected command
+    passed when rerun sequentially.
 - Deviations from plan:
+  - Stage 2 did not add a new cleanup mode; it keeps the Stage 1 modes and uses marker proof during
+    Application classification and Infrastructure root-deletion checks.
+  - Marker writing is conservative: existing directories are not retroactively marked, but missing
+    operational roots created by AegisSync are marked at creation time.
 - New risks or assumptions:
+  - Some pre-existing setup roots will remain unmarked until they are recreated or manually reset;
+    they continue to use conservative artifact-only or transitional known-default behavior.
+  - Marked root cleanup preserves unrecognized immediate entries, which may leave an otherwise
+    mostly-empty root behind for manual inspection.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - No blocking user action. Continue automatically to Stage 3 — Diagnostics and UI Reporting if
+    more result wording or UI reporting polish is still desired.
 
 ## Stage 3 — Diagnostics and UI Reporting
 
 Stage type: Implementation
-Status: Pending
+Status: Completed
 Recommended implementation run size: small follow-up run
 
 User input required before this stage:
 - No, unless Stage 1 or Stage 2 discovers new user-facing reset semantics.
 
 Review stop after this stage:
-- Yes.
-- Reason: updates user-facing reset result reporting and should be checked for overpromising safety.
+- Conditional.
+- Stop only if UI/result wording needs a product decision, overpromises safety, or verification fails.
 
 Runner may continue automatically after this stage:
-- No.
-- Reason: follow-on code review is required after implementation stages.
+- Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+- No blocking user action by default. Continue automatically to Stage 4 code review.
 
 ### Goal
 
@@ -579,21 +649,43 @@ Update UI behavior or setup/reset documentation if user-facing behavior changes.
 
 ### Runner completion/update
 
-- Completed on:
+- Completed on: 2026-06-01
 - Files changed:
+  - `src/AegisSync.Presentation/ViewModels/SettingsViewModel.cs`
+  - `tests/AegisSync.Presentation.Tests/Fakes/FakeMasterControlClient.cs`
+  - `tests/AegisSync.Presentation.Tests/SettingsViewModelTests.cs`
 - Implementation summary:
+  - Updated the Clear setup completion summary to report removed setup-data items plus skipped and
+    rejected reset areas, including per-area reason details when the service provides them.
+  - Updated owned-root help text so it no longer promises the root folder is always kept; marker-
+    proven empty roots may also be removed.
+  - Kept destructive policy in Application/Infrastructure; Presentation only formats returned
+    status and reason data.
 - Tests added or updated:
+  - Added Presentation coverage for skipped/rejected/reasoned clear results.
+  - Updated selected-clear and owned-root help-text assertions for the new wording.
 - Verification run:
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
 - Verification result:
+  - Presentation tests passed: 130 passed.
+  - Full solution build passed with 0 warnings and 0 errors.
 - Deviations from plan:
+  - No new `DeletedRoot` target status was added. Root-folder removal is still represented through
+    preview entries and existing per-target status/reason data; adding a new result status was not
+    necessary for the requested reporting improvement.
 - New risks or assumptions:
+  - Long per-area reasons may make the status message verbose, but they are intentionally visible
+    rather than hidden after a destructive operation.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - No blocking user action. Continue automatically to Stage 4 — Code Review Follow-up.
 
 ## Stage 4 — Code Review Follow-up
 
 Stage type: Follow-on review
-Status: Pending
+Status: Completed
 Required: Yes, because this plan changes destructive behavior, reset policy, filesystem deletion,
 HTTP mapping, and cross-layer ownership.
 
@@ -601,12 +693,14 @@ User input required before this stage:
 - No, if Stages 1-3 are implemented.
 
 Review stop after this stage:
-- Yes.
-- Reason: code-review findings may require fixes before documentation or architecture review.
+- Conditional.
+- Stop only if high-severity findings remain unresolved or a finding needs owner/product input.
 
 Runner may continue automatically after this stage:
-- No.
-- Reason: review findings must be triaged explicitly.
+- Yes, if review findings are resolved or explicitly deferred without owner input.
+
+End-of-stage user action:
+- No blocking user action by default. Continue automatically to Stage 5 documentation refresh.
 
 Run the `code-review` skill after implementation, focusing on:
 
@@ -625,20 +719,51 @@ staged plan or explicitly documents deviations.
 
 ### Runner completion/update
 
-- Completed on:
+- Completed on: 2026-06-01
 - Files changed:
+  - `src/AegisSync.Infrastructure/Setup/FileSystemSetupDataCleaner.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Setup/FileSystemSetupDataCleanerTests.cs`
+  - `.ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
 - Review summary:
+  - Reviewed destructive filesystem safety, ownership classification, broad-container handling,
+    root deletion safety, marker validation, nonterminal job/task blockers, HTTP status mapping,
+    Application/Infrastructure/Service boundaries, Presentation reporting, and test coverage.
+  - Confirmed reset policy remains Application-owned, deletion mechanics remain Infrastructure-owned,
+    HTTP endpoints remain request/response translation, and Presentation remains a UI control/reporting
+    surface.
 - Findings:
+  - Resolved one medium marker-lifecycle finding: marker-proven owned roots that were kept because
+    unrecognized leftovers remained were deleting `.aegissync-owned-root.json`, which discarded
+    durable ownership proof and prevented future cleanup from using that proof. The cleaner now
+    preserves the marker whenever the root folder is preserved, and deletes the marker only when
+    the root itself is deleted.
+  - No unresolved high-severity findings.
 - Verification run:
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false`
+    passed: 100 passed, 1 skipped.
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false`
+    passed: 271 passed.
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false`
+    passed: 42 passed.
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false`
+    passed: 130 passed.
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+    passed with 0 warnings and 0 errors.
+  - `git diff --check` passed with line-ending warnings only.
 - Deviations from plan:
+  - None beyond the Stage 3 `DeletedRoot` status deviation already recorded.
 - New risks or assumptions:
+  - No new blocking risks. Ownership markers intentionally remain in kept roots so future cleanup
+    can still prove AegisSync-created ownership.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - No blocking user action. Continue automatically to Stage 5 — Documentation Refresh Follow-up.
 
 ## Stage 5 — Documentation Refresh Follow-up
 
 Stage type: Follow-on documentation
-Status: Pending
+Status: Completed
 Required: Yes, because this plan changes durable reset policy, safety behavior, architecture
 ownership, and possibly marker/artifact semantics.
 
@@ -646,12 +771,15 @@ User input required before this stage:
 - No, after code-review findings are handled or intentionally deferred.
 
 Review stop after this stage:
-- Yes.
-- Reason: documentation must be checked against implemented reset behavior before completing the plan.
+- Conditional.
+- Stop only if documentation and implementation disagree or a new decision is discovered.
 
 Runner may continue automatically after this stage:
-- No.
-- Reason: the architecture-review condition should be evaluated explicitly.
+- Yes, if documentation is aligned and the architecture-review condition can be evaluated without user input.
+
+End-of-stage user action:
+- No blocking user action by default. Continue automatically to Stage 6 if architecture review is
+  required; otherwise record Stage 6 as not required and complete/archive the plan.
 
 Run the `documentation-refresh` skill after implementation.
 
@@ -671,31 +799,60 @@ rather than merely copying this plan into docs.
 
 ### Runner completion/update
 
-- Completed on:
+- Completed on: 2026-06-01
 - Files changed:
+  - `docs/PROJECT-GUIDE.md`
+  - `docs/AegisSync-SystemArchitecture.md`
+  - `docs/AegisSync-SafetyRequirements.md`
+  - `docs/AegisSync-Requirements.md`
+  - `docs/AegisSync-BusinessRules.md`
+  - `docs/AegisSync-CliReference.md`
+  - `docs/AegisSync-UIBehaviour.md`
+  - `.ai/context/decisions.md`
+  - `.ai/context/progress.md`
+  - `.ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
 - Documentation summary:
+  - Verified that formal docs describe Application-owned setup-data reset policy,
+    Infrastructure-owned filesystem mechanics, exact preview before deletion, selected/all clear,
+    active wizard-task blocking, source/destination exclusion, marker-proven empty root deletion,
+    and automatic UI preview refresh after clearing.
+  - Added the Stage 4 marker-lifecycle clarification: when unrecognized leftovers keep a marked
+    root in place, the valid ownership marker remains so future cleanup can still prove ownership.
+  - Updated `.ai/context/decisions.md` and `.ai/context/progress.md` with the same durable marker
+    preservation decision.
 - Verification run:
+  - `rg -n "marker remains|marker is preserved|ownership marker must be preserved|future cleanup" README.md docs .ai\context`
+  - `rg -n "Stage 1|Stage 2|Stage 3|Stage 4|setup-data reset plan|Clear setup|aegissync-owned-root" .ai\context\HANDOFF.md .ai\context\progress.md .ai\context\decisions.md`
+  - `git diff --check README.md docs .ai\context .ai\implementation-plans\completed\2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
+    passed with line-ending warnings only.
 - Deviations from plan:
+  - No documentation or implementation contradictions were found.
 - New risks or assumptions:
+  - `.ai/context/HANDOFF.md` still needs final status wording after Stage 6 determines whether the
+    setup-data plan is complete or needs architecture follow-up.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - No blocking user action. Continue automatically to Stage 6 — Architecture Review Follow-up.
 
 ## Stage 6 — Architecture Review Follow-up
 
 Stage type: Conditional follow-on review
-Status: Pending
+Status: Completed
 Required: Conditional.
 
 User input required before this stage:
 - No, unless the documentation refresh surfaces an unresolved architecture decision.
 
 Review stop after this stage:
-- Yes.
-- Reason: this stage determines whether the ownership refactor introduced acceptable or unacceptable drift.
+- Conditional.
+- Stop only if architecture review finds unacceptable drift or needs owner/product input.
 
 Runner may continue automatically after this stage:
-- No.
-- Reason: this is the final review gate before marking the plan complete.
+- Yes, if no blocking review findings remain. Complete/archive the plan.
+
+End-of-stage user action:
+- No blocking user action by default. Stop only for unresolved architecture findings.
 
 Run the `architecture-review` skill if implementation materially changes:
 
@@ -711,15 +868,46 @@ can be recorded as not required.
 
 ### Runner completion/update
 
-- Completed on:
+- Completed on: 2026-06-01
 - Files changed:
+  - `.ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
 - Review summary:
+  - Ran the architecture review pass because the plan materially changed setup-data reset
+    ownership, destructive-operation safety rules, and marker/artifact ownership semantics.
+  - Confirmed the intended boundaries remain intact: Application owns reset policy,
+    target classification, active-work blockers, and result modeling; Infrastructure owns concrete
+    filesystem scanning/deletion and marker file mechanics; Service endpoints construct configured
+    reset targets and translate HTTP responses; Presentation displays preview/results and requests
+    selected/all cleanup.
+  - Confirmed project references still follow the documented dependency direction:
+    Application references Domain; Infrastructure references Application and Domain; Presentation
+    references Application and Domain; service/WPF/CLI hosts compose the needed layers.
 - Findings:
+  - No blocking architecture findings.
+  - Non-blocking watch item: `SetupDataResetTarget.IsKnownOwnedRoot` remains a transitional
+    host-provided ownership signal for known operational defaults. This is accepted by the plan,
+    but future reset entry points should prefer marker proof and must not broaden that flag to
+    arbitrary configured paths.
 - Verification run:
+  - Inspected project references with `rg -n "ProjectReference|PackageReference" ...`.
+  - Inspected setup-data reset seams with `rg -n "class SetupDataResetService|interface ISetupDataCleaner|class FileSystemSetupDataCleaner|class MasterSetupEndpoints|class SettingsViewModel|FileSystemSetupDataOwnershipMarkerStore|AddSingleton<ISetupDataCleaner|SetupDataResetService" src tests -g "*.cs"`.
+  - Checked Domain/Application for framework/filesystem leakage with `rg -n "System.IO|JsonSerializer|File\.|Directory\.|Microsoft.AspNetCore|Wpf|Windows" src\AegisSync.Application src\AegisSync.Domain -g "*.cs"`.
+  - Reused Stage 4 verification results: Application, Infrastructure, Service, and Presentation
+    tests passed; full solution build passed; `git diff --check` passed with line-ending warnings
+    only.
+  - `dotnet test AegisSync.slnx -nodeReuse:false` passed after plan completion: Domain 62 passed;
+    Application 271 passed; Infrastructure 100 passed, 1 skipped; Presentation 130 passed; Service
+    42 passed; WPF smoke tests 2 skipped by default environment gate.
 - Deviations from plan:
+  - None.
 - New risks or assumptions:
+  - No blocking risks. Treat `IsKnownOwnedRoot` as transitional and marker-first cleanup as the
+    preferred durable model.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - Plan complete. Move this file from `.ai/implementation-plans/active/` to
+    `.ai/implementation-plans/completed/`.
 
 ## Overall Verification Strategy
 
@@ -757,3 +945,9 @@ After implementation, update:
 - 2026-05-31: Plan updated to include staged automation expectations, explicit open-question
   handling, review stop points, and follow-on `code-review`, `documentation-refresh`, and
   conditional `architecture-review` stages.
+- 2026-06-01: Updated runner gates for explicit end-of-stage user-action classification. Stage 1
+  and Stage 2 decisions are recorded as resolved; Stage 3 and follow-on stages now auto-continue
+  when verification passes and no concrete blocking action remains.
+- 2026-06-01: Completed Stages 3-6. Code review resolved marker-preservation behavior for kept
+  owned roots, documentation was aligned, architecture review found no blocking drift, and the
+  plan is ready for completion archive.

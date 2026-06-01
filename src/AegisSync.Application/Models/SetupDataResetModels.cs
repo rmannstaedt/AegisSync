@@ -8,6 +8,36 @@ public sealed record SetupDataResetTarget(
     SetupDataResetTargetKind Kind,
     bool IsKnownOwnedRoot = false);
 
+public sealed record SetupDataOwnershipMarker(
+    string SchemaVersion,
+    string Application,
+    string Category,
+    string Purpose,
+    DateTimeOffset CreatedAt)
+{
+    public const string FileName = ".aegissync-owned-root.json";
+    public const string CurrentSchemaVersion = "1";
+    public const string ApplicationName = "AegisSync";
+
+    public static SetupDataOwnershipMarker Create(
+        SetupDataResetTargetKind kind,
+        string purpose,
+        DateTimeOffset createdAt) =>
+        new(
+            CurrentSchemaVersion,
+            ApplicationName,
+            kind.ToString(),
+            purpose,
+            createdAt);
+
+    public bool IsValidFor(SetupDataResetTargetKind kind) =>
+        string.Equals(SchemaVersion, CurrentSchemaVersion, StringComparison.Ordinal) &&
+        string.Equals(Application, ApplicationName, StringComparison.Ordinal) &&
+        string.Equals(Category, kind.ToString(), StringComparison.Ordinal) &&
+        !string.IsNullOrWhiteSpace(Purpose) &&
+        CreatedAt != default;
+}
+
 public enum SetupDataResetTargetKind
 {
     SubmitQueue,

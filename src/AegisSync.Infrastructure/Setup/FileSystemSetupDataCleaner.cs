@@ -2,6 +2,15 @@ namespace AegisSync.Infrastructure;
 
 public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
 {
+    public Task<bool> HasValidOwnershipMarkerAsync(
+        string path,
+        SetupDataResetTargetKind kind,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        return Task.FromResult(FileSystemSetupDataOwnershipMarkerStore.HasValidMarker(path, kind));
+    }
+
     public Task<SetupDataResetCleanupPreview> PreviewAsync(
         SetupDataResetCleanupTarget target,
         CancellationToken cancellationToken = default)
@@ -28,8 +37,11 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         }
 
         var preview = BuildPreview(target, cancellationToken);
+        var rootDeletionRequested = preview.Entries.Any(e => IsRootEntry(target, e));
         var deleted = 0;
-        foreach (var entry in preview.Entries)
+        foreach (var entry in preview.Entries
+            .Where(e => !IsRootEntry(target, e))
+            .OrderByDescending(e => e.Path.Length))
         {
             cancellationToken.ThrowIfCancellationRequested();
             deleted += entry.Kind switch
@@ -40,7 +52,9 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
             };
         }
 
-        if (target.Mode == SetupDataResetCleanupMode.OwnedRootContents)
+        if (rootDeletionRequested)
+            deleted += DeleteOwnedRootIfEmpty(target.Path);
+        else if (target.Mode == SetupDataResetCleanupMode.OwnedRootContents)
             Directory.CreateDirectory(target.Path);
 
         return Task.FromResult(preview.Status switch
@@ -59,7 +73,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
                 WasPresent: true,
                 DeletedEntries: deleted,
                 deleted > 0 ? SetupDataResetPathStatus.Cleared : SetupDataResetPathStatus.Skipped,
-                deleted > 0 ? null : "No owned AegisSync artifacts were found.")
+                deleted > 0 ? preview.Reason : "No owned AegisSync artifacts were found.")
         });
     }
 
@@ -69,7 +83,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
     {
         return target.Mode switch
         {
-            SetupDataResetCleanupMode.OwnedRootContents => PreviewOwnedRoot(target.Path, cancellationToken),
+            SetupDataResetCleanupMode.OwnedRootContents => PreviewOwnedRoot(target, cancellationToken),
             SetupDataResetCleanupMode.OwnedArtifactsOnly => PreviewOwnedArtifacts(target, cancellationToken),
             _ => new SetupDataResetCleanupPreview(
                 WasPresent: false,
@@ -80,9 +94,10 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
     }
 
     private static SetupDataResetCleanupPreview PreviewOwnedRoot(
-        string path,
+        SetupDataResetCleanupTarget target,
         CancellationToken cancellationToken)
     {
+        var path = target.Path;
         if (!Directory.Exists(path))
         {
             return new SetupDataResetCleanupPreview(
@@ -91,6 +106,9 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
                 SetupDataResetPreviewPathStatus.Missing,
                 "Folder did not exist.");
         }
+
+        if (FileSystemSetupDataOwnershipMarkerStore.HasValidMarker(path, target.Kind))
+            return PreviewMarkedOwnedRoot(target, cancellationToken);
 
         var entries = Directory.EnumerateFiles(path)
             .Select(p => new SetupDataResetPreviewItem(p, SetupDataResetPreviewItemKind.File))
@@ -120,7 +138,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
                 "Folder did not exist.");
         }
 
-        var entries = (target.Kind switch
+        var kindEntries = target.Kind switch
         {
             SetupDataResetTargetKind.SubmitQueue => PreviewSubmitArtifacts(target.Path, cancellationToken),
             SetupDataResetTargetKind.JobsRoot => PreviewJobArtifacts(target.Path, cancellationToken),
@@ -129,13 +147,73 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
             SetupDataResetTargetKind.WizardScratch => PreviewWizardScratchArtifacts(target.Path, cancellationToken),
             SetupDataResetTargetKind.DeepVerificationReports => PreviewDeepVerificationArtifacts(target.Path, cancellationToken),
             _ => Array.Empty<SetupDataResetPreviewItem>()
-        }).OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase).ToArray();
+        };
+        var markedChildRoots = PreviewMarkedChildRootArtifacts(target, cancellationToken);
+        var entries = kindEntries
+            .Concat(markedChildRoots.Entries)
+            .GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
         return new SetupDataResetCleanupPreview(
             WasPresent: true,
             Entries: entries,
             entries.Length > 0 ? SetupDataResetPreviewPathStatus.WouldDelete : SetupDataResetPreviewPathStatus.Empty,
-            entries.Length > 0 ? null : "No owned AegisSync artifacts were found.");
+            entries.Length > 0
+                ? markedChildRoots.Reason
+                : "No owned AegisSync artifacts were found.");
+    }
+
+    private static SetupDataResetCleanupPreview PreviewMarkedOwnedRoot(
+        SetupDataResetCleanupTarget target,
+        CancellationToken cancellationToken)
+    {
+        var ownedEntries = (target.Kind switch
+        {
+            SetupDataResetTargetKind.SubmitQueue => PreviewSubmitArtifacts(target.Path, cancellationToken),
+            SetupDataResetTargetKind.JobsRoot => PreviewJobArtifacts(target.Path, cancellationToken),
+            SetupDataResetTargetKind.EndpointJobsRoot => PreviewEndpointJobArtifacts(target.Path, cancellationToken),
+            SetupDataResetTargetKind.Profiles => PreviewProfileArtifacts(target.Path, cancellationToken),
+            SetupDataResetTargetKind.WizardScratch => PreviewWizardScratchArtifacts(target.Path, cancellationToken),
+            SetupDataResetTargetKind.DeepVerificationReports => PreviewDeepVerificationArtifacts(target.Path, cancellationToken),
+            _ => Array.Empty<SetupDataResetPreviewItem>()
+        })
+            .GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToList();
+
+        AddOwnedStructuralDirectories(target, ownedEntries, cancellationToken);
+
+        var markerPath = Path.Combine(target.Path, SetupDataOwnershipMarker.FileName);
+        var unownedEntries = Directory.EnumerateFileSystemEntries(target.Path)
+            .Where(path => !PathsEqual(path, markerPath))
+            .Where(path => !IsCoveredByOwnedEntry(path, ownedEntries))
+            .ToArray();
+
+        if (unownedEntries.Length == 0)
+        {
+            if (File.Exists(markerPath))
+                ownedEntries.Add(new SetupDataResetPreviewItem(markerPath, SetupDataResetPreviewItemKind.File));
+            ownedEntries.Add(DirectoryEntry(target.Path));
+        }
+
+        var entries = ownedEntries
+            .GroupBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return new SetupDataResetCleanupPreview(
+            WasPresent: true,
+            Entries: entries,
+            entries.Length > 0 ? SetupDataResetPreviewPathStatus.WouldDelete : SetupDataResetPreviewPathStatus.Empty,
+            unownedEntries.Length > 0
+                ? "Owned root contains unrecognized entries; the root folder will be kept."
+                : entries.Length > 0
+                    ? null
+                    : "Folder exists but has no owned AegisSync artifacts.");
     }
 
     private static IReadOnlyList<SetupDataResetPreviewItem> PreviewSubmitArtifacts(
@@ -258,6 +336,83 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         return entries;
     }
 
+    private static MarkedChildRootPreview PreviewMarkedChildRootArtifacts(
+        SetupDataResetCleanupTarget target,
+        CancellationToken cancellationToken)
+    {
+        if (!Directory.Exists(target.Path))
+            return new MarkedChildRootPreview([], null);
+
+        var entries = new List<SetupDataResetPreviewItem>();
+        string? reason = null;
+        foreach (var directory in Directory.EnumerateDirectories(target.Path))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!FileSystemSetupDataOwnershipMarkerStore.HasValidMarker(directory, target.Kind))
+                continue;
+
+            var preview = PreviewMarkedOwnedRoot(
+                target with { Path = directory, Mode = SetupDataResetCleanupMode.OwnedRootContents },
+                cancellationToken);
+            entries.AddRange(preview.Entries);
+            reason ??= preview.Reason;
+        }
+
+        return new MarkedChildRootPreview(entries, reason);
+    }
+
+    private sealed record MarkedChildRootPreview(
+        IReadOnlyList<SetupDataResetPreviewItem> Entries,
+        string? Reason);
+
+    private static void AddOwnedStructuralDirectories(
+        SetupDataResetCleanupTarget target,
+        List<SetupDataResetPreviewItem> ownedEntries,
+        CancellationToken cancellationToken)
+    {
+        foreach (var directory in Directory.EnumerateDirectories(target.Path))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsOwnedStructuralDirectory(target.Kind, directory))
+                continue;
+
+            if (DirectoryContainsOnlyOwnedEntries(directory, ownedEntries, cancellationToken))
+                ownedEntries.Add(DirectoryEntry(directory));
+        }
+    }
+
+    private static bool IsOwnedStructuralDirectory(SetupDataResetTargetKind kind, string directory)
+    {
+        var name = Path.GetFileName(directory);
+        return kind switch
+        {
+            SetupDataResetTargetKind.JobsRoot =>
+                string.Equals(name, "_groups", StringComparison.OrdinalIgnoreCase),
+            SetupDataResetTargetKind.EndpointJobsRoot =>
+                string.Equals(name, "incoming", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "completed", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "failed", StringComparison.OrdinalIgnoreCase),
+            SetupDataResetTargetKind.WizardScratch =>
+                string.Equals(name, "Tasks", StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
+    }
+
+    private static bool DirectoryContainsOnlyOwnedEntries(
+        string directory,
+        IReadOnlyList<SetupDataResetPreviewItem> ownedEntries,
+        CancellationToken cancellationToken)
+    {
+        foreach (var entry in Directory.EnumerateFileSystemEntries(directory, "*", SearchOption.AllDirectories))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsCoveredByOwnedEntry(entry, ownedEntries))
+                return false;
+        }
+
+        return true;
+    }
+
     private static IReadOnlyList<SetupDataResetPreviewItem> PreviewFiles(
         string path,
         string searchPattern,
@@ -281,6 +436,35 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
     private static SetupDataResetPreviewItem DirectoryEntry(string path) =>
         new(path, SetupDataResetPreviewItemKind.Directory);
 
+    private static bool IsRootEntry(SetupDataResetCleanupTarget target, SetupDataResetPreviewItem entry) =>
+        entry.Kind == SetupDataResetPreviewItemKind.Directory && PathsEqual(target.Path, entry.Path);
+
+    private static bool IsCoveredByOwnedEntry(
+        string path,
+        IReadOnlyList<SetupDataResetPreviewItem> ownedEntries) =>
+        ownedEntries.Any(entry =>
+            PathsEqual(entry.Path, path) ||
+            (entry.Kind == SetupDataResetPreviewItemKind.Directory && IsPathUnder(path, entry.Path)));
+
+    private static bool IsPathUnder(string path, string parent)
+    {
+        var normalizedPath = EnsureTrailingSeparator(Path.GetFullPath(path));
+        var normalizedParent = EnsureTrailingSeparator(Path.GetFullPath(parent));
+        return normalizedPath.StartsWith(normalizedParent, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool PathsEqual(string left, string right) =>
+        string.Equals(
+            TrimSeparators(Path.GetFullPath(left)),
+            TrimSeparators(Path.GetFullPath(right)),
+            StringComparison.OrdinalIgnoreCase);
+
+    private static string TrimSeparators(string path) =>
+        path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+
+    private static string EnsureTrailingSeparator(string path) =>
+        TrimSeparators(path) + Path.DirectorySeparatorChar;
+
     private static int DeleteFileIfExists(string path)
     {
         if (!File.Exists(path))
@@ -298,6 +482,19 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
 
         ResetAttributes(path);
         Directory.Delete(path, recursive: true);
+        return 1;
+    }
+
+    private static int DeleteOwnedRootIfEmpty(string path)
+    {
+        if (!Directory.Exists(path))
+            return 0;
+
+        if (Directory.EnumerateFileSystemEntries(path).Any())
+            return 0;
+
+        File.SetAttributes(path, FileAttributes.Normal);
+        Directory.Delete(path, recursive: false);
         return 1;
     }
 

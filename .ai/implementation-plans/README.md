@@ -24,6 +24,8 @@ The runner should:
 - stop at open questions, failed verification, review gates, stale assumptions, or user-input gates;
 - update the plan after each completed stage;
 - recommend moving finished plans to `completed/` and replaced plans to `superseded/`.
+- when moving a plan, update `AegisSync.slnx` solution-folder file entries so Visual Studio shows
+  the file in its new implementation-plan folder.
 
 If multiple active plans exist, the user should identify which one to run. A runner may select one
 only when the user request clearly names or uniquely describes it.

@@ -44,6 +44,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             WasPresent: true,
             [new ClearDataPreviewEntryDto(@"C:\jobs\run-1", "Directory")])
     ]);
+    public ClearAllDataResultDto? ClearAllDataResult { get; set; }
     public TaskCompletionSource? ListJobsDelayGate { get; set; }
     public TaskCompletionSource? ListJobsRequestedSignal { get; set; }
 
@@ -168,7 +169,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         ProfilesByName.Clear();
         WizardTasks.Clear();
         PlansByPath.Clear();
-        return Task.FromResult(new ClearAllDataResultDto(
+        return Task.FromResult(ClearAllDataResult ?? new ClearAllDataResultDto(
         [
             new ClearDataPathResultDto("Jobs", @"C:\jobs", WasPresent: true, DeletedEntries: 1)
         ]));
@@ -180,7 +181,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     {
         ClearAllDataCalls++;
         ClearAllDataTargetKindCalls.Add(targetKinds.ToArray());
-        return Task.FromResult(new ClearAllDataResultDto(
+        return Task.FromResult(ClearAllDataResult ?? new ClearAllDataResultDto(
             FilterPreview(targetKinds).Paths
                 .Select(p => new ClearDataPathResultDto(p.Name, p.Path, p.WasPresent, p.Entries.Count))
                 .ToArray()));

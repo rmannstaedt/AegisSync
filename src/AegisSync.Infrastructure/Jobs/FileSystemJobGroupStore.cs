@@ -8,11 +8,13 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
+    private readonly string _jobsRoot;
     private readonly string _root;
     private readonly IClock _clock;
 
     public FileSystemJobGroupStore(string jobsRoot, IClock clock)
     {
+        _jobsRoot = jobsRoot;
         _root = Path.Combine(jobsRoot, "_groups");
         _clock = clock;
     }
@@ -25,6 +27,11 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         EndpointJobLayout.EnsureSafeSegment(groupId);
 
         var groupFolder = Path.Combine(_root, groupId);
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            _jobsRoot,
+            SetupDataResetTargetKind.JobsRoot,
+            "Master durable job root.",
+            _clock.UtcNow);
         Directory.CreateDirectory(groupFolder);
 
         var record = new JobGroupRecord(

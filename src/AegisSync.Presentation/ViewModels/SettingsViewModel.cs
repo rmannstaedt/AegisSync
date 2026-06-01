@@ -336,12 +336,47 @@ public partial class SettingsViewModel : ObservableObject
 
     private void CompleteClear(ClearAllDataResultDto serviceResult)
     {
-        var serviceEntries = serviceResult.Paths.Sum(p => p.DeletedEntries);
-        StatusMessage = $"Clear complete. Removed {FormatCount(serviceEntries, "service item", "service items")}.";
+        StatusMessage = FormatClearResultSummary(serviceResult);
         ClearAllPreviewTargets.Clear();
         ClearAllPreviewEntries.Clear();
         NotifyClearAllPreviewChanged();
     }
+
+    private static string FormatClearResultSummary(ClearAllDataResultDto serviceResult)
+    {
+        var removed = serviceResult.Paths.Sum(p => p.DeletedEntries);
+        var parts = new List<string>
+        {
+            $"Clear complete. Removed {FormatCount(removed, "setup-data item", "setup-data items")}."
+        };
+
+        var skipped = serviceResult.Paths
+            .Where(p => IsStatus(p, "Skipped") || IsStatus(p, "Missing"))
+            .ToArray();
+        if (skipped.Length > 0)
+            parts.Add($"Skipped {FormatCount(skipped.Length, "reset area", "reset areas")}: {FormatTargetNames(skipped)}.");
+
+        var rejected = serviceResult.Paths
+            .Where(p => IsStatus(p, "Rejected"))
+            .ToArray();
+        if (rejected.Length > 0)
+            parts.Add($"Rejected {FormatCount(rejected.Length, "reset area", "reset areas")}: {FormatTargetNames(rejected)}.");
+
+        var reasons = serviceResult.Paths
+            .Where(p => !string.IsNullOrWhiteSpace(p.Reason))
+            .Select(p => $"{p.Name}: {p.Reason}")
+            .ToArray();
+        if (reasons.Length > 0)
+            parts.Add("Details: " + string.Join("; ", reasons) + ".");
+
+        return string.Join(" ", parts);
+    }
+
+    private static bool IsStatus(ClearDataPathResultDto path, string status) =>
+        string.Equals(path.Status, status, StringComparison.OrdinalIgnoreCase);
+
+    private static string FormatTargetNames(IReadOnlyList<ClearDataPathResultDto> paths) =>
+        string.Join(", ", paths.Select(p => p.Name));
 
     private static string ValueOrNotConfigured(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "Not configured" : value;
@@ -427,7 +462,7 @@ public sealed partial class ClearDataPreviewTargetRowViewModel : ObservableObjec
     private static string BuildHelpText(string kind, string cleanupMode)
     {
         var modeText = cleanupMode == "Clear root contents"
-            ? "Mode: AegisSync-owned root.\nEffect: clears the root folder's immediate contents and keeps the root folder."
+            ? "Mode: AegisSync-owned root.\nEffect: removes owned contents. If marker proof is valid and cleanup leaves the root empty, the root folder may also be removed."
             : "Mode: shared/configured container.\nEffect: removes only recognized AegisSync artifacts listed in the preview.";
 
         var areaText = kind switch

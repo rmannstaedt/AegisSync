@@ -107,7 +107,10 @@ You can currently:
   queue records, job/run history, scratch preparation artifacts, endpoint job/result artifacts,
   saved profiles/job definitions, and deep-verification reports. The preview lists exact files and
   folders, explains application effects, blocks unsafe active wizard-task cleanup, does not remove
-  source/destination folders, and refreshes after a successful clear.
+  source/destination folders, and refreshes after a successful clear. AegisSync-created setup roots
+  can prove ownership with `.aegissync-owned-root.json`; only a valid matching marker allows an
+  empty root folder itself to be removed. If unrecognized entries keep a marked root in place, the
+  marker is preserved so future cleanup can still prove ownership.
 
 Still not implemented:
 
@@ -474,9 +477,11 @@ The main inspectable artifacts are:
 ```
 
 `Clear setup` can remove AegisSync setup-data artifacts from these roots only after showing the
-exact preview. Shared/configured containers remove recognized AegisSync artifacts only; owned roots
-may clear root contents while preserving the root folder. Source and destination folders are never
-cleanup targets.
+exact preview. Shared/configured containers remove recognized AegisSync artifacts only. Owned roots
+created by AegisSync may contain `.aegissync-owned-root.json`; a valid marker can allow the root
+folder itself to disappear after cleanup, but only when no unrecognized entries remain. Source and
+destination folders are never cleanup targets. When unrecognized entries keep a marked root in
+place, the marker remains for future cleanup attempts.
 
 For the full command-by-command reference, see `docs/AegisSync-CliReference.md`.
 

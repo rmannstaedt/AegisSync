@@ -2,7 +2,7 @@
 
 Status: Active
 Created: 2026-05-31
-Last updated: 2026-05-31
+Last updated: 2026-06-01
 Owner/context: AegisSync Phase 9.2/9.3 safety and concurrency planning
 Plan file: `.ai/implementation-plans/active/2026-05-31-staged-execution-scheduling-boundaries-plan.md`
 
@@ -121,9 +121,13 @@ After each stage:
 1. update the stage status;
 2. update Runner State;
 3. record verification;
-4. stop for review unless the stage explicitly allows automatic continuation.
+4. classify the end-of-stage user action as blocking or non-blocking;
+5. continue automatically to the next stage when verification passes and no blocking action remains.
 
 Open questions are decision gates. Ask the user before implementing behavior that depends on them.
+Questions with accepted defaults in this plan are non-blocking unless implementation evidence contradicts
+the default or the stage text explicitly marks the question as blocking. Stage 4's concurrency policy
+questions are blocking before non-sequential execution may be implemented or enabled.
 
 ## Runner State
 
@@ -137,12 +141,18 @@ Open questions are decision gates. Ask the user before implementing behavior tha
 - Stage 6 status: Pending
 - Notes: Stage 1 is behavior-preserving and may proceed without answering the Phase 9.3 concurrency-limit question. Stage 3 must not enable actual parallel execution until the user approves the concurrency policy.
 
-## Review Stop Points
+## End-of-Stage Gates
 
-- Stop after Stage 1 to confirm the proposed seams before moving code.
-- Stop after Stage 2 to confirm destination-space ordering behavior before it affects runs.
-- Stop before enabling any non-sequential execution.
-- Stop after Stage 4 code review findings before documentation refresh.
+- Stage 1 is non-blocking if proposed seams preserve current behavior and verification passes.
+  Stop only if the seam requires service/UI policy ownership or current behavior is not understood.
+- Stage 2 is non-blocking if destination-space ordering follows the accepted Phase 9.2 model and
+  verification passes. Stop if execution order changes create a plan-review/user-facing decision.
+- Stage 3 is non-blocking if behavior remains sequential and verification passes.
+- Stage 4 is blocking before implementation unless concurrency limits, default behavior, and
+  opt-in/default policy have been confirmed. It is also blocking if non-sequential execution would
+  be enabled without progress/recovery support.
+- Stage 5 is non-blocking if code-review findings are resolved or clearly deferred without owner
+  decision. Stop if high-severity findings remain or require product/architecture input.
 
 ## Implementation Stages
 
@@ -152,9 +162,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if current execution behavior is not understood
+  well enough to preserve, a proposed seam requires service/UI policy ownership, or verification fails.
 
 Goal: Establish behavior-preserving tests and identify the minimum Application interfaces/classes needed for scheduling.
 
@@ -225,9 +240,14 @@ Status: Pending
 
 User input required before work starts: No, unless implementation discovers a policy gap not covered by the Phase 9.2 plan.
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if execution order changes create a plan-review
+  display decision, destination volume identity cannot be determined safely, or verification fails.
 
 Goal: Add an Application-owned scheduler for destination-space safety and run-order planning.
 
@@ -300,9 +320,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if the scheduler starts knowing staging/finalization
+  details, behavior is no longer sequential, or verification fails.
 
 Goal: Move outer execution scheduling out of per-action execution while preserving sequential behavior.
 
@@ -373,7 +398,14 @@ User input required before work starts: Yes. Confirm concurrency limits, default
 
 Review stop after stage: Yes
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: No until the concurrency policy is explicitly confirmed. After confirmation and successful verification, continue automatically unless another blocking action is listed.
+
+End-of-stage user action:
+
+- User action required before this stage starts: confirm concurrency limits, default behavior, and
+  whether bounded concurrency is opt-in or default for Phase 9.3.
+- Stop after this stage only if non-sequential execution is being enabled without adequate
+  progress/recovery support, manual verification fails, or a new safety decision is required.
 
 Goal: Convert the scheduler seam into a bounded-concurrency design only after policy decisions are explicit.
 
@@ -445,9 +477,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if high-severity review findings remain unresolved,
+  verification fails, or a review finding needs owner/product input.
 
 Goal: Run `.ai/skills/code-review.md` on the scheduling changes.
 
@@ -507,9 +544,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Complete/archive the plan if documentation is aligned.
+  Stop only if docs overstate implemented behavior or implementation and docs disagree.
 
 Goal: Update project documentation after accepted scheduling boundary changes.
 
@@ -591,15 +633,23 @@ Expected documentation updates:
 - Service/job safety checklist if new scheduler responsibilities are introduced.
 - Progress/ETA design if concurrency changes rate semantics.
 
-## Open Questions
+## Blocking and Defaulted Decisions
 
-1. Should execution-order changes be visible in plan review before Stage 2 ships?
-   - Suggested answer: Yes, if the final execution order can differ from the reviewed action order in a meaningful way.
-2. Should Phase 9.3 bounded concurrency be opt-in at first?
-   - Suggested answer: Yes, use sequential as the default until recovery and progress behavior have been exercised.
-3. What initial concurrency limits should be used?
-   - Suggested answer: decide in Stage 4 after progress projection and recovery behavior are ready.
+1. Execution-order visibility is conditionally blocking for Stage 2.
+   - Default: if final execution order can differ from the reviewed action order in a meaningful
+     user-visible way, stop and decide how plan review should show that before shipping the behavior.
+   - If implementation preserves reviewed order or only performs non-user-visible internal ordering,
+     this is not blocking.
+2. Phase 9.3 bounded concurrency policy is blocking before Stage 4 starts.
+   - Default direction: keep sequential as the default until recovery and progress behavior have
+     been exercised.
+   - The runner must ask for explicit confirmation before enabling non-sequential execution.
+3. Initial concurrency limits are blocking before Stage 4 starts.
+   - Decide in Stage 4 after progress projection and recovery behavior are ready.
 
 ## Completion Log
 
 - 2026-05-31: Plan created from architectural review action item. No implementation started.
+- 2026-06-01: Updated runner gates for explicit end-of-stage user-action classification. Stages
+  now auto-continue when verification passes and no concrete blocking action remains, except the
+  Stage 4 bounded-concurrency policy decision, which remains explicitly blocking.

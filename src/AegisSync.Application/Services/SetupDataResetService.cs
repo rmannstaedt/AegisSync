@@ -24,12 +24,7 @@ public sealed class SetupDataResetService
         if (blocker is not null)
             return new SetupDataResetResult(blocker.ErrorCode, blocker.ActiveRunIds, blocker.ActiveWizardTaskIds, []);
 
-        var classified = request.Targets
-            .Where(t => !string.IsNullOrWhiteSpace(t.Path))
-            .Select(Classify)
-            .GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .ToArray();
+        var classified = await ClassifyTargetsAsync(request, cancellationToken);
 
         var rejected = classified
             .Where(t => t.Result.Status == SetupDataResetPathStatus.Rejected)
@@ -70,12 +65,7 @@ public sealed class SetupDataResetService
         if (blocker is not null)
             return new SetupDataResetPreviewResult(blocker.ErrorCode, blocker.ActiveRunIds, blocker.ActiveWizardTaskIds, []);
 
-        var classified = request.Targets
-            .Where(t => !string.IsNullOrWhiteSpace(t.Path))
-            .Select(Classify)
-            .GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .ToArray();
+        var classified = await ClassifyTargetsAsync(request, cancellationToken);
 
         var rejected = classified
             .Where(t => t.Result.Status == SetupDataResetPathStatus.Rejected)
@@ -147,14 +137,38 @@ public sealed class SetupDataResetService
             [],
             path.Reason);
 
-    private static ClassifiedResetTarget Classify(SetupDataResetTarget target)
+    private async Task<ClassifiedResetTarget[]> ClassifyTargetsAsync(
+        SetupDataResetRequest request,
+        CancellationToken cancellationToken)
+    {
+        var classified = new List<ClassifiedResetTarget>();
+        foreach (var target in request.Targets.Where(t => !string.IsNullOrWhiteSpace(t.Path)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            classified.Add(await ClassifyAsync(target, cancellationToken));
+        }
+
+        return classified
+            .GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.First())
+            .ToArray();
+    }
+
+    private async Task<ClassifiedResetTarget> ClassifyAsync(
+        SetupDataResetTarget target,
+        CancellationToken cancellationToken)
     {
         if (!TryNormalizePath(target.Path, out var normalized, out var rejectReason))
         {
             return ClassifiedResetTarget.Rejected(target, target.Path, rejectReason);
         }
 
-        var mode = target.IsKnownOwnedRoot
+        var hasOwnershipMarker = await _cleaner.HasValidOwnershipMarkerAsync(
+            normalized,
+            target.Kind,
+            cancellationToken);
+
+        var mode = target.IsKnownOwnedRoot || hasOwnershipMarker
             ? SetupDataResetCleanupMode.OwnedRootContents
             : SetupDataResetCleanupMode.OwnedArtifactsOnly;
 

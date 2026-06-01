@@ -206,5 +206,9 @@ Do not modify generated build output as if it were source.
 ### SR-OPS-005 — Setup-data cleanup is previewed and conservative
 
 Setup-data cleanup must preview exact files and folders before deletion. Cleanup must be scoped to
-AegisSync-owned artifacts or explicitly configured owned-root contents, must not remove source or
-destination folders, and must block when active wizard tasks make cleanup unsafe.
+AegisSync-owned artifacts or marker-proven owned-root contents, must not remove source or
+destination folders, and must block when active wizard tasks make cleanup unsafe. Empty setup-data
+root deletion requires valid `.aegissync-owned-root.json` ownership proof for the matching reset
+area; malformed or mismatched markers must fail closed and unrecognized leftovers must keep the
+root folder in place. If a marked root is kept because unrecognized leftovers remain, its valid
+ownership marker must be preserved for future cleanup attempts.

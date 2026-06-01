@@ -29,6 +29,78 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
     }
 
     [Fact]
+    public async Task CleanAsync_MarkedOwnedRoot_DeletesRootAfterOwnedArtifactsAreRemoved()
+    {
+        var root = Path.Combine(_dir.Root, "marked-submit-root");
+        FileSystemSetupDataOwnershipMarkerStore.WriteMarker(
+            root,
+            SetupDataResetTargetKind.SubmitQueue,
+            "Test submit queue.",
+            DateTimeOffset.UtcNow);
+        await File.WriteAllTextAsync(Path.Combine(root, "queued.submit.json"), "{}");
+        var cleaner = new FileSystemSetupDataCleaner();
+
+        var preview = await cleaner.PreviewAsync(new SetupDataResetCleanupTarget(
+            "Submit queue",
+            root,
+            SetupDataResetTargetKind.SubmitQueue,
+            SetupDataResetCleanupMode.OwnedRootContents));
+
+        Assert.Contains(preview.Entries, e => e.Path == root && e.Kind == SetupDataResetPreviewItemKind.Directory);
+
+        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+            "Submit queue",
+            root,
+            SetupDataResetTargetKind.SubmitQueue,
+            SetupDataResetCleanupMode.OwnedRootContents));
+
+        Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
+        Assert.Equal(3, result.DeletedEntries);
+        Assert.False(Directory.Exists(root));
+    }
+
+    [Fact]
+    public async Task CleanAsync_MarkedOwnedRoot_KeepsRootWhenUnrecognizedEntriesRemain()
+    {
+        var root = Path.Combine(_dir.Root, "marked-jobs-root");
+        FileSystemSetupDataOwnershipMarkerStore.WriteMarker(
+            root,
+            SetupDataResetTargetKind.JobsRoot,
+            "Test jobs root.",
+            DateTimeOffset.UtcNow);
+        var job = Path.Combine(root, "run-1");
+        Directory.CreateDirectory(job);
+        await File.WriteAllTextAsync(Path.Combine(job, "job.json"), "{}");
+        var keep = Path.Combine(root, "keep.txt");
+        await File.WriteAllTextAsync(keep, "keep");
+        var cleaner = new FileSystemSetupDataCleaner();
+
+        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+            "Jobs",
+            root,
+            SetupDataResetTargetKind.JobsRoot,
+            SetupDataResetCleanupMode.OwnedRootContents));
+
+        Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
+        Assert.True(Directory.Exists(root));
+        Assert.False(Directory.Exists(job));
+        Assert.True(File.Exists(Path.Combine(root, SetupDataOwnershipMarker.FileName)));
+        Assert.True(File.Exists(keep));
+        Assert.Equal("Owned root contains unrecognized entries; the root folder will be kept.", result.Reason);
+
+        File.Delete(keep);
+        var secondResult = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+            "Jobs",
+            root,
+            SetupDataResetTargetKind.JobsRoot,
+            SetupDataResetCleanupMode.OwnedRootContents));
+
+        Assert.Equal(SetupDataResetPathStatus.Cleared, secondResult.Status);
+        Assert.Equal(2, secondResult.DeletedEntries);
+        Assert.False(Directory.Exists(root));
+    }
+
+    [Fact]
     public async Task CleanAsync_OwnedArtifactsOnly_PreservesContainerAndUnrelatedFiles()
     {
         var root = Path.Combine(_dir.Root, "container");
@@ -78,6 +150,82 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.False(Directory.Exists(job));
         Assert.True(File.Exists(Path.Combine(unrelated, "notes.txt")));
         Assert.Equal(1, result.DeletedEntries);
+    }
+
+    [Fact]
+    public async Task CleanAsync_OwnedArtifactsOnly_DeletesMarkedChildRootButKeepsContainer()
+    {
+        var root = Path.Combine(_dir.Root, "container-with-child-root");
+        var child = Path.Combine(root, "owned-child");
+        FileSystemSetupDataOwnershipMarkerStore.WriteMarker(
+            child,
+            SetupDataResetTargetKind.WizardScratch,
+            "Test scratch root.",
+            DateTimeOffset.UtcNow);
+        await File.WriteAllTextAsync(Path.Combine(child, "scan.manifest.jsonl"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(root, "keep.txt"), "keep");
+        var cleaner = new FileSystemSetupDataCleaner();
+
+        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+            "Scratch",
+            root,
+            SetupDataResetTargetKind.WizardScratch,
+            SetupDataResetCleanupMode.OwnedArtifactsOnly));
+
+        Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
+        Assert.True(Directory.Exists(root));
+        Assert.False(Directory.Exists(child));
+        Assert.True(File.Exists(Path.Combine(root, "keep.txt")));
+        Assert.Equal(3, result.DeletedEntries);
+    }
+
+    [Fact]
+    public async Task CleanAsync_OwnedArtifactsOnly_KeepsMarkedChildRootWhenUnrecognizedEntriesRemain()
+    {
+        var root = Path.Combine(_dir.Root, "container-with-kept-child-root");
+        var child = Path.Combine(root, "owned-child");
+        FileSystemSetupDataOwnershipMarkerStore.WriteMarker(
+            child,
+            SetupDataResetTargetKind.WizardScratch,
+            "Test scratch root.",
+            DateTimeOffset.UtcNow);
+        await File.WriteAllTextAsync(Path.Combine(child, "scan.manifest.jsonl"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(child, "keep.txt"), "keep");
+        var cleaner = new FileSystemSetupDataCleaner();
+
+        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+            "Scratch",
+            root,
+            SetupDataResetTargetKind.WizardScratch,
+            SetupDataResetCleanupMode.OwnedArtifactsOnly));
+
+        Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
+        Assert.True(Directory.Exists(root));
+        Assert.True(Directory.Exists(child));
+        Assert.False(File.Exists(Path.Combine(child, "scan.manifest.jsonl")));
+        Assert.True(File.Exists(Path.Combine(child, SetupDataOwnershipMarker.FileName)));
+        Assert.True(File.Exists(Path.Combine(child, "keep.txt")));
+        Assert.Equal("Owned root contains unrecognized entries; the root folder will be kept.", result.Reason);
+    }
+
+    [Fact]
+    public async Task CleanAsync_InvalidMarkerDoesNotDeleteOwnedRoot()
+    {
+        var root = Path.Combine(_dir.Root, "invalid-marker-root");
+        Directory.CreateDirectory(root);
+        await File.WriteAllTextAsync(Path.Combine(root, SetupDataOwnershipMarker.FileName), "{}");
+        var cleaner = new FileSystemSetupDataCleaner();
+
+        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+            "Scratch",
+            root,
+            SetupDataResetTargetKind.WizardScratch,
+            SetupDataResetCleanupMode.OwnedRootContents));
+
+        Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
+        Assert.True(Directory.Exists(root));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+        Assert.False(await cleaner.HasValidOwnershipMarkerAsync(root, SetupDataResetTargetKind.WizardScratch));
     }
 
     [Fact]

@@ -1445,9 +1445,11 @@ through each completed task's result paths.
 `/setup/data/preview` and `/setup/data` back the WPF `Clear setup` dialog. The cleanup model
 distinguishes submit queue records, jobs/run history, scratch artifacts, endpoint job/result
 artifacts, profiles, and deep-verification reports. Shared/configured containers remove only
-recognized AegisSync artifacts listed by the preview; owned roots may clear root contents while
-preserving the root folder. Cleanup never targets source or destination folders, and active wizard
-tasks block unsafe cleanup.
+recognized AegisSync artifacts listed by the preview. AegisSync-created operational roots can carry
+`.aegissync-owned-root.json`; a valid marker for the matching reset area lets cleanup remove the
+root folder itself only after approved cleanup leaves it empty. If unrecognized entries keep a
+marked root in place, the marker remains so future cleanup can still prove ownership. Cleanup never
+targets source or destination folders, and active wizard tasks block unsafe cleanup.
 
 ### Endpoint role
 

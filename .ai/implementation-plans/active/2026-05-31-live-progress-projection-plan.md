@@ -2,7 +2,7 @@
 
 Status: Active
 Created: 2026-05-31
-Last updated: 2026-05-31
+Last updated: 2026-06-01
 Owner/context: AegisSync Phase 9 live progress and ETA hardening
 Plan file: `.ai/implementation-plans/active/2026-05-31-live-progress-projection-plan.md`
 
@@ -114,9 +114,12 @@ After each stage:
 1. update the stage status;
 2. update Runner State;
 3. record verification;
-4. stop for review unless the stage explicitly allows automatic continuation.
+4. classify the end-of-stage user action as blocking or non-blocking;
+5. continue automatically to the next stage when verification passes and no blocking action remains.
 
 Open questions are decision gates. Ask the user before implementing behavior that depends on them.
+Questions with accepted defaults in this plan are non-blocking unless implementation evidence contradicts
+the default or the stage text explicitly marks the question as blocking.
 
 ## Runner State
 
@@ -130,12 +133,18 @@ Open questions are decision gates. Ask the user before implementing behavior tha
 - Stage 6 status: Pending
 - Notes: This plan chooses a separate `progress.json` projection unless implementation finds a strong reason to propose another artifact shape.
 
-## Review Stop Points
+## End-of-Stage Gates
 
-- Stop after Stage 1 to confirm projection artifact shape and fallback rules.
-- Stop after Stage 2 if execution update cadence changes persisted artifacts.
-- Stop after Stage 3 before relying on projection as the primary HTTP path.
-- Stop after code review findings before documentation refresh.
+- Stage 1 is non-blocking if the projection artifact shape and fallback rules match this plan's
+  defaults and verification passes. Stop only for a new durable-artifact decision or material
+  deviation.
+- Stage 2 is non-blocking if write cadence follows the accepted meaningful-deltas-plus-minimum-
+  interval default and verification passes. Stop if persisted artifact cadence needs a different
+  policy decision.
+- Stage 3 is non-blocking if DTO shape and user-visible progress semantics remain stable and
+  verification passes. Stop if projection-first behavior changes public output.
+- Stage 5 is non-blocking if code-review findings are resolved or clearly deferred without owner
+  decision. Stop if high-severity findings remain or require product/architecture input.
 
 ## Implementation Stages
 
@@ -145,9 +154,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if the stop criteria below are hit, verification fails,
+  implementation deviates materially from this stage, or a new decision is required.
 
 Goal: Add the Application projection model and fallback/repair contract without changing HTTP behavior yet.
 
@@ -214,9 +228,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if the stop criteria below are hit, verification fails,
+  implementation deviates materially from this stage, or a new decision is required.
 
 Goal: Update the progress projection from Application execution paths while preserving existing event log behavior.
 
@@ -284,9 +303,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if the stop criteria below are hit, verification fails,
+  implementation deviates materially from this stage, or a new decision is required.
 
 Goal: Make HTTP job and group status read Application progress projections first, with replay fallback/repair.
 
@@ -354,9 +378,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if the stop criteria below are hit, verification fails,
+  implementation deviates materially from this stage, or a new decision is required.
 
 Goal: Prove projection avoids full replay on normal polling and repairs safely when needed.
 
@@ -420,9 +449,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if high-severity review findings remain unresolved,
+  verification fails, or a review finding needs owner/product input.
 
 Goal: Run `.ai/skills/code-review.md` on progress projection changes.
 
@@ -482,9 +516,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Complete/archive the plan if documentation is aligned.
+  Stop only if implementation and docs disagree or moving/archiving the plan needs user approval.
 
 Goal: Update documentation and context after progress projection ships.
 
@@ -567,15 +606,18 @@ Expected documentation updates:
 - Durable job artifacts.
 - Phase 9.3 concurrency prerequisites.
 
-## Open Questions
+## Defaulted Decisions
 
-1. Should projection writes be persisted on a fixed time interval or on meaningful state deltas?
-   - Suggested answer: use meaningful state deltas plus a minimum write interval to avoid disk churn.
-2. Should `progress.json` include compact rate samples or only already-computed rates?
-   - Suggested answer: include compact samples/inputs so Application can recalculate and repair cautiously.
-3. Should group projection be persisted separately?
-   - Suggested answer: no initially; aggregate child projections on demand.
+These defaults are approved for runner use and are not blocking unless implementation evidence shows
+that they are unsafe or incompatible with the codebase.
+
+1. Projection writes should use meaningful state deltas plus a minimum write interval to avoid disk churn.
+2. `progress.json` should include compact samples/inputs so Application can recalculate and repair cautiously.
+3. Group projection should not be persisted separately at first; aggregate child projections on demand.
 
 ## Completion Log
 
 - 2026-05-31: Plan created from architectural review action item. No implementation started.
+- 2026-06-01: Updated runner gates for explicit end-of-stage user-action classification. Stages
+  now auto-continue when verification passes and no concrete blocking action remains; suggested
+  answers are recorded as non-blocking defaults.

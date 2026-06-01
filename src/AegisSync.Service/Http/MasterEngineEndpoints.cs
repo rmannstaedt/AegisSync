@@ -284,6 +284,7 @@ public static class MasterEngineEndpoints
             SaveProfileRequestDto request,
             MasterServiceOptions options,
             IProfileRepository profileRepo,
+            IClock clock,
             CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(options.ProfilesFolder))
@@ -291,6 +292,11 @@ public static class MasterEngineEndpoints
             if (!IsSafeProfileName(request.Name))
                 return Results.BadRequest(new { error = "unsafe-profile-name", name = request.Name });
 
+            FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+                options.ProfilesFolder,
+                SetupDataResetTargetKind.Profiles,
+                "Saved sync profile root.",
+                clock.UtcNow);
             Directory.CreateDirectory(options.ProfilesFolder);
             var path = Path.Combine(options.ProfilesFolder, request.Name + ".profile.json");
             SyncProfile profile;

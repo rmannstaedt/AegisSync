@@ -256,6 +256,20 @@ static async Task<int> RunMasterAsync(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "AegisSync",
             "DeepVerification"));
+    FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+        wizardWorkspace.ResolveScratchFolder(),
+        SetupDataResetTargetKind.WizardScratch,
+        "Wizard scratch workspace.",
+        clock.UtcNow);
+    if (!string.IsNullOrWhiteSpace(defaultEndpointJobs))
+    {
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            defaultEndpointJobs,
+            SetupDataResetTargetKind.EndpointJobsRoot,
+            "Endpoint job exchange root.",
+            clock.UtcNow);
+    }
+
     var submitQueue = new FileSubmitQueue(submitFolder);
 
     var builder = WebApplication.CreateBuilder();
@@ -356,6 +370,11 @@ static async Task<int> RunEndpointAsync(
 
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
+    FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+        jobsFolder,
+        SetupDataResetTargetKind.EndpointJobsRoot,
+        "Endpoint job exchange root.",
+        clock.UtcNow);
     var hashCalculator = new StreamingSha256HashCalculator();
     var markerReader = new JsonReadyMarkerReader();
     var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);

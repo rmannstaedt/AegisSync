@@ -39,6 +39,11 @@ public sealed class FileSystemJobStore : IJobStore
         if (Directory.Exists(jobFolder))
             throw new IOException($"Job folder already exists for run id '{runId}'. Use recovery/resume instead of creating a new job with the same run id.");
 
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            _root,
+            SetupDataResetTargetKind.JobsRoot,
+            "Master durable job root.",
+            _clock.UtcNow);
         Directory.CreateDirectory(jobFolder);
         Directory.CreateDirectory(Path.Combine(jobFolder, "logs"));
         Directory.CreateDirectory(Path.Combine(jobFolder, "reports"));

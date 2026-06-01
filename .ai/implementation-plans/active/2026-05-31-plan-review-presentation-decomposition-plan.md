@@ -2,7 +2,7 @@
 
 Status: Active
 Created: 2026-05-31
-Last updated: 2026-05-31
+Last updated: 2026-06-01
 Owner/context: AegisSync WPF plan-review change-safety refactor
 Plan file: `.ai/implementation-plans/active/2026-05-31-plan-review-presentation-decomposition-plan.md`
 
@@ -135,9 +135,12 @@ After each stage:
 1. update the stage status;
 2. update Runner State;
 3. record verification;
-4. stop for review unless the stage explicitly allows automatic continuation.
+4. classify the end-of-stage user action as blocking or non-blocking;
+5. continue automatically to the next stage when verification passes and no blocking action remains.
 
 Open questions are decision gates. Ask the user before implementing behavior that depends on them.
+Questions with accepted defaults in this plan are non-blocking unless implementation evidence contradicts
+the default or the stage text explicitly marks the question as blocking.
 
 ## Runner State
 
@@ -151,11 +154,14 @@ Open questions are decision gates. Ask the user before implementing behavior tha
 - Stage 6 status: Pending
 - Notes: This is a Presentation-only refactor plan. Any discovered backend policy issue should become a separate plan or explicit user-approved scope change.
 
-## Review Stop Points
+## End-of-Stage Gates
 
-- Stop after Stage 1 if characterization exposes missing expected behavior.
-- Stop after Stage 3 because tree/selection changes are visually and behaviorally sensitive.
-- Stop after code review findings before documentation refresh.
+- Stage 1 is non-blocking if characterization confirms current behavior and verification passes.
+  Stop only if expected behavior is missing or ambiguous and needs a product decision.
+- Stage 3 is non-blocking if tree/selection behavior remains covered and unchanged. Stop only if
+  visual or binding behavior changes in a way tests cannot characterize.
+- Stage 5 is non-blocking if code-review findings are resolved or clearly deferred without owner
+  decision. Stop if high-severity findings remain or require product/architecture input.
 
 ## Implementation Stages
 
@@ -165,9 +171,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if existing behavior is ambiguous, verification
+  fails, or a product decision is needed before extraction.
 
 Goal: Ensure current filter, tree, selection, formatting, and warning behavior is covered before extraction.
 
@@ -228,9 +239,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if the helper introduces policy ownership drift,
+  verification fails, or a new product/architecture decision is required.
 
 Goal: Move plan-review filtering and filter option projection into focused Presentation helper(s).
 
@@ -295,9 +311,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if tree/selection behavior changes in a way tests
+  cannot characterize, verification fails, or a user-visible behavior decision is required.
 
 Goal: Move review-tree construction, collapse state support, and selection restoration into focused Presentation helper(s).
 
@@ -362,9 +383,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if Presentation would need to infer backend safety
+  policy, verification fails, or a new owner decision is required.
 
 Goal: Move display-only formatting and safety warning projection into focused Presentation helpers while keeping policy in Application/master.
 
@@ -430,9 +456,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Stop only if high-severity review findings remain unresolved,
+  verification fails, or a review finding needs owner/product input.
 
 Goal: Run `.ai/skills/code-review.md` on the Presentation decomposition.
 
@@ -491,9 +522,14 @@ Status: Pending
 
 User input required before work starts: No
 
-Review stop after stage: Yes
+Review stop after stage: Conditional
 
-Runner may continue automatically after this stage: No
+Runner may continue automatically after this stage: Yes, if verification passes and no blocking user action is listed by the runner.
+
+End-of-stage user action:
+
+- No blocking user action by default. Complete/archive the plan if documentation is aligned or
+  explicitly unnecessary. Stop only if docs and implementation disagree.
 
 Goal: Update documentation/context if the Presentation decomposition creates a useful new local convention.
 
@@ -568,15 +604,18 @@ Runner completion update:
 
 Expected documentation updates are light. The most likely updates are `.ai/context/progress.md` and `.ai/context/architecture.md` to note that plan-review projection helpers live in Presentation and do not own policy.
 
-## Open Questions
+## Defaulted Decisions
 
-1. Should helper files live under `ViewModels/PlanReview/`?
-   - Suggested answer: Yes, unless existing project organization points to a better Presentation folder.
-2. Should nested row/detail view model types be moved?
-   - Suggested answer: only if it reduces risk and does not disturb XAML bindings.
-3. Should safety warning projection be extracted immediately?
-   - Suggested answer: yes only for display text projection from existing facts; no policy inference in Presentation.
+These defaults are approved for runner use and are not blocking unless implementation evidence shows
+that they are unsafe or incompatible with the codebase.
+
+1. Helper files should live under `ViewModels/PlanReview/` unless existing project organization points to a better Presentation folder.
+2. Nested row/detail view model types should move only if doing so reduces risk and does not disturb XAML bindings.
+3. Safety warning projection may be extracted only for display text projection from existing facts; no policy inference belongs in Presentation.
 
 ## Completion Log
 
 - 2026-05-31: Plan created from architectural review action item. No implementation started.
+- 2026-06-01: Updated runner gates for explicit end-of-stage user-action classification. Stages
+  now auto-continue when verification passes and no concrete blocking action remains; suggested
+  answers are recorded as non-blocking defaults.

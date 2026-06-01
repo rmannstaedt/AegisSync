@@ -409,10 +409,16 @@ The reset areas are:
   deep-verification artifacts.
 
 Cleanup modes are intentionally conservative. Shared/configured containers remove only recognized
-AegisSync artifacts listed in the preview. Owned roots may clear root contents while keeping the
-root folder. Source and destination folders are never cleanup targets. Active wizard tasks block
-cleanup when removing their records or scratch artifacts would be unsafe. After cleanup, the UI
-refreshes the preview instead of requiring the user to manually reload state.
+AegisSync artifacts listed in the preview. AegisSync-created operational roots may carry
+`.aegissync-owned-root.json`, with `schemaVersion`, `application`, `category`, `purpose`, and
+`createdAt` fields. A valid marker is ownership proof for the matching reset area; malformed,
+unknown, or mismatched markers do not grant ownership. Marked owned roots may be deleted only after
+approved cleanup leaves the root empty. If unrecognized entries keep the root folder in place, the
+valid ownership marker is preserved so future cleanup can still prove ownership; the marker is
+removed only when the owned root itself is removed. Source and destination folders are never cleanup
+targets.
+Active wizard tasks block cleanup when removing their records or scratch artifacts would be unsafe.
+After cleanup, the UI refreshes the preview instead of requiring the user to manually reload state.
 
 Manual cleanup of setup data is separate from automatic wizard-task cleanup. Wizard-task cleanup may
 remove unreferenced scratch manifests/plans while preserving submit-referenced plans so submitted

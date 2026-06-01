@@ -7,7 +7,9 @@ User is supposed to have created a plan with `refactor-planning` or manually bef
 The skill requires the user to supply the name of the plan to run or to confirm which active plan to run if multiple exist.
 
 The runner must preserve control points: it should automate implementation work, but it must stop for open questions,
-failed verification, review gates, safety-sensitive decisions, stale plans, or user input requirements.
+failed verification, safety-sensitive decisions, stale plans, explicit approval requirements, or user input requirements.
+Generic review gates are not allowed to be vague pauses. At the end of every stage, the runner must explicitly classify
+what the user is expected to do as either a blocking action or no blocking action.
 
 ## Purpose
 
@@ -20,7 +22,8 @@ It should:
 * execute the plan one stage at a time;
 * update the plan after each completed stage;
 * run or recommend the stage’s verification;
-* stop at required decision, review, or verification gates;
+* stop at required decision, explicit approval, manual testing, or verification gates;
+* continue automatically to the next stage when no blocking action remains;
 * trigger follow-on skills such as `code-review`, `documentation-refresh`, or `architecture-review` when the plan calls for them.
 
 ## When to Use
@@ -127,11 +130,54 @@ For each stage:
 6. Avoid broad rewrites or unrelated cleanup.
 7. Run or recommend the stage’s verification.
 8. Update the implementation plan with results.
-9. Stop and report before proceeding to the next stage unless the plan explicitly allows continuing automatically.
+9. Classify the end-of-stage user action as described in **End-of-Stage Action Classification**.
+10. Continue automatically to the next stage when no blocking action remains and the next stage is clear.
 
 Do not skip stages unless the user approves or the plan is updated to explain why the stage is unnecessary.
 
 Do not merge unrelated stages merely because they touch nearby files.
+
+## End-of-Stage Action Classification
+
+After each stage, the runner must surface the user's expected action clearly and obviously.
+
+Use one of these labels in the user-facing report:
+
+* **User action required** — execution is stopped until the user does something.
+* **No blocking user action** — the runner will continue automatically to the next stage when a next stage exists.
+
+Blocking user actions include:
+
+* answering an open question or new decision point;
+* approving a material deviation from the plan;
+* approving a safety-sensitive behavior, public contract, durable artifact, or persistence change when that approval has not already been given;
+* choosing what to do after failed or incomplete verification;
+* performing manual/user testing required by the plan;
+* granting access, credentials, sandbox permission, or process/file-lock intervention needed to proceed;
+* resolving unexpected unrelated working-tree changes that affect the stage;
+* authorizing a follow-on scope when the plan requires a skill such as `code-review`, `architecture-review`, or `documentation-refresh` and that scope was not already authorized.
+
+Non-blocking actions include:
+
+* reading the summary;
+* optional review when verification passed and no user decision is needed;
+* awareness of residual risks that do not affect the next stage;
+* review stop points whose only purpose is to make the completed work visible, provided there is no explicit approval requirement.
+
+If there is a blocking action, state it as a short imperative sentence, for example:
+
+```text
+User action required: approve or change the marker schema before Stage 2 can continue.
+```
+
+If there is no blocking action, state that clearly and continue instead of waiting for a generic OK, for example:
+
+```text
+No blocking user action. Continuing to Stage 3.
+```
+
+If a plan says `Runner may continue automatically after this stage: No`, the runner must translate that into a concrete
+blocking action. If no concrete action exists, report the review note as non-blocking and continue.
 
 ## Stop Conditions
 
@@ -146,7 +192,7 @@ Stop before proceeding when:
 * public behavior may change;
 * durable formats, artifacts, reports, or persistence behavior may change;
 * runtime topology or dependency direction may change;
-* the stage reaches a review stop point;
+* the stage reaches a review stop point that has a concrete blocking action;
 * the plan requires user testing or manual verification;
 * the working tree contains unexpected unrelated changes.
 
@@ -155,8 +201,11 @@ When stopping, explain:
 * what was completed;
 * what was not completed;
 * why execution stopped;
-* what input or verification is needed;
+* the exact user action required;
 * which stage should run next after approval.
+
+Do not stop merely to ask for a generic OK when verification passed, the plan is updated, no unresolved decision remains,
+and the next stage is clear.
 
 ## Plan Updates
 
@@ -189,6 +238,16 @@ to:
 If the plan is replaced or no longer valid, recommend moving it to:
 
 `.ai/implementation-plans/superseded/`
+
+When moving a plan between implementation-plan folders, also update repository bookkeeping that
+explicitly lists documentation files. In this repository that includes `AegisSync.slnx` solution
+folder entries, so Visual Studio shows the plan in its new folder instead of leaving a missing file
+under the old folder. Verify the move by checking:
+
+* the old implementation-plan folder no longer contains or lists the file;
+* the new implementation-plan folder contains and lists the file;
+* `AegisSync.slnx` has the matching `<File Path="...">` entry in the correct folder;
+* `git status --short --untracked-files=all` shows the move/new path intentionally.
 
 ## Follow-On Skills
 
@@ -250,9 +309,10 @@ After each stage, report:
 7. Plan updates made.
 8. Deviations from the plan, if any.
 9. New risks or open questions.
-10. Whether a stop condition was reached.
-11. User input or testing requested.
-12. Recommended next stage.
+10. End-of-stage user action classification.
+11. If blocked, the exact user action required.
+12. If not blocked, whether the runner is continuing automatically and to which stage.
+13. Recommended next stage.
 
 If execution cannot begin, report:
 

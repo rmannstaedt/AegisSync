@@ -307,6 +307,10 @@ The UI must not imply that source or destination folders will be removed. Active
 block cleanup of affected setup data. After a successful clear, the preview should refresh
 automatically so the dialog does not show stale or blank state.
 
+When a marked owned root is listed, the preview should make the root folder deletion visible like
+any other folder entry. Invalid markers or unrecognized leftover files keep the root folder in
+place; a valid marker remains when the root is kept so a later cleanup can still prove ownership.
+
 ## Report behaviour
 
 ### UI-REPORT-001 — Reports are easy to open

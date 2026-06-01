@@ -357,3 +357,17 @@ Consequences:
   Application tests.
 - Historical performance, anomaly detection, and report-level performance summaries can build on
   the snapshot later without moving ownership into the UI.
+
+## ADR-025 — Setup-data root deletion requires ownership-marker proof
+
+Setup-data cleanup distinguishes shared/configured containers from AegisSync-created operational
+roots. Shared containers may lose only recognized AegisSync artifacts. A root folder itself may be
+deleted only when ownership is proven by a valid `.aegissync-owned-root.json` marker for the
+matching reset area and cleanup leaves the folder empty.
+
+The marker format is JSON with `schemaVersion`, `application`, `category`, `purpose`, and
+`createdAt`. Current valid markers use `schemaVersion: "1"` and `application: "AegisSync"`.
+Malformed, unknown, or mismatched markers do not grant ownership, and unrecognized leftover entries
+keep the root folder in place. If a marked root is kept because unrecognized entries remain, the
+valid marker is preserved so future cleanup can still prove ownership; the marker is deleted only
+when the root itself is deleted.

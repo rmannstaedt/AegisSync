@@ -43,6 +43,11 @@ public static class SubmitProtocol
         CancellationToken cancellationToken = default)
     {
         EndpointJobLayout.EnsureSafeSegment(request.RunId);
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            submitFolder,
+            SetupDataResetTargetKind.SubmitQueue,
+            "Master submit queue.",
+            DateTimeOffset.UtcNow);
         Directory.CreateDirectory(submitFolder);
         var finalPath = Path.Combine(submitFolder, SubmitFileName(request.RunId));
         var processingPath = Path.Combine(submitFolder, $"{request.RunId}.processing.json");
@@ -144,6 +149,11 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
 
     public IReadOnlyList<string> ListPendingSubmitFiles()
     {
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            _submitFolder,
+            SetupDataResetTargetKind.SubmitQueue,
+            "Master submit queue.",
+            DateTimeOffset.UtcNow);
         Directory.CreateDirectory(_submitFolder);
         return Directory
             .EnumerateFiles(_submitFolder, "*.submit.json")
