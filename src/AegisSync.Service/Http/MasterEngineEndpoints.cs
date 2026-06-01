@@ -173,6 +173,40 @@ public static class MasterEngineEndpoints
             }
         });
 
+        app.MapPost("/plans/destination-space", async (
+            DestinationSpaceCheckRequestDto request,
+            WizardEngineService engine,
+            CancellationToken ct) =>
+        {
+            if (request.Plans.Count == 0)
+                return Results.BadRequest(new { error = "plans-required" });
+
+            foreach (var plan in request.Plans)
+            {
+                if (string.IsNullOrWhiteSpace(plan.PlanPath))
+                    return Results.BadRequest(new { error = "plan-path-required" });
+                if (!File.Exists(plan.PlanPath))
+                    return Results.BadRequest(new { error = "plan-not-found", path = plan.PlanPath });
+
+                foreach (var item in plan.Actions)
+                {
+                    if (string.IsNullOrWhiteSpace(item.ActionId))
+                        return Results.BadRequest(new { error = "action-id-required" });
+                    if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out _))
+                        return Results.BadRequest(new { error = "unknown-approval", actionId = item.ActionId, value = item.Approval });
+                }
+            }
+
+            try
+            {
+                return Results.Ok(await engine.CheckDestinationSpaceAsync(request, ct));
+            }
+            catch (WizardEngineValidationException ex)
+            {
+                return Results.BadRequest(new { error = ex.ErrorCode, value = ex.Value });
+            }
+        });
+
         app.MapPost("/preflight", async (
             PreflightRequestDto request,
             WizardWorkspaceOptions workspace,

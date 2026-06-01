@@ -348,11 +348,23 @@ public partial class PreflightStepViewModel : ObservableObject
             ? "Things to notice:"
             : "Notes:";
 
-    public async Task RunAsync(WizardPair pair, CancellationToken ct = default)
+    public Task RunAsync(WizardPair pair, CancellationToken ct = default) =>
+        RunAsync(pair, retainedIssues: null, ct);
+
+    public async Task RunAsync(
+        WizardPair pair,
+        IReadOnlyList<PreflightIssueDto>? retainedIssues,
+        CancellationToken ct = default)
     {
         IsRunning = true;
         ErrorMessage = null;
         Issues.Clear();
+        if (retainedIssues is not null)
+        {
+            foreach (var issue in retainedIssues)
+                Issues.Add(issue);
+        }
+
         try
         {
             var result = await _client.PreflightAsync(new PreflightRequestDto(
@@ -869,6 +881,14 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private string? _safetyWarningText;
 
     [ObservableProperty]
+    private string? _executionBlockText;
+
+    [ObservableProperty]
+    private bool _isCheckingExecutionSafety;
+
+    private int _approvalRevision;
+
+    [ObservableProperty]
     private SyncPlanRowViewModel? _selectedReviewRow;
 
     [ObservableProperty]
@@ -919,6 +939,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = "All";
         ReasonFilter = "All";
         SafetyWarningText = BuildSafetyWarning(sources);
+        ExecutionBlockText = null;
+        IsCheckingExecutionSafety = false;
+        _approvalRevision = 0;
         ApplyFilters();
         NotifyPlanStatsChanged();
     }
@@ -939,6 +962,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = null;
         ReasonFilter = null;
         SafetyWarningText = null;
+        ExecutionBlockText = null;
+        IsCheckingExecutionSafety = false;
+        _approvalRevision = 0;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
     }
@@ -946,8 +972,10 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public bool HasPlan => Review.HasPlan;
     public bool HasActions => Actions.Count > 0;
     public bool HasNoActions => HasPlan && Actions.Count == 0;
-    public bool CanAdvance => HasPlan;
+    public bool CanAdvance => HasPlan && !HasExecutionBlock && !IsCheckingExecutionSafety;
     public bool HasSafetyWarning => !string.IsNullOrWhiteSpace(SafetyWarningText);
+    public bool HasExecutionBlock => !string.IsNullOrWhiteSpace(ExecutionBlockText);
+    public int ApprovalRevision => _approvalRevision;
     public string PlanPath => Review.PlanPathDisplay;
     public string ReviewStatusText => !HasPlan
         ? ""
@@ -986,6 +1014,11 @@ public partial class PlanReviewStepViewModel : ObservableObject
         : HasNoActions
             ? "0 actions · no changes found"
             : BuildSummaryText();
+    public string SummaryToolTip => !HasPlan
+        ? ""
+        : HasNoActions
+            ? "No included copy data is required because no changes were found."
+            : BuildSummaryToolTip();
 
     public int AllCount => Actions.Count;
     public int CopyNewCount => CountType("CopyNew");
@@ -1100,6 +1133,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         }
 
         ApplyFilters();
+        NotifyApprovalsChanged();
     }
 
     partial void OnFilterTextChanged(string? value) => ApplyFilters();
@@ -1107,6 +1141,13 @@ public partial class PlanReviewStepViewModel : ObservableObject
     partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
     partial void OnReasonFilterChanged(string? value) => ApplyFilters();
     partial void OnSafetyWarningTextChanged(string? value) => OnPropertyChanged(nameof(HasSafetyWarning));
+    partial void OnExecutionBlockTextChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasExecutionBlock));
+        OnPropertyChanged(nameof(CanAdvance));
+    }
+
+    partial void OnIsCheckingExecutionSafetyChanged(bool value) => OnPropertyChanged(nameof(CanAdvance));
 
     partial void OnSelectedReviewRowChanged(SyncPlanRowViewModel? value)
     {
@@ -1261,7 +1302,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(PlanActionReviewViewModel.Approval) && !_suspendActionFilterRefresh)
+        {
             ApplyFilters();
+            NotifyApprovalsChanged();
+        }
+    }
+
+    private void NotifyApprovalsChanged()
+    {
+        _approvalRevision++;
+        OnPropertyChanged(nameof(ApprovalRevision));
     }
 
     private void ReloadReasonFilters()
@@ -1522,6 +1572,71 @@ public partial class PlanReviewStepViewModel : ObservableObject
             $"data≈{FormatDisplayBytes(IncludedBytes)}";
     }
 
+    private string BuildSummaryToolTip()
+    {
+        var lines = new List<string>
+        {
+            $"Included action data total: {FormatDisplayBytes(IncludedBytes)}.",
+            "This is the total across all selected folder pairs; it is not a single-drive free-space requirement.",
+            "Sizes use the file-manager convention: 1 GB = 1024 MB.",
+            "",
+            "Included copy data by destination drive:"
+        };
+
+        var groups = Actions
+            .Where(a => a.IsIncluded && IsCopyAction(a))
+            .GroupBy(a => DestinationDriveLabel(a.RightRoot), StringComparer.OrdinalIgnoreCase)
+            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
+            .Select(g => new
+            {
+                Destination = g.Key,
+                Count = g.Count(),
+                Bytes = g.Sum(a => a.ExpectedSizeBytes ?? 0L),
+                Roots = g.Select(a => a.RightRoot)
+                    .Where(root => !string.IsNullOrWhiteSpace(root))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Order(StringComparer.OrdinalIgnoreCase)
+                    .ToArray()
+            })
+            .ToArray();
+
+        if (groups.Length == 0)
+        {
+            lines.Add("None. No included copy-new or overwrite actions are currently selected.");
+            return string.Join(Environment.NewLine, lines);
+        }
+
+        foreach (var group in groups)
+        {
+            var roots = group.Roots.Length == 0
+                ? ""
+                : $" ({string.Join(", ", group.Roots)})";
+            lines.Add($"{group.Destination} - {FormatDisplayBytes(group.Bytes)} across {FormatCount(group.Count, "copy action", "copy actions")}{roots}.");
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static bool IsCopyAction(PlanActionReviewViewModel action) =>
+        string.Equals(action.Type, "CopyNew", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(action.Type, "CopyOverwrite", StringComparison.OrdinalIgnoreCase);
+
+    private static string DestinationDriveLabel(string root)
+    {
+        if (string.IsNullOrWhiteSpace(root))
+            return "Unknown destination";
+
+        try
+        {
+            var drive = Path.GetPathRoot(root);
+            return string.IsNullOrWhiteSpace(drive) ? root : drive;
+        }
+        catch (ArgumentException)
+        {
+            return root;
+        }
+    }
+
     private static string FormatDisplayBytes(long bytes)
     {
         const long KB = 1024;
@@ -1551,6 +1666,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(ReviewGuidanceText));
         OnPropertyChanged(nameof(RunDirectionText));
         OnPropertyChanged(nameof(Summary));
+        OnPropertyChanged(nameof(SummaryToolTip));
         OnPropertyChanged(nameof(AllCount));
         OnPropertyChanged(nameof(CopyNewCount));
         OnPropertyChanged(nameof(CopyOverwriteCount));

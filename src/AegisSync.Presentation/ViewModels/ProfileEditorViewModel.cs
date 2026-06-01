@@ -8,6 +8,7 @@ public partial class ProfileEditorViewModel : ObservableObject
     private readonly IMasterControlClient _client;
     private readonly IFolderPicker? _folderPicker;
     private bool _generateIdentityOnSave;
+    private bool _suppressDirtyTracking;
 
     [ObservableProperty]
     private string? _profileName;
@@ -31,6 +32,9 @@ public partial class ProfileEditorViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _isBusy;
+
+    [ObservableProperty]
+    private bool _isDirty;
 
     public IReadOnlyList<EditorChoiceOption> SyncModeOptions { get; } =
     [
@@ -66,15 +70,7 @@ public partial class ProfileEditorViewModel : ObservableObject
                 ErrorMessage = $"Job definition '{name}' not found.";
                 return;
             }
-            _generateIdentityOnSave = false;
-            ProfileName = name;
-            ProfileId = profile.Id;
-            ProfileDisplayName = profile.Name;
-            FolderPairs.Clear();
-            foreach (var p in profile.FolderPairs)
-                FolderPairs.Add(EditableFolderPair.From(p));
-            StatusMessage = $"Loaded {FolderPairs.Count} folder pair(s).";
-            NotifyCanSaveChanged();
+            LoadProfile(name, profile);
         }
         catch (Exception ex)
         {
@@ -86,17 +82,75 @@ public partial class ProfileEditorViewModel : ObservableObject
         }
     }
 
+    public void LoadProfile(string storageName, ProfileDto profile, string? statusMessage = null)
+    {
+        _suppressDirtyTracking = true;
+        try
+        {
+            _generateIdentityOnSave = false;
+            ProfileName = storageName;
+            ProfileId = profile.Id;
+            ProfileDisplayName = profile.Name;
+            FolderPairs.Clear();
+            foreach (var p in profile.FolderPairs)
+                FolderPairs.Add(EditableFolderPair.From(p));
+            SelectedPair = FolderPairs.FirstOrDefault();
+            ErrorMessage = null;
+            StatusMessage = statusMessage ?? $"Loaded {FolderPairs.Count} folder pair(s).";
+            IsDirty = false;
+        }
+        finally
+        {
+            _suppressDirtyTracking = false;
+        }
+
+        NotifyCanSaveChanged();
+    }
+
+    public void Clear()
+    {
+        _suppressDirtyTracking = true;
+        try
+        {
+            _generateIdentityOnSave = false;
+            ProfileName = null;
+            ProfileId = null;
+            ProfileDisplayName = null;
+            FolderPairs.Clear();
+            SelectedPair = null;
+            ErrorMessage = null;
+            StatusMessage = null;
+            IsDirty = false;
+        }
+        finally
+        {
+            _suppressDirtyTracking = false;
+        }
+
+        NotifyCanSaveChanged();
+    }
+
     [RelayCommand]
     public void NewProfile()
     {
-        _generateIdentityOnSave = true;
-        ProfileName = null;
-        ProfileId = null;
-        ProfileDisplayName = null;
-        FolderPairs.Clear();
-        SelectedPair = null;
-        ErrorMessage = null;
-        StatusMessage = "New unsaved job.";
+        _suppressDirtyTracking = true;
+        try
+        {
+            _generateIdentityOnSave = true;
+            ProfileName = null;
+            ProfileId = null;
+            ProfileDisplayName = null;
+            FolderPairs.Clear();
+            SelectedPair = null;
+            ErrorMessage = null;
+            StatusMessage = "New unsaved job.";
+            IsDirty = true;
+        }
+        finally
+        {
+            _suppressDirtyTracking = false;
+        }
+
         NotifyCanSaveChanged();
     }
 
@@ -114,15 +168,25 @@ public partial class ProfileEditorViewModel : ObservableObject
                 return false;
             }
 
-            _generateIdentityOnSave = true;
-            ProfileName = null;
-            ProfileId = null;
-            ProfileDisplayName = await CreateUniqueCopyDisplayNameAsync(profile.Name, ct);
-            FolderPairs.Clear();
-            foreach (var p in profile.FolderPairs)
-                FolderPairs.Add(EditableFolderPair.From(p));
-            SelectedPair = FolderPairs.FirstOrDefault();
-            StatusMessage = $"Copied '{profile.Name}'. Choose OK to save it as a new job.";
+            _suppressDirtyTracking = true;
+            try
+            {
+                _generateIdentityOnSave = true;
+                ProfileName = null;
+                ProfileId = null;
+                ProfileDisplayName = await CreateUniqueCopyDisplayNameAsync(profile.Name, ct);
+                FolderPairs.Clear();
+                foreach (var p in profile.FolderPairs)
+                    FolderPairs.Add(EditableFolderPair.From(p));
+                SelectedPair = FolderPairs.FirstOrDefault();
+                StatusMessage = $"Copied '{profile.Name}'. Choose OK to save it as a new job.";
+                IsDirty = true;
+            }
+            finally
+            {
+                _suppressDirtyTracking = false;
+            }
+
             NotifyCanSaveChanged();
             return true;
         }
@@ -170,33 +234,25 @@ public partial class ProfileEditorViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanPickFoldersForSelectedPair))]
     public async Task PickLeftForSelectedAsync()
     {
-        if (SelectedPair is null || _folderPicker is null) return;
-        var picked = await _folderPicker.PickFolderAsync("Pick LEFT path for pair", SelectedPair.LeftPath);
-        if (picked is not null) SelectedPair.LeftPath = picked;
+        await PickFolderForPairAsync(SelectedPair, pickLeft: true);
     }
 
     [RelayCommand(CanExecute = nameof(CanPickFoldersForPair))]
     public async Task PickLeftForPairAsync(EditableFolderPair? pair)
     {
-        if (pair is null || _folderPicker is null) return;
-        var picked = await _folderPicker.PickFolderAsync("Pick LEFT path for pair", pair.LeftPath);
-        if (picked is not null) pair.LeftPath = picked;
+        await PickFolderForPairAsync(pair, pickLeft: true);
     }
 
     [RelayCommand(CanExecute = nameof(CanPickFoldersForSelectedPair))]
     public async Task PickRightForSelectedAsync()
     {
-        if (SelectedPair is null || _folderPicker is null) return;
-        var picked = await _folderPicker.PickFolderAsync("Pick RIGHT path for pair", SelectedPair.RightPath);
-        if (picked is not null) SelectedPair.RightPath = picked;
+        await PickFolderForPairAsync(SelectedPair, pickLeft: false);
     }
 
     [RelayCommand(CanExecute = nameof(CanPickFoldersForPair))]
     public async Task PickRightForPairAsync(EditableFolderPair? pair)
     {
-        if (pair is null || _folderPicker is null) return;
-        var picked = await _folderPicker.PickFolderAsync("Pick RIGHT path for pair", pair.RightPath);
-        if (picked is not null) pair.RightPath = picked;
+        await PickFolderForPairAsync(pair, pickLeft: false);
     }
 
     [RelayCommand(CanExecute = nameof(CanSave))]
@@ -224,6 +280,7 @@ public partial class ProfileEditorViewModel : ObservableObject
             ProfileName = profileName;
             ProfileId = profileId;
             _generateIdentityOnSave = false;
+            IsDirty = false;
             StatusMessage = $"Saved job definition '{displayName}'.";
         }
         catch (OperationCanceledException) { throw; }
@@ -238,8 +295,9 @@ public partial class ProfileEditorViewModel : ObservableObject
     }
 
     public bool HasSelectedPair => SelectedPair is not null;
-    public bool CanPickFoldersForSelectedPair => SelectedPair is not null && _folderPicker is not null;
-    public bool CanPickFoldersForPair(EditableFolderPair? pair) => pair is not null && _folderPicker is not null;
+    public bool CanPickFoldersForSelectedPair => !IsBusy && SelectedPair is not null && _folderPicker is not null;
+    public bool CanPickFoldersForPair(EditableFolderPair? pair) => !IsBusy && pair is not null && _folderPicker is not null;
+    public bool CanSaveChanges => CanSave && IsDirty;
     public bool CanSave => !IsBusy
         && !string.IsNullOrWhiteSpace(ProfileDisplayName)
         && (_generateIdentityOnSave || !string.IsNullOrWhiteSpace(ProfileName))
@@ -256,9 +314,24 @@ public partial class ProfileEditorViewModel : ObservableObject
     }
 
     partial void OnIsBusyChanged(bool value) => NotifyCanSaveChanged();
-    partial void OnProfileNameChanged(string? value) => NotifyCanSaveChanged();
-    partial void OnProfileIdChanged(string? value) => NotifyCanSaveChanged();
-    partial void OnProfileDisplayNameChanged(string? value) => NotifyCanSaveChanged();
+    partial void OnIsDirtyChanged(bool value) => NotifyCanSaveChanged();
+    partial void OnProfileNameChanged(string? value)
+    {
+        MarkDirty();
+        NotifyCanSaveChanged();
+    }
+
+    partial void OnProfileIdChanged(string? value)
+    {
+        MarkDirty();
+        NotifyCanSaveChanged();
+    }
+
+    partial void OnProfileDisplayNameChanged(string? value)
+    {
+        MarkDirty();
+        NotifyCanSaveChanged();
+    }
 
     private void OnFolderPairsChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
@@ -272,15 +345,63 @@ public partial class ProfileEditorViewModel : ObservableObject
             foreach (EditableFolderPair pair in e.NewItems)
                 pair.PropertyChanged += OnEditablePairPropertyChanged;
         }
+        MarkDirty();
         NotifyCanSaveChanged();
     }
 
-    private void OnEditablePairPropertyChanged(object? sender, PropertyChangedEventArgs e) => NotifyCanSaveChanged();
+    private void OnEditablePairPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        MarkDirty();
+        NotifyCanSaveChanged();
+    }
+
+    private async Task PickFolderForPairAsync(EditableFolderPair? pair, bool pickLeft)
+    {
+        if (pair is null || _folderPicker is null || IsBusy)
+            return;
+
+        IsBusy = true;
+        ErrorMessage = null;
+        try
+        {
+            var title = pickLeft ? "Pick LEFT path for pair" : "Pick RIGHT path for pair";
+            var initialPath = pickLeft ? pair.LeftPath : pair.RightPath;
+            var picked = await _folderPicker.PickFolderAsync(title, initialPath);
+            if (picked is null)
+                return;
+
+            if (pickLeft)
+                pair.LeftPath = picked;
+            else
+                pair.RightPath = picked;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Folder pick failed: {ex.Message}";
+        }
+        finally
+        {
+            IsBusy = false;
+        }
+    }
+
+    private void MarkDirty()
+    {
+        if (!_suppressDirtyTracking)
+            IsDirty = true;
+    }
 
     private void NotifyCanSaveChanged()
     {
         SaveCommand.NotifyCanExecuteChanged();
+        PickLeftForSelectedCommand.NotifyCanExecuteChanged();
+        PickRightForSelectedCommand.NotifyCanExecuteChanged();
+        PickLeftForPairCommand.NotifyCanExecuteChanged();
+        PickRightForPairCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(CanSaveChanges));
+        OnPropertyChanged(nameof(CanPickFoldersForSelectedPair));
     }
 
     private async Task<string?> ResolveProfileNameForSaveAsync(string displayName, CancellationToken ct)

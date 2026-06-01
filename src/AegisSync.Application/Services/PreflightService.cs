@@ -124,9 +124,14 @@ public sealed class PreflightService
 
     private IReadOnlyList<PreflightCheckResult> RunDestinationSpaceSchedule(
         FolderPair pair,
-        SyncPlan plan)
+        SyncPlan plan) =>
+        RunDestinationSpaceSchedule([plan], pair.RightPath);
+
+    public IReadOnlyList<PreflightCheckResult> RunDestinationSpaceSchedule(
+        IReadOnlyList<SyncPlan> plans,
+        string? subject = null)
     {
-        var schedule = _destinationSpaceScheduler.Schedule(plan);
+        var schedule = _destinationSpaceScheduler.Schedule(plans);
         var results = new List<PreflightCheckResult>();
 
         if (!schedule.IsSafe)
@@ -137,7 +142,7 @@ public sealed class PreflightService
                     PreflightSeverity.Error,
                     PreflightCodeFor(finding),
                     finding.Message,
-                    Subject: pair.RightPath));
+                    Subject: string.IsNullOrWhiteSpace(subject) ? finding.VolumeKey : subject));
             }
         }
 
@@ -147,7 +152,7 @@ public sealed class PreflightService
                 PreflightSeverity.Error,
                 "PREFLIGHT_DESTINATION_SPACE_REORDER_REQUIRED",
                 DestinationSpaceScheduler.FormatBlockReason(schedule),
-                Subject: pair.RightPath));
+                Subject: subject));
         }
 
         return results;
@@ -233,17 +238,19 @@ public sealed class PreflightService
         return string.IsNullOrWhiteSpace(root) ? full : root;
     }
 
-    // Binary-prefix formatting: GiB / MiB / KiB depending on magnitude.
-    // 1 KiB = 1024 B, 1 MiB = 1024 KiB, 1 GiB = 1024 MiB.
+    // File-manager style formatting with binary-valued units.
+    // 1 KB = 1024 B, 1 MB = 1024 KB, 1 GB = 1024 MB.
     public static string FormatBytes(long bytes)
     {
-        const long KiB = 1024;
-        const long MiB = 1024 * KiB;
-        const long GiB = 1024 * MiB;
+        const long KB = 1024;
+        const long MB = 1024 * KB;
+        const long GB = 1024 * MB;
         var inv = System.Globalization.CultureInfo.InvariantCulture;
-        if (bytes >= GiB) return string.Format(inv, "{0:0.##} GiB", bytes / (double)GiB);
-        if (bytes >= MiB) return string.Format(inv, "{0:0.##} MiB", bytes / (double)MiB);
-        if (bytes >= KiB) return string.Format(inv, "{0:0.##} KiB", bytes / (double)KiB);
+        if (bytes < 0)
+            return "-" + FormatBytes(bytes == long.MinValue ? long.MaxValue : -bytes);
+        if (bytes >= GB) return string.Format(inv, "{0:0.##} GB", bytes / (double)GB);
+        if (bytes >= MB) return string.Format(inv, "{0:0.##} MB", bytes / (double)MB);
+        if (bytes >= KB) return string.Format(inv, "{0:0.##} KB", bytes / (double)KB);
         return $"{bytes} B";
     }
 

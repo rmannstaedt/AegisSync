@@ -227,6 +227,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Dictionary<string, PlanResultDto> PlansByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<PreflightRequestDto> PreflightCalls { get; } = [];
     public Func<PreflightRequestDto, PreflightResultDto>? PreflightResultFactory { get; set; }
+    public List<DestinationSpaceCheckRequestDto> DestinationSpaceCheckCalls { get; } = [];
+    public Func<DestinationSpaceCheckRequestDto, PreflightResultDto>? DestinationSpaceCheckResultFactory { get; set; }
     public List<DeepVerificationRequestDto> DeepVerificationCalls { get; } = [];
     public Func<DeepVerificationRequestDto, DeepVerificationResultDto>? DeepVerificationResultFactory { get; set; }
     public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
@@ -269,6 +271,14 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     {
         PreflightCalls.Add(request);
         return Task.FromResult(PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
+    }
+
+    public Task<PreflightResultDto> CheckDestinationSpaceAsync(
+        DestinationSpaceCheckRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        DestinationSpaceCheckCalls.Add(request);
+        return Task.FromResult(DestinationSpaceCheckResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
     }
 
     public Task<PlanResultDto> SavePlanApprovalsAsync(

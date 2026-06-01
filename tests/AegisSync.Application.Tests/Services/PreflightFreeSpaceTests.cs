@@ -109,8 +109,8 @@ public class PreflightFreeSpaceTests
         var err = Assert.Single(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
         Assert.Equal(PreflightSeverity.Error, err.Severity);
         Assert.Contains("source file set", err.Message);
-        Assert.Contains("2 GiB", err.Message);
-        Assert.Contains("1 MiB", err.Message);
+        Assert.Contains("2 GB", err.Message);
+        Assert.Contains("1 MB", err.Message);
     }
 
     [Fact]
@@ -152,7 +152,7 @@ public class PreflightFreeSpaceTests
 
         var err = Assert.Single(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
         Assert.Equal(PreflightSeverity.Error, err.Severity);
-        Assert.Contains("plan needs", err.Message);
+        Assert.Contains("does not have enough usable free space", err.Message);
     }
 
     [Fact]
@@ -188,8 +188,9 @@ public class PreflightFreeSpaceTests
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs", plan);
 
         var err = Assert.Single(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
-        Assert.Contains("plan needs", err.Message);
-        Assert.Contains("MiB", err.Message);
+        Assert.Contains("approved copy data on this volume totals 200 MB", err.Message);
+        Assert.Contains("MB", err.Message);
+        Assert.DoesNotContain("MiB", err.Message);
     }
 
     [Fact]
@@ -263,12 +264,12 @@ public class PreflightFreeSpaceTests
     [Theory]
     [InlineData(0L, "0 B")]
     [InlineData(1023L, "1023 B")]
-    [InlineData(1024L, "1 KiB")]
-    [InlineData(1536L, "1.5 KiB")]
-    [InlineData(1024L * 1024, "1 MiB")]
-    [InlineData(1024L * 1024 * 1024, "1 GiB")]
-    [InlineData(2560L * 1024 * 1024, "2.5 GiB")]
-    public void FormatBytes_UsesBinaryPrefixes(long bytes, string expected)
+    [InlineData(1024L, "1 KB")]
+    [InlineData(1536L, "1.5 KB")]
+    [InlineData(1024L * 1024, "1 MB")]
+    [InlineData(1024L * 1024 * 1024, "1 GB")]
+    [InlineData(2560L * 1024 * 1024, "2.5 GB")]
+    public void FormatBytes_UsesFileManagerBinaryUnits(long bytes, string expected)
     {
         Assert.Equal(expected, PreflightService.FormatBytes(bytes));
     }

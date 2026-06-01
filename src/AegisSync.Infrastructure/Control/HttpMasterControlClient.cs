@@ -202,6 +202,15 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         return task.PreflightResult ?? throw new InvalidOperationException("Preflight task completed without a preflight result.");
     }
 
+    public async Task<PreflightResultDto> CheckDestinationSpaceAsync(
+        DestinationSpaceCheckRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("plans/destination-space", request, JsonOptions, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<PreflightResultDto>(JsonOptions, cancellationToken))!;
+    }
+
     public async Task<PlanResultDto> SavePlanApprovalsAsync(
         PlanApprovalRequestDto request,
         CancellationToken cancellationToken = default)

@@ -492,7 +492,14 @@
                         <TextBlock Grid.Column="1"
                                    Text="{Binding Summary}"
                                    HorizontalAlignment="Right"
-                                   VerticalAlignment="Center" />
+                                   VerticalAlignment="Center">
+                            <TextBlock.ToolTip>
+                                <ToolTip MaxWidth="620">
+                                    <TextBlock Text="{Binding SummaryToolTip}"
+                                               TextWrapping="Wrap" />
+                                </ToolTip>
+                            </TextBlock.ToolTip>
+                        </TextBlock>
                     </Grid>
 
                     <WrapPanel Grid.Row="1" Margin="0,0,0,8">
@@ -1427,6 +1434,60 @@
                                 <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
                                     <Setter Property="Visibility" Value="Visible" />
                                 </DataTrigger>
+                                <DataTrigger Binding="{Binding PlanReviewStep.HasExecutionBlock}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding PlanReviewStep.IsCheckingExecutionSafety}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <TextBlock Grid.Column="1"
+                           Text="{Binding PlanReviewStep.ExecutionBlockText}"
+                           Foreground="DarkRed"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="24,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}" />
+                                        <Condition Binding="{Binding PlanReviewStep.HasExecutionBlock}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <TextBlock Grid.Column="1"
+                           Text="Checking destination-space safety..."
+                           Foreground="#57606A"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="24,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}" />
+                                        <Condition Binding="{Binding PlanReviewStep.IsCheckingExecutionSafety}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
                             </Style.Triggers>
                         </Style>
                     </TextBlock.Style>

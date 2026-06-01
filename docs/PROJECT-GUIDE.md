@@ -84,7 +84,9 @@ You can currently:
   post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking overwrites,
   and nearest-existing-parent probing when the destination folder does not yet exist. If a plan can
   be safe only by changing execution order, AegisSync blocks instead of running until reordered
-  execution is implemented.
+  execution is implemented. Grouped multi-folder-pair submissions are proved as one aggregate
+  action set per destination volume so separate child plans cannot each appear safe while the
+  combined run would overfill the same drive.
 - For checksum one-way preparation, allow an early metadata-only capacity gate before expensive
   hash compare only when the destination scan proves there are no destination files that could
   release space through overwrite or future delete actions. If destination files exist, continue to

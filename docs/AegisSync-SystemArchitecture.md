@@ -195,6 +195,10 @@ destination volume, including staging peaks, the configured post-step free-space
 default), ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing
 for destination folders that do not yet exist.
 
+Grouped multi-folder-pair submissions are checked as one aggregate action set per destination
+volume. This prevents individually safe child plans from being admitted together when their
+combined copy payload would overfill the same drive.
+
 If required source sizes are missing, destination free space cannot be read, projected space would
 fall below the buffer, or safety would require an execution order the current executor cannot apply,
 the run is blocked. For file-based submit, a safe/readable rejected submission becomes a normal

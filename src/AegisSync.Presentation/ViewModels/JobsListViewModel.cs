@@ -9,6 +9,9 @@ public partial class JobsListViewModel : ObservableObject
     private int _selectionLoadVersion;
     private int _selectionChangeVersion;
     private CancellationTokenSource? _selectionLoadCts;
+    private int _inlineEditorLoadVersion;
+    private CancellationTokenSource? _inlineEditorLoadCts;
+    private string? _inlineEditorDefinitionKey;
     private bool _isRefreshingRows;
     private bool _hasCompletedInitialRefresh;
     private PendingRunSelection? _pendingRunSelection;
@@ -16,6 +19,7 @@ public partial class JobsListViewModel : ObservableObject
     public JobDetailsViewModel? Details { get; }
     public WizardTasksViewModel? WizardTasks { get; }
     public ProfileEditorViewModel? DefinitionEditor { get; }
+    public ProfileEditorViewModel InlineDefinitionEditor { get; }
     public ObservableCollection<JobDefinitionRowViewModel> JobDefinitions { get; } = [];
 
     [ObservableProperty]
@@ -36,6 +40,9 @@ public partial class JobsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _statusMessage;
 
+    [ObservableProperty]
+    private string? _currentJobActionErrorMessage;
+
     public event EventHandler<ProfileSummaryDto>? RunRequested;
 
     public JobsListViewModel(
@@ -43,6 +50,7 @@ public partial class JobsListViewModel : ObservableObject
         JobDetailsViewModel? details = null,
         WizardTasksViewModel? wizardTasks = null,
         ProfileEditorViewModel? definitionEditor = null,
+        IFolderPicker? folderPicker = null,
         IFileOpener? fileOpener = null)
     {
         _client = client;
@@ -50,9 +58,12 @@ public partial class JobsListViewModel : ObservableObject
         Details = details;
         WizardTasks = wizardTasks;
         DefinitionEditor = definitionEditor;
+        InlineDefinitionEditor = new ProfileEditorViewModel(client, folderPicker);
+        InlineDefinitionEditor.PropertyChanged += OnInlineDefinitionEditorPropertyChanged;
+        if (Details is not null)
+            Details.BeforeUserActionAsync = SaveInlineDefinitionEditsIfNeededAsync;
     }
 
-    [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         var isInitialLoad = !_hasCompletedInitialRefresh;
@@ -149,9 +160,12 @@ public partial class JobsListViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(CanRun))]
-    public void Run()
+    public async Task RunAsync(CancellationToken ct = default)
     {
         if (SelectedDefinition is null)
+            return;
+
+        if (!await SaveInlineDefinitionEditsIfNeededAsync(ct))
             return;
 
         RunRequested?.Invoke(this, SelectedDefinition.ToProfileSummary());
@@ -162,6 +176,12 @@ public partial class JobsListViewModel : ObservableObject
     public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanDeleteDefinition => SelectedDefinition is not null;
     public bool CanDeepVerify => SelectedDefinition is not null;
+    public bool CanEditInlineDefinition => !InlineDefinitionEditor.IsBusy &&
+        !string.IsNullOrWhiteSpace(InlineDefinitionEditor.ProfileName);
+    public bool CanRemoveInlineFolderPair => CanEditInlineDefinition && InlineDefinitionEditor.SelectedPair is not null;
+    public bool CanSaveInlineDefinition => CanEditInlineDefinition && InlineDefinitionEditor.CanSaveChanges;
+    public bool CanReloadInlineDefinition => SelectedDefinition is not null && !InlineDefinitionEditor.IsBusy;
+    public bool HasUnsavedInlineDefinitionChanges => InlineDefinitionEditor.IsDirty;
 
     public void TrackSubmittedRun(SubmittedRunEventArgs run)
     {
@@ -171,6 +191,7 @@ public partial class JobsListViewModel : ObservableObject
             run.JobDefinitionName,
             run.DisplayName);
         ErrorMessage = null;
+        CurrentJobActionErrorMessage = null;
         StatusMessage = run.IsGroup
             ? $"Run group started for '{run.DisplayName ?? run.RunId}'. Waiting for live status..."
             : $"Run started for '{run.DisplayName ?? run.RunId}'. Waiting for live status...";
@@ -216,6 +237,106 @@ public partial class JobsListViewModel : ObservableObject
         return await DefinitionEditor.LoadCopyAsync(SelectedDefinition.Key, ct);
     }
 
+    [RelayCommand(CanExecute = nameof(CanEditInlineDefinition))]
+    public void AddInlineFolderPair()
+    {
+        InlineDefinitionEditor.AddPair();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRemoveInlineFolderPair))]
+    public void RemoveInlineFolderPair()
+    {
+        InlineDefinitionEditor.RemoveSelectedPair();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSaveInlineDefinition))]
+    public async Task SaveInlineDefinitionAsync(CancellationToken ct = default)
+    {
+        if (!await SaveInlineDefinitionEditsAsync(ct))
+            return;
+
+        var savedName = InlineDefinitionEditor.ProfileName;
+        await RefreshAsync(ct);
+
+        if (!string.IsNullOrWhiteSpace(savedName))
+        {
+            SelectedDefinition = JobDefinitions.FirstOrDefault(
+                d => string.Equals(d.Key, savedName, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public async Task<bool> SaveInlineDefinitionEditsAsync(CancellationToken ct = default)
+    {
+        if (!CanSaveInlineDefinition)
+        {
+            SetIncompleteInlineDefinitionError();
+            return false;
+        }
+
+        ErrorMessage = null;
+        CurrentJobActionErrorMessage = null;
+        await InlineDefinitionEditor.SaveAsync(ct);
+        if (!string.IsNullOrWhiteSpace(InlineDefinitionEditor.ErrorMessage))
+        {
+            ErrorMessage = InlineDefinitionEditor.ErrorMessage;
+            CurrentJobActionErrorMessage = InlineDefinitionEditor.ErrorMessage;
+            return false;
+        }
+
+        StatusMessage = InlineDefinitionEditor.StatusMessage;
+        CurrentJobActionErrorMessage = null;
+        _inlineEditorDefinitionKey = InlineDefinitionEditor.ProfileName;
+        NotifyInlineDefinitionCommandState();
+        return true;
+    }
+
+    public async Task<bool> SaveInlineDefinitionEditsIfNeededAsync(CancellationToken ct = default)
+    {
+        if (!InlineDefinitionEditor.IsDirty)
+            return true;
+
+        if (!CanSaveInlineDefinition)
+        {
+            SetIncompleteInlineDefinitionError();
+            return false;
+        }
+
+        return await SaveInlineDefinitionEditsAsync(ct);
+    }
+
+    private void SetIncompleteInlineDefinitionError()
+    {
+        StatusMessage = null;
+        ErrorMessage = null;
+        CurrentJobActionErrorMessage = "Complete the folder-pair edits before continuing, or use Reload to discard them.";
+    }
+
+    public void AbandonInlineDefinitionChanges()
+    {
+        InlineDefinitionEditor.IsDirty = false;
+        CurrentJobActionErrorMessage = null;
+        NotifyInlineDefinitionCommandState();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanReloadInlineDefinition))]
+    public async Task ReloadInlineDefinitionAsync(CancellationToken ct = default)
+    {
+        if (SelectedDefinition is null)
+            return;
+
+        CurrentJobActionErrorMessage = null;
+        _inlineEditorLoadCts?.Cancel();
+        await LoadInlineDefinitionAsync(
+            SelectedDefinition.Key,
+            ++_inlineEditorLoadVersion,
+            ct,
+            "Reloaded folder pairs from saved job definition.");
+        if (!string.IsNullOrWhiteSpace(InlineDefinitionEditor.ErrorMessage))
+            ErrorMessage = InlineDefinitionEditor.ErrorMessage;
+        else
+            StatusMessage = InlineDefinitionEditor.StatusMessage;
+    }
+
     [RelayCommand(CanExecute = nameof(CanDeleteDefinition))]
     public async Task DeleteSelectedDefinitionAsync(CancellationToken ct = default)
     {
@@ -245,6 +366,9 @@ public partial class JobsListViewModel : ObservableObject
     public async Task StartDeepVerificationAsync(CancellationToken ct = default)
     {
         if (SelectedDefinition is null)
+            return;
+
+        if (!await SaveInlineDefinitionEditsIfNeededAsync(ct))
             return;
 
         var definitionKey = SelectedDefinition.Key;
@@ -288,11 +412,13 @@ public partial class JobsListViewModel : ObservableObject
         OnPropertyChanged(nameof(CanCopyDefinition));
         OnPropertyChanged(nameof(CanDeleteDefinition));
         OnPropertyChanged(nameof(CanDeepVerify));
+        NotifyInlineDefinitionCommandState();
 
         if (_isRefreshingRows)
             return;
 
         SelectedRun = value?.Runs.FirstOrDefault();
+        BeginInlineDefinitionLoad(value);
     }
     partial void OnSelectedRunChanged(JobRunRowViewModel? value)
     {
@@ -308,6 +434,7 @@ public partial class JobsListViewModel : ObservableObject
         if (value is null)
         {
             Details.Clear();
+            CurrentJobActionErrorMessage = null;
             return;
         }
 
@@ -351,6 +478,130 @@ public partial class JobsListViewModel : ObservableObject
         {
             BeginSelectedRunLoad(SelectedRun);
         }
+    }
+
+    private void BeginInlineDefinitionLoad(JobDefinitionRowViewModel? definition)
+    {
+        _inlineEditorLoadCts?.Cancel();
+
+        if (definition is null)
+        {
+            _inlineEditorDefinitionKey = null;
+            InlineDefinitionEditor.Clear();
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        if (InlineDefinitionEditor.IsDirty &&
+            !string.Equals(_inlineEditorDefinitionKey, definition.Key, StringComparison.OrdinalIgnoreCase))
+        {
+            StatusMessage = $"Save or reload folder-pair edits for '{InlineDefinitionEditor.ProfileDisplayName}' before editing another job.";
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        var version = ++_inlineEditorLoadVersion;
+        var cts = new CancellationTokenSource();
+        _inlineEditorLoadCts = cts;
+        _ = LoadInlineDefinitionAsync(definition.Key, version, cts.Token);
+    }
+
+    private async Task LoadInlineDefinitionAsync(
+        string definitionKey,
+        int version,
+        CancellationToken ct,
+        string? loadedStatusMessage = null)
+    {
+        InlineDefinitionEditor.IsBusy = true;
+        InlineDefinitionEditor.ErrorMessage = null;
+
+        try
+        {
+            var profile = await _client.GetProfileAsync(definitionKey, ct);
+            if (version != _inlineEditorLoadVersion || ct.IsCancellationRequested)
+                return;
+
+            if (profile is null)
+            {
+                _inlineEditorDefinitionKey = null;
+                InlineDefinitionEditor.Clear();
+                InlineDefinitionEditor.ErrorMessage = $"Job definition '{definitionKey}' not found.";
+                return;
+            }
+
+            _inlineEditorDefinitionKey = definitionKey;
+            InlineDefinitionEditor.LoadProfile(definitionKey, profile, loadedStatusMessage);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (version == _inlineEditorLoadVersion)
+                InlineDefinitionEditor.ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            if (version == _inlineEditorLoadVersion)
+                InlineDefinitionEditor.IsBusy = false;
+            NotifyInlineDefinitionCommandState();
+        }
+    }
+
+    private void SyncInlineDefinitionEditorFromSnapshot(IReadOnlyDictionary<string, ProfileDto> profileDetails)
+    {
+        if (SelectedDefinition is null)
+        {
+            if (!InlineDefinitionEditor.IsDirty && !InlineDefinitionEditor.IsBusy)
+            {
+                _inlineEditorDefinitionKey = null;
+                InlineDefinitionEditor.Clear();
+                CurrentJobActionErrorMessage = null;
+            }
+
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        if (InlineDefinitionEditor.IsDirty || InlineDefinitionEditor.IsBusy)
+        {
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        if (!profileDetails.TryGetValue(SelectedDefinition.Key, out var profile))
+        {
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        _inlineEditorDefinitionKey = SelectedDefinition.Key;
+        InlineDefinitionEditor.LoadProfile(SelectedDefinition.Key, profile);
+        NotifyInlineDefinitionCommandState();
+    }
+
+    private void OnInlineDefinitionEditorPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        NotifyInlineDefinitionCommandState();
+        if (e.PropertyName == nameof(ProfileEditorViewModel.IsDirty))
+        {
+            OnPropertyChanged(nameof(HasUnsavedInlineDefinitionChanges));
+            if (!InlineDefinitionEditor.IsDirty)
+                CurrentJobActionErrorMessage = null;
+        }
+
+        if (InlineDefinitionEditor.IsDirty && CanSaveInlineDefinition)
+            CurrentJobActionErrorMessage = null;
+    }
+
+    private void NotifyInlineDefinitionCommandState()
+    {
+        AddInlineFolderPairCommand.NotifyCanExecuteChanged();
+        RemoveInlineFolderPairCommand.NotifyCanExecuteChanged();
+        SaveInlineDefinitionCommand.NotifyCanExecuteChanged();
+        ReloadInlineDefinitionCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanEditInlineDefinition));
+        OnPropertyChanged(nameof(CanRemoveInlineFolderPair));
+        OnPropertyChanged(nameof(CanSaveInlineDefinition));
+        OnPropertyChanged(nameof(CanReloadInlineDefinition));
     }
 
     private void BeginSelectedRunLoad(JobRunRowViewModel value)
@@ -494,6 +745,8 @@ public partial class JobsListViewModel : ObservableObject
                     ? $"Showing deep verification for '{selectedDisplayName}'."
                     : $"Showing live progress for '{selectedDisplayName}'.";
             }
+
+            SyncInlineDefinitionEditorFromSnapshot(profileDetails);
         }
         finally
         {

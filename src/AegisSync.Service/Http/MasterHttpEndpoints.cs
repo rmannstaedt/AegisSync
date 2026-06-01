@@ -203,6 +203,7 @@ public static class MasterHttpEndpoints
             MasterServiceOptions options,
             ISyncPlanReader planReader,
             IPlanSafetyGuard planSafetyGuard,
+            DestinationSpaceScheduler destinationSpaceScheduler,
             IClock clock,
             CancellationToken ct) =>
         {
@@ -228,6 +229,18 @@ public static class MasterHttpEndpoints
                     error = "suspicious-plan",
                     findings = safety.Findings
                 });
+
+            var destinationSpace = destinationSpaceScheduler.Schedule(plan);
+            if (!destinationSpace.IsSafe || destinationSpace.RequiresReordering)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "destination-space",
+                    detail = DestinationSpaceScheduler.FormatBlockReason(destinationSpace),
+                    findings = destinationSpace.Findings
+                });
+            }
+
             var submitRequest = new SubmitRequest
             {
                 RunId = runId,
@@ -256,6 +269,7 @@ public static class MasterHttpEndpoints
             ISyncPlanReader planReader,
             IJobGroupStore groupStore,
             IPlanSafetyGuard planSafetyGuard,
+            DestinationSpaceScheduler destinationSpaceScheduler,
             IClock clock,
             CancellationToken ct) =>
         {
@@ -264,6 +278,7 @@ public static class MasterHttpEndpoints
 
             var children = new List<JobGroupChildRecord>(request.Plans.Count);
             var submitRequests = new List<SubmitRequest>(request.Plans.Count);
+            var plans = new List<SyncPlan>(request.Plans.Count);
             var runIds = new HashSet<string>(StringComparer.Ordinal);
 
             foreach (var item in request.Plans)
@@ -290,6 +305,8 @@ public static class MasterHttpEndpoints
                         findings = safety.Findings
                     });
 
+                plans.Add(plan);
+
                 var runId = Guid.NewGuid().ToString("N");
                 if (!runIds.Add(runId))
                     return Results.BadRequest(new { error = "duplicate-run-id", runId });
@@ -312,6 +329,17 @@ public static class MasterHttpEndpoints
                     EndpointJobsFolder: item.EndpointJobsFolder ?? "",
                     FolderPairId: item.FolderPairId,
                     DisplayName: item.DisplayName));
+            }
+
+            var destinationSpace = destinationSpaceScheduler.Schedule(plans);
+            if (!destinationSpace.IsSafe || destinationSpace.RequiresReordering)
+            {
+                return Results.BadRequest(new
+                {
+                    error = "destination-space",
+                    detail = DestinationSpaceScheduler.FormatBlockReason(destinationSpace),
+                    findings = destinationSpace.Findings
+                });
             }
 
             var group = await groupStore.CreateAsync(children, ct);

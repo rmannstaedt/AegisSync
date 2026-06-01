@@ -62,6 +62,38 @@ public sealed class ProfileEditorViewModelTests
     }
 
     [Fact]
+    public async Task Load_EditSave_TracksDirtyState()
+    {
+        var client = new FakeMasterControlClient();
+        client.ProfilesByName["photos"] = new ProfileDto(
+            "1",
+            "profile-1",
+            "Photos",
+            [new FolderPairDto(
+                "photos", "Photos", true,
+                @"D:\Photos", @"H:\Photos",
+                null, null,
+                "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                "ReportOnly", "LeaveUnresolved")],
+            []);
+        var vm = new ProfileEditorViewModel(client);
+
+        await vm.LoadAsync("photos");
+        Assert.False(vm.IsDirty);
+        Assert.False(vm.CanSaveChanges);
+
+        vm.FolderPairs.Single().RightPath = @"H:\Changed";
+
+        Assert.True(vm.IsDirty);
+        Assert.True(vm.CanSaveChanges);
+
+        await vm.SaveAsync();
+
+        Assert.False(vm.IsDirty);
+        Assert.False(vm.CanSaveChanges);
+    }
+
+    [Fact]
     public async Task LoadCopy_SaveCreatesNewNamedJob()
     {
         var client = new FakeMasterControlClient();

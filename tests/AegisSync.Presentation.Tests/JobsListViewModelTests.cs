@@ -556,9 +556,76 @@ public sealed class JobsListViewModelTests
         vm.RunRequested += (_, definition) => requested = definition;
 
         await vm.RefreshAsync();
-        vm.Run();
+        await vm.RunAsync();
 
         Assert.Equal("photos", requested?.Name);
+    }
+
+    [Fact]
+    public async Task Run_SavesInlineFolderPairEditsBeforeRequestingRun()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+        ProfileSummaryDto? requested = null;
+        vm.RunRequested += (_, definition) => requested = definition;
+
+        await vm.RefreshAsync();
+        vm.InlineDefinitionEditor.FolderPairs[0].LeftPath = @"D:\Changed";
+        await vm.RunAsync();
+
+        Assert.Equal("photos", requested?.Name);
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal(@"D:\Changed", Assert.Single(saved.Profile.FolderPairs).LeftPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task Run_WithUnsavableInlineFolderPair_ShowsPersistentCurrentJobActionError()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+        ProfileSummaryDto? requested = null;
+        vm.RunRequested += (_, definition) => requested = definition;
+
+        await vm.RefreshAsync();
+        vm.AddInlineFolderPair();
+
+        await vm.RunAsync();
+
+        Assert.Null(requested);
+        Assert.Empty(client.SaveProfileCalls);
+        Assert.Equal(
+            "Complete the folder-pair edits before continuing, or use Reload to discard them.",
+            vm.CurrentJobActionErrorMessage);
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(
+            "Complete the folder-pair edits before continuing, or use Reload to discard them.",
+            vm.CurrentJobActionErrorMessage);
+    }
+
+    [Fact]
+    public async Task SaveInlineDefinitionEdits_WithUnsavableInlineFolderPair_ClearsStaleSuccessStatus()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        await vm.ReloadInlineDefinitionAsync();
+        Assert.Contains("Reloaded folder pairs", vm.StatusMessage);
+
+        vm.AddInlineFolderPair();
+        var saved = await vm.SaveInlineDefinitionEditsAsync();
+
+        Assert.False(saved);
+        Assert.Null(vm.StatusMessage);
+        Assert.Equal(
+            "Complete the folder-pair edits before continuing, or use Reload to discard them.",
+            vm.CurrentJobActionErrorMessage);
     }
 
     [Fact]
@@ -612,6 +679,133 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_LoadsSelectedDefinitionIntoInlineEditor()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+
+        Assert.Equal("photos", vm.InlineDefinitionEditor.ProfileName);
+        Assert.Equal("Photos backup", vm.InlineDefinitionEditor.ProfileDisplayName);
+        Assert.Equal(@"D:\Photos", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task SaveInlineDefinition_SavesEditedFolderPairsAndRefreshes()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        var pair = Assert.Single(vm.InlineDefinitionEditor.FolderPairs);
+        pair.RightPath = @"H:\Changed";
+
+        Assert.True(vm.CanSaveInlineDefinition);
+        await vm.SaveInlineDefinitionAsync();
+
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal("photos", saved.Name);
+        Assert.Equal(@"H:\Changed", Assert.Single(saved.Profile.FolderPairs).RightPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+        Assert.Equal(@"H:\Changed", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).RightPath);
+    }
+
+    [Fact]
+    public async Task SaveInlineDefinitionEdits_SavesWithoutForcingARefresh()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        var pair = Assert.Single(vm.InlineDefinitionEditor.FolderPairs);
+        pair.RightPath = @"H:\Changed";
+
+        var saved = await vm.SaveInlineDefinitionEditsAsync();
+
+        Assert.True(saved);
+        var call = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal("photos", call.Name);
+        Assert.Equal("photos", vm.SelectedDefinition?.Key);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+        Assert.Equal(@"H:\Changed", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).RightPath);
+    }
+
+    [Fact]
+    public async Task AbandonInlineDefinitionChanges_AllowsSelectionToReloadDifferentJob()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        SeedDefinition(client, "docs", "Docs backup", [Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")]);
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "photos");
+        await WaitUntilAsync(() => vm.InlineDefinitionEditor.ProfileName == "photos");
+        Assert.Equal("photos", vm.InlineDefinitionEditor.ProfileName);
+        Assert.Equal(@"D:\Photos", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+
+        vm.InlineDefinitionEditor.FolderPairs[0].RightPath = @"H:\Changed";
+        Assert.True(vm.InlineDefinitionEditor.IsDirty);
+
+        vm.AbandonInlineDefinitionChanges();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "docs");
+
+        await WaitUntilAsync(() => vm.InlineDefinitionEditor.ProfileName == "docs");
+        Assert.Equal(@"D:\Docs", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task Refresh_DoesNotReloadInlineEditorWhileFolderPickerIsOpen()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var picker = new DelayedFolderPicker(@"D:\Picked");
+        var vm = new JobsListViewModel(client, folderPicker: picker);
+
+        await vm.RefreshAsync();
+        var pair = Assert.Single(vm.InlineDefinitionEditor.FolderPairs);
+        var pick = vm.InlineDefinitionEditor.PickLeftForPairAsync(pair);
+        await picker.Requested.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        client.ProfilesByName["photos"] = new ProfileDto(
+            "1",
+            "photos",
+            "Photos backup",
+            [Pair("photos", "Photos", @"D:\Reloaded", @"H:\Photos")],
+            []);
+        await vm.RefreshAsync();
+
+        picker.Complete();
+        await pick;
+
+        Assert.Equal(@"D:\Picked", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+        Assert.True(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task ReloadInlineDefinition_RestoresSavedFolderPairs()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        var pair = Assert.Single(vm.InlineDefinitionEditor.FolderPairs);
+        pair.RightPath = @"H:\Changed";
+
+        await vm.ReloadInlineDefinitionAsync();
+
+        Assert.Equal(@"H:\Photos", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).RightPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
     public async Task DeleteSelectedDefinition_DeletesProfileAndRefreshes()
     {
         var client = new FakeMasterControlClient();
@@ -649,6 +843,56 @@ public sealed class JobsListViewModelTests
         var run = Assert.Single(vm.SelectedDefinition!.Runs);
         Assert.Equal("Deep verify", run.Kind);
         Assert.Equal(run, vm.SelectedRun);
+    }
+
+    [Fact]
+    public async Task StartDeepVerification_SavesInlineFolderPairEditsBeforeQueuing()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        vm.InlineDefinitionEditor.FolderPairs[0].LeftPath = @"D:\Changed";
+        await vm.StartDeepVerificationAsync();
+
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal(@"D:\Changed", Assert.Single(saved.Profile.FolderPairs).LeftPath);
+        Assert.Single(client.DeepVerificationCalls);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task RunDetailsUserRefresh_SavesInlineFolderPairEditsBeforeRefreshing()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 1,
+            Approved: 1,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false);
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details: details);
+
+        await vm.RefreshAsync();
+        await details.LoadAsync("run-1");
+        vm.InlineDefinitionEditor.FolderPairs[0].RightPath = @"H:\Changed";
+        await details.RefreshUserActionAsync();
+
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal(@"H:\Changed", Assert.Single(saved.Profile.FolderPairs).RightPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
     }
 
     [Fact]
@@ -703,6 +947,24 @@ public sealed class JobsListViewModelTests
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
             "ReportOnly", "LeaveUnresolved");
+
+    private sealed class DelayedFolderPicker(string pickedPath) : IFolderPicker
+    {
+        private readonly TaskCompletionSource _complete =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Requested { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<string?> PickFolderAsync(string? title = null, string? initialPath = null)
+        {
+            Requested.TrySetResult();
+            await _complete.Task;
+            return pickedPath;
+        }
+
+        public void Complete() => _complete.TrySetResult();
+    }
 
     private static WizardTaskDto DeepVerificationTask(
         string taskId,

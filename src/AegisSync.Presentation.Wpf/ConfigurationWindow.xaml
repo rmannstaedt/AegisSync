@@ -123,14 +123,14 @@
                             <TextBlock.ToolTip>
                                 <ToolTip MaxWidth="520">
                                     <TextBlock TextWrapping="Wrap"
-                                               Text="Default: 1024 GiB. 0 = disabled for this byte-volume guard. This guard adds up the expected size of included overwrite actions and flags the plan when the total reaches this amount. Higher than default allows larger overwrite volume before the safety review trips. Lower than default catches large overwrite runs earlier. Disabling this field affects only the byte-volume guard; the overwrite-wave and same-size guards still apply." />
+                                               Text="Default: 1024 GB. 0 = disabled for this byte-volume guard. This guard adds up the expected size of included overwrite actions and flags the plan when the total reaches this amount. Higher than default allows larger overwrite volume before the safety review trips. Lower than default catches large overwrite runs earlier. Disabling this field affects only the byte-volume guard; the overwrite-wave and same-size guards still apply. Sizes use the file-manager convention: 1 GB = 1024 MB." />
                                 </ToolTip>
                             </TextBlock.ToolTip>
                         </TextBlock>
                         <TextBox Grid.Row="2" Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
                                  ToolTip="{Binding ToolTip, ElementName=LargeOverwriteThresholdLabel}"
                                  Text="{Binding MaximumOverwriteBytesGiB, UpdateSourceTrigger=LostFocus}" />
-                        <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="GiB" />
+                        <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="GB" />
 
                         <TextBlock x:Name="NewExtensionMinimumLabel"
                                    Grid.Row="3" Grid.Column="0" Style="{StaticResource ConfigLabelStyle}"
@@ -207,14 +207,14 @@
                             <TextBlock.ToolTip>
                                 <ToolTip MaxWidth="520">
                                     <TextBlock TextWrapping="Wrap"
-                                               Text="Default: 1 MiB. 0 = no extra buffer; this does not disable destination-space proof. During destination-space proof, AegisSync requires this much free space to remain after each staging and finalization step. Higher than default leaves a larger cushion and may block tight plans earlier. Lower than default permits tighter runs but reduces safety margin. The destination still must have enough room for staging and final file state." />
+                                               Text="Default: 1 MB. 0 = no extra buffer; this does not disable destination-space proof. During destination-space proof, AegisSync requires this much free space to remain after each staging and finalization step. Higher than default leaves a larger cushion and may block tight plans earlier. Lower than default permits tighter runs but reduces safety margin. The destination still must have enough room for staging and final file state. Sizes use the file-manager convention: 1 MB = 1024 KB." />
                                 </ToolTip>
                             </TextBlock.ToolTip>
                         </TextBlock>
                         <TextBox Grid.Column="1" Style="{StaticResource ConfigTextBoxStyle}"
                                  ToolTip="{Binding ToolTip, ElementName=FreeSpaceBufferLabel}"
                                  Text="{Binding DestinationMinimumFreeMiB, UpdateSourceTrigger=LostFocus}" />
-                        <TextBlock Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="MiB" />
+                        <TextBlock Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="MB" />
                     </Grid>
                 </GroupBox>
             </StackPanel>

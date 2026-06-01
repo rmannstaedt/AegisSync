@@ -131,7 +131,7 @@ public sealed class WizardStepViewModelsTests
                     [new PreflightIssueDto(
                         "Error",
                         "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
-                        "Destination volume has 7.7 GiB free, but the destination is empty, so the source file set requires 98 GiB plus a 1 MiB buffer.",
+                        "Destination volume has 7.7 GB free, but the destination is empty, so the source file set requires 98 GB plus a 1 MB buffer.",
                         @"C:\R")])
                 : new PreflightResultDto([])
         };
@@ -304,6 +304,51 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("Ignore", approvals[0].Actions.Single().Approval);
         Assert.Equal(@"C:\scratch\docs.plan.json", approvals[1].PlanPath);
         Assert.Equal("Process", approvals[1].Actions.Single().Approval);
+    }
+
+    [Fact]
+    public void PlanReviewStep_SummaryToolTip_BreaksCopyDataDownByDestinationDrive()
+    {
+        var vm = new PlanReviewStepViewModel();
+        var oneGiB = 1024L * 1024 * 1024;
+        var first = new PlanResultDto(
+            PlanPath: @"C:\scratch\photos.plan.json",
+            LeftRoot: @"D:\Photos",
+            RightRoot: @"H:\Photos",
+            SyncMode: "OneWayLeftToRight",
+            CompareMode: "Checksum",
+            TotalActions: 1,
+            CopyNew: 1,
+            CopyOverwrite: 0,
+            Verify: 0,
+            Report: 0,
+            TotalCopyBytes: 2 * oneGiB,
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 2 * oneGiB)]);
+        var second = new PlanResultDto(
+            PlanPath: @"C:\scratch\movies.plan.json",
+            LeftRoot: @"D:\Movies",
+            RightRoot: @"G:\Movies",
+            SyncMode: "OneWayLeftToRight",
+            CompareMode: "Checksum",
+            TotalActions: 1,
+            CopyNew: 1,
+            CopyOverwrite: 0,
+            Verify: 0,
+            Report: 0,
+            TotalCopyBytes: oneGiB,
+            Actions: [new PlanActionDto("act-0002", "b.bin", "CopyNew", "OnlyInLeft", oneGiB)]);
+
+        vm.LoadCombined(
+        [
+            new SyncPlanReviewSource(0, "photos", "Photos", first),
+            new SyncPlanReviewSource(1, "movies", "Movies", second)
+        ]);
+
+        Assert.Contains("3 GB", vm.Summary);
+        Assert.Contains("not a single-drive free-space requirement", vm.SummaryToolTip);
+        Assert.Contains("1 GB = 1024 MB", vm.SummaryToolTip);
+        Assert.Contains(@"H:\ - 2 GB", vm.SummaryToolTip);
+        Assert.Contains(@"G:\ - 1 GB", vm.SummaryToolTip);
     }
 
     [Fact]

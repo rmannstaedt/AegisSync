@@ -26,14 +26,31 @@ public sealed class DestinationSpaceScheduler
 
     public DestinationSpaceScheduleResult Schedule(SyncPlan plan)
     {
-        var actions = plan.Actions.Select((action, index) => new DestinationSpaceAction(
-            ActionId: action.ActionId,
-            DestinationPath: CombineUnderRoot(plan.RightRoot, action.RelativePath),
-            Type: action.Type,
-            Approval: action.Approval,
-            ExpectedSizeBytes: action.ExpectedSizeBytes,
-            ExpectedDestinationSizeBytes: action.ExpectedDestinationSizeBytes,
-            OriginalIndex: index)).ToArray();
+        ArgumentNullException.ThrowIfNull(plan);
+        return Schedule([plan]);
+    }
+
+    public DestinationSpaceScheduleResult Schedule(IReadOnlyList<SyncPlan> plans)
+    {
+        ArgumentNullException.ThrowIfNull(plans);
+
+        var actions = new List<DestinationSpaceAction>();
+        var originalIndex = 0;
+        for (var planIndex = 0; planIndex < plans.Count; planIndex++)
+        {
+            var plan = plans[planIndex] ?? throw new ArgumentException("Plan list cannot contain null entries.", nameof(plans));
+            foreach (var action in plan.Actions)
+            {
+                actions.Add(new DestinationSpaceAction(
+                    ActionId: plans.Count == 1 ? action.ActionId : $"{planIndex + 1}:{action.ActionId}",
+                    DestinationPath: CombineUnderRoot(plan.RightRoot, action.RelativePath),
+                    Type: action.Type,
+                    Approval: action.Approval,
+                    ExpectedSizeBytes: action.ExpectedSizeBytes,
+                    ExpectedDestinationSizeBytes: action.ExpectedDestinationSizeBytes,
+                    OriginalIndex: originalIndex++));
+            }
+        }
 
         return Schedule(actions);
     }
@@ -52,7 +69,7 @@ public sealed class DestinationSpaceScheduler
             .Where(a => a.ExpectedSizeBytes is null)
             .Select(a => new DestinationSpaceScheduleFinding(
                 Code: "DESTINATION_SPACE_SIZE_UNKNOWN",
-                Message: $"Action '{a.Action.ActionId}' has no expected source size, so destination-space safety cannot be proved.",
+                Message: "An approved copy action has no expected source size, so destination-space safety cannot be proved.",
                 VolumeKey: a.VolumeKey,
                 ActionId: a.Action.ActionId,
                 MissingBytes: null))
@@ -165,6 +182,7 @@ public sealed class DestinationSpaceScheduler
         var minimumFreeBytes = availableBytes;
         var peakStagingBytes = 0L;
         var findings = new List<DestinationSpaceScheduleFinding>();
+        var capacity = SummarizeVolumeCapacity(availableBytes, orderedActions, options.MinimumFreeBytes);
 
         foreach (var action in orderedActions)
         {
@@ -181,8 +199,8 @@ public sealed class DestinationSpaceScheduler
                     action,
                     volumeKey,
                     freeBytes,
-                    stageBytes,
                     options.MinimumFreeBytes - freeAfterStaging,
+                    capacity,
                     options));
                 break;
             }
@@ -196,8 +214,8 @@ public sealed class DestinationSpaceScheduler
                     action,
                     volumeKey,
                     freeBytes,
-                    stageBytes,
                     options.MinimumFreeBytes - freeBytes,
+                    capacity,
                     options));
                 break;
             }
@@ -261,19 +279,64 @@ public sealed class DestinationSpaceScheduler
         ModeledAction action,
         string volumeKey,
         long freeBeforeAction,
-        long stageBytes,
         long missingBytes,
+        VolumeCapacitySummary capacity,
         DestinationSpaceSchedulerOptions options) =>
         new(
             Code: "DESTINATION_SPACE_INSUFFICIENT",
             Message:
-                $"Destination volume cannot keep the required buffer; this plan needs action '{action.Action.ActionId}' " +
-                $"on volume '{volumeKey}' to stage {PreflightService.FormatBytes(stageBytes)} " +
-                $"of staging space plus a {PreflightService.FormatBytes(options.MinimumFreeBytes)} buffer; " +
-                $"{PreflightService.FormatBytes(Math.Max(freeBeforeAction, 0))} was projected before the action.",
+                $"Destination volume '{volumeKey}' does not have enough usable free space for the approved actions. " +
+                FormatCapacitySummary(capacity, options.MinimumFreeBytes, freeBeforeAction),
             VolumeKey: volumeKey,
             ActionId: action.Action.ActionId,
             MissingBytes: Math.Max(missingBytes, 0));
+
+    private static VolumeCapacitySummary SummarizeVolumeCapacity(
+        long availableBytes,
+        IReadOnlyList<ModeledAction> orderedActions,
+        long minimumFreeBytes)
+    {
+        var finalFreeBytes = availableBytes;
+        var totalActionBytes = 0L;
+
+        foreach (var action in orderedActions)
+        {
+            if (action.ExpectedSizeBytes is not { } stageBytes)
+                continue;
+
+            totalActionBytes = SaturatingAdd(totalActionBytes, stageBytes);
+            finalFreeBytes = FinalFreeBytesAfterAction(finalFreeBytes, action);
+        }
+
+        return new VolumeCapacitySummary(
+            AvailableBytes: availableBytes,
+            TotalActionBytes: totalActionBytes,
+            FinalProjectedFreeBytes: finalFreeBytes,
+            RequiredAdditionalBytes: Math.Max(0L, minimumFreeBytes - finalFreeBytes));
+    }
+
+    private static string FormatCapacitySummary(
+        VolumeCapacitySummary capacity,
+        long minimumFreeBytes,
+        long freeBeforeFailedAction)
+    {
+        var text =
+            $"The volume has {PreflightService.FormatBytes(capacity.AvailableBytes)} available; " +
+            $"approved copy data on this volume totals {PreflightService.FormatBytes(capacity.TotalActionBytes)}.";
+
+        if (capacity.RequiredAdditionalBytes > 0)
+        {
+            return text + " " +
+                "After approved overwrites/replacements, the run would still be " +
+                $"{PreflightService.FormatBytes(capacity.RequiredAdditionalBytes)} short of the required " +
+                $"{PreflightService.FormatBytes(minimumFreeBytes)} free-space buffer.";
+        }
+
+        return text + " " +
+            "After approved overwrites/replacements, final capacity fits, but there is not enough temporary " +
+            $"staging room to keep the required {PreflightService.FormatBytes(minimumFreeBytes)} free-space buffer. " +
+            $"{PreflightService.FormatBytes(Math.Max(freeBeforeFailedAction, 0))} was projected before the step that failed.";
+    }
 
     private static long FinalFreeBytesAfterAction(long freeBytes, ModeledAction action)
     {
@@ -294,6 +357,9 @@ public sealed class DestinationSpaceScheduler
 
     private static long ReleaseBytes(ModeledAction action) =>
         Math.Max(0L, (action.Action.ExpectedDestinationSizeBytes ?? 0L) - (action.ExpectedSizeBytes ?? 0L));
+
+    private static long SaturatingAdd(long left, long right) =>
+        left > long.MaxValue - right ? long.MaxValue : left + right;
 
     private static IReadOnlyList<DestinationSpaceScheduledAction> ToScheduledActions(
         IEnumerable<ModeledAction> actions) =>
@@ -368,6 +434,12 @@ public sealed class DestinationSpaceScheduler
         DestinationSpaceVolumeSchedule Volume,
         IReadOnlyList<ModeledAction> OrderedActions,
         IReadOnlyList<DestinationSpaceScheduleFinding> Findings);
+
+    private sealed record VolumeCapacitySummary(
+        long AvailableBytes,
+        long TotalActionBytes,
+        long FinalProjectedFreeBytes,
+        long RequiredAdditionalBytes);
 
     private sealed class StaticDestinationSpaceSchedulerOptionsProvider : IDestinationSpaceSchedulerOptionsProvider
     {

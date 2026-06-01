@@ -47,6 +47,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     private int _currentPairIndex;
     private string? _currentJobDefinitionName;
     private bool _backFromFirstPrepareReturnsToJobs;
+    private CancellationTokenSource? _destinationSpaceCheckCts;
+    private int _destinationSpaceCheckVersion;
 
     public FolderPairsStepViewModel PairsStep { get; }
     public PreflightStepViewModel PreflightStep { get; }
@@ -281,6 +283,15 @@ public partial class NewJobWizardViewModel : ObservableObject
         try
         {
             await SaveCurrentPlanApprovalsAsync(ct);
+            await RefreshDestinationSpaceBlockAsync(ct);
+            if (PlanReviewStep.HasExecutionBlock)
+            {
+                SubmitMessage = PlanReviewStep.ExecutionBlockText;
+                AppendWizardStatus(SubmitMessage);
+                NotifyAllCanExecute();
+                return;
+            }
+
             var reviewedPlansToSubmit = _reviewedPlans
                 .Select((plan, index) => new { Plan = plan, PairIndex = index })
                 .Where(p => p.Plan.TotalActions > 0)
@@ -409,6 +420,83 @@ public partial class NewJobWizardViewModel : ObservableObject
         PlanReviewStep.LoadCombined(sources);
     }
 
+    private void QueueDestinationSpaceBlockRefresh()
+    {
+        if (!PlanReviewStep.HasPlan || _reviewedPlans.Count == 0)
+            return;
+
+        _destinationSpaceCheckCts?.Cancel();
+        _destinationSpaceCheckCts?.Dispose();
+        _destinationSpaceCheckCts = new CancellationTokenSource();
+        var version = ++_destinationSpaceCheckVersion;
+        _ = RefreshDestinationSpaceBlockForVersionAsync(version, _destinationSpaceCheckCts.Token);
+    }
+
+    private async Task RefreshDestinationSpaceBlockForVersionAsync(
+        int version,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await RefreshDestinationSpaceBlockAsync(cancellationToken);
+            if (version != _destinationSpaceCheckVersion)
+                return;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+    }
+
+    private async Task RefreshDestinationSpaceBlockAsync(CancellationToken ct)
+    {
+        var requests = PlanReviewStep.ToApprovalRequests();
+        if (requests.Count == 0)
+        {
+            PlanReviewStep.ExecutionBlockText = null;
+            PlanReviewStep.IsCheckingExecutionSafety = false;
+            NotifyAllCanExecute();
+            return;
+        }
+
+        PlanReviewStep.IsCheckingExecutionSafety = true;
+        NotifyAllCanExecute();
+
+        try
+        {
+            var result = await _client.CheckDestinationSpaceAsync(
+                new DestinationSpaceCheckRequestDto(requests),
+                ct);
+            var errors = result.Issues
+                .Where(i => string.Equals(i.Severity, "Error", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+            PlanReviewStep.ExecutionBlockText = errors.Length == 0
+                ? null
+                : "Cannot run yet: " + string.Join(" ", errors.Select(FormatPreflightIssueForUser));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            PlanReviewStep.ExecutionBlockText =
+                "Cannot run yet: destination-space safety could not be proved. " + ex.Message;
+        }
+        finally
+        {
+            PlanReviewStep.IsCheckingExecutionSafety = false;
+            NotifyAllCanExecute();
+        }
+    }
+
+    private static string FormatPreflightIssueForUser(PreflightIssueDto issue)
+    {
+        var subject = string.IsNullOrWhiteSpace(issue.Subject)
+            ? ""
+            : $" ({issue.Subject})";
+        return $"{issue.Message}{subject}";
+    }
+
     public bool CanGoNext => CurrentStep switch
     {
         WizardStep.Pairs => PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName),
@@ -425,6 +513,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         && (CurrentStep == WizardStep.Submit || IsFinalPlanReview)
         && (_reviewedPlans.Count > 0 || PlanReviewStep.HasPlan || !string.IsNullOrWhiteSpace(PlanPath))
         && HasActionsReadyToSubmit
+        && !PlanReviewStep.HasExecutionBlock
+        && !PlanReviewStep.IsCheckingExecutionSafety
         && !string.IsNullOrWhiteSpace(EndpointJobsFolder)
         && !string.IsNullOrWhiteSpace(JobName)
         && !IsSubmitting;
@@ -682,8 +772,9 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         for (_currentPairIndex = 0; _currentPairIndex < _jobPairs.Count; _currentPairIndex++)
         {
-            var prepared = await RunPrepareForCurrentPairAsync(ct);
-            aggregateIssues.AddRange(PreflightStep.Issues);
+            var retainedIssueCount = aggregateIssues.Count;
+            var prepared = await RunPrepareForCurrentPairAsync(aggregateIssues, ct);
+            aggregateIssues.AddRange(PreflightStep.Issues.Skip(retainedIssueCount));
             if (!prepared)
                 return;
         }
@@ -703,6 +794,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
 
         LoadCombinedPlanReviewFromReviewedPlans();
+        await RefreshDestinationSpaceBlockAsync(ct);
         PlanPath = PlanReviewStep.PlanPath;
         CompareStep.StatusMessage = "Preparation complete.";
         AppendWizardStatus("Preparation complete. Review the generated plan before running.");
@@ -710,15 +802,17 @@ public partial class NewJobWizardViewModel : ObservableObject
         NotifyAllCanExecute();
     }
 
-    private async Task<bool> RunPrepareForCurrentPairAsync(CancellationToken ct)
+    private async Task<bool> RunPrepareForCurrentPairAsync(
+        IReadOnlyList<PreflightIssueDto> retainedIssues,
+        CancellationToken ct)
     {
-        PreflightStep.Reset();
+        PreflightStep.LoadResult(retainedIssues, hasRun: retainedIssues.Count > 0);
         CompareStep.Reset();
         var pairLabel = DescribePairForStatus(CurrentPair);
         AppendWizardStatus($"Preflight started for {pairLabel}.");
         CurrentStep = WizardStep.Preflight;
         NotifyAllCanExecute();
-        await PreflightStep.RunAsync(CurrentPair, ct);
+        await PreflightStep.RunAsync(CurrentPair, retainedIssues, ct);
         AppendWizardStatus(
             $"Preflight complete for {pairLabel}: " +
             $"{FormatCount(PreflightStep.ErrorCount, "error", "errors")}, " +
@@ -981,10 +1075,16 @@ public partial class NewJobWizardViewModel : ObservableObject
     private void OnPlanReviewStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(PlanReviewStepViewModel.CanAdvance)
-            or nameof(PlanReviewStepViewModel.Plan))
+            or nameof(PlanReviewStepViewModel.Plan)
+            or nameof(PlanReviewStepViewModel.HasExecutionBlock)
+            or nameof(PlanReviewStepViewModel.ExecutionBlockText)
+            or nameof(PlanReviewStepViewModel.IsCheckingExecutionSafety))
         {
             NotifyAllCanExecute();
         }
+
+        if (e.PropertyName == nameof(PlanReviewStepViewModel.ApprovalRevision))
+            QueueDestinationSpaceBlockRefresh();
     }
 
     private void OnCompareStepPropertyChanged(object? sender, PropertyChangedEventArgs e)

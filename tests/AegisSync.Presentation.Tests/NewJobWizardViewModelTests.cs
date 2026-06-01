@@ -264,6 +264,60 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task NextAsync_FromPairs_KeepsEarlierWarningsVisibleWhilePreparingLaterPairs()
+    {
+        NewJobWizardViewModel? vm = null;
+        var client = new FakeMasterControlClient();
+        client.PreflightResultFactory = _ =>
+        {
+            if (client.PreflightCalls.Count == 2)
+            {
+                Assert.NotNull(vm);
+                Assert.Contains(vm.PreflightStep.Issues, i => i.Message == "first warning");
+            }
+
+            var message = client.PreflightCalls.Count == 1
+                ? "first warning"
+                : "second warning";
+            return new PreflightResultDto(
+                [new PreflightIssueDto("Warning", "PREFLIGHT_RIGHT_MISSING", message, null)]);
+        };
+        client.PlanResultFactory = request => new PlanResultDto(
+            PlanPath: $@"C:\scratch\{client.PlanCalls.Count}.plan.json",
+            LeftRoot: request.LeftManifestPath,
+            RightRoot: request.RightManifestPath,
+            SyncMode: request.SyncMode,
+            CompareMode: request.CompareMode,
+            TotalActions: 0,
+            CopyNew: 0,
+            CopyOverwrite: 0,
+            Verify: 0,
+            Report: 0,
+            TotalCopyBytes: 0,
+            Actions: []);
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1",
+            "p1",
+            "Backup",
+            FolderPairs:
+            [
+                Pair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
+                Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")
+            ],
+            Endpoints: []);
+
+        vm = new NewJobWizardViewModel(client);
+        await vm.ApplyProfileAsync(summary);
+
+        await vm.NextAsync();
+
+        Assert.Equal(2, vm.PreflightStep.WarningCount);
+        Assert.Contains(vm.PreflightStep.Issues, i => i.Message == "first warning");
+        Assert.Contains(vm.PreflightStep.Issues, i => i.Message == "second warning");
+    }
+
+    [Fact]
     public void Back_FromCompare_ClearsPlanPath_AndResetsCompareStep()
     {
         var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
@@ -745,6 +799,73 @@ public sealed class NewJobWizardViewModelTests
         Assert.True(submitted.IsGroup);
         Assert.Equal("backup", submitted.JobDefinitionName);
         Assert.Equal("Backup", submitted.DisplayName);
+    }
+
+    [Fact]
+    public async Task MultiPairProfile_DestinationSpaceBlockDisablesRun()
+    {
+        var client = new FakeMasterControlClient
+        {
+            PreflightResultFactory = _ => new PreflightResultDto([]),
+            DestinationSpaceCheckResultFactory = _ => new PreflightResultDto(
+            [
+                new PreflightIssueDto(
+                    "Error",
+                    "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
+                    "Destination-space safety could not be proved for this grouped run.",
+                    @"G:\")
+            ])
+        };
+        client.PlanResultFactory = req =>
+        {
+            var index = client.PlanCalls.Count;
+            return new PlanResultDto(
+                PlanPath: $@"C:\scratch\pair-{index}.plan.json",
+                LeftRoot: "L",
+                RightRoot: @"G:\Dest",
+                SyncMode: req.SyncMode,
+                CompareMode: req.CompareMode,
+                TotalActions: 1,
+                CopyNew: 1,
+                CopyOverwrite: 0,
+                Verify: 0,
+                Report: 0,
+                TotalCopyBytes: 100,
+                Actions:
+                [
+                    new PlanActionDto($"act-{index:0000}", "a.bin", "CopyNew", "OnlyInLeft", 100)
+                ]);
+        };
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                Pair("photos", "Photos", @"D:\Photos", @"G:\Photos"),
+                Pair("docs", "Docs", @"D:\Docs", @"G:\Docs")
+            ],
+            Endpoints: []);
+
+        var vm = new NewJobWizardViewModel(client)
+        {
+            EndpointJobsFolder = @"H:\AegisSyncJobs"
+        };
+        await vm.ApplyProfileAsync(summary);
+        await vm.NextAsync();
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.True(vm.PlanReviewStep.HasExecutionBlock);
+        Assert.Contains("Cannot run yet", vm.PlanReviewStep.ExecutionBlockText);
+        Assert.False(vm.CanSubmit);
+        Assert.Single(client.DestinationSpaceCheckCalls);
+        Assert.Equal(2, client.DestinationSpaceCheckCalls[0].Plans.Count);
+
+        await vm.SubmitAsync();
+
+        Assert.Empty(client.Submissions);
+        Assert.Empty(client.GroupSubmissions);
+        Assert.Contains("Cannot run yet", vm.SubmitMessage);
     }
 
     [Fact]

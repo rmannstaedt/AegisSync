@@ -37,6 +37,7 @@ public interface IMasterControlClient
     Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
     Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+    Task<PreflightResultDto> CheckDestinationSpaceAsync(DestinationSpaceCheckRequestDto request, CancellationToken cancellationToken = default);
     Task<PlanResultDto> SavePlanApprovalsAsync(PlanApprovalRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
@@ -289,6 +290,9 @@ public sealed record PreflightIssueDto(
     string Code,
     string Message,
     string? Subject);
+
+public sealed record DestinationSpaceCheckRequestDto(
+    IReadOnlyList<PlanApprovalRequestDto> Plans);
 
 public sealed record DeepVerificationRequestDto(string ProfileName);
 

@@ -163,15 +163,25 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
-        <Style x:Key="PathPickerButtonStyle" TargetType="Button">
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Style x:Key="PathEditTextBoxStyle" TargetType="TextBox">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="4,0" />
+            <Setter Property="MinHeight" Value="22" />
+            <Setter Property="ToolTip" Value="Edit the path directly." />
+        </Style>
+        <Style x:Key="PathBrowseButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="MinWidth" Value="24" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="0" />
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="Padding" Value="4,0" />
+            <Setter Property="Focusable" Value="False" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
@@ -179,8 +189,8 @@
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
-                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center" />
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
@@ -199,6 +209,18 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <DataTemplate x:Key="FolderBrowseIconTemplate">
+            <Viewbox Width="15" Height="15" Stretch="Uniform">
+                <Canvas Width="16" Height="16">
+                    <Path Fill="#D99A21"
+                          Data="M 1.3 4.2 L 6.1 4.2 L 7.5 5.9 L 14.8 5.9 L 14.8 13.7 L 1.3 13.7 Z" />
+                    <Path Fill="#F4C145"
+                          Data="M 1.3 3 L 5.7 3 L 7.1 4.6 L 14.8 4.6 L 14.8 6.2 L 7.5 6.2 L 6.1 4.6 L 1.3 4.6 Z" />
+                    <Path Fill="#FFE28A"
+                          Data="M 1.9 6.3 L 14.2 6.3 L 14.2 13.1 L 1.9 13.1 Z" />
+                </Canvas>
+            </Viewbox>
+        </DataTemplate>
     </UserControl.Resources>
 
     <Grid Margin="12">
@@ -243,27 +265,21 @@
                 <DataGridTemplateColumn Header="Left" Width="*">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <Button Style="{StaticResource PathPickerButtonStyle}"
-                                    ToolTip="Pick left folder"
-                                    Command="{Binding DataContext.PickLeftForPairCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                    CommandParameter="{Binding}">
-                                <Grid>
-                                    <TextBlock x:Name="LeftPathText"
-                                               Text="{Binding LeftPath}"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock x:Name="LeftPathPlaceholder"
-                                               Text="Pick left folder..."
-                                               Foreground="#6E7781"
-                                               FontStyle="Italic"
-                                               Visibility="Collapsed" />
-                                </Grid>
-                            </Button>
-                            <DataTemplate.Triggers>
-                                <DataTrigger Binding="{Binding LeftPath}" Value="">
-                                    <Setter TargetName="LeftPathText" Property="Visibility" Value="Collapsed" />
-                                    <Setter TargetName="LeftPathPlaceholder" Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </DataTemplate.Triggers>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Style="{StaticResource PathEditTextBoxStyle}"
+                                         Text="{Binding LeftPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button Grid.Column="1"
+                                        Style="{StaticResource PathBrowseButtonStyle}"
+                                        ToolTip="Pick left folder"
+                                        ContentTemplate="{StaticResource FolderBrowseIconTemplate}"
+                                        Command="{Binding DataContext.PickLeftForPairCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}" />
+                            </Grid>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
@@ -284,27 +300,21 @@
                 <DataGridTemplateColumn Header="Right" Width="*">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
-                            <Button Style="{StaticResource PathPickerButtonStyle}"
-                                    ToolTip="Pick right folder"
-                                    Command="{Binding DataContext.PickRightForPairCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                    CommandParameter="{Binding}">
-                                <Grid>
-                                    <TextBlock x:Name="RightPathText"
-                                               Text="{Binding RightPath}"
-                                               TextTrimming="CharacterEllipsis" />
-                                    <TextBlock x:Name="RightPathPlaceholder"
-                                               Text="Pick right folder..."
-                                               Foreground="#6E7781"
-                                               FontStyle="Italic"
-                                               Visibility="Collapsed" />
-                                </Grid>
-                            </Button>
-                            <DataTemplate.Triggers>
-                                <DataTrigger Binding="{Binding RightPath}" Value="">
-                                    <Setter TargetName="RightPathText" Property="Visibility" Value="Collapsed" />
-                                    <Setter TargetName="RightPathPlaceholder" Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </DataTemplate.Triggers>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox Grid.Column="0"
+                                         Style="{StaticResource PathEditTextBoxStyle}"
+                                         Text="{Binding RightPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                <Button Grid.Column="1"
+                                        Style="{StaticResource PathBrowseButtonStyle}"
+                                        ToolTip="Pick right folder"
+                                        ContentTemplate="{StaticResource FolderBrowseIconTemplate}"
+                                        Command="{Binding DataContext.PickRightForPairCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                        CommandParameter="{Binding}" />
+                            </Grid>
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>

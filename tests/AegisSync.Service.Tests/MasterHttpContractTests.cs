@@ -174,6 +174,30 @@ public sealed class MasterHttpContractTests
     }
 
     [Fact]
+    public async Task SubmitGroup_BlocksWhenAggregateDestinationSpaceExceedsVolume()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var drive = new DriveInfo(Path.GetPathRoot(host.JobsRoot)!);
+        var perPlanBytes = drive.AvailableFreeSpace / 2;
+        var firstPlan = Path.Combine(host.JobsRoot, "space-pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "space-pair-2.plan.json");
+        await WriteCopyPlanAsync(firstPlan, "space-pair-1", Path.Combine(host.JobsRoot, "dest-a"), perPlanBytes);
+        await WriteCopyPlanAsync(secondPlan, "space-pair-2", Path.Combine(host.JobsRoot, "dest-b"), perPlanBytes);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SubmitGroupAsync(new SubmitGroupDto(
+            [
+                new SubmitGroupPlanDto(firstPlan, host.EndpointJobsFolder, "photos", "Photos"),
+                new SubmitGroupPlanDto(secondPlan, host.EndpointJobsFolder, "docs", "Docs")
+            ])));
+
+        Assert.Contains("destination-space", ex.Message);
+        Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder));
+        Assert.Empty(await client.ListJobGroupsAsync());
+    }
+
+    [Fact]
     public async Task GetJobGroup_KnownGroup_IncludesAggregateExecutionProgress()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();
@@ -555,6 +579,32 @@ public sealed class MasterHttpContractTests
             CompareMode = CompareMode.Checksum,
             GeneratedAt = DateTimeOffset.UtcNow,
             Actions = []
+        }, path);
+
+    private static Task WriteCopyPlanAsync(
+        string path,
+        string runId,
+        string rightRoot,
+        long bytes) =>
+        new JsonSyncPlanWriter().WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = runId,
+            LeftRoot = @"C:\L",
+            RightRoot = rightRoot,
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("payload.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    ExpectedSizeBytes = bytes
+                }
+            ]
         }, path);
 
     private static SyncPlan CopyPlan(string runId, string relativePath, long bytes) => new()

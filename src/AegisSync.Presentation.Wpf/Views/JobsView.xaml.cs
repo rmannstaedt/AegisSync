@@ -1,7 +1,10 @@
 using System;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using AegisSync.Presentation;
 using AegisSync.Presentation.Wpf.Services;
@@ -15,6 +18,10 @@ public partial class JobsView : UserControl
     private bool _isRefreshing;
     private Window? _ownerWindow;
     private JobDetailsViewModel? _subscribedRunDetails;
+    private JobsListViewModel? _subscribedJobsList;
+    private bool _isApplyingDefinitionSelection;
+    private bool _isClosingAfterUnsavedDecision;
+    private int _openInlineDropDowns;
 
     public JobsView()
     {
@@ -22,7 +29,7 @@ public partial class JobsView : UserControl
         // Auto-refresh the named job list + selected run details while the view is loaded.
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _timer.Tick += OnTimerTick;
-        DataContextChanged += (_, _) => SubscribeToRunDetails();
+        DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -32,6 +39,8 @@ public partial class JobsView : UserControl
         ApplySavedLayout();
         AttachOwnerWindow();
         SubscribeToRunDetails();
+        SubscribeToJobsList(DataContext as JobsListViewModel);
+        ResetFolderPairsPaneHeight();
         _timer.Start();
         await RefreshJobsViewAsync();
     }
@@ -46,6 +55,13 @@ public partial class JobsView : UserControl
             _ownerWindow = null;
         }
         SubscribeToRunDetails(null);
+        SubscribeToJobsList(null);
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        SubscribeToRunDetails();
+        SubscribeToJobsList(DataContext as JobsListViewModel);
     }
 
     private void AttachOwnerWindow()
@@ -61,7 +77,23 @@ public partial class JobsView : UserControl
         _ownerWindow.Closing += OnOwnerWindowClosing;
     }
 
-    private void OnOwnerWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e) => SaveLayout();
+    private async void OnOwnerWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        SaveLayout();
+
+        if (_isClosingAfterUnsavedDecision ||
+            DataContext is not JobsListViewModel { HasUnsavedInlineDefinitionChanges: true } vm)
+        {
+            return;
+        }
+
+        e.Cancel = true;
+        if (!await ResolveUnsavedInlineDefinitionEditsAsync(vm, UnsavedInlineEditAction.CloseApplication))
+            return;
+
+        _isClosingAfterUnsavedDecision = true;
+        _ownerWindow?.Close();
+    }
 
     private void OnSplitterDragCompleted(object sender, DragCompletedEventArgs e) => SaveLayout();
 
@@ -83,6 +115,36 @@ public partial class JobsView : UserControl
 
         if (_subscribedRunDetails is not null)
             _subscribedRunDetails.LiveFileEventsChanged += OnLiveFileEventsChanged;
+    }
+
+    private void SubscribeToJobsList(JobsListViewModel? jobsList)
+    {
+        if (ReferenceEquals(_subscribedJobsList, jobsList))
+            return;
+
+        if (_subscribedJobsList is not null)
+            _subscribedJobsList.PropertyChanged -= OnJobsListPropertyChanged;
+
+        _subscribedJobsList = jobsList;
+
+        if (_subscribedJobsList is not null)
+            _subscribedJobsList.PropertyChanged += OnJobsListPropertyChanged;
+
+        ResetFolderPairsPaneHeight();
+    }
+
+    private void OnJobsListPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(JobsListViewModel.SelectedDefinition))
+            ResetFolderPairsPaneHeight();
+    }
+
+    private void ResetFolderPairsPaneHeight()
+    {
+        if (!IsLoaded)
+            return;
+
+        FolderPairsPaneRow.Height = GridLength.Auto;
     }
 
     private void OnLiveFileEventsChanged(object? sender, EventArgs e)
@@ -130,6 +192,132 @@ public partial class JobsView : UserControl
         if (sender is DataGrid { SelectedItem: JobDefinitionRowViewModel })
             await OpenSelectedDefinitionEditorAsync();
     }
+
+    private async void OnDefinitionsGridPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (_isApplyingDefinitionSelection || DataContext is not JobsListViewModel vm)
+            return;
+
+        var row = FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject);
+        if (row?.Item is not JobDefinitionRowViewModel target ||
+            ReferenceEquals(target, vm.SelectedDefinition) ||
+            !vm.InlineDefinitionEditor.IsDirty)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        if (!await ResolveUnsavedInlineDefinitionEditsAsync(vm, UnsavedInlineEditAction.SwitchJob))
+            return;
+
+        ApplyDefinitionSelection(target);
+    }
+
+    private async void OnDefinitionsGridPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (_isApplyingDefinitionSelection ||
+            DataContext is not JobsListViewModel vm ||
+            !vm.InlineDefinitionEditor.IsDirty)
+        {
+            return;
+        }
+
+        var target = ResolveKeyboardDefinitionSelection(e.Key);
+        if (target is null || ReferenceEquals(target, vm.SelectedDefinition))
+            return;
+
+        e.Handled = true;
+        if (!await ResolveUnsavedInlineDefinitionEditsAsync(vm, UnsavedInlineEditAction.SwitchJob))
+            return;
+
+        ApplyDefinitionSelection(target);
+    }
+
+    private async Task<bool> ResolveUnsavedInlineDefinitionEditsAsync(
+        JobsListViewModel vm,
+        UnsavedInlineEditAction action)
+    {
+        var displayName = string.IsNullOrWhiteSpace(vm.InlineDefinitionEditor.ProfileDisplayName)
+            ? "the current job"
+            : vm.InlineDefinitionEditor.ProfileDisplayName;
+        var target = action == UnsavedInlineEditAction.CloseApplication
+            ? "closing AegisSync"
+            : "switching jobs";
+        var cancelText = action == UnsavedInlineEditAction.CloseApplication
+            ? "Cancel keeps AegisSync open."
+            : "Cancel keeps the current job selected.";
+        var owner = Window.GetWindow(this);
+        var result = MessageBox.Show(
+            owner,
+            $"Save folder-pair changes for '{displayName}' before {target}?\n\n" +
+            "Yes saves the changes and continues.\n" +
+            "No continues without saving.\n" +
+            cancelText,
+            "Unsaved folder-pair changes",
+            MessageBoxButton.YesNoCancel,
+            MessageBoxImage.Warning,
+            MessageBoxResult.Cancel);
+
+        if (result == MessageBoxResult.Cancel)
+            return false;
+
+        if (result == MessageBoxResult.No)
+        {
+            vm.AbandonInlineDefinitionChanges();
+            return true;
+        }
+
+        return await vm.SaveInlineDefinitionEditsIfNeededAsync();
+    }
+
+    private void ApplyDefinitionSelection(JobDefinitionRowViewModel target)
+    {
+        if (DataContext is not JobsListViewModel vm)
+            return;
+
+        _isApplyingDefinitionSelection = true;
+        try
+        {
+            vm.SelectedDefinition = target;
+            JobDefinitionsGrid.SelectedItem = target;
+            JobDefinitionsGrid.ScrollIntoView(target);
+        }
+        finally
+        {
+            _isApplyingDefinitionSelection = false;
+        }
+    }
+
+    private JobDefinitionRowViewModel? ResolveKeyboardDefinitionSelection(Key key)
+    {
+        if (DataContext is not JobsListViewModel vm || vm.JobDefinitions.Count == 0)
+            return null;
+
+        var currentIndex = vm.SelectedDefinition is null
+            ? -1
+            : vm.JobDefinitions.IndexOf(vm.SelectedDefinition);
+        if (currentIndex < 0)
+            currentIndex = 0;
+
+        var targetIndex = key switch
+        {
+            Key.Up => Math.Max(0, currentIndex - 1),
+            Key.Down => Math.Min(vm.JobDefinitions.Count - 1, currentIndex + 1),
+            Key.Home => 0,
+            Key.End => vm.JobDefinitions.Count - 1,
+            Key.PageUp => Math.Max(0, currentIndex - 10),
+            Key.PageDown => Math.Min(vm.JobDefinitions.Count - 1, currentIndex + 10),
+            _ => -1
+        };
+
+        return targetIndex < 0 ? null : vm.JobDefinitions[targetIndex];
+    }
+
+    private void OnInlineComboBoxDropDownOpened(object sender, EventArgs e) =>
+        _openInlineDropDowns++;
+
+    private void OnInlineComboBoxDropDownClosed(object sender, EventArgs e) =>
+        _openInlineDropDowns = Math.Max(0, _openInlineDropDowns - 1);
 
     private async void OnFolderPairsGridMouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
@@ -217,6 +405,9 @@ public partial class JobsView : UserControl
         if (DataContext is not JobsListViewModel vm)
             return;
 
+        if (!await SaveInlineDefinitionEditsForCurrentJobActionAsync(vm))
+            return;
+
         JobDetailsViewModel? details;
         try
         {
@@ -273,7 +464,10 @@ public partial class JobsView : UserControl
 
     private async void OnOpenWizardTasksClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not JobsListViewModel { WizardTasks: { } tasks })
+        if (DataContext is not JobsListViewModel { WizardTasks: { } tasks } vm)
+            return;
+
+        if (!await SaveInlineDefinitionEditsForCurrentJobActionAsync(vm))
             return;
 
         try
@@ -308,8 +502,15 @@ public partial class JobsView : UserControl
 
     private async void OnTimerTick(object? sender, EventArgs e)
     {
+        if (ShouldDeferAutoRefresh())
+            return;
+
         await RefreshJobsViewAsync();
     }
+
+    private bool ShouldDeferAutoRefresh() =>
+        _openInlineDropDowns > 0 ||
+        (FolderPairsExpander.IsExpanded && FolderPairsExpander.IsKeyboardFocusWithin);
 
     private async Task RefreshJobsViewAsync()
     {
@@ -365,4 +566,27 @@ public partial class JobsView : UserControl
     }
 
     private static bool IsPositive(double? value) => value is > 0;
+
+    private static async Task<bool> SaveInlineDefinitionEditsForCurrentJobActionAsync(JobsListViewModel vm) =>
+        await vm.SaveInlineDefinitionEditsIfNeededAsync();
+
+    private static T? FindVisualParent<T>(DependencyObject? source)
+        where T : DependencyObject
+    {
+        while (source is not null)
+        {
+            if (source is T match)
+                return match;
+
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return null;
+    }
+
+    private enum UnsavedInlineEditAction
+    {
+        SwitchJob,
+        CloseApplication
+    }
 }

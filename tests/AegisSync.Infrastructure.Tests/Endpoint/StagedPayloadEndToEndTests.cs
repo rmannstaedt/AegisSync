@@ -62,6 +62,32 @@ public sealed class StagedPayloadEndToEndTests : IDisposable
     }
 
     [Fact]
+    public async Task EndToEnd_MissingDestinationPath_CreatesAllParentDirectories()
+    {
+        var bytes = Encoding.UTF8.GetBytes("create the whole destination path");
+        await File.WriteAllBytesAsync(SourcePath, bytes);
+        var missingDestinationRoot = Path.Combine(_dir.Root, "MissingDestinationRoot");
+        var destFile = Path.Combine(missingDestinationRoot, "partly", "deep", "out.bin");
+        Assert.False(Directory.Exists(missingDestinationRoot));
+
+        var (master, endpoint) = BuildPair();
+        await master.StageFileAsync(
+            SourcePath,
+            destFile,
+            EndpointJobs,
+            relativePath: RelativeFilePath.Parse("partly/deep/out.bin"));
+
+        var outcome = await endpoint.ProcessOneAsync(EndpointJobs, new PathAllowlist([missingDestinationRoot]));
+
+        Assert.NotNull(outcome);
+        Assert.Equal(EndpointResultStatus.Succeeded, outcome!.Status);
+        Assert.True(Directory.Exists(missingDestinationRoot));
+        Assert.True(Directory.Exists(Path.GetDirectoryName(destFile)!));
+        Assert.True(File.Exists(destFile));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(destFile));
+    }
+
+    [Fact]
     public async Task EndToEnd_HashMismatch_LeavesNoFinalFileAndMovesPayloadToFailed()
     {
         var bytes = Encoding.UTF8.GetBytes("original content for hash test");

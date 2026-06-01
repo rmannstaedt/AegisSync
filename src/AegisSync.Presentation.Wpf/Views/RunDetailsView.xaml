@@ -76,7 +76,7 @@
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,4,0,6">
             <Button AutomationProperties.AutomationId="JobDetails.Refresh"
-                    Content="Refresh" Command="{Binding RefreshCommand}" Margin="0,0,8,0" Padding="10,4" />
+                    Content="Refresh" Command="{Binding RefreshUserActionCommand}" Margin="0,0,8,0" Padding="10,4" />
             <Button AutomationProperties.AutomationId="JobDetails.Pause"
                     Content="Pause" Command="{Binding PauseCommand}" Margin="0,0,8,0" Padding="10,4" />
             <Button AutomationProperties.AutomationId="JobDetails.Resume"

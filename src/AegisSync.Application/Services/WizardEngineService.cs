@@ -124,29 +124,33 @@ public sealed class WizardEngineService
         PlanApprovalRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        var approvals = new Dictionary<string, PlanActionApproval>(StringComparer.Ordinal);
-        foreach (var item in request.Actions)
-        {
-            if (string.IsNullOrWhiteSpace(item.ActionId))
-                throw new WizardEngineValidationException("action-id-required", "Action id is required.");
-            if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out var approval))
-                throw new WizardEngineValidationException(
-                    "unknown-approval",
-                    $"Unknown approval '{item.Approval}' for action '{item.ActionId}'.",
-                    item.Approval);
-            approvals[item.ActionId] = approval;
-        }
-
         var plan = await _planReader.ReadAsync(request.PlanPath, cancellationToken);
-        var updated = plan with
-        {
-            Actions = plan.Actions.Select(a => approvals.TryGetValue(a.ActionId, out var approval)
-                ? a with { Approval = approval }
-                : a).ToArray()
-        };
+        var updated = ApplyApprovals(plan, request);
 
         await _planWriter.WriteAsync(updated, request.PlanPath, cancellationToken);
         return PlanToDto(updated, request.PlanPath);
+    }
+
+    public async Task<PreflightResultDto> CheckDestinationSpaceAsync(
+        DestinationSpaceCheckRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (request.Plans.Count == 0)
+            return new PreflightResultDto([]);
+
+        var plans = new List<SyncPlan>(request.Plans.Count);
+        foreach (var planRequest in request.Plans)
+        {
+            var plan = await _planReader.ReadAsync(planRequest.PlanPath, cancellationToken);
+            plans.Add(ApplyApprovals(plan, planRequest));
+        }
+
+        var results = _preflight.RunDestinationSpaceSchedule(plans);
+        return new PreflightResultDto(results.Select(r => new PreflightIssueDto(
+            r.Severity.ToString(),
+            r.Code,
+            r.Message,
+            r.Subject)).ToArray());
     }
 
     public async Task<PreflightResultDto> PreflightAsync(
@@ -263,6 +267,29 @@ public sealed class WizardEngineService
         foreach (var ch in Path.GetInvalidFileNameChars())
             stem = stem.Replace(ch, '_');
         return stem.Length > 32 ? stem[..32] : stem;
+    }
+
+    private static SyncPlan ApplyApprovals(SyncPlan plan, PlanApprovalRequestDto request)
+    {
+        var approvals = new Dictionary<string, PlanActionApproval>(StringComparer.Ordinal);
+        foreach (var item in request.Actions)
+        {
+            if (string.IsNullOrWhiteSpace(item.ActionId))
+                throw new WizardEngineValidationException("action-id-required", "Action id is required.");
+            if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out var approval))
+                throw new WizardEngineValidationException(
+                    "unknown-approval",
+                    $"Unknown approval '{item.Approval}' for action '{item.ActionId}'.",
+                    item.Approval);
+            approvals[item.ActionId] = approval;
+        }
+
+        return plan with
+        {
+            Actions = plan.Actions.Select(a => approvals.TryGetValue(a.ActionId, out var approval)
+                ? a with { Approval = approval }
+                : a).ToArray()
+        };
     }
 
     private static PlanResultDto PlanToDto(SyncPlan plan, string planPath)

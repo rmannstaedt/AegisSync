@@ -31,6 +31,7 @@ public partial class JobDetailsViewModel : ObservableObject
     public ObservableCollection<JobGroupChildRowViewModel> GroupChildren { get; } = [];
     public event EventHandler<string>? RunAgainRequested;
     public event EventHandler? LiveFileEventsChanged;
+    public Func<CancellationToken, Task<bool>>? BeforeUserActionAsync { get; set; }
 
     private readonly Dictionary<string, RunActionEventRowViewModel> _liveFileEventsByKey = new(StringComparer.Ordinal);
 
@@ -130,6 +131,14 @@ public partial class JobDetailsViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(HasRunId))]
+    public async Task RefreshUserActionAsync(CancellationToken ct = default)
+    {
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
+        await RefreshAsync(ct);
+    }
+
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         if (RunId is null) return;
@@ -203,6 +212,9 @@ public partial class JobDetailsViewModel : ObservableObject
     public async Task PauseAsync(CancellationToken ct = default)
     {
         if (RunId is null) return;
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
         await _client.PauseAsync(RunId, ct);
         await RefreshAsync(ct);
     }
@@ -211,6 +223,9 @@ public partial class JobDetailsViewModel : ObservableObject
     public async Task ResumeAsync(CancellationToken ct = default)
     {
         if (RunId is null) return;
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
         await _client.ResumeAsync(RunId, ct);
         await RefreshAsync(ct);
     }
@@ -219,6 +234,9 @@ public partial class JobDetailsViewModel : ObservableObject
     public async Task CancelAsync(CancellationToken ct = default)
     {
         if (RunId is null) return;
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
         if (IsDeepVerification)
         {
             DeepVerificationTask = await _client.CancelWizardTaskAsync(RunId, ct);
@@ -452,15 +470,21 @@ public partial class JobDetailsViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(HasJobFolder))]
-    public void OpenJobFolder()
+    public async Task OpenJobFolderAsync(CancellationToken ct = default)
     {
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
         if (_fileOpener is null || string.IsNullOrWhiteSpace(JobFolder)) return;
         _fileOpener.RevealInFolder(JobFolder);
     }
 
     [RelayCommand(CanExecute = nameof(HasReportFile))]
-    public void OpenReportFile()
+    public async Task OpenReportFileAsync(CancellationToken ct = default)
     {
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
         if (_fileOpener is null) return;
         var report = ResolveReportFilePath();
         if (string.IsNullOrWhiteSpace(report)) return;
@@ -493,12 +517,15 @@ public partial class JobDetailsViewModel : ObservableObject
 
     partial void OnRunIdChanged(string? value)
     {
-        RefreshCommand.NotifyCanExecuteChanged();
+        RefreshUserActionCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasRunId));
         OnPropertyChanged(nameof(CanRunAgain));
         OnPropertyChanged(nameof(RunIdText));
     }
+
+    private async Task<bool> PrepareUserActionAsync(CancellationToken ct) =>
+        BeforeUserActionAsync is null || await BeforeUserActionAsync(ct);
 
     partial void OnStatusChanged(JobStatusDto? value)
     {

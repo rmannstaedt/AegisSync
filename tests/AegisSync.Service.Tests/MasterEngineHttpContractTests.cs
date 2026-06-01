@@ -308,6 +308,34 @@ public sealed class MasterEngineHttpContractTests
         Assert.Equal(PlanActionApproval.Ignore, Assert.Single(reloaded.Actions).Approval);
     }
 
+    [Fact]
+    public async Task DestinationSpaceCheck_UsesSubmittedApprovalsAcrossPlans()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var drive = new DriveInfo(Path.GetPathRoot(host.JobsRoot)!);
+        var perPlanBytes = drive.AvailableFreeSpace / 2;
+        var firstPlan = Path.Combine(host.JobsRoot, "space-check-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "space-check-2.plan.json");
+        await WriteCopyPlanAsync(firstPlan, "space-check-1", Path.Combine(host.JobsRoot, "dest-a"), perPlanBytes);
+        await WriteCopyPlanAsync(secondPlan, "space-check-2", Path.Combine(host.JobsRoot, "dest-b"), perPlanBytes);
+
+        var blocked = await client.CheckDestinationSpaceAsync(new DestinationSpaceCheckRequestDto(
+        [
+            new PlanApprovalRequestDto(firstPlan, [new PlanActionApprovalDto("act-0001", "Process")]),
+            new PlanApprovalRequestDto(secondPlan, [new PlanActionApprovalDto("act-0001", "Process")])
+        ]));
+
+        Assert.Contains(blocked.Issues, i => i.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
+
+        var unblocked = await client.CheckDestinationSpaceAsync(new DestinationSpaceCheckRequestDto(
+        [
+            new PlanApprovalRequestDto(firstPlan, [new PlanActionApprovalDto("act-0001", "Ignore")]),
+            new PlanApprovalRequestDto(secondPlan, [new PlanActionApprovalDto("act-0001", "Process")])
+        ]));
+
+        Assert.DoesNotContain(unblocked.Issues, i => string.Equals(i.Severity, "Error", StringComparison.OrdinalIgnoreCase));
+    }
 
     [Fact]
     public async Task Preflight_AdHocPair_ReturnsIssuesList()
@@ -617,4 +645,30 @@ public sealed class MasterEngineHttpContractTests
             await Task.Delay(100, timeout.Token);
         }
     }
+
+    private static Task WriteCopyPlanAsync(
+        string path,
+        string runId,
+        string rightRoot,
+        long bytes) =>
+        new JsonSyncPlanWriter().WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = runId,
+            LeftRoot = @"C:\L",
+            RightRoot = rightRoot,
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("payload.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    ExpectedSizeBytes = bytes
+                }
+            ]
+        }, path);
 }

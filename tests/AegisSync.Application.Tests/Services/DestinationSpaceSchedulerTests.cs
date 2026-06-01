@@ -19,6 +19,11 @@ public sealed class DestinationSpaceSchedulerTests
         var finding = Assert.Single(result.Findings);
         Assert.Equal("DESTINATION_SPACE_INSUFFICIENT", finding.Code);
         Assert.Equal(1, finding.MissingBytes);
+        Assert.Contains("approved copy data on this volume totals 10 MB", finding.Message);
+        Assert.Contains("1 B short", finding.Message);
+        Assert.DoesNotContain(@"C:\Dest\a.bin", finding.Message);
+        Assert.DoesNotContain("action 'act-0001'", finding.Message);
+        Assert.DoesNotContain("MiB", finding.Message);
     }
 
     [Fact]
@@ -105,6 +110,49 @@ public sealed class DestinationSpaceSchedulerTests
     }
 
     [Fact]
+    public void Schedule_MultiplePlansOnSameVolumeAggregatesRequiredSpace()
+    {
+        var fs = FileSystemWithSpace(@"C:\Dest", 10 * MiB + Buffer);
+        var scheduler = new DestinationSpaceScheduler(fs);
+
+        var first = Plan(@"C:\Dest\Photos", "a.bin", 6 * MiB);
+        var second = Plan(@"C:\Dest\Docs", "b.bin", 6 * MiB);
+
+        Assert.True(scheduler.Schedule(first).IsSafe);
+        Assert.True(scheduler.Schedule(second).IsSafe);
+
+        var result = scheduler.Schedule([first, second]);
+
+        Assert.False(result.IsSafe);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("DESTINATION_SPACE_INSUFFICIENT", finding.Code);
+        Assert.Equal("2:act-0001", finding.ActionId);
+        Assert.Contains("approved copy data on this volume totals 12 MB", finding.Message);
+        Assert.Contains("2 MB short", finding.Message);
+        Assert.DoesNotContain(@"C:\Dest\Docs\b.bin", finding.Message);
+        Assert.DoesNotContain("2:act-0001", finding.Message);
+    }
+
+    [Fact]
+    public void Schedule_UnknownSizeFindingUsesDestinationPathNotInternalActionId()
+    {
+        var fs = FileSystemWithSpace(@"C:\Dest", 10 * MiB);
+        var scheduler = new DestinationSpaceScheduler(fs);
+
+        var result = scheduler.Schedule([
+            Action("act-0001", @"C:\Dest\unknown.bin", SyncActionType.CopyNew, sourceBytes: null, index: 0)
+        ]);
+
+        Assert.False(result.IsSafe);
+        var finding = Assert.Single(result.Findings);
+        Assert.Equal("DESTINATION_SPACE_SIZE_UNKNOWN", finding.Code);
+        Assert.Equal("act-0001", finding.ActionId);
+        Assert.Contains("no expected source size", finding.Message);
+        Assert.DoesNotContain(@"C:\Dest\unknown.bin", finding.Message);
+        Assert.DoesNotContain("act-0001", finding.Message);
+    }
+
+    [Fact]
     public void Schedule_MissingDestinationUsesNearestExistingParent()
     {
         var fs = FileSystemWithSpace(@"C:\ExistingParent", 3 * MiB);
@@ -144,4 +192,25 @@ public sealed class DestinationSpaceSchedulerTests
             ExpectedSizeBytes: sourceBytes,
             ExpectedDestinationSizeBytes: destinationBytes,
             OriginalIndex: index);
+
+    private static SyncPlan Plan(string rightRoot, string relativePath, long bytes) => new()
+    {
+        RunIdCandidate = Guid.NewGuid().ToString("N"),
+        LeftRoot = @"C:\Source",
+        RightRoot = rightRoot,
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        GeneratedAt = DateTimeOffset.UtcNow,
+        Actions =
+        [
+            new SyncAction
+            {
+                ActionId = "act-0001",
+                RelativePath = RelativeFilePath.Parse(relativePath),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft,
+                ExpectedSizeBytes = bytes
+            }
+        ]
+    };
 }
