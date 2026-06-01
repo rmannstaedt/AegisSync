@@ -3,7 +3,7 @@
 Use this skill to execute a persistent implementation plan stage by stage.
 
 This skill runs an existing plan from `.ai/implementation-plans/active/`. It should not invent a plan from scratch.
-User is supposed to have created a plan with `refactor-planning` or manually before asking to run it.
+User is supposed to have created a plan, either with `refactor-planning` or manually, before asking to run it.
 The skill requires the user to supply the name of the plan to run or to confirm which active plan to run if multiple exist.
 
 The runner must preserve control points: it should automate implementation work, but it must stop for open questions,
@@ -20,7 +20,7 @@ It should:
 * execute the plan one stage at a time;
 * update the plan after each completed stage;
 * run or recommend the stage’s verification;
-* stop at required decision, review, or verification gates;
+* pause at required decision, review, or verification gates;
 * trigger follow-on skills such as `code-review`, `documentation-refresh`, or `architecture-review` when the plan calls for them.
 
 ## When to Use
@@ -94,7 +94,8 @@ Check:
 * prior stages marked complete appear to be reflected in the code;
 * the working tree state is understood.
 
-If the plan is stale, ambiguous, contradicted by current code, or missing important decisions, stop and ask the user before implementing.
+If the plan is stale, ambiguous, contradicted by current code, or missing important decisions,
+stop and ask the user before implementing.
 
 ## Open Questions and User Input
 
@@ -108,14 +109,16 @@ If yes:
 * clearly list the relevant questions;
 * explain why each answer matters;
 * ask the user for input;
-* do not silently choose defaults unless the answer is already present in the current session or an authoritative project document.
+* do not silently choose defaults unless the answer is already present in the current session or an authoritative
+  project document.
 
-If implementation discovers a new decision point, add it to the plan and ask the user before proceeding if it affects behavior,
-safety, architecture, durable formats, or public contracts.
+If implementation discovers a new decision point, add it to the plan and ask the user before proceeding if it affects
+behavior, safety, architecture, durable formats, or public contracts.
 
 ## Stage Execution Rules
 
-Execute only one stage at a time unless the plan explicitly marks several stages as safe to run together and none contains a stop condition.
+Execute only one stage at a time unless the plan explicitly marks several stages as safe to run together and none contains
+a stop condition.
 
 For each stage:
 
@@ -155,8 +158,10 @@ When stopping, explain:
 * what was completed;
 * what was not completed;
 * why execution stopped;
-* what input or verification is needed;
 * which stage should run next after approval.
+
+When stopping, *clearly* inform the user of any actions they need to take before execution can continue,
+such as answering open questions, running tests, or reviewing code.
 
 ## Plan Updates
 
@@ -220,6 +225,9 @@ or:
 depending on the final status.
 
 Do not leave a completed, superseded, or abandoned plan in `active/`.
+
+When writing, modifying or moving implementation plans, make sure they surface in Visual Studio in the proper context
+and are easily accessible to the user during implementation.
 
 If completion is ambiguous, stop and ask the user before moving the plan.
 

@@ -1,5 +1,9 @@
 # Phase 8 — WPF control surface: design notes
 
+Archived: historical first-cut UI/control-channel planning notes. Current behavior belongs in
+`docs/PROJECT-GUIDE.md`, `docs/AegisSync-SystemArchitecture.md`, `docs/AegisSync-UIBehaviour.md`,
+and `.ai/context/decisions.md`.
+
 Status: implemented first cut; several surface/layout details are now historical. The current WPF
 shell is Jobs-hub centered and no longer uses a prominent left navigation rail or primary Reports
 page, though the underlying ViewModels and report/task inspection surfaces still exist.

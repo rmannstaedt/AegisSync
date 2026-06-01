@@ -112,11 +112,48 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
     public Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default) =>
         PostControlAsync(runId, "resume", cancellationToken);
 
+    public async Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync(BuildSetupDataPath(preview: true, []), cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ClearAllDataPreviewDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync(BuildSetupDataPath(preview: true, targetKinds), cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ClearAllDataPreviewDto>(JsonOptions, cancellationToken))!;
+    }
+
     public async Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _http.DeleteAsync("setup/data", cancellationToken);
+        var response = await _http.DeleteAsync(BuildSetupDataPath(preview: false, []), cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<ClearAllDataResultDto> ClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.DeleteAsync(BuildSetupDataPath(preview: false, targetKinds), cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    private static string BuildSetupDataPath(bool preview, IReadOnlyList<string> targetKinds)
+    {
+        var path = preview ? "setup/data/preview" : "setup/data";
+        if (targetKinds.Count == 0)
+            return path;
+
+        var query = string.Join("&", targetKinds
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => $"target={Uri.EscapeDataString(k)}"));
+        return string.IsNullOrWhiteSpace(query) ? path : $"{path}?{query}";
     }
 
     private async Task<JobControlResult> PostControlAsync(string runId, string verb, CancellationToken ct)

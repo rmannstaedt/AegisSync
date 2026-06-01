@@ -24,6 +24,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
     public string DeepVerificationRoot { get; }
     public InMemoryJobPauseController PauseController { get; }
     public FileSystemJobStore JobStore { get; }
+    public IWizardTaskStore WizardTaskStore { get; }
 
     private MasterHttpHostFixture(
         WebApplication app,
@@ -36,7 +37,8 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         string scratchFolder,
         string deepVerificationRoot,
         InMemoryJobPauseController pauseController,
-        FileSystemJobStore jobStore)
+        FileSystemJobStore jobStore,
+        IWizardTaskStore wizardTaskStore)
     {
         _app = app;
         _tmp = tmp;
@@ -49,6 +51,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         DeepVerificationRoot = deepVerificationRoot;
         PauseController = pauseController;
         JobStore = jobStore;
+        WizardTaskStore = wizardTaskStore;
     }
 
     public static async Task<MasterHttpHostFixture> StartAsync()
@@ -113,6 +116,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
         builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard());
+        builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
         builder.Services.AddSingleton(new ScanService(
             new FileSystemReader(),
             new StreamingSha256HashCalculator(),
@@ -130,9 +134,13 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
         builder.Services.AddSingleton(wizardWorkspace);
-        builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
+        var wizardTaskStore = new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot);
+        var submitQueue = new FileSubmitQueue(submitFolder);
+        builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);
+        builder.Services.AddSingleton<ISubmitPlanReferenceReader>(submitQueue);
         builder.Services.AddSingleton<WizardEngineService>();
         builder.Services.AddSingleton<WizardTaskService>();
+        builder.Services.AddSingleton<SetupDataResetService>();
         builder.Services.AddHostedService<WizardTaskHostedService>();
 
         var app = builder.Build();
@@ -148,7 +156,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
 
         return new MasterHttpHostFixture(
             app, tmp, address, submitFolder, jobsRoot, endpointJobs,
-            profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore);
+            profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore, wizardTaskStore);
     }
 
     public async ValueTask DisposeAsync()

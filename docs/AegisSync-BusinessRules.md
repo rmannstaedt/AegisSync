@@ -237,3 +237,10 @@ mismatches, and actions.
 A submission claim that cannot safely become executable work should be moved out of the active
 submit queue and preserved as either a failed job artifact or a failed-submissions record with a
 clear reason.
+
+### BR-ARTIFACT-005 — Setup cleanup is explicit and scoped
+
+Setup-data cleanup removes AegisSync-owned setup artifacts only after an exact preview. It may clear
+submit records, run-history folders, wizard scratch artifacts, endpoint job/result artifacts,
+profile/job-definition files, and deep-verification reports according to the selected reset areas.
+It must not remove user source or destination folders.

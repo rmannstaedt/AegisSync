@@ -305,6 +305,18 @@ counts, copy bytes, verification bytes, current throughput, recent average throu
 ETA where calculable. The ETA shall be honest about low-confidence samples and shall match the
 current execution model.
 
+### FR-053 — Setup-data cleanup
+
+AegisSync shall provide an explicit setup-data cleanup workflow for development, testing, and
+operational reset scenarios. Before deleting anything, the workflow shall preview the reset areas
+and exact files/folders to be removed.
+
+The cleanup model shall distinguish submit queue records, master job/run history, wizard scratch
+artifacts, endpoint job/result artifacts, saved profile/job-definition files, and deep-verification
+reports. Cleanup shall remove only AegisSync-owned artifacts or configured owned-root contents; it
+shall not remove user source or destination folders. Active wizard tasks shall block cleanup when
+removing their artifacts would be unsafe.
+
 ## 5. GUI requirements
 
 ### GUI-001 — Named job management
@@ -362,6 +374,13 @@ replacement without quarantine, and suspicious mass-change batches.
 ### GUI-011 — Service status
 
 The GUI shall display FIREBIRD master service status and relevant endpoint service availability.
+
+### GUI-012 — Clear setup
+
+The GUI shall expose setup-data cleanup as `Clear setup`. It shall show reset-area summaries, a
+complete list of files/folders that will be removed, application-effect help text, and separate
+`Clear selected` and `Clear all` commands. After a successful clear, the preview shall refresh
+automatically.
 
 ## 6. CLI requirements
 

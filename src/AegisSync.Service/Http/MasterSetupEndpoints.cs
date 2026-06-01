@@ -4,141 +4,194 @@ public static class MasterSetupEndpoints
 {
     public static void MapAll(WebApplication app)
     {
-        app.MapDelete("/setup/data", async (
+        app.MapGet("/setup/data/preview", async (
+            HttpRequest request,
             MasterServiceOptions options,
             WizardWorkspaceOptions workspace,
-            IJobStore jobStore,
-            WizardTaskService wizardTasks,
+            SetupDataResetService resetService,
             CancellationToken ct) =>
         {
-            var activeJobs = await jobStore.ListNonTerminalJobsAsync(ct);
-            if (activeJobs.Count > 0)
+            var result = await resetService.PreviewAsync(
+                new SetupDataResetRequest(BuildClearTargets(options, workspace, ReadRequestedTargetKinds(request))),
+                ct);
+
+            if (!result.Succeeded)
+                return SetupConflict(result.ErrorCode, result.ActiveRunIds, result.ActiveWizardTaskIds, result.Paths);
+
+            return Results.Ok(new ClearAllDataPreviewDto(
+                result.Paths.Select(ToPreviewDto).ToArray()));
+        });
+
+        app.MapDelete("/setup/data", async (
+            HttpRequest request,
+            MasterServiceOptions options,
+            WizardWorkspaceOptions workspace,
+            SetupDataResetService resetService,
+            CancellationToken ct) =>
+        {
+            var result = await resetService.ResetAsync(
+                new SetupDataResetRequest(BuildClearTargets(options, workspace, ReadRequestedTargetKinds(request))),
+                ct);
+
+            if (!result.Succeeded)
             {
                 return Results.Conflict(new
                 {
-                    error = "active-jobs-present",
-                    runIds = activeJobs.Select(j => j.RunId).ToArray()
+                    error = result.ErrorCode,
+                    runIds = result.ActiveRunIds,
+                    taskIds = result.ActiveWizardTaskIds,
+                    paths = result.Paths.Select(p => new
+                    {
+                        p.Name,
+                        p.Path,
+                        status = p.Status.ToString(),
+                        p.Reason
+                    }).ToArray()
                 });
             }
 
-            wizardTasks.ClearAll();
-
-            var roots = BuildClearRoots(options, workspace);
-            var unsafeRoots = roots.Where(r => !IsSafeClearRoot(r.Path)).ToArray();
-            if (unsafeRoots.Length > 0)
-            {
-                return Results.BadRequest(new
-                {
-                    error = "unsafe-clear-root",
-                    paths = unsafeRoots.Select(r => new { r.Name, r.Path }).ToArray()
-                });
-            }
-
-            var results = new List<ClearDataPathResultDto>(roots.Count);
-            foreach (var root in roots)
-            {
-                ct.ThrowIfCancellationRequested();
-                results.Add(ClearDirectoryContents(root.Name, root.Path));
-            }
-
-            return Results.Ok(new ClearAllDataResultDto(results));
+            return Results.Ok(new ClearAllDataResultDto(
+                result.Paths.Select(ToDto).ToArray()));
         });
     }
 
-    private static IReadOnlyList<ClearRoot> BuildClearRoots(
+    private static IReadOnlyList<SetupDataResetTarget> BuildClearTargets(
         MasterServiceOptions options,
-        WizardWorkspaceOptions workspace)
+        WizardWorkspaceOptions workspace,
+        IReadOnlySet<string> requestedTargetKinds)
     {
-        var roots = new List<ClearRoot>
+        var targets = new List<SetupDataResetTarget>
         {
-            new("Submit queue", options.SubmitFolder),
-            new("Jobs", options.JobsRoot),
-            new("Scratch", workspace.ResolveScratchFolder())
+            Target(
+                "Submit queue",
+                options.SubmitFolder,
+                SetupDataResetTargetKind.SubmitQueue,
+                SubmitProtocol.DefaultSubmitFolder),
+            Target(
+                "Jobs",
+                options.JobsRoot,
+                SetupDataResetTargetKind.JobsRoot,
+                FileSystemJobStore.DefaultRoot),
+            Target(
+                "Scratch",
+                workspace.ResolveScratchFolder(),
+                SetupDataResetTargetKind.WizardScratch,
+                Path.Combine(FileSystemJobStore.DefaultRoot, "WizardScratch"),
+                ProgramDataAegisSyncRoot("WizardScratch"))
         };
 
         if (!string.IsNullOrWhiteSpace(options.EndpointJobsFolder))
-            roots.Add(new ClearRoot("Endpoint jobs", options.EndpointJobsFolder));
-        if (!string.IsNullOrWhiteSpace(options.ProfilesFolder))
-            roots.Add(new ClearRoot("Profiles", options.ProfilesFolder));
-        if (!string.IsNullOrWhiteSpace(workspace.DeepVerificationRoot))
-            roots.Add(new ClearRoot("Deep verification reports", workspace.ResolveDeepVerificationRoot()));
+        {
+            targets.Add(Target(
+                "Endpoint jobs",
+                options.EndpointJobsFolder,
+                SetupDataResetTargetKind.EndpointJobsRoot,
+                ProgramDataAegisSyncRoot("EndpointJobs")));
+        }
 
-        return roots
+        if (!string.IsNullOrWhiteSpace(options.ProfilesFolder))
+        {
+            targets.Add(Target(
+                "Profiles",
+                options.ProfilesFolder,
+                SetupDataResetTargetKind.Profiles,
+                ProgramDataAegisSyncRoot("Profiles")));
+        }
+
+        if (!string.IsNullOrWhiteSpace(workspace.DeepVerificationRoot))
+        {
+            targets.Add(Target(
+                "Deep verification reports",
+                workspace.ResolveDeepVerificationRoot(),
+                SetupDataResetTargetKind.DeepVerificationReports,
+                ProgramDataAegisSyncRoot("DeepVerification")));
+        }
+
+        var filtered = requestedTargetKinds.Count == 0
+            ? targets
+            : targets
+                .Where(t => requestedTargetKinds.Contains(t.Kind.ToString()))
+                .ToList();
+
+        return filtered
             .Where(r => !string.IsNullOrWhiteSpace(r.Path))
-            .Select(r => r with { Path = Path.GetFullPath(r.Path) })
             .GroupBy(r => r.Path, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
             .ToArray();
     }
 
-    private static bool IsSafeClearRoot(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return false;
-        if (!Path.IsPathFullyQualified(path))
-            return false;
+    private static IReadOnlySet<string> ReadRequestedTargetKinds(HttpRequest request) =>
+        request.Query.TryGetValue("target", out var values)
+            ? values
+                .Where(v => !string.IsNullOrWhiteSpace(v))
+                .Select(v => v!)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var fullPath = Path.GetFullPath(path);
-        var root = Path.GetPathRoot(fullPath);
-        if (string.IsNullOrWhiteSpace(root))
-            return false;
-        if (string.Equals(
-            fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
+    private static SetupDataResetTarget Target(
+        string name,
+        string path,
+        SetupDataResetTargetKind kind,
+        params string[] knownOwnedRoots) =>
+        new(
+            name,
+            Path.GetFullPath(path),
+            kind,
+            knownOwnedRoots.Any(root => PathsEqual(path, root)));
 
-        var protectedRoots = new[]
-        {
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+    private static string ProgramDataAegisSyncRoot(string child) =>
+        Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)
-        };
+            "AegisSync",
+            child);
 
-        return !protectedRoots.Any(protectedRoot =>
-            !string.IsNullOrWhiteSpace(protectedRoot) &&
-            string.Equals(
-                fullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                Path.GetFullPath(protectedRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                StringComparison.OrdinalIgnoreCase));
-    }
+    private static bool PathsEqual(string left, string right) =>
+        string.Equals(
+            TrimSeparators(Path.GetFullPath(left)),
+            TrimSeparators(Path.GetFullPath(right)),
+            StringComparison.OrdinalIgnoreCase);
 
-    private static ClearDataPathResultDto ClearDirectoryContents(string name, string path)
-    {
-        var wasPresent = Directory.Exists(path);
-        var deleted = 0;
+    private static string TrimSeparators(string path) =>
+        path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-        if (wasPresent)
+    private static ClearDataPathResultDto ToDto(SetupDataResetPathResult result) =>
+        new(
+            result.Name,
+            result.Path,
+            result.WasPresent,
+            result.DeletedEntries,
+            result.Status.ToString(),
+            result.Reason);
+
+    private static ClearDataPathPreviewDto ToPreviewDto(SetupDataResetPathPreview preview) =>
+        new(
+            preview.Name,
+            preview.Path,
+            preview.Kind.ToString(),
+            preview.Mode?.ToString() ?? "",
+            preview.Status.ToString(),
+            preview.WasPresent,
+            preview.Entries
+                .Select(e => new ClearDataPreviewEntryDto(e.Path, e.Kind.ToString()))
+                .ToArray(),
+            preview.Reason);
+
+    private static IResult SetupConflict(
+        string? errorCode,
+        IReadOnlyList<string> runIds,
+        IReadOnlyList<string> taskIds,
+        IReadOnlyList<SetupDataResetPathPreview> paths) =>
+        Results.Conflict(new
         {
-            foreach (var file in Directory.EnumerateFiles(path))
+            error = errorCode,
+            runIds,
+            taskIds,
+            paths = paths.Select(p => new
             {
-                File.SetAttributes(file, FileAttributes.Normal);
-                File.Delete(file);
-                deleted++;
-            }
-
-            foreach (var directory in Directory.EnumerateDirectories(path))
-            {
-                ResetAttributes(directory);
-                Directory.Delete(directory, recursive: true);
-                deleted++;
-            }
-        }
-
-        Directory.CreateDirectory(path);
-        return new ClearDataPathResultDto(name, path, wasPresent, deleted);
-    }
-
-    private static void ResetAttributes(string directory)
-    {
-        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
-            File.SetAttributes(file, FileAttributes.Normal);
-        foreach (var child in Directory.EnumerateDirectories(directory, "*", SearchOption.AllDirectories))
-            File.SetAttributes(child, FileAttributes.Normal);
-        File.SetAttributes(directory, FileAttributes.Normal);
-    }
-
-    private sealed record ClearRoot(string Name, string Path);
+                p.Name,
+                p.Path,
+                status = p.Status.ToString(),
+                p.Reason
+            }).ToArray()
+        });
 }

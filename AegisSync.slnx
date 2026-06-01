@@ -12,6 +12,7 @@
     <File Path="docs/AegisSync-Design.md" />
     <File Path="docs/AegisSync-Requirements.md" />
     <File Path="docs/AegisSync-SystemArchitecture.md" />
+    <File Path="docs/AegisSync-ResumeRecoveryDesign.md" />
     <File Path="docs/AegisSync-ImplementationPlan.md" />
     <File Path="docs/AegisSync-NumberedRules-Index.md" />
     <File Path="docs/AegisSync-BusinessRules.md" />
@@ -20,7 +21,6 @@
     <File Path="docs/AegisSync-QualityRequirements.md" />
     <File Path="docs/AegisSync-UIBehaviour.md" />
     <File Path="docs/AegisSync-UIConcept.md" />
-    <File Path="docs/AegisSync-UIDesignGuide-SyncFolderViews.md" />
   </Folder>
   
   <Folder Name="/.ai/" />
@@ -29,9 +29,13 @@
     <File Path=".ai/context/architecture.md" />
     <File Path=".ai/context/decisions.md" />
     <File Path=".ai/context/HANDOFF.md" />
-    <File Path=".ai/context/phase7-resume-design.md" />
-    <File Path=".ai/context/phase8-ui-control-channel-design.md" />
     <File Path=".ai/context/progress.md" />
+  </Folder>
+
+  <Folder Name="/.ai/archive/phase-notes/">
+    <File Path=".ai/archive/phase-notes/phase7-resume-design.md" />
+    <File Path=".ai/archive/phase-notes/phase8-ui-control-channel-design.md" />
+    <File Path=".ai/archive/phase-notes/phase9.1-architecture-review.md" />
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/">
@@ -40,7 +44,10 @@
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/active/">
+    <File Path=".ai/implementation-plans/active/2026-05-31-live-progress-projection-plan.md" />
+    <File Path=".ai/implementation-plans/active/2026-05-31-plan-review-presentation-decomposition-plan.md" />
     <File Path=".ai/implementation-plans/active/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md" />
+    <File Path=".ai/implementation-plans/active/2026-05-31-staged-execution-scheduling-boundaries-plan.md" />
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/completed/">

@@ -53,13 +53,15 @@ If the task touches WPF profile editing, folder-pair editing, plan-review grids,
 report viewing, or UI state, also read:
 
 - `.ai/standards/ui-mechanics.md`, if it exists
-- the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`, and `docs/AegisSync-UIBehaviour.md`
+- the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`,
+  `docs/AegisSync-UIBehaviour.md`, and `docs/AegisSync-UIConcept.md`
 
 If the task touches services, jobs, endpoint communication, staging, ready markers, verification, finalization, failed payloads,
 endpoint trust, optional restricted-path policy, suspicious-batch guards, or resumability, also read:
 
 - `.ai/standards/service-and-job-design.md`, if it exists
 - `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-ResumeRecoveryDesign.md`
 - the service/job sections of `docs/AegisSync-Design.md` and `docs/AegisSync-SafetyRequirements.md`
 
 ## Skills

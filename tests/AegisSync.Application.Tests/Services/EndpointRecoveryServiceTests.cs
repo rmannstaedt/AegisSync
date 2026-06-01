@@ -1,7 +1,7 @@
 namespace AegisSync.Application.Tests;
 
 // Phase 7: tests the endpoint-host startup recovery decision table from
-// .ai/context/phase7-resume-design.md §5. No time-based heuristics — every decision is
+// docs/AegisSync-ResumeRecoveryDesign.md §5. No time-based heuristics — every decision is
 // driven by explicit durable state (folder placement, marker presence, payload presence,
 // operation-registry activity).
 public sealed class EndpointRecoveryServiceTests

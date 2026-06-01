@@ -95,7 +95,7 @@ public partial class JobsListViewModel : ObservableObject
                 IsLoading = false;
             }
 
-            IsRunsLoading = profiles.Count > 0;
+            IsRunsLoading = isInitialLoad && profiles.Count > 0;
 
             var profileDetails = await LoadProfileDetailsAsync(profiles, ct);
             var jobs = await _client.ListJobsAsync(ct);

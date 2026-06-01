@@ -135,20 +135,21 @@ verification passes, and no stop condition applies.
 
 ## Runner State
 
-Next stage: Stage 1 — Move Reset Policy to Application
-Last runner update: None yet
+Next stage: Stage 2 — Ownership Markers and Empty Owned Root Deletion
+Last runner update: 2026-05-31 — Stage 1 completed with the suggested defaults approved by the user.
 
 Stage statuses:
 
-- Stage 1 — Pending
+- Stage 1 — Completed
 - Stage 2 — Pending
 - Stage 3 — Pending
 - Stage 4 — Pending
 - Stage 5 — Pending
 - Stage 6 — Pending
 
-Runner note: Stage 1 is blocked until the open questions that affect HTTP status mapping,
-default-root ownership, and empty-root deletion timing are answered or explicitly deferred.
+Runner note: Stage 1 used `409 Conflict` for reset blocks, treats only known operational defaults
+as owned roots before marker support, treats other valid configured paths as containers with
+owned-artifact cleanup only, and defers root-folder deletion to Stage 2 marker proof.
 
 ## Open Questions Requiring User Input
 
@@ -191,7 +192,7 @@ Stop for user review before proceeding when a stage:
 ## Stage 1 — Move Reset Policy to Application
 
 Stage type: Implementation
-Status: Pending
+Status: Completed
 Recommended implementation run size: one focused run
 
 User input required before this stage:
@@ -306,16 +307,100 @@ nonterminal task handling.
 
 ### Runner completion/update
 
-- Completed on:
+- Completed on: 2026-05-31
 - Files changed:
+  - `src/AegisSync.Application/Models/SetupDataResetModels.cs`
+  - `src/AegisSync.Application/Ports/ISetupDataCleaner.cs`
+  - `src/AegisSync.Application/Services/SetupDataResetService.cs`
+  - `src/AegisSync.Application/Ports/IMasterControlClient.cs`
+  - `src/AegisSync.Infrastructure/Control/HttpMasterControlClient.cs`
+  - `src/AegisSync.Infrastructure/Setup/FileSystemSetupDataCleaner.cs`
+  - `src/AegisSync.Presentation/ViewModels/SettingsViewModel.cs`
+  - `src/AegisSync.Presentation.Wpf/SetupWindow.xaml`
+  - `src/AegisSync.Presentation.Wpf/SetupWindow.xaml.cs`
+  - `src/AegisSync.Service/Http/MasterSetupEndpoints.cs`
+  - `src/AegisSync.Service/Program.cs`
+  - `tests/AegisSync.Presentation.Tests/Fakes/FakeMasterControlClient.cs`
+  - `tests/AegisSync.Presentation.Tests/SettingsViewModelTests.cs`
+  - `tests/AegisSync.Application.Tests/Services/SetupDataResetServiceTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Setup/FileSystemSetupDataCleanerTests.cs`
+  - `tests/AegisSync.Service.Tests/MasterEngineHttpContractTests.cs`
+  - `tests/AegisSync.Service.Tests/MasterHttpHostFixture.cs`
 - Implementation summary:
+  - Added `SetupDataResetService` in Application to own reset policy, target classification,
+    active job rejection, active wizard-task rejection, and per-target reset outcomes.
+  - Added `ISetupDataCleaner` as the narrow Application port for concrete deletion mechanics.
+  - Added `FileSystemSetupDataCleaner` in Infrastructure with two cleanup modes:
+    owned-root content clearing and container-safe owned-artifact cleanup.
+  - Added a non-destructive setup-data preview path that enumerates the exact files/folders the
+    cleaner would remove, using the same target classification and cleanup rules as reset.
+  - Updated the WPF Clear setup dialog to show reset areas and the full removal list before
+    confirmation, with separate `Clear selected` and `Clear all` actions.
+  - Refreshed the Clear setup preview automatically after successful `Clear selected` or `Clear all`
+    actions so the dialog shows the remaining setup data instead of an empty stale state.
+  - Added reset-area tooltips that describe each area and its clear effect, and synchronized
+    reset-area checkbox selection with highlighted matching preview entries.
+  - Expanded reset-area tooltips to describe application effects for Submit queue, Jobs,
+    Scratch, Endpoint jobs, Profiles, and Deep verification reports, including what each area
+    does not remove.
+  - Added reference-aware Scratch artifact cleanup to wizard-task cleanup: terminal task cleanup
+    removes unreferenced root manifest/plan artifacts while retaining Scratch plans still referenced
+    by submit-queue records.
+  - Increased the initial Reset areas pane height and added a draggable splitter between Reset
+    areas and the file/folder preview list.
+  - Reduced `MasterSetupEndpoints` to request construction and HTTP response mapping.
+  - Preserved `DELETE /setup/data` as the entry point and extended path DTOs with status/reason
+    fields while keeping existing fields compatible.
+  - Registered the reset service and cleaner in the master service composition root and service
+    test host fixture.
 - Tests added or updated:
+  - Added Application tests for nonterminal job rejection, nonterminal wizard-task rejection,
+    known-owned-root classification, container/artifact-only classification, unsafe root
+    rejection, per-target cleaner outcome projection, and reset-preview projection.
+  - Added Infrastructure tests proving owned roots are cleared without deleting the root,
+    containers preserve unrelated files, job artifact directories are deleted only when proven by
+    `job.json`, setup previews enumerate exact entries without deleting them, and missing
+    containers are non-errors.
+  - Updated Service HTTP tests for artifact-based setup cleanup, reset preview, selected-area
+    cleanup, and active wizard-task rejection coverage.
+  - Added Service HTTP coverage proving wizard-task cleanup removes unreferenced Scratch artifacts
+    and preserves Scratch plans referenced by pending submit records.
+  - Added Presentation coverage for setup-data preview rows and selected-area clear requests shown
+    to the UI, plus reset-area tooltip scope and application-effect text.
 - Verification run:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false`
+  - `dotnet build AegisSync.slnx -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false`
+    on 2026-06-01 after tooltip refinements: 129 passed.
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+    on 2026-06-01 after tooltip refinements: passed with 0 warnings and 0 errors.
 - Verification result:
+  - Application tests passed: 270 passed.
+  - Infrastructure tests passed: 95 passed, 1 skipped.
+  - Service tests passed: 41 passed.
+  - Presentation tests passed: 124 passed.
+  - WPF tests passed with 0 failures; 2 UI smoke tests skipped by default environment gate.
+  - Full solution build passed with 0 warnings and 0 errors.
 - Deviations from plan:
+  - Stage 1 does not call `WizardTaskService.ClearAll`; it rejects nonterminal wizard tasks and
+    clears terminal task artifacts through the cleaner as part of scratch/container cleanup.
+  - Valid non-default configured paths are treated as containers and only category-specific owned
+    artifacts are removed. They are not treated as owned roots before marker support.
 - New risks or assumptions:
+  - Container-mode cleanup is intentionally conservative and may leave empty structural folders
+    such as endpoint `incoming/` behind until marker/root ownership support is added.
+  - Endpoint job cleanup currently removes ready markers and completed/failed result directories
+    proven by expected result/failure artifact names; broader endpoint working-area cleanup should
+    wait for marker or durable ownership proof.
 - New open questions:
+  - Stage 2 should confirm the exact ownership-marker schema before implementing
+    `.aegissync-owned-root.json`.
 - Next recommended stage:
+  - Stop for review, then proceed to Stage 2 — Ownership Markers and Empty Owned Root Deletion.
 
 ## Stage 2 — Ownership Markers and Empty Owned Root Deletion
 

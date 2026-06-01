@@ -1,7 +1,7 @@
 namespace AegisSync.Domain;
 
 // Per-claim endpoint event kinds. Written into the per-claim event log alongside the
-// ready marker. See .ai/context/phase7-resume-design.md §4.1.
+// ready marker. See docs/AegisSync-ResumeRecoveryDesign.md §4.
 public enum EndpointEventKind
 {
     Claimed,

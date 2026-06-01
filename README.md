@@ -58,7 +58,7 @@ AEGIS
 - Jobs have explicit terminal outcomes, including `Failed` for automatic safety failures or action failures.
 - Two-way sync requires stored baseline state and is not an initial feature.
 
-## Suggested solution structure
+## Current solution structure
 
 ```text
 AegisSync.slnx
@@ -68,15 +68,18 @@ src/
   AegisSync.Application/
   AegisSync.Infrastructure/
   AegisSync.Cli/
-  AegisSync.Service/             (Phase 6; console-runnable master/endpoint host)
-  AegisSync.Presentation/        (Phase 8; ViewModels, no WPF dependency)
-  AegisSync.Presentation.Wpf/    (Phase 8; WPF executable and composition root)
+  AegisSync.Service/             (console-runnable master/endpoint host)
+  AegisSync.Service.Endpoint/    (Visual Studio endpoint launch helper)
+  AegisSync.Presentation/        (ViewModels, no WPF dependency)
+  AegisSync.Presentation.Wpf/    (WPF executable and composition root)
 
 tests/
   AegisSync.Domain.Tests/
   AegisSync.Application.Tests/
   AegisSync.Infrastructure.Tests/
+  AegisSync.Cli.Tests/
   AegisSync.Presentation.Tests/
+  AegisSync.Presentation.Wpf.Tests/
   AegisSync.Service.Tests/
 
 docs/
@@ -85,12 +88,15 @@ docs/
   AegisSync-Requirements.md
   AegisSync-ImplementationPlan.md
   AegisSync-SystemArchitecture.md
+  AegisSync-ResumeRecoveryDesign.md
   AegisSync-CliReference.md
+  AegisSync-Performance-Evaluation-Design.md
   AegisSync-NumberedRules-Index.md
   AegisSync-BusinessRules.md
   AegisSync-SafetyRequirements.md
   AegisSync-QualityRequirements.md
   AegisSync-UIBehaviour.md
+  AegisSync-UIConcept.md
 
 .ai/
   context/
@@ -123,6 +129,11 @@ operating-system abstractions, and endpoint job stores. Infrastructure implement
 
 Windows service host for master and endpoint roles. During development it should also be runnable as a console process.
 
+### `AegisSync.Service.Endpoint`
+
+Visual Studio launch helper used by `AegisSync.slnLaunch` to start a second service process with endpoint arguments while
+`AegisSync.Service` starts the master role. It links the shared service-host sources and is not a separate production endpoint architecture.
+
 ### `AegisSync.Cli`
 
 Command-line tool for development, diagnostics, automation, and isolated engine workflows.
@@ -147,19 +158,28 @@ Target framework:
 Build the solution:
 
 ```powershell
-dotnet build AegisSync.slnx
+dotnet build AegisSync.slnx -nodeReuse:false
 ```
 
 Run tests:
 
 ```powershell
-dotnet test AegisSync.slnx
+dotnet test AegisSync.slnx -nodeReuse:false
+```
+
+WPF UI automation tests live in `tests\AegisSync.Presentation.Wpf.Tests`. They launch the real WPF executable plus
+master/endpoint service-host processes, so they are opt-in and skipped by the normal solution test run unless explicitly enabled:
+
+```powershell
+$env:AEGISSYNC_RUN_UI_TESTS = "1"
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
+Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
 ```
 
 If an app or service locks output files during development, stop the process or build to a temporary output directory:
 
 ```powershell
-dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
 ```
 
 ## Use the current solution
@@ -206,7 +226,7 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 2. **Service-based execution**: introduce the FIREBIRD master service, durable approved jobs, job-level resume, and service-owned execution.
 3. **Endpoint verification**: introduce the AEGIS endpoint service, staged payloads, ready markers, local hashing, verified finalization,
    and failure artifacts.
-4. **WPF control surface**: manage profiles, folder pairs, compare, plan review, job approval, monitoring, and reports.
+4. **WPF control surface**: manage profiles, folder pairs, compare, plan review, job approval, monitoring, reports, and explicit setup-data cleanup.
 5. **Deep verification, progress, and hardening**: deep checksums, live copy/verify throughput,
    cautious ETA, fail-closed artifact parsing, durable failed-submission records, cleanup policy,
    cancellation, pause/resume polish, and report history.
@@ -220,10 +240,12 @@ hardening, suspicious-plan guards, deep verification from CLI/WPF, and Phase 9.1
 progress/ETA are implemented for the current product surface. Recent safety hardening also added
 strict plan/profile enum parsing, terminal `Failed` job status, source-checksum proof before staged
 execution, case-only name-conflict report actions, durable failed-submission artifacts, streaming
-directory enumeration, and CLI `execute` job-status persistence. The primary GUI review surface now
-prepares all enabled folder pairs, presents one combined run-level review, and starts execution
-with a final `Run` command after approval. The next planned product slices are Phase 9.2
+directory enumeration, reference-aware scratch cleanup, explicit previewed `Clear setup`, and CLI
+`execute` job-status persistence. The primary GUI review surface now prepares all enabled folder
+pairs, presents one combined run-level review, and starts execution with a final `Run` command after
+approval. The next planned product slices are Phase 9.2
 destination-space preflight scheduling and Phase 9.3 bounded concurrent staged execution.
+Active implementation plans, when present, live under `.ai/implementation-plans/active/`.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation
@@ -234,13 +256,16 @@ See `.ai/context/progress.md` for the up-to-date breakdown and current limitatio
 - `docs/AegisSync-Requirements.md` — functional, safety, GUI, CLI, data, and non-functional requirements.
 - `docs/AegisSync-ImplementationPlan.md` — staged implementation plan.
 - `docs/AegisSync-SystemArchitecture.md` — runtime topology, service roles, transfer lifecycle, and resumability.
+- `docs/AegisSync-ResumeRecoveryDesign.md` — durable resume/recovery model and no-time-based stale classification rules.
 - `docs/AegisSync-CliReference.md` — user-facing reference for the current `aegissync` CLI commands.
+- `docs/AegisSync-Performance-Evaluation-Design.md` — live execution progress, throughput, ETA, and future performance history design.
 - `docs/AegisSync-NumberedRules-Index.md` — index of numbered rule catalogs.
 - `docs/AegisSync-BusinessRules.md` — stable product and workflow rules.
 - `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.
 - `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability,
   and operational quality requirements.
 - `docs/AegisSync-UIBehaviour.md` — stable UI behaviour independent of exact screen layout.
+- `docs/AegisSync-UIConcept.md` — current WPF product-shape and plan-review concept.
 
 ## Development philosophy
 

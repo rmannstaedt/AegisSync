@@ -122,13 +122,25 @@ public static class SubmitProtocol
 
 public sealed record ClaimedSubmitRequest(SubmitRequest Request, string ProcessingPath);
 
-public sealed class FileSubmitQueue
+public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
 {
     private const string FailedSubmissionsDir = "failed-submissions";
 
     private readonly string _submitFolder;
 
     public FileSubmitQueue(string submitFolder) => _submitFolder = submitFolder;
+
+    public IReadOnlySet<string> ListReferencedPlanPaths()
+    {
+        var planPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!Directory.Exists(_submitFolder))
+            return planPaths;
+
+        foreach (var path in EnumerateSubmitReferenceFiles())
+            AddReferencedPlanPath(path, planPaths);
+
+        return planPaths;
+    }
 
     public IReadOnlyList<string> ListPendingSubmitFiles()
     {
@@ -269,6 +281,43 @@ public sealed class FileSubmitQueue
         await JsonSerializer.SerializeAsync(stream, failure, SubmitProtocol.WriteOptions, cancellationToken);
 
         return failureDir;
+    }
+
+    private IEnumerable<string> EnumerateSubmitReferenceFiles()
+    {
+        foreach (var path in Directory.EnumerateFiles(_submitFolder, "*.submit.json"))
+            yield return path;
+        foreach (var path in Directory.EnumerateFiles(_submitFolder, "*.processing.json"))
+            yield return path;
+
+        var failedRoot = Path.Combine(_submitFolder, FailedSubmissionsDir);
+        if (!Directory.Exists(failedRoot))
+            yield break;
+
+        foreach (var path in Directory.EnumerateFiles(failedRoot, "failure.json", SearchOption.AllDirectories))
+            yield return path;
+    }
+
+    private static void AddReferencedPlanPath(string jsonPath, ISet<string> planPaths)
+    {
+        try
+        {
+            using var stream = File.OpenRead(jsonPath);
+            using var document = JsonDocument.Parse(stream);
+            if (!document.RootElement.TryGetProperty("planPath", out var planPathElement) ||
+                planPathElement.ValueKind != JsonValueKind.String)
+            {
+                return;
+            }
+
+            var planPath = planPathElement.GetString();
+            if (!string.IsNullOrWhiteSpace(planPath))
+                planPaths.Add(Path.GetFullPath(planPath));
+        }
+        catch
+        {
+            // Best effort reference discovery; unreadable claims are handled by submit recovery.
+        }
     }
 
     private static string CreateUniqueFailureDirectory(string failedRoot, string? preferredId)

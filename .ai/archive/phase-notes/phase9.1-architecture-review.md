@@ -1,5 +1,8 @@
 # Phase 9.1 Architecture Review - Live Execution Progress and ETA
 
+Archived: focused review artifact from the Phase 9.1 work. Current progress behavior belongs in
+`docs/PROJECT-GUIDE.md`, `docs/AegisSync-ImplementationPlan.md`, and `.ai/context/progress.md`.
+
 Date: 2026-05-29
 
 Scope: focused review for Phase 9.1 live execution progress, current/rolling MB/s, and ETA. This is not a full-system architecture review.

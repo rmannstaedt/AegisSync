@@ -25,6 +25,11 @@ Recent code-review hardening is also in the current tree:
   each directory level. This affects scan/manifest-driven workflows such as review/preflight input
   generation and deep verification; it is not the copy loop itself.
 - CLI `execute` persists `job.json` as `Running` and then as the terminal outcome.
+- WPF `Clear setup` previews exact setup-data artifacts before removal, supports selected/all
+  clearing, explains application effects, blocks active wizard-task cleanup, auto-refreshes after
+  clearing, and does not remove source or destination folders.
+- Wizard-task cleanup garbage-collects unreferenced scratch manifests/plans while preserving plans
+  referenced by pending, claimed, or failed submit records.
 
 The repository was clean at the start of the 2026-05-31 documentation refresh.
 
@@ -66,6 +71,9 @@ The repository was clean at the start of the 2026-05-31 documentation refresh.
   of changing when another job/run is selected.
 - Wizard task and report list ViewModels/views still exist, but they are supporting/contextual
   surfaces rather than the primary left-pane navigation model.
+- Runtime details exposes `Clear setup` for explicit previewed cleanup of submit queue records,
+  job/run history, scratch artifacts, endpoint job/result artifacts, saved profiles, and
+  deep-verification reports.
 
 ## CLI Surface Today
 

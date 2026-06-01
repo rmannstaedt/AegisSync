@@ -434,6 +434,9 @@ stage or follow-up step.
 If implementation may change ownership, dependency direction, runtime topology, or major workflow boundaries, the
 implementation plan should include an `architecture-review` stage or follow-up step.
 
+When writing, modifying or moving implementation plans, make sure they surface in Visual Studio in the proper context
+and are easily accessible to the user during implementation.
+
 ## Output Format
 
 Provide:

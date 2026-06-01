@@ -148,6 +148,17 @@ into a larger resizable window while preserving the same selection and plan-revi
 expand/collapse mouse targets should include the icon and nearby leading whitespace, not only the
 exact glyph pixels.
 
+### UI-PLAN-009 — Folder ownership is explicit
+
+Plan review must not rely on indentation alone to show which folder owns a file. Grouped and tree
+views should keep the owning folder path visible through folder rows, current folder headers,
+details text, or explanatory hover text. Missing files and folders should be shown explicitly as
+`<not present>`.
+
+AegisSync should avoid tri-state checkbox folder trees for the primary review surface. They are too
+easy to misread in a safety-critical plan review. If future inclusion/exclusion controls are added,
+they should use explicit per-action choices and clear explanation.
+
 ## Execution control behaviour
 
 ### UI-EXEC-001 — Execution starts only from an approved plan
@@ -269,6 +280,32 @@ affected counts before the user can change, cancel, or run the plan. A wizard-re
 final `Run` command is pressed may carry that operator decision to the master as the human escalation
 for the guard; direct/manual submissions remain blocked unless they have an explicit safety approval
 and must surface the concrete guard findings.
+
+## Setup cleanup behaviour
+
+### UI-SETUP-001 — Clear setup is explicit and previewed
+
+The `Clear setup` surface must preview the exact AegisSync setup-data files and folders that will
+be removed before clearing anything. The UI should show both reset-area summaries and the complete
+file/folder list.
+
+### UI-SETUP-002 — Selected areas control listed files
+
+Checking a reset area selects that area's listed files/folders for clearing. Unchecking the area
+deselects them. `Clear selected` clears only checked reset areas; `Clear all` clears all reset
+areas shown by the preview.
+
+### UI-SETUP-003 — Application effect is explained
+
+Each reset area should explain what it contains and what removing it does to the application. The
+text should distinguish saved job definitions, run history, scratch preparation artifacts, submit
+queue records, endpoint result artifacts, and deep-verification reports.
+
+### UI-SETUP-004 — Cleanup is conservative
+
+The UI must not imply that source or destination folders will be removed. Active wizard tasks should
+block cleanup of affected setup data. After a successful clear, the preview should refresh
+automatically so the dialog does not show stale or blank state.
 
 ## Report behaviour
 

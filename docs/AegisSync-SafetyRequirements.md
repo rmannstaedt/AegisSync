@@ -202,3 +202,9 @@ or deletion of job/staging/report artifacts without explicit approval.
 ### SR-OPS-004 — Generated output is not source
 
 Do not modify generated build output as if it were source.
+
+### SR-OPS-005 — Setup-data cleanup is previewed and conservative
+
+Setup-data cleanup must preview exact files and folders before deletion. Cleanup must be scoped to
+AegisSync-owned artifacts or explicitly configured owned-root contents, must not remove source or
+destination folders, and must block when active wizard tasks make cleanup unsafe.

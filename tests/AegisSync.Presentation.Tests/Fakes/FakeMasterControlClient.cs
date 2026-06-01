@@ -29,7 +29,21 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<string> CancelCalls { get; } = [];
     public List<string> PauseCalls { get; } = [];
     public List<string> ResumeCalls { get; } = [];
+    public int PreviewClearAllDataCalls { get; private set; }
     public int ClearAllDataCalls { get; private set; }
+    public List<IReadOnlyList<string>> PreviewClearAllDataTargetKindCalls { get; } = [];
+    public List<IReadOnlyList<string>> ClearAllDataTargetKindCalls { get; } = [];
+    public ClearAllDataPreviewDto ClearAllDataPreview { get; set; } = new(
+    [
+        new ClearDataPathPreviewDto(
+            "Jobs",
+            @"C:\jobs",
+            "JobsRoot",
+            "OwnedRootContents",
+            "WouldDelete",
+            WasPresent: true,
+            [new ClearDataPreviewEntryDto(@"C:\jobs\run-1", "Directory")])
+    ]);
     public TaskCompletionSource? ListJobsDelayGate { get; set; }
     public TaskCompletionSource? ListJobsRequestedSignal { get; set; }
 
@@ -126,6 +140,21 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(new JobControlResult(runId, "resumed", false, false));
     }
 
+    public Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default)
+    {
+        PreviewClearAllDataCalls++;
+        return Task.FromResult(ClearAllDataPreview);
+    }
+
+    public Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default)
+    {
+        PreviewClearAllDataCalls++;
+        PreviewClearAllDataTargetKindCalls.Add(targetKinds.ToArray());
+        return Task.FromResult(FilterPreview(targetKinds));
+    }
+
     public Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
     {
         ClearAllDataCalls++;
@@ -143,6 +172,30 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         [
             new ClearDataPathResultDto("Jobs", @"C:\jobs", WasPresent: true, DeletedEntries: 1)
         ]));
+    }
+
+    public Task<ClearAllDataResultDto> ClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default)
+    {
+        ClearAllDataCalls++;
+        ClearAllDataTargetKindCalls.Add(targetKinds.ToArray());
+        return Task.FromResult(new ClearAllDataResultDto(
+            FilterPreview(targetKinds).Paths
+                .Select(p => new ClearDataPathResultDto(p.Name, p.Path, p.WasPresent, p.Entries.Count))
+                .ToArray()));
+    }
+
+    private ClearAllDataPreviewDto FilterPreview(IReadOnlyList<string> targetKinds)
+    {
+        var selected = targetKinds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (selected.Count == 0)
+            return ClearAllDataPreview;
+
+        return new ClearAllDataPreviewDto(
+            ClearAllDataPreview.Paths
+                .Where(p => selected.Contains(p.Kind))
+                .ToArray());
     }
 
     // ── Phase 8.1 ────────────────────────────────────────────────────────────

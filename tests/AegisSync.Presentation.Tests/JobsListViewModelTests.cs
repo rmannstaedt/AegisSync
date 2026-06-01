@@ -127,6 +127,33 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_NeverRunDefinitionAfterInitialLoad_DoesNotBlinkRunsLoadingOverlay()
+    {
+        var client = new FakeMasterControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        Assert.Empty(vm.SelectedDefinition!.Runs);
+        Assert.False(vm.IsRunsLoading);
+
+        client.ListJobsDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var refresh = vm.RefreshAsync();
+        await client.ListJobsRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.False(vm.IsRunsLoading);
+        Assert.Empty(vm.SelectedDefinition.Runs);
+
+        client.ListJobsDelayGate.SetResult();
+        await refresh;
+
+        Assert.False(vm.IsRunsLoading);
+        Assert.Empty(vm.SelectedDefinition.Runs);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsDeepVerificationTasksAsRunsForDefinition()
     {
         var client = new FakeMasterControlClient();

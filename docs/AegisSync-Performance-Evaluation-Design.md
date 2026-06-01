@@ -601,7 +601,7 @@ Reports should include performance information.
 Suggested report section:
 
 ```text
-## Performance Summary
+### Performance Summary
 
 - Total elapsed: 01:42:31
 - Copy bytes: 428.2 GiB

@@ -287,11 +287,14 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
     builder.Services.AddSingleton<IDeepVerificationReportStore>(deepVerificationReportStore);
     builder.Services.AddSingleton<IPlanSafetyGuard>(planSafetyGuard);
+    builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(wizardWorkspace);
     builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
     builder.Services.AddSingleton<WizardEngineService>();
     builder.Services.AddSingleton<WizardTaskService>();
+    builder.Services.AddSingleton<SetupDataResetService>();
+    builder.Services.AddSingleton<ISubmitPlanReferenceReader>(submitQueue);
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(recoveryService);

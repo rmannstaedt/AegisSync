@@ -74,9 +74,12 @@ Recent planning/context work now in the tree:
   - `2026-05-31-staged-execution-scheduling-boundaries-plan.md`
   - `2026-05-31-live-progress-projection-plan.md`
   - `2026-05-31-plan-review-presentation-decomposition-plan.md`
-- These are plans only. Do not infer that the implementation stages have been run.
-- The setup-data reset plan has open questions that block Stage 1 until answered or explicitly
-  deferred. The other plans start with behavior-preserving characterization/design stages.
+- The setup-data reset plan has been started and the current worktree contains the Stage 1
+  Application/Infrastructure/Service/WPF cleanup surface, including previewed `Clear setup`,
+  selected/all clearing, application-effect help text, and reference-aware scratch cleanup.
+  Re-read the active plan before continuing later stages.
+- The other plans start with behavior-preserving characterization/design stages unless their active
+  plan files say otherwise.
 
 ## Current Recommended Next Step
 
@@ -86,7 +89,8 @@ active plans without explicit approval.
 
 The strongest candidates are:
 
-1. Resolve the open questions in the setup-data reset plan, then run Stage 1.
+1. Re-read the setup-data reset plan and decide whether any later stages remain after the current
+   cleanup implementation/docs pass.
 2. Run Stage 1 of the staged execution scheduling boundaries plan to characterize and protect the
    sequential executor before Phase 9.2/9.3 work.
 3. Run Stage 1 of the live progress projection plan if progress polling cost or Phase 9.3 readiness

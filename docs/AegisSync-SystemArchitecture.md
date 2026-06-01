@@ -294,7 +294,7 @@ Endpoint-host startup recovery (Phase 7):
 
 Interrupted individual file transfers are redone from the beginning. There is no time-based
 "stale" classification — every recovery decision is driven by explicit durable state
-(see ADR-013 and `.ai/context/phase7-resume-design.md`).
+(see ADR-013 and `docs/AegisSync-ResumeRecoveryDesign.md`).
 
 ## 13. Failure scenarios
 
@@ -390,7 +390,35 @@ deployment convenience may copy the static endpoint installer plus generated pai
 share, but service installation/startup on the endpoint is performed by the endpoint wizard or by
 explicit Windows administration tooling.
 
-## 16. Security principles
+## 16. Setup-data cleanup model
+
+The master service exposes a setup-data cleanup model for development, testing, and explicit
+operator reset scenarios. Cleanup is Application-owned policy with Infrastructure filesystem
+implementation. Presentation only displays the preview and requests selected reset-area kinds.
+
+The reset areas are:
+
+- **Submit queue**: pending/claimed master submit requests and failed-submission records.
+- **Jobs**: master run-history and grouped-run folders proven by AegisSync job/group markers.
+- **Scratch**: wizard preparation artifacts, root manifest JSONL files, root plan JSON files, and
+  wizard task folders proven by `task.json`.
+- **Endpoint jobs**: endpoint exchange artifacts, ready markers, completed result folders, and
+  failed result folders proven by result/failure marker files.
+- **Profiles**: saved job-definition/profile files.
+- **Deep verification reports**: deep-verification report files or folders proven by JSON/Markdown
+  deep-verification artifacts.
+
+Cleanup modes are intentionally conservative. Shared/configured containers remove only recognized
+AegisSync artifacts listed in the preview. Owned roots may clear root contents while keeping the
+root folder. Source and destination folders are never cleanup targets. Active wizard tasks block
+cleanup when removing their records or scratch artifacts would be unsafe. After cleanup, the UI
+refreshes the preview instead of requiring the user to manually reload state.
+
+Manual cleanup of setup data is separate from automatic wizard-task cleanup. Wizard-task cleanup may
+remove unreferenced scratch manifests/plans while preserving submit-referenced plans so submitted
+work and diagnostics are not broken.
+
+## 17. Security principles
 
 - Do not execute arbitrary remote commands.
 - Do not accept endpoint work from untrusted/unpaired masters.
@@ -402,7 +430,7 @@ explicit Windows administration tooling.
 - Do not perform silent destructive operations.
 - Do not let scheduled or automated jobs bypass suspicious-batch safety checks.
 
-## 17. Ransomware propagation guard
+## 18. Ransomware propagation guard
 
 AegisSync cannot reliably distinguish every malicious file change from a legitimate user change, and
 it does not try to survive a machine that is already fully compromised. It should, however, avoid

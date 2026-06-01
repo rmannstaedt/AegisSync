@@ -12,6 +12,7 @@ public sealed class WizardTaskService
     private readonly IDeepVerificationMarkdownReportWriter _deepMarkdownWriter;
     private readonly IDeepVerificationJsonReportWriter _deepJsonWriter;
     private readonly IDeepVerificationReportStore _deepReportStore;
+    private readonly ISubmitPlanReferenceReader _submitPlanReferences;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _serviceStopping = new();
     private readonly Dictionary<string, RunningWizardTask> _running = new(StringComparer.OrdinalIgnoreCase);
@@ -27,7 +28,8 @@ public sealed class WizardTaskService
         DeepVerificationService deepVerification,
         IDeepVerificationMarkdownReportWriter deepMarkdownWriter,
         IDeepVerificationJsonReportWriter deepJsonWriter,
-        IDeepVerificationReportStore deepReportStore)
+        IDeepVerificationReportStore deepReportStore,
+        ISubmitPlanReferenceReader? submitPlanReferences = null)
     {
         _engine = engine;
         _store = store;
@@ -39,6 +41,7 @@ public sealed class WizardTaskService
         _deepMarkdownWriter = deepMarkdownWriter;
         _deepJsonWriter = deepJsonWriter;
         _deepReportStore = deepReportStore;
+        _submitPlanReferences = submitPlanReferences ?? EmptySubmitPlanReferenceReader.Instance;
     }
 
     public WizardTaskDto StartScan(ScanRequestDto request)
@@ -78,8 +81,10 @@ public sealed class WizardTaskService
 
     public int ClearTerminal()
     {
+        var tasks = _store.List();
+        var deletedTasks = new List<WizardTaskDto>();
         var deleted = 0;
-        foreach (var task in _store.List())
+        foreach (var task in tasks)
         {
             if (!IsTerminal(task.Status))
                 continue;
@@ -92,15 +97,25 @@ public sealed class WizardTaskService
             }
 
             if (_store.Delete(task.TaskId))
+            {
+                deletedTasks.Add(task);
                 deleted++;
+            }
         }
+
+        var remainingTasks = _store.List();
+        CleanupScratchArtifacts(
+            deletedTasks,
+            remainingTasks,
+            includeOrphans: CanCleanOrphanScratchArtifacts(remainingTasks));
 
         return deleted;
     }
 
     public int ClearAll()
     {
-        var persistedTaskIds = _store.List().Select(t => t.TaskId).ToArray();
+        var tasks = _store.List();
+        var persistedTaskIds = tasks.Select(t => t.TaskId).ToArray();
 
         List<RunningWizardTask> running;
         lock (_gate)
@@ -115,7 +130,21 @@ public sealed class WizardTaskService
         foreach (var task in running)
             task.Cancel();
 
-        return _store.DeleteAll();
+        var deleted = _store.DeleteAll();
+        var remainingTasks = _store.List();
+        var remainingTaskIds = remainingTasks
+            .Select(t => t.TaskId)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var deletedTasks = tasks
+            .Where(t => !remainingTaskIds.Contains(t.TaskId))
+            .ToArray();
+
+        CleanupScratchArtifacts(
+            deletedTasks,
+            remainingTasks,
+            includeOrphans: running.Count == 0 && CanCleanOrphanScratchArtifacts(remainingTasks));
+
+        return deleted;
     }
 
     public WizardTaskDto? Cancel(string taskId)
@@ -433,6 +462,153 @@ public sealed class WizardTaskService
 
         _store.Save(task);
     }
+
+    private void CleanupScratchArtifacts(
+        IReadOnlyCollection<WizardTaskDto> deletedTasks,
+        IReadOnlyCollection<WizardTaskDto> remainingTasks,
+        bool includeOrphans)
+    {
+        var scratchRoot = Path.GetFullPath(_workspace.ResolveScratchFolder());
+        var protectedPaths = BuildProtectedScratchArtifactPaths(scratchRoot, remainingTasks);
+        var candidates = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var task in deletedTasks)
+        {
+            foreach (var path in EnumerateTaskScratchArtifactPaths(task))
+            {
+                if (TryNormalizeScratchArtifactPath(path, scratchRoot, out var normalized))
+                    candidates.Add(normalized);
+            }
+        }
+
+        if (includeOrphans)
+        {
+            AddRootScratchFiles(scratchRoot, "*.manifest.jsonl", candidates);
+            AddRootScratchFiles(scratchRoot, "*.plan.json", candidates);
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (protectedPaths.Contains(candidate))
+                continue;
+
+            TryDeleteScratchArtifact(candidate);
+        }
+    }
+
+    private HashSet<string> BuildProtectedScratchArtifactPaths(
+        string scratchRoot,
+        IEnumerable<WizardTaskDto> remainingTasks)
+    {
+        var protectedPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var task in remainingTasks)
+        {
+            foreach (var path in EnumerateTaskScratchArtifactPaths(task))
+            {
+                if (TryNormalizeScratchArtifactPath(path, scratchRoot, out var normalized))
+                    protectedPaths.Add(normalized);
+            }
+        }
+
+        foreach (var planPath in _submitPlanReferences.ListReferencedPlanPaths())
+        {
+            if (TryNormalizeScratchArtifactPath(planPath, scratchRoot, out var normalized))
+                protectedPaths.Add(normalized);
+        }
+
+        return protectedPaths;
+    }
+
+    private void AddRootScratchFiles(string scratchRoot, string searchPattern, ISet<string> candidates)
+    {
+        try
+        {
+            foreach (var path in _fileSystem.EnumerateFiles(scratchRoot, searchPattern))
+            {
+                if (TryNormalizeScratchArtifactPath(path, scratchRoot, out var normalized))
+                    candidates.Add(normalized);
+            }
+        }
+        catch
+        {
+            // Best effort cleanup; setup reset remains the explicit full preview/clear path.
+        }
+    }
+
+    private void TryDeleteScratchArtifact(string path)
+    {
+        try
+        {
+            if (_fileSystem.FileExists(path))
+                _fileSystem.Delete(path);
+        }
+        catch
+        {
+            // Best effort cleanup; locked files can be retried on the next cleanup pass.
+        }
+    }
+
+    private bool CanCleanOrphanScratchArtifacts(IReadOnlyCollection<WizardTaskDto> remainingTasks)
+    {
+        lock (_gate)
+        {
+            if (_running.Count > 0)
+                return false;
+        }
+
+        return remainingTasks.All(t => IsTerminal(t.Status));
+    }
+
+    private static IEnumerable<string> EnumerateTaskScratchArtifactPaths(WizardTaskDto task)
+    {
+        if (!string.IsNullOrWhiteSpace(task.ScanResult?.ManifestPath))
+            yield return task.ScanResult.ManifestPath;
+
+        if (!string.IsNullOrWhiteSpace(task.PlanResult?.PlanPath))
+            yield return task.PlanResult.PlanPath;
+    }
+
+    private static bool TryNormalizeScratchArtifactPath(
+        string? path,
+        string scratchRoot,
+        out string normalized)
+    {
+        normalized = "";
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        try
+        {
+            var fullPath = Path.GetFullPath(path);
+            if (!IsUnderRoot(fullPath, scratchRoot))
+                return false;
+
+            var fileName = Path.GetFileName(fullPath);
+            if (!fileName.EndsWith(".manifest.jsonl", StringComparison.OrdinalIgnoreCase) &&
+                !fileName.EndsWith(".plan.json", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            normalized = fullPath;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsUnderRoot(string fullPath, string root)
+    {
+        var rootWithSeparator = EnsureTrailingSeparator(root);
+        return fullPath.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string EnsureTrailingSeparator(string path) =>
+        path.EndsWith(Path.DirectorySeparatorChar) || path.EndsWith(Path.AltDirectorySeparatorChar)
+            ? path
+            : path + Path.DirectorySeparatorChar;
 
     private static bool IsTerminal(string status) =>
         status is "Succeeded" or "Failed" or "Cancelled";

@@ -134,6 +134,8 @@ public sealed class MasterEngineHttpContractTests
         var completed = await client.StartScanTaskAsync(new ScanRequestDto(source, Hash: true));
         completed = await WaitForWizardTaskAsync(client, completed.TaskId);
         Assert.Equal("Succeeded", completed.Status);
+        Assert.NotNull(completed.ScanResult);
+        Assert.True(File.Exists(completed.ScanResult!.ManifestPath));
 
         var running = new WizardTaskDto(
             "manual-running",
@@ -162,6 +164,7 @@ public sealed class MasterEngineHttpContractTests
         Assert.True(deleted >= 1);
         Assert.Null(await client.GetWizardTaskAsync(completed.TaskId));
         Assert.NotNull(await client.GetWizardTaskAsync(running.TaskId));
+        Assert.False(File.Exists(completed.ScanResult.ManifestPath));
     }
 
     [Fact]
@@ -177,6 +180,8 @@ public sealed class MasterEngineHttpContractTests
         var completed = await client.StartScanTaskAsync(new ScanRequestDto(source, Hash: true));
         completed = await WaitForWizardTaskAsync(client, completed.TaskId);
         Assert.Equal("Succeeded", completed.Status);
+        Assert.NotNull(completed.ScanResult);
+        Assert.True(File.Exists(completed.ScanResult!.ManifestPath));
 
         var manual = new WizardTaskDto(
             "manual-running",
@@ -204,6 +209,37 @@ public sealed class MasterEngineHttpContractTests
 
         Assert.True(deleted >= 2);
         Assert.Empty(await client.ListWizardTasksAsync());
+        Assert.False(File.Exists(completed.ScanResult.ManifestPath));
+    }
+
+    [Fact]
+    public async Task WizardTask_ClearAll_RemovesOrphanScratchArtifactsButKeepsSubmitReferencedPlans()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var referencedPlan = Path.Combine(host.ScratchFolder, "referenced.plan.json");
+        var orphanPlan = Path.Combine(host.ScratchFolder, "orphan.plan.json");
+        var orphanManifest = Path.Combine(host.ScratchFolder, "orphan.manifest.jsonl");
+        await File.WriteAllTextAsync(referencedPlan, "{}");
+        await File.WriteAllTextAsync(orphanPlan, "{}");
+        await File.WriteAllTextAsync(orphanManifest, "{}");
+        await SubmitProtocol.WriteAsync(
+            new SubmitRequest
+            {
+                RunId = "referenced-run",
+                PlanPath = referencedPlan,
+                EndpointJobsFolder = host.EndpointJobsFolder,
+                SubmittedAt = DateTimeOffset.UtcNow
+            },
+            host.SubmitFolder);
+
+        var deleted = await client.ClearWizardTasksAsync();
+
+        Assert.Equal(0, deleted);
+        Assert.True(File.Exists(referencedPlan));
+        Assert.False(File.Exists(orphanPlan));
+        Assert.False(File.Exists(orphanManifest));
     }
 
     [Fact]
@@ -442,10 +478,13 @@ public sealed class MasterEngineHttpContractTests
 
         await File.WriteAllTextAsync(Path.Combine(host.SubmitFolder, "queued.submit.json"), "{}");
         Directory.CreateDirectory(Path.Combine(host.EndpointJobsFolder, "incoming"));
-        await File.WriteAllTextAsync(Path.Combine(host.EndpointJobsFolder, "incoming", "marker.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(host.EndpointJobsFolder, "incoming", "marker.ready.json"), "{}");
         await File.WriteAllTextAsync(Path.Combine(host.ProfilesFolder, "photos.profile.json"), "{}");
-        await File.WriteAllTextAsync(Path.Combine(host.ScratchFolder, "scratch.txt"), "scratch");
-        await File.WriteAllTextAsync(Path.Combine(host.DeepVerificationRoot, "report.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(host.ScratchFolder, "left.manifest.jsonl"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(host.ScratchFolder, "plan.plan.json"), "{}");
+        var deepRun = Path.Combine(host.DeepVerificationRoot, "deep-run");
+        Directory.CreateDirectory(deepRun);
+        await File.WriteAllTextAsync(Path.Combine(deepRun, "deep-verification.json"), "{}");
 
         var job = await host.JobStore.CreateJobAsync(new SyncPlan
         {
@@ -464,10 +503,55 @@ public sealed class MasterEngineHttpContractTests
         Assert.Contains(result.Paths, p => p.Name == "Jobs" && p.DeletedEntries > 0);
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.SubmitFolder));
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.JobsRoot));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(host.EndpointJobsFolder));
+        Assert.Empty(Directory.EnumerateFiles(host.EndpointJobsFolder, "*", SearchOption.AllDirectories));
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.ProfilesFolder));
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.ScratchFolder));
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.DeepVerificationRoot));
+    }
+
+    [Fact]
+    public async Task Setup_ClearAllPreview_ReturnsConcreteEntriesWithoutDeleting()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var queued = Path.Combine(host.SubmitFolder, "queued.submit.json");
+        var profile = Path.Combine(host.ProfilesFolder, "photos.profile.json");
+        await File.WriteAllTextAsync(queued, "{}");
+        await File.WriteAllTextAsync(profile, "{}");
+
+        var preview = await client.PreviewClearAllDataAsync();
+
+        var entries = preview.Paths.SelectMany(p => p.Entries).Select(e => e.Path).ToArray();
+        Assert.Contains(queued, entries);
+        Assert.Contains(profile, entries);
+        Assert.True(File.Exists(queued));
+        Assert.True(File.Exists(profile));
+    }
+
+    [Fact]
+    public async Task Setup_ClearSelected_RemovesOnlyRequestedResetAreas()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var queued = Path.Combine(host.SubmitFolder, "queued.submit.json");
+        var profile = Path.Combine(host.ProfilesFolder, "photos.profile.json");
+        await File.WriteAllTextAsync(queued, "{}");
+        await File.WriteAllTextAsync(profile, "{}");
+
+        var preview = await client.PreviewClearAllDataAsync(["Profiles"]);
+
+        var previewPath = Assert.Single(preview.Paths);
+        Assert.Equal("Profiles", previewPath.Kind);
+        Assert.Equal(profile, Assert.Single(previewPath.Entries).Path);
+        Assert.True(File.Exists(queued));
+
+        var result = await client.ClearAllDataAsync(["Profiles"]);
+
+        Assert.Contains(result.Paths, p => p.Name == "Profiles" && p.DeletedEntries == 1);
+        Assert.True(File.Exists(queued));
+        Assert.False(File.Exists(profile));
     }
 
     [Fact]
@@ -491,6 +575,31 @@ public sealed class MasterEngineHttpContractTests
 
         Assert.Contains("active-jobs-present", ex.Message);
         Assert.True(Directory.Exists(Path.Combine(host.JobsRoot, "active-job")));
+    }
+
+    [Fact]
+    public async Task Setup_ClearAll_RejectsActiveWizardTasks()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        host.WizardTaskStore.Save(new WizardTaskDto(
+            TaskId: "wiz-running",
+            Kind: "Scan",
+            Status: "Running",
+            CreatedAt: DateTimeOffset.UtcNow,
+            StartedAt: DateTimeOffset.UtcNow,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto("Scanning...", 0, 0, 0, null),
+            ScanResult: null,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null));
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.ClearAllDataAsync());
+
+        Assert.Contains("active-wizard-tasks-present", ex.Message);
+        Assert.NotNull(host.WizardTaskStore.Read("wiz-running"));
     }
 
     private static async Task<WizardTaskDto> WaitForWizardTaskAsync(

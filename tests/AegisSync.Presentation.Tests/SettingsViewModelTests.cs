@@ -3,6 +3,225 @@ namespace AegisSync.Presentation.Tests;
 public sealed class SettingsViewModelTests
 {
     [Fact]
+    public async Task RefreshClearAllPreview_LoadsExactPreviewRows()
+    {
+        var client = new FakeMasterControlClient
+        {
+            ClearAllDataPreview = new ClearAllDataPreviewDto(
+            [
+                new ClearDataPathPreviewDto(
+                    "Submit queue",
+                    @"C:\submit",
+                    "SubmitQueue",
+                    "OwnedArtifactsOnly",
+                    "WouldDelete",
+                    WasPresent: true,
+                    [
+                        new ClearDataPreviewEntryDto(@"C:\submit\queued.submit.json", "File"),
+                        new ClearDataPreviewEntryDto(@"C:\submit\failed-submissions", "Directory")
+                    ])
+            ])
+        };
+        var vm = new SettingsViewModel(client);
+
+        await vm.RefreshClearAllPreviewAsync();
+
+        Assert.Equal(1, client.PreviewClearAllDataCalls);
+        Assert.Equal("Submit queue", Assert.Single(vm.ClearAllPreviewTargets).Name);
+        Assert.Equal(2, vm.ClearAllPreviewEntryCount);
+        Assert.Contains("2 files/folders", vm.ClearAllPreviewSummary);
+        Assert.Contains(vm.ClearAllPreviewEntries, e => e.Path == @"C:\submit\queued.submit.json" && e.Kind == "File");
+        Assert.Contains(vm.ClearAllPreviewEntries, e =>
+            e.Path == @"C:\submit\failed-submissions" &&
+            e.Kind == "Folder" &&
+            e.TargetKind == "SubmitQueue");
+    }
+
+    [Fact]
+    public async Task RefreshSelectedClearPreview_FiltersToSelectedTargetKinds()
+    {
+        var client = new FakeMasterControlClient
+        {
+            ClearAllDataPreview = new ClearAllDataPreviewDto(
+            [
+                new ClearDataPathPreviewDto(
+                    "Jobs",
+                    @"C:\jobs",
+                    "JobsRoot",
+                    "OwnedArtifactsOnly",
+                    "WouldDelete",
+                    WasPresent: true,
+                    [new ClearDataPreviewEntryDto(@"C:\jobs\run-1", "Directory")]),
+                new ClearDataPathPreviewDto(
+                    "Profiles",
+                    @"C:\profiles",
+                    "Profiles",
+                    "OwnedArtifactsOnly",
+                    "WouldDelete",
+                    WasPresent: true,
+                    [new ClearDataPreviewEntryDto(@"C:\profiles\photos.profile.json", "File")])
+            ])
+        };
+        var vm = new SettingsViewModel(client);
+
+        await vm.RefreshSelectedClearPreviewAsync(["JobsRoot"]);
+
+        var target = Assert.Single(vm.ClearAllPreviewTargets);
+        Assert.Equal("Jobs", target.Name);
+        Assert.Equal("JobsRoot", target.Kind);
+        Assert.True(target.IsSelected);
+        Assert.Equal(@"C:\jobs\run-1", Assert.Single(vm.ClearAllPreviewEntries).Path);
+        Assert.Equal(["JobsRoot"], Assert.Single(client.PreviewClearAllDataTargetKindCalls));
+    }
+
+    [Fact]
+    public async Task ClearSelected_ClearsOnlySelectedTargetKinds()
+    {
+        var client = new FakeMasterControlClient
+        {
+            ClearAllDataPreview = new ClearAllDataPreviewDto(
+            [
+                new ClearDataPathPreviewDto(
+                    "Jobs",
+                    @"C:\jobs",
+                    "JobsRoot",
+                    "OwnedArtifactsOnly",
+                    "WouldDelete",
+                    WasPresent: true,
+                    [new ClearDataPreviewEntryDto(@"C:\jobs\run-1", "Directory")]),
+                new ClearDataPathPreviewDto(
+                    "Profiles",
+                    @"C:\profiles",
+                    "Profiles",
+                    "OwnedArtifactsOnly",
+                    "WouldDelete",
+                    WasPresent: true,
+                    [new ClearDataPreviewEntryDto(@"C:\profiles\photos.profile.json", "File")])
+            ])
+        };
+        var vm = new SettingsViewModel(client);
+
+        await vm.ClearSelectedAsync(["Profiles"]);
+
+        Assert.Equal(1, client.ClearAllDataCalls);
+        Assert.Equal(["Profiles"], Assert.Single(client.ClearAllDataTargetKindCalls));
+        Assert.Equal(1, client.PreviewClearAllDataCalls);
+        Assert.Empty(client.PreviewClearAllDataTargetKindCalls);
+        Assert.Contains("Removed 1 service item", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void ClearDataPreviewTarget_ScratchHelpText_ExplainsScope()
+    {
+        var target = new ClearDataPreviewTargetRowViewModel(new ClearDataPathPreviewDto(
+            "Scratch",
+            @"C:\scratch",
+            "WizardScratch",
+            "OwnedArtifactsOnly",
+            "WouldDelete",
+            WasPresent: true,
+            [new ClearDataPreviewEntryDto(@"C:\scratch\run.manifest.jsonl", "File")]));
+
+        Assert.Contains("manifest", target.HelpText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("plan", target.HelpText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("previous scan inventories disappear", target.HelpText);
+        Assert.Contains("prepared review plans disappear", target.HelpText);
+        Assert.Contains("task history and task result artifacts disappear", target.HelpText);
+        Assert.Contains("Does not remove: unrelated scratch files.", target.HelpText);
+    }
+
+    [Fact]
+    public void ClearDataPreviewTarget_SubmitQueueHelpText_ExplainsApplicationEffect()
+    {
+        var target = new ClearDataPreviewTargetRowViewModel(new ClearDataPathPreviewDto(
+            "Submit queue",
+            @"C:\submit",
+            "SubmitQueue",
+            "OwnedArtifactsOnly",
+            "WouldDelete",
+            WasPresent: true,
+            [new ClearDataPreviewEntryDto(@"C:\submit\queued.submit.json", "File")]));
+
+        Assert.Contains("Pending submissions disappear", target.HelpText);
+        Assert.Contains("not resumed from those files", target.HelpText);
+        Assert.Contains("failure details are no longer available", target.HelpText);
+        Assert.Contains("Does not remove: saved job definitions", target.HelpText);
+    }
+
+    [Fact]
+    public void ClearDataPreviewTarget_JobsHelpText_ExplainsApplicationEffect()
+    {
+        var target = new ClearDataPreviewTargetRowViewModel(new ClearDataPathPreviewDto(
+            "Jobs",
+            @"C:\jobs",
+            "JobsRoot",
+            "OwnedArtifactsOnly",
+            "WouldDelete",
+            WasPresent: true,
+            [new ClearDataPreviewEntryDto(@"C:\jobs\run-1\job.json", "File")]));
+
+        Assert.Contains("run history disappears from the Runs pane", target.HelpText);
+        Assert.Contains("job totals/latest-run summaries", target.HelpText);
+        Assert.Contains("Saved named jobs remain on the Jobs page", target.HelpText);
+        Assert.Contains("Does not remove: saved job definitions", target.HelpText);
+    }
+
+    [Fact]
+    public void ClearDataPreviewTarget_EndpointJobsHelpText_ExplainsApplicationEffect()
+    {
+        var target = new ClearDataPreviewTargetRowViewModel(new ClearDataPathPreviewDto(
+            "Endpoint jobs",
+            @"C:\endpoint-jobs",
+            "EndpointJobsRoot",
+            "OwnedArtifactsOnly",
+            "WouldDelete",
+            WasPresent: true,
+            [new ClearDataPreviewEntryDto(@"C:\endpoint-jobs\incoming\job.ready.json", "File")]));
+
+        Assert.Contains("cannot be finalized from those markers", target.HelpText);
+        Assert.Contains("no longer inspect those endpoint result artifacts", target.HelpText);
+        Assert.Contains("no longer available for troubleshooting", target.HelpText);
+        Assert.Contains("Does not run endpoint commands", target.HelpText);
+    }
+
+    [Fact]
+    public void ClearDataPreviewTarget_ProfilesHelpText_ExplainsApplicationEffect()
+    {
+        var target = new ClearDataPreviewTargetRowViewModel(new ClearDataPathPreviewDto(
+            "Profiles",
+            @"C:\profiles",
+            "Profiles",
+            "OwnedArtifactsOnly",
+            "WouldDelete",
+            WasPresent: true,
+            [new ClearDataPreviewEntryDto(@"C:\profiles\photos.profile.json", "File")]));
+
+        Assert.Contains("Named jobs disappear from the Jobs page", target.HelpText);
+        Assert.Contains("run, edited, copied, or deep-verified", target.HelpText);
+        Assert.Contains("Existing run history and reports are not deleted", target.HelpText);
+        Assert.Contains("Does not remove: source/destination folders", target.HelpText);
+    }
+
+    [Fact]
+    public void ClearDataPreviewTarget_DeepVerificationReportsHelpText_ExplainsApplicationEffect()
+    {
+        var target = new ClearDataPreviewTargetRowViewModel(new ClearDataPathPreviewDto(
+            "Deep verification reports",
+            @"C:\deep-verification",
+            "DeepVerificationReports",
+            "OwnedRootContents",
+            "WouldDelete",
+            WasPresent: true,
+            [new ClearDataPreviewEntryDto(@"C:\deep-verification\run-1", "Directory")]));
+
+        Assert.Contains("report files disappear", target.HelpText);
+        Assert.Contains("can no longer be opened from the UI", target.HelpText);
+        Assert.Contains("report links can point to removed files", target.HelpText);
+        Assert.Contains("regenerate fresh reports", target.HelpText);
+        Assert.Contains("Does not remove: saved job definitions", target.HelpText);
+    }
+
+    [Fact]
     public async Task ClearAll_ClearsServiceData()
     {
         var client = new FakeMasterControlClient();
@@ -19,6 +238,7 @@ public sealed class SettingsViewModelTests
         await vm.ClearAllAsync();
 
         Assert.Equal(1, client.ClearAllDataCalls);
+        Assert.Equal(1, client.PreviewClearAllDataCalls);
         Assert.True(cleared);
         Assert.Contains("Clear complete", vm.StatusMessage);
         Assert.Null(vm.ErrorMessage);

@@ -24,6 +24,7 @@ long-running operations should live in services rather than the UI, and file-sys
 - `docs/AegisSync-Requirements.md`: functional, GUI, CLI, service, data, safety, and non-functional requirements.
 - `docs/AegisSync-ImplementationPlan.md`: staged implementation plan.
 - `docs/AegisSync-SystemArchitecture.md`: runtime topology, services, communication paths, transfer lifecycle, and resumability.
+- `docs/AegisSync-ResumeRecoveryDesign.md`: focused durable resume/recovery model and no-time-based stale classification rules.
 - `docs/AegisSync-CliReference.md`: user-facing reference for the current `aegissync` CLI commands, artifacts, and file formats.
 - `docs/AegisSync-Performance-Evaluation-Design.md`: live execution progress, throughput, ETA, and later historical performance design.
 - `docs/AegisSync-NumberedRules-Index.md`: index of numbered rule catalogs.
@@ -31,6 +32,7 @@ long-running operations should live in services rather than the UI, and file-sys
 - `docs/AegisSync-SafetyRequirements.md`: safety requirements.
 - `docs/AegisSync-QualityRequirements.md`: quality requirements.
 - `docs/AegisSync-UIBehaviour.md`: stable UI behaviour rules.
+- `docs/AegisSync-UIConcept.md`: current WPF product-shape and plan-review concept.
 - `.ai/context/*`: current architecture, decisions, progress, and handoff context for AI-assisted work.
 - `.ai/implementation-plans/*`: task-specific implementation plans with milestones, acceptance criteria, and handoff context.
 - `.ai/skills/*`: task-specific workflows for documentation, review, refactoring, architecture review, and handoff generation.
@@ -74,7 +76,7 @@ You can currently:
   existing run IDs are reserved for job recovery and resume paths.
 - Use the WPF Run flow to drive scan, preflight, plan creation, combined plan review, and approved execution through the master HTTP channel for a selected named job.
 - Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
-- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, saved jobs always prepare a fresh reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
+- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, unreferenced scratch manifests/plans are garbage-collected during wizard-task cleanup while submit-referenced plans are retained, saved jobs always prepare a fresh reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
 - Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can start a Run flow, prepare all enabled folder pairs, review one combined folder-structured action list, switch between Grouped by Folder and Folder tree review modes, filter the per-file action list by path/action/reason/approval, detach the review into a large resizable window, inspect selected folder/file decision details, use keyboard navigation to move and expand/collapse folder rows, view action statistics and run-summary text, and persist per-file `Process` / `Ignore` choices into the correct plan artifact before execution.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Start reviewed multi-pair work with one user-facing `Run` command. Internally, the master still writes grouped parent job artifacts with child run IDs and per-folder-pair status streams on the Jobs page.
@@ -101,6 +103,11 @@ You can currently:
 - Inspect durable failures for file-based submissions. Safe/readable pre-execution failures create
   normal failed job artifacts; unsafe or unreadable claims move to `failed-submissions/` with a
   `failure.json` record.
+- Use WPF `Clear setup` to preview and clear selected AegisSync setup-data areas, including submit
+  queue records, job/run history, scratch preparation artifacts, endpoint job/result artifacts,
+  saved profiles/job definitions, and deep-verification reports. The preview lists exact files and
+  folders, explains application effects, blocks unsafe active wizard-task cleanup, does not remove
+  source/destination folders, and refreshes after a successful clear.
 
 Still not implemented:
 
@@ -460,7 +467,16 @@ The main inspectable artifacts are:
   working\
   failed\
   abandoned\
+
+%ProgramData%\AegisSync\DeepVerification\<runId>\   # or the configured deep-verification root
+  deep-verification.md
+  deep-verification.json
 ```
+
+`Clear setup` can remove AegisSync setup-data artifacts from these roots only after showing the
+exact preview. Shared/configured containers remove recognized AegisSync artifacts only; owned roots
+may clear root contents while preserving the root folder. Source and destination folders are never
+cleanup targets.
 
 For the full command-by-command reference, see `docs/AegisSync-CliReference.md`.
 

@@ -7,7 +7,7 @@ public sealed record EndpointOperationInfo(
     DateTimeOffset StartedAt);
 
 // Runtime "this claim is actively being processed" registry. Holds at most one item today;
-// the same contract supports concurrency later. See .ai/context/phase7-resume-design.md §3.
+// the same contract supports concurrency later. See docs/AegisSync-ResumeRecoveryDesign.md §3.
 //
 // IMPORTANT: the registry is runtime truth — a registry entry vanishing because the process
 // died is exactly what makes a claim look orphaned to recovery. Durable truth lives in the

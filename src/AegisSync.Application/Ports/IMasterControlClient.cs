@@ -19,7 +19,14 @@ public interface IMasterControlClient
     Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default);
+    Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default);
+    Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default);
     Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default);
+    Task<ClearAllDataResultDto> ClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default);
 
     // Engine operations (Phase 8.1, ADR-017). The master service runs scan/compare/plan/preflight
     // on behalf of the UI so the WPF executable never reads or writes files directly.
@@ -153,13 +160,31 @@ public sealed record SubmitGroupResultDto(
 
 public sealed record JobControlResult(string RunId, string Outcome, bool Paused, bool CancelRequested);
 
+public sealed record ClearAllDataPreviewDto(IReadOnlyList<ClearDataPathPreviewDto> Paths);
+
+public sealed record ClearDataPathPreviewDto(
+    string Name,
+    string Path,
+    string Kind,
+    string CleanupMode,
+    string Status,
+    bool WasPresent,
+    IReadOnlyList<ClearDataPreviewEntryDto> Entries,
+    string? Reason = null);
+
+public sealed record ClearDataPreviewEntryDto(
+    string Path,
+    string Kind);
+
 public sealed record ClearAllDataResultDto(IReadOnlyList<ClearDataPathResultDto> Paths);
 
 public sealed record ClearDataPathResultDto(
     string Name,
     string Path,
     bool WasPresent,
-    int DeletedEntries);
+    int DeletedEntries,
+    string Status = "Cleared",
+    string? Reason = null);
 
 // ── Phase 8.1 DTOs ───────────────────────────────────────────────────────────
 

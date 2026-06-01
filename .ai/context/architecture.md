@@ -93,6 +93,8 @@ Use repository docs as the baseline source of truth:
 - `docs/AegisSync-Requirements.md`
 - `docs/AegisSync-ImplementationPlan.md`
 - `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-ResumeRecoveryDesign.md`
 - `docs/AegisSync-CliReference.md`
 - numbered rule catalogs under `docs/AegisSync-*Rules*.md`, `docs/AegisSync-SafetyRequirements.md`,
   `docs/AegisSync-QualityRequirements.md`, and `docs/AegisSync-UIBehaviour.md`
+- `docs/AegisSync-UIConcept.md` for the current WPF product-shape and plan-review concept

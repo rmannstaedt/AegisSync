@@ -2,7 +2,7 @@ namespace AegisSync.Domain;
 
 // `abandoned.json` payload. Identity (RunId, ActionId, RelativePath) is duplicated here so a
 // reader can understand the record without parsing the moved-with-it marker. See
-// .ai/context/phase7-resume-design.md §4.3.
+// docs/AegisSync-ResumeRecoveryDesign.md §4.
 public sealed record AbandonedRecord
 {
     public string SchemaVersion { get; init; } = "1";

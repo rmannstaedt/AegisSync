@@ -151,7 +151,8 @@ All accept and return JSON. They are still loopback-only and unauthenticated (AD
 
 Manifests, diffs, and plans produced by the wizard land in a configured **scratch folder** owned by the master service.
 The wizard refers to them by path through subsequent calls; nothing is hidden behind opaque session ids in this first cut.
-Garbage-collection of the scratch folder is operator policy (Phase 14); for now it accumulates and the operator can prune manually.
+Wizard task cleanup now garbage-collects unreferenced scratch manifests/plans while protecting plans still referenced by
+pending, claimed, or failed submit records. Manual Clear setup remains the explicit full preview/clear path for setup data.
 
 Scope guardrails (preserved):
 
@@ -168,9 +169,10 @@ service-lifetime draining, per-file approval, and grouped submission parts remai
 per-folder-pair review decision is retained here as implementation history for Phase 8.5.
 
 Profiles can contain multiple folder pairs, but the user should not be forced into a dense or
-ambiguous review surface. The Phase 8.5 UI used `docs/screenshots/FreeFileSync interface.png` as a
-reference for the amount of state users need to inspect and originally walked through consequences
-per folder pair; ADR-022 now supersedes that serial review with one combined run-level review.
+ambiguous review surface. Phase 8.5 originally walked through consequences per folder pair; ADR-022
+now supersedes that serial review with one combined run-level review. The durable UI decisions are
+captured in `docs/AegisSync-UIConcept.md` and `docs/AegisSync-UIBehaviour.md`; the older long-form
+folder-view design brief was removed after its useful decisions were moved into those current docs.
 
 Decisions:
 
@@ -213,7 +215,7 @@ Consequences:
 - The master applies the same model to its own FIREBIRD-side staging for consistency.
 - Time thresholds, "old enough to be stale" rules, and any similar heuristics are rejected as the basis for safety decisions.
 
-See `.ai/context/phase7-resume-design.md` for the detailed model.
+See `docs/AegisSync-ResumeRecoveryDesign.md` for the detailed model.
 
 ## ADR-019 — Trusted endpoint pairing plus ransomware propagation guard
 

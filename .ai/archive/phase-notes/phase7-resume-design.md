@@ -1,5 +1,8 @@
 # Phase 7 — Job-level resume: design notes
 
+Archived: superseded by `docs/AegisSync-ResumeRecoveryDesign.md`. Keep only as historical
+implementation context; do not treat this file as the active source of truth.
+
 Status: implemented.
 Companion ADR: `ADR-013 — Endpoint-owned durable state, no time-based stale heuristics` in `decisions.md`.
 

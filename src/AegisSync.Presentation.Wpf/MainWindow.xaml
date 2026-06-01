@@ -60,7 +60,7 @@
                             <MenuItem Header="Runtime details"
                                       AutomationProperties.AutomationId="Shell.RuntimeDetails"
                                       Click="RuntimeDetails_Click" />
-                            <MenuItem Header="Setup"
+                            <MenuItem Header="Clear setup"
                                       AutomationProperties.AutomationId="Shell.Setup"
                                       Click="Setup_Click" />
                         </ContextMenu>

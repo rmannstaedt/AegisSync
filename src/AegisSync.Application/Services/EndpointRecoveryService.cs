@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Phase 7: endpoint-host startup recovery. Walks incoming/ + working/ once and applies the
-// decision table in .ai/context/phase7-resume-design.md §5:
+// decision table in docs/AegisSync-ResumeRecoveryDesign.md §5:
 //
 //   - incoming/<id>.ready.json (no payload requirement)        → leave queued
 //   - incoming/<id>.aegissync-part (no marker)                  → abandon: PayloadWithoutReadyMarker

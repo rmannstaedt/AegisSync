@@ -495,7 +495,7 @@ Currently, only three things actually read a profile file:
 That's the entire current consumer list inside the engine.
 The WPF Jobs page also reads profile files as the storage backing for named jobs.
 
-## What a profile is *not* for (today)
+#### What a profile is *not* for (today)
 
 This is the part that often surprises people coming from other sync tools:
 
@@ -513,7 +513,7 @@ This is the part that often surprises people coming from other sync tools:
   `FolderPair` record but are not fully honored by the planner or executor yet. `isEnabled` is
   honored by profile-driven WPF planning and deep verification.
 
-## Why the profile/plan split exists
+#### Why the profile/plan split exists
 
 The two-document split is intentional and worth understanding:
 
@@ -529,7 +529,7 @@ plan per execution; profiles let the user not re-declare the policy every time. 
 still has no `scan-and-plan-all-pairs-from-a-profile` command; the WPF Jobs page and Run flow are
 the profile-driven control surface today.
 
-## What the WPF Phase 8 surface does with profiles
+#### What the WPF surface does with profiles
 
 The `Jobs` page lists profile-backed named jobs, shows their run history, opens the definition
 editor, and can queue a Phase 9 deep-verification audit for the selected named job. Its `Run`
@@ -537,7 +537,7 @@ action starts from the named job's pair list and walks the user through scan →
 review → submit for the selected pairs. Long-running scan, plan, preflight, and deep-verification
 work is owned by the master service as durable wizard tasks.
 
-## TL;DR
+#### TL;DR
 
 A profile is a **persistent, hand-edited or WPF-generated JSON document that declares a set of
 folder pairs and the policies you want applied to each**. The CLI uses it for validation,
@@ -1426,17 +1426,28 @@ job definitions across application restarts; startup cleanup clears existing pre
 | GET    | `/wizard/tasks`                   | Lists persisted wizard tasks newest-first for status/inspection.        |
 | GET    | `/wizard/tasks/{taskId}`          | Returns task status, progress, result, and error details.                |
 | POST   | `/wizard/tasks/{taskId}/cancel`   | Requests cancellation for a queued/running wizard task.                  |
-| DELETE | `/wizard/tasks/completed`         | Best-effort cleanup of terminal wizard task records.                     |
-| DELETE | `/wizard/tasks`                   | Best-effort startup cleanup of all wizard task records.                  |
+| DELETE | `/wizard/tasks/completed`         | Best-effort cleanup of terminal wizard task records and unreferenced scratch artifacts. |
+| DELETE | `/wizard/tasks`                   | Best-effort startup cleanup of all wizard task records and unreferenced scratch artifacts. |
+| GET    | `/setup/data/preview`             | Returns reset-area summaries and exact files/folders that setup cleanup would remove. |
+| DELETE | `/setup/data`                     | Clears selected or all previewed setup-data areas.                       |
 
 The wizard's scratch folder (`--scratch-folder`, defaults to `<jobs-root>/WizardScratch`) holds the
 manifests + plan files produced by `/scan` and `/plan`, plus task records under `Tasks/<taskId>/`.
 Task IDs are treated as filesystem-safe path segments before records are loaded, cancelled, or
 deleted. Running task work is linked to the master-service lifetime so shutdown cancels and drains
-active scan/plan/preflight operations before the host exits. Files there persist until manually
-cleaned or until WPF startup/new-definition cleanup removes task records. Longer-term scratch
-artifact retention remains operator policy (Phase 14). Deep verification reports are written under
-the service deep-verification report root and surfaced through each completed task's result paths.
+active scan/plan/preflight operations before the host exits. Terminal-task cleanup also removes
+scratch manifests and plans that are no longer referenced by remaining wizard tasks or submit-queue
+records. Plans still referenced by pending, claimed, or failed submit records are retained so queued
+work and diagnostics are not broken. Manual Clear setup remains the explicit full preview/clear path.
+Deep verification reports are written under the service deep-verification report root and surfaced
+through each completed task's result paths.
+
+`/setup/data/preview` and `/setup/data` back the WPF `Clear setup` dialog. The cleanup model
+distinguishes submit queue records, jobs/run history, scratch artifacts, endpoint job/result
+artifacts, profiles, and deep-verification reports. Shared/configured containers remove only
+recognized AegisSync artifacts listed by the preview; owned roots may clear root contents while
+preserving the root folder. Cleanup never targets source or destination folders, and active wizard
+tasks block unsafe cleanup.
 
 ### Endpoint role
 
