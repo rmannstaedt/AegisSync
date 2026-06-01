@@ -7,7 +7,7 @@ Owner/context: Ruben / Aven / Codex
 Source plan: `2026-05-31-setup-data-reset-ownership-plan.md`
 Related skills:
 - refactor-planning
-- implementation-plan-runner
+- plan-runner
 - code-review
 - documentation-refresh
 - architecture-review
@@ -115,7 +115,7 @@ The implementation must preserve or strengthen these behaviors:
 
 ## Execution Control
 
-Codex may execute this plan stage by stage using the `implementation-plan-runner` skill.
+Codex may execute this plan stage by stage using the `plan-runner` skill.
 
 Codex must stop before proceeding when:
 

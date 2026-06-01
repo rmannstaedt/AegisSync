@@ -22,7 +22,7 @@ Plan file: `.ai/implementation-plans/active/2026-05-31-plan-review-presentation-
 - `.ai/standards/coding-standards.md`
 - `.ai/standards/ui-mechanics.md`
 - `.ai/skills/refactor-planning.md`
-- `.ai/skills/implementation-plan-runner.md`
+- `.ai/skills/plan-runner.md`
 - `.ai/skills/code-review.md`
 - `.ai/skills/documentation-refresh.md`
 
@@ -126,7 +126,7 @@ All initial stages must preserve current UI behavior:
 
 ## Execution Control
 
-Use `.ai/skills/implementation-plan-runner.md` when executing this plan.
+Use `.ai/skills/plan-runner.md` when executing this plan.
 
 Run only this active plan unless the user explicitly approves combining it with another active plan.
 

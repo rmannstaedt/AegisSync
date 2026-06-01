@@ -15,7 +15,7 @@ Related skills:
 - `architecture-review` when ownership, dependency direction, topology, or workflow boundaries may change
 - `code-review`
 - `documentation-refresh`
-- `implementation-plan-runner`
+- `plan-runner`
 - `refactor-planning`
 
 ## Goal
@@ -96,7 +96,7 @@ Include:
 
 ## Execution Control
 
-Codex may execute this plan stage by stage using the `implementation-plan-runner` skill.
+Codex may execute this plan stage by stage using the `plan-runner` skill.
 
 Codex must stop before proceeding when:
 

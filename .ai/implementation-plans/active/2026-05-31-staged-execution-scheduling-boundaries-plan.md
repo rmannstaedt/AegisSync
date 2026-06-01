@@ -21,7 +21,7 @@ Plan file: `.ai/implementation-plans/active/2026-05-31-staged-execution-scheduli
 - `.ai/standards/architecture-principles.md`
 - `.ai/standards/service-and-job-design.md`
 - `.ai/skills/refactor-planning.md`
-- `.ai/skills/implementation-plan-runner.md`
+- `.ai/skills/plan-runner.md`
 - `.ai/skills/code-review.md`
 - `.ai/skills/documentation-refresh.md`
 
@@ -112,7 +112,7 @@ The first implementation stage must preserve current sequential behavior. Any ch
 
 ## Execution Control
 
-Use `.ai/skills/implementation-plan-runner.md` when executing this plan.
+Use `.ai/skills/plan-runner.md` when executing this plan.
 
 Run only this active plan unless the user explicitly approves combining it with another active plan.
 

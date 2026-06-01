@@ -31,6 +31,7 @@
     <File Path=".ai/context/HANDOFF.md" />
     <File Path=".ai/context/progress.md" />
   </Folder>
+  <Folder Name="/.ai/archive/" />
 
   <Folder Name="/.ai/archive/phase-notes/">
     <File Path=".ai/archive/phase-notes/phase7-resume-design.md" />
@@ -66,7 +67,7 @@
     <File Path=".ai/skills/documentation-refresh.md" />
     <File Path=".ai/skills/handoff-generation.md" />
     <File Path=".ai/skills/refactor-planning.md" />
-    <File Path="implementation-plan-runner.md" />
+    <File Path="plan-runner.md" />
   </Folder>
 
   <Folder Name="/.ai/standards/">

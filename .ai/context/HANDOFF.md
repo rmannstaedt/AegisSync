@@ -75,7 +75,7 @@ Recent safety/code-review hardening now in the tree:
 
 Recent planning/context work now in the tree:
 
-- `.ai/skills/implementation-plan-runner.md` exists and should be used for staged active plans.
+- `.ai/skills/plan-runner.md` exists and should be used for staged active plans.
 - `AGENTS.md`, `docs/PROJECT-GUIDE.md`, and related `.ai` context now point agents toward active
   implementation plans and the runner process.
 - Active implementation plans exist under `.ai/implementation-plans/active/`:
@@ -93,7 +93,7 @@ Recent planning/context work now in the tree:
 ## Current Recommended Next Step
 
 Start the next thread by reading the active plans in `.ai/implementation-plans/active/` and asking
-which one the user wants to run. Use `.ai/skills/implementation-plan-runner.md`; do not run multiple
+which one the user wants to run. Use `.ai/skills/plan-runner.md`; do not run multiple
 active plans without explicit approval.
 
 The strongest candidates are:

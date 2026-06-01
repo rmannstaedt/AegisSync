@@ -13,7 +13,7 @@ Folders:
 
 ## Runner workflow
 
-Use `.ai/skills/implementation-plan-runner.md` when continuing or executing an existing plan in
+Use `.ai/skills/plan-runner.md` when continuing or executing an existing plan in
 `active/`.
 
 The runner should:

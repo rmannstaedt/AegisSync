@@ -20,7 +20,7 @@ Plan file: `.ai/implementation-plans/active/2026-05-31-live-progress-projection-
 - `.ai/standards/architecture-principles.md`
 - `.ai/standards/service-and-job-design.md`
 - `.ai/skills/refactor-planning.md`
-- `.ai/skills/implementation-plan-runner.md`
+- `.ai/skills/plan-runner.md`
 - `.ai/skills/code-review.md`
 - `.ai/skills/documentation-refresh.md`
 
@@ -105,7 +105,7 @@ The first implementation should preserve existing user-visible progress values a
 
 ## Execution Control
 
-Use `.ai/skills/implementation-plan-runner.md` when executing this plan.
+Use `.ai/skills/plan-runner.md` when executing this plan.
 
 Run only this active plan unless the user explicitly approves combining it with another active plan.
 
