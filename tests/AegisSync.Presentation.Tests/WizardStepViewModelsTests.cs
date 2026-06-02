@@ -3,6 +3,109 @@ namespace AegisSync.Presentation.Tests;
 public sealed class WizardStepViewModelsTests
 {
     [Fact]
+    public void PreparationProgressScope_Project_AddsCompletedAndCurrentScanWork()
+    {
+        var scope = new PreparationProgressScope(DateTimeOffset.UtcNow);
+        scope.CompleteScan(new WizardTaskDto(
+            TaskId: "scan-1",
+            Kind: "Scan",
+            Status: "Succeeded",
+            CreatedAt: DateTimeOffset.UtcNow,
+            StartedAt: DateTimeOffset.UtcNow,
+            CompletedAt: DateTimeOffset.UtcNow,
+            Progress: new WizardTaskProgressDto(
+                "Scan complete.",
+                FilesProcessed: 1,
+                ErrorCount: 0,
+                BytesProcessed: 1024,
+                CurrentPath: null,
+                TotalBytesExpected: 1024,
+                TotalFilesExpected: 1),
+            ScanResult: new ScanResultDto("one.manifest.jsonl", 1, 0, 1024),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null));
+
+        var projected = scope.Project(new WizardTaskDto(
+            TaskId: "scan-2",
+            Kind: "Scan",
+            Status: "Running",
+            CreatedAt: DateTimeOffset.UtcNow,
+            StartedAt: DateTimeOffset.UtcNow,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Scanning...",
+                FilesProcessed: 1,
+                ErrorCount: 0,
+                BytesProcessed: 512,
+                CurrentPath: "two.bin",
+                TotalBytesExpected: 2048,
+                TotalFilesExpected: 2),
+            ScanResult: null,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null));
+
+        Assert.Equal(2, projected.FilesProcessed);
+        Assert.Equal(1536, projected.BytesProcessed);
+        Assert.Equal(3072, projected.TotalBytesExpected);
+        Assert.Equal(3, projected.TotalFilesExpected);
+    }
+
+    [Fact]
+    public void PreparationProgressScope_Project_UsesWholeJobEstimateWhenProvided()
+    {
+        var scope = new PreparationProgressScope(
+            DateTimeOffset.UtcNow,
+            totalFilesExpected: 207,
+            totalBytesExpected: 15_032_164_426);
+        scope.CompleteScan(new WizardTaskDto(
+            TaskId: "scan-1",
+            Kind: "Scan",
+            Status: "Succeeded",
+            CreatedAt: DateTimeOffset.UtcNow,
+            StartedAt: DateTimeOffset.UtcNow,
+            CompletedAt: DateTimeOffset.UtcNow,
+            Progress: new WizardTaskProgressDto(
+                "Scan complete.",
+                FilesProcessed: 2,
+                ErrorCount: 0,
+                BytesProcessed: 13_877_258_365,
+                CurrentPath: null,
+                TotalBytesExpected: 13_877_258_365,
+                TotalFilesExpected: 2),
+            ScanResult: new ScanResultDto("large.manifest.jsonl", 2, 0, 13_877_258_365),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null));
+
+        var projected = scope.Project(new WizardTaskDto(
+            TaskId: "scan-2",
+            Kind: "Scan",
+            Status: "Running",
+            CreatedAt: DateTimeOffset.UtcNow,
+            StartedAt: DateTimeOffset.UtcNow,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Scanning...",
+                FilesProcessed: 3,
+                ErrorCount: 0,
+                BytesProcessed: 20_707_000,
+                CurrentPath: "photos/a.jpg",
+                TotalBytesExpected: 1_154_906_061,
+                TotalFilesExpected: 205),
+            ScanResult: null,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null));
+
+        Assert.Equal(5, projected.FilesProcessed);
+        Assert.Equal(13_897_965_365, projected.BytesProcessed);
+        Assert.Equal(15_032_164_426, projected.TotalBytesExpected);
+        Assert.Equal(207, projected.TotalFilesExpected);
+    }
+
+    [Fact]
     public async Task PreflightStep_RunWithErrors_BlocksAdvance()
     {
         var client = new FakeMasterControlClient
@@ -42,10 +145,13 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
-    public async Task CompareStep_Run_ChainsScanLeftScanRightPlan()
+    public async Task CompareStep_Run_EmptyDestinationReusesSourceSizeScanForPlan()
     {
         var client = new FakeMasterControlClient
         {
+            ScanResultFactory = request => request.Folder == @"C:\R"
+                ? new ScanResultDto("scratch/right-empty.manifest.jsonl", 0, 0, 0)
+                : new ScanResultDto("scratch/left-size.manifest.jsonl", 1, 0, 10),
             PlanResultFactory = req => new PlanResultDto(
                 PlanPath: "/tmp/out.plan.json",
                 LeftRoot: "L", RightRoot: "R",
@@ -61,17 +167,16 @@ public sealed class WizardStepViewModelsTests
             SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum
         });
 
-        Assert.Equal(3, client.ScanCalls.Count);
+        Assert.Equal(2, client.ScanCalls.Count);
         Assert.False(client.ScanCalls[0].Hash);
         Assert.Equal(@"C:\R", client.ScanCalls[0].Folder);
         Assert.True(client.ScanCalls[0].AllowMissingAsEmpty);
         Assert.False(client.ScanCalls[1].Hash);
         Assert.Equal(@"C:\L", client.ScanCalls[1].Folder);
         Assert.False(client.ScanCalls[1].AllowMissingAsEmpty);
-        Assert.True(client.ScanCalls[2].Hash);
-        Assert.Equal(@"C:\L", client.ScanCalls[2].Folder);
-        Assert.False(client.ScanCalls[2].AllowMissingAsEmpty);
         Assert.Single(client.PlanCalls);
+        Assert.Equal("scratch/left-size.manifest.jsonl", client.PlanCalls[0].LeftManifestPath);
+        Assert.Equal("scratch/right-empty.manifest.jsonl", client.PlanCalls[0].RightManifestPath);
         Assert.Equal("OneWayLeftToRight", client.PlanCalls[0].SyncMode);
         Assert.True(vm.HasResult);
         Assert.Equal("/tmp/out.plan.json", vm.PlanResult!.PlanPath);

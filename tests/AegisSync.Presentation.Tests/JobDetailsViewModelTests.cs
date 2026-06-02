@@ -506,6 +506,97 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task LoadGroup_UsesChildJobParentAsUsefulArtifactFolder()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Completed,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Completed, @"C:\Jobs\child-1", Now),
+                new JobGroupChildDto("child-2", "plan-b.json", @"H:\Jobs", "docs", "Docs", JobStatus.Completed, @"C:\Jobs\child-2", Now)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Completed, Now, Now,
+            TotalActions: 1, Approved: 0, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.JobStatuses["child-2"] = new JobStatusDto(
+            "child-2", JobStatus.Completed, Now, Now,
+            TotalActions: 1, Approved: 0, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group-1");
+
+        Assert.Equal(@"C:\Jobs", vm.JobFolder);
+        Assert.Equal(@"C:\Jobs", vm.ReportFilePath);
+        Assert.Equal("Open run folders", vm.OpenJobFolderButtonText);
+        Assert.Equal("Open reports", vm.OpenReportButtonText);
+        Assert.True(vm.HasReportFile);
+    }
+
+    [Fact]
+    public async Task GroupPauseResumeAndCancel_CallGroupControlEndpoints()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Running, @"C:\Jobs\child-1", Now)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group-1");
+
+        Assert.True(vm.CanPause);
+        Assert.True(vm.CanCancel);
+
+        await vm.PauseAsync();
+        await vm.ResumeAsync();
+        await vm.CancelAsync();
+
+        Assert.Equal(["group-1"], client.PauseGroupCalls);
+        Assert.Equal(["group-1"], client.ResumeGroupCalls);
+        Assert.Equal(["group-1"], client.CancelGroupCalls);
+        Assert.Empty(client.PauseCalls);
+        Assert.Empty(client.ResumeCalls);
+        Assert.Empty(client.CancelCalls);
+    }
+
+    [Fact]
+    public async Task ReviewPlan_RaisesSelectedRunId()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        var vm = new JobDetailsViewModel(client);
+        string? requestedRunId = null;
+        vm.ReviewPlanRequested += (_, runId) => requestedRunId = runId;
+
+        await vm.LoadAsync("run-1");
+        vm.ReviewPlan();
+
+        Assert.Equal("run-1", requestedRunId);
+    }
+
+    [Fact]
     public async Task PauseAndResume_RoundTripThroughClient()
     {
         var client = new FakeMasterControlClient();

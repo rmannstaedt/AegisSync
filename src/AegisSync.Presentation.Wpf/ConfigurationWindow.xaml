@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Configuration"
         Width="720"
-        Height="520"
+        Height="580"
         MinWidth="640"
         MinHeight="460"
         WindowStartupLocation="CenterOwner"
@@ -194,7 +194,7 @@
                     </Grid>
                 </GroupBox>
 
-                <GroupBox Header="Destination space" Padding="10">
+                <GroupBox Header="Destination space" Padding="10" Margin="0,0,0,12">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="280" />
@@ -216,6 +216,20 @@
                                  Text="{Binding DestinationMinimumFreeMiB, UpdateSourceTrigger=LostFocus}" />
                         <TextBlock Grid.Column="2" Style="{StaticResource UnitTextStyle}" Text="MB" />
                     </Grid>
+                </GroupBox>
+
+                <GroupBox Header="Notifications" Padding="10">
+                    <CheckBox Content="Play completion sounds"
+                              IsChecked="{Binding PlayCompletionSounds}"
+                              ToolTipService.InitialShowDelay="350"
+                              ToolTipService.ShowDuration="60000">
+                        <CheckBox.ToolTip>
+                            <ToolTip MaxWidth="520">
+                                <TextBlock TextWrapping="Wrap"
+                                           Text="Default: on. When enabled, the WPF user interface plays a local system sound when Step 1 preparation completes and when a visible run reaches a completed, failed, or cancelled status after the UI has been watching it run. This affects only the GUI; the master service, endpoint service, CLI, scheduled work, and safety rules are unchanged. When disabled, all visual status messages remain visible but no audio notification is played." />
+                            </ToolTip>
+                        </CheckBox.ToolTip>
+                    </CheckBox>
                 </GroupBox>
             </StackPanel>
         </ScrollViewer>

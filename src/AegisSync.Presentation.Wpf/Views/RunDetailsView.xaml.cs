@@ -1,3 +1,4 @@
+using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using AegisSync.Presentation;
@@ -41,12 +42,30 @@ public partial class RunDetailsView : UserControl
             return;
 
         if (_subscribedRunDetails is not null)
+        {
             _subscribedRunDetails.LiveFileEventsChanged -= OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached -= OnLiveRunTerminalStatusReached;
+        }
 
         _subscribedRunDetails = details;
 
         if (_subscribedRunDetails is not null)
+        {
             _subscribedRunDetails.LiveFileEventsChanged += OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached += OnLiveRunTerminalStatusReached;
+        }
+    }
+
+    private void OnLiveRunTerminalStatusReached(object? sender, EventArgs e)
+    {
+        if (sender is JobDetailsViewModel { PlayCompletionSounds: true })
+            PlayCompletionSound();
+    }
+
+    private static void PlayCompletionSound()
+    {
+        try { SystemSounds.Asterisk.Play(); }
+        catch { }
     }
 
     private void OnLiveFileEventsChanged(object? sender, EventArgs e)

@@ -293,6 +293,94 @@ public sealed class MasterHttpContractTests
     }
 
     [Fact]
+    public async Task GetJobReviewPlans_KnownRunId_ReturnsDurablePlan()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var job = await host.JobStore.CreateJobAsync(
+            CopyPlan("run-review", "photo.jpg", 123),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Completed);
+
+        var review = await client.GetReviewPlansAsync("run-review");
+
+        Assert.NotNull(review);
+        Assert.Equal("run-review", review!.RunId);
+        Assert.Equal("Backup", review.DisplayName);
+        Assert.Equal("backup", review.JobDefinitionName);
+        var plan = Assert.Single(review.Plans);
+        Assert.Equal("pair-1", plan.FolderPairId);
+        Assert.Equal(Path.Combine(job.JobFolder, "plan.json"), plan.Plan.PlanPath);
+        Assert.Equal("photo.jpg", Assert.Single(plan.Plan.Actions).RelativePath);
+    }
+
+    [Fact]
+    public async Task GetJobGroupReviewPlans_ReturnsRetainedChildPlansBeforeChildrenAreClaimed()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var firstPlan = Path.Combine(host.JobsRoot, "review-pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "review-pair-2.plan.json");
+        await WriteCopyPlanAsync(firstPlan, "review-pair-1", Path.Combine(host.JobsRoot, "dest-a"), 10);
+        await WriteCopyPlanAsync(secondPlan, "review-pair-2", Path.Combine(host.JobsRoot, "dest-b"), 20);
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(firstPlan, host.EndpointJobsFolder, "photos", "Photos"),
+            new SubmitGroupPlanDto(secondPlan, host.EndpointJobsFolder, "docs", "Docs")
+        ]));
+
+        var review = await client.GetReviewPlansAsync(submit.GroupId);
+
+        Assert.NotNull(review);
+        Assert.Equal(submit.GroupId, review!.RunId);
+        Assert.Equal(["photos", "docs"], review.Plans.Select(p => p.FolderPairId ?? "").ToArray());
+        Assert.Equal(["Photos", "Docs"], review.Plans.Select(p => p.FolderPairDisplayName).ToArray());
+        Assert.Equal([firstPlan, secondPlan], review.Plans.Select(p => p.Plan.PlanPath).ToArray());
+        Assert.All(review.Plans, p => Assert.Single(p.Plan.Actions));
+    }
+
+    [Fact]
+    public async Task PauseResumeAndCancelGroup_TargetsClaimedAndUnclaimedChildren()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var firstPlan = Path.Combine(host.JobsRoot, "control-pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "control-pair-2.plan.json");
+        await WritePlanAsync(firstPlan, "control-pair-1");
+        await WritePlanAsync(secondPlan, "control-pair-2");
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(firstPlan, host.EndpointJobsFolder, "photos", "Photos"),
+            new SubmitGroupPlanDto(secondPlan, host.EndpointJobsFolder, "docs", "Docs")
+        ]));
+        var claimedRunId = submit.Children[0].RunId;
+        var unclaimedRunId = submit.Children[1].RunId;
+        var claimedJob = await host.JobStore.CreateJobAsync(
+            CopyPlan(claimedRunId, "photo.jpg", 10),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(claimedJob, JobStatus.Running);
+
+        var pause = await client.PauseGroupAsync(submit.GroupId);
+        Assert.True(pause.Paused);
+        Assert.True(host.PauseController.IsPaused(claimedRunId));
+        Assert.True(host.PauseController.IsPaused(unclaimedRunId));
+
+        var resume = await client.ResumeGroupAsync(submit.GroupId);
+        Assert.False(resume.Paused);
+        Assert.False(host.PauseController.IsPaused(claimedRunId));
+        Assert.False(host.PauseController.IsPaused(unclaimedRunId));
+
+        var cancel = await client.CancelGroupAsync(submit.GroupId);
+        Assert.True(cancel.CancelRequested);
+        Assert.True(host.PauseController.IsCancelRequested(claimedRunId));
+        Assert.True(host.PauseController.IsCancelRequested(unclaimedRunId));
+    }
+
+    [Fact]
     public async Task PauseResume_KnownRunId_TogglesPauseController()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

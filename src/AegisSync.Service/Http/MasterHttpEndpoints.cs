@@ -101,6 +101,78 @@ public static class MasterHttpEndpoints
                 FolderPairs: pairs));
         });
 
+        app.MapGet("/job-groups/{groupId}/review-plans", async (
+            string groupId,
+            IJobGroupStore groupStore,
+            IJobStore jobStore,
+            ISyncPlanReader planReader,
+            CancellationToken ct) =>
+        {
+            JobGroupRecord group;
+            try { group = await groupStore.LoadAsync(groupId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-group-id", groupId }); }
+            catch (InvalidDataException ex) { return Results.BadRequest(new { error = "invalid-group-id", detail = ex.Message }); }
+
+            var plans = new List<JobReviewPlanDto>(group.Children.Count);
+            string? displayName = null;
+            string? jobDefinitionName = null;
+            for (var i = 0; i < group.Children.Count; i++)
+            {
+                var child = group.Children[i];
+                SyncPlan plan;
+                string planPath;
+                try
+                {
+                    var job = await jobStore.LoadJobAsync(child.RunId, ct);
+                    displayName ??= job.Metadata.DisplayName;
+                    jobDefinitionName ??= job.Metadata.ProfileId;
+                    plan = job.Plan;
+                    planPath = Path.Combine(job.JobFolder, "plan.json");
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    if (string.IsNullOrWhiteSpace(child.PlanPath) || !File.Exists(child.PlanPath))
+                        return Results.NotFound(new { error = "review-plan-not-found", groupId, runId = child.RunId });
+
+                    try
+                    {
+                        plan = await planReader.ReadAsync(child.PlanPath, ct);
+                        planPath = child.PlanPath;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        return Results.BadRequest(new
+                        {
+                            error = "review-plan-read-failed",
+                            groupId,
+                            runId = child.RunId,
+                            detail = ex.Message
+                        });
+                    }
+                }
+
+                var label = !string.IsNullOrWhiteSpace(child.DisplayName)
+                    ? child.DisplayName!
+                    : !string.IsNullOrWhiteSpace(child.FolderPairId)
+                        ? child.FolderPairId!
+                        : $"Pair {i + 1}";
+                plans.Add(new JobReviewPlanDto(
+                    i,
+                    child.FolderPairId,
+                    label,
+                    SyncPlanDtoMapper.ToDto(plan, planPath)));
+            }
+
+            if (plans.Count == 0)
+                return Results.NotFound(new { error = "no-review-plans", groupId });
+
+            return Results.Ok(new JobReviewPlansDto(
+                group.GroupId,
+                string.IsNullOrWhiteSpace(displayName) ? $"Job group {ShortRunId(group.GroupId)}" : displayName,
+                jobDefinitionName,
+                plans));
+        });
+
         app.MapGet("/jobs/{runId}", async (
             string runId,
             IJobStore jobStore,
@@ -154,6 +226,30 @@ public static class MasterHttpEndpoints
                 FolderPairs:
                 [
                     ToFolderPairDto(job.Plan, "pair-1", "Pair 1")
+                ]));
+        });
+
+        app.MapGet("/jobs/{runId}/review-plans", async (
+            string runId, IJobStore jobStore, CancellationToken ct) =>
+        {
+            JobHandle job;
+            try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+
+            var displayName = !string.IsNullOrWhiteSpace(job.Metadata.DisplayName)
+                ? job.Metadata.DisplayName!
+                : $"Job {ShortRunId(job.RunId)}";
+            return Results.Ok(new JobReviewPlansDto(
+                RunId: job.RunId,
+                DisplayName: displayName,
+                JobDefinitionName: job.Metadata.ProfileId,
+                Plans:
+                [
+                    new JobReviewPlanDto(
+                        0,
+                        "pair-1",
+                        "Pair 1",
+                        SyncPlanDtoMapper.ToDto(job.Plan, Path.Combine(job.JobFolder, "plan.json")))
                 ]));
         });
 
@@ -368,6 +464,30 @@ public static class MasterHttpEndpoints
             return Results.Ok(new SubmitGroupResultDto(group.GroupId, group.GroupFolder, submitResults));
         });
 
+        app.MapPost("/job-groups/{groupId}/cancel", async (
+            string groupId,
+            IJobGroupStore groupStore,
+            IJobStore jobStore,
+            IJobPauseController pause,
+            CancellationToken ct) =>
+            await ControlJobGroupAsync(groupId, groupStore, jobStore, pause, JobGroupControlAction.Cancel, ct));
+
+        app.MapPost("/job-groups/{groupId}/pause", async (
+            string groupId,
+            IJobGroupStore groupStore,
+            IJobStore jobStore,
+            IJobPauseController pause,
+            CancellationToken ct) =>
+            await ControlJobGroupAsync(groupId, groupStore, jobStore, pause, JobGroupControlAction.Pause, ct));
+
+        app.MapPost("/job-groups/{groupId}/resume", async (
+            string groupId,
+            IJobGroupStore groupStore,
+            IJobStore jobStore,
+            IJobPauseController pause,
+            CancellationToken ct) =>
+            await ControlJobGroupAsync(groupId, groupStore, jobStore, pause, JobGroupControlAction.Resume, ct));
+
         app.MapPost("/jobs/{runId}/cancel", async (
             string runId, IJobStore jobStore, IJobPauseController pause, CancellationToken ct) =>
         {
@@ -408,6 +528,13 @@ public static class MasterHttpEndpoints
         });
     }
 
+    private enum JobGroupControlAction
+    {
+        Cancel,
+        Pause,
+        Resume
+    }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
@@ -435,6 +562,71 @@ public static class MasterHttpEndpoints
         ScratchFolder: workspace.ResolveScratchFolder(),
         DeepVerificationRoot: workspace.ResolveDeepVerificationRoot(),
         Configuration: configuration.GetSnapshot()));
+
+    private static async Task<IResult> ControlJobGroupAsync(
+        string groupId,
+        IJobGroupStore groupStore,
+        IJobStore jobStore,
+        IJobPauseController pause,
+        JobGroupControlAction action,
+        CancellationToken ct)
+    {
+        JobGroupRecord group;
+        try { group = await groupStore.LoadAsync(groupId, ct); }
+        catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-group-id", groupId }); }
+        catch (InvalidDataException ex) { return Results.BadRequest(new { error = "invalid-group-id", detail = ex.Message }); }
+
+        var targetRunIds = new List<string>(group.Children.Count);
+        foreach (var child in group.Children)
+        {
+            try
+            {
+                var job = await jobStore.LoadJobAsync(child.RunId, ct);
+                if (JobStatuses.IsTerminal(job.Metadata.Status))
+                    continue;
+            }
+            catch (DirectoryNotFoundException)
+            {
+                // A created group child may still be waiting in the submit queue. Marking the
+                // controller now ensures the child observes pause/cancel as soon as it is claimed.
+            }
+
+            targetRunIds.Add(child.RunId);
+        }
+
+        if (targetRunIds.Count == 0)
+            return Results.BadRequest(new { error = "job-group-terminal", groupId });
+
+        foreach (var runId in targetRunIds)
+        {
+            switch (action)
+            {
+                case JobGroupControlAction.Cancel:
+                    pause.RequestCancel(runId);
+                    break;
+                case JobGroupControlAction.Pause:
+                    pause.Pause(runId);
+                    break;
+                case JobGroupControlAction.Resume:
+                    pause.Resume(runId);
+                    break;
+            }
+        }
+
+        var outcome = action switch
+        {
+            JobGroupControlAction.Cancel => "group-cancel-requested",
+            JobGroupControlAction.Pause => "group-paused",
+            JobGroupControlAction.Resume => "group-resumed",
+            _ => "group-control-updated"
+        };
+
+        return Results.Ok(new JobControlResult(
+            groupId,
+            outcome,
+            targetRunIds.All(pause.IsPaused),
+            targetRunIds.Any(pause.IsCancelRequested)));
+    }
 
     private static string DisplayVersion =>
         typeof(MasterHttpEndpoints).Assembly

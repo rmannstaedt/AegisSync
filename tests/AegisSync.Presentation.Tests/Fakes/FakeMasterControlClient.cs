@@ -17,6 +17,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<JobGroupSummaryDto> JobGroups { get; } = [];
     public Dictionary<string, JobStatusDto> JobStatuses { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, JobRunDefinitionDto> JobDefinitions { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, JobReviewPlansDto> ReviewPlans { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
     public List<(string RunId, int Since)> EventRequests { get; } = [];
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
@@ -29,6 +30,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public List<string> CancelCalls { get; } = [];
     public List<string> PauseCalls { get; } = [];
     public List<string> ResumeCalls { get; } = [];
+    public List<string> CancelGroupCalls { get; } = [];
+    public List<string> PauseGroupCalls { get; } = [];
+    public List<string> ResumeGroupCalls { get; } = [];
     public RuntimeConfigurationDto Configuration { get; set; } = new();
     public int GetConfigurationCalls { get; private set; }
     public List<RuntimeConfigurationDto> UpdateConfigurationCalls { get; } = [];
@@ -95,6 +99,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
         Task.FromResult(JobGroups.FirstOrDefault(g => string.Equals(g.GroupId, groupId, StringComparison.Ordinal)));
 
+    public Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(ReviewPlans.TryGetValue(runId, out var plans) ? plans : null);
+
     public Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
         string runId, int since = 0, CancellationToken cancellationToken = default)
     {
@@ -144,6 +151,24 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(new JobControlResult(runId, "resumed", false, false));
     }
 
+    public Task<JobControlResult> CancelGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        CancelGroupCalls.Add(groupId);
+        return Task.FromResult(new JobControlResult(groupId, "group-cancel-requested", false, true));
+    }
+
+    public Task<JobControlResult> PauseGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        PauseGroupCalls.Add(groupId);
+        return Task.FromResult(new JobControlResult(groupId, "group-paused", true, false));
+    }
+
+    public Task<JobControlResult> ResumeGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        ResumeGroupCalls.Add(groupId);
+        return Task.FromResult(new JobControlResult(groupId, "group-resumed", false, false));
+    }
+
     public Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default)
     {
         GetConfigurationCalls++;
@@ -182,6 +207,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         JobGroups.Clear();
         JobStatuses.Clear();
         JobDefinitions.Clear();
+        ReviewPlans.Clear();
         EventsByRun.Clear();
         ReportsByRun.Clear();
         Profiles.Clear();
@@ -222,6 +248,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
 
     public List<ScanRequestDto> ScanCalls { get; } = [];
     public Func<ScanRequestDto, ScanResultDto>? ScanResultFactory { get; set; }
+    public List<ScanEstimateRequestDto> ScanEstimateCalls { get; } = [];
+    public Func<ScanEstimateRequestDto, ScanEstimateDto>? ScanEstimateResultFactory { get; set; }
     public List<PlanRequestDto> PlanCalls { get; } = [];
     public Func<PlanRequestDto, PlanResultDto>? PlanResultFactory { get; set; }
     public Dictionary<string, PlanResultDto> PlansByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -251,6 +279,15 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             ManifestPath: $"scratch/{Guid.NewGuid():N}.manifest.jsonl",
             FileCount: 0, ErrorCount: 0, TotalBytes: 0);
         return Task.FromResult(ScanResultFactory?.Invoke(request) ?? defaultResult);
+    }
+
+    public Task<ScanEstimateDto> EstimateScanAsync(
+        ScanEstimateRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        ScanEstimateCalls.Add(request);
+        var result = ScanEstimateResultFactory?.Invoke(request) ?? new ScanEstimateDto(0, 0, 0);
+        return Task.FromResult(result);
     }
 
     public Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)

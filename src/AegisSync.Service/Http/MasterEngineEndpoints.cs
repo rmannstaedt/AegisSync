@@ -116,6 +116,26 @@ public static class MasterEngineEndpoints
             }
         });
 
+        app.MapPost("/scan/estimate", async (
+            ScanEstimateRequestDto request,
+            WizardEngineService engine,
+            CancellationToken ct) =>
+        {
+            if (string.IsNullOrWhiteSpace(request.Folder))
+                return Results.BadRequest(new { error = "folder-required" });
+            if (!Directory.Exists(request.Folder) && !request.AllowMissingAsEmpty)
+                return Results.BadRequest(new { error = "folder-not-found", folder = request.Folder });
+
+            try
+            {
+                return Results.Ok(await engine.EstimateScanAsync(request, ct));
+            }
+            catch (WizardEngineValidationException ex) when (ex.ErrorCode == "folder-not-found")
+            {
+                return Results.BadRequest(new { error = ex.ErrorCode, folder = ex.Value });
+            }
+        });
+
         app.MapPost("/plan", async (
             PlanRequestDto request,
             WizardWorkspaceOptions workspace,

@@ -43,6 +43,7 @@ public partial class MainWindowViewModel : ObservableObject
         NewJob.RunSubmitted += OnRunSubmitted;
         NewJob.PropertyChanged += OnNewJobPropertyChanged;
         JobDetails.RunAgainRequested += OnRunAgainRequested;
+        JobsList.ReviewPlanRequested += OnReviewPlanRequested;
         Settings.DataCleared += OnDataCleared;
         Settings.ConfigurationChanged += OnConfigurationChanged;
     }
@@ -87,6 +88,13 @@ public partial class MainWindowViewModel : ObservableObject
         CurrentPage = AppPage.NewJob;
     }
 
+    private async void OnReviewPlanRequested(object? sender, string runId)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        CurrentPage = AppPage.NewJob;
+        await NewJob.LoadReviewedRunAsync(runId);
+    }
+
     private async void OnRunRequested(object? sender, ProfileSummaryDto definition)
     {
         _newJobReturnPage = AppPage.Jobs;
@@ -124,8 +132,13 @@ public partial class MainWindowViewModel : ObservableObject
         CurrentPage = AppPage.Jobs;
     }
 
-    private void OnConfigurationChanged(object? sender, RuntimeConfigurationDto configuration) =>
-        NewJob.ApplyRuntimeConfiguration(configuration);
+    private void OnConfigurationChanged(object? sender, RuntimeConfigurationDto configuration)
+    {
+        var normalized = configuration.Validate();
+        JobsList.PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
+        JobDetails.PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
+        NewJob.ApplyRuntimeConfiguration(normalized);
+    }
 
     partial void OnCurrentPageChanged(AppPage value) =>
         OnPropertyChanged(nameof(ShowShellChrome));

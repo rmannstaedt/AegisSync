@@ -356,6 +356,10 @@ public sealed class SettingsViewModelTests
                 DestinationSpace = new DestinationSpaceSchedulerOptions
                 {
                     MinimumFreeBytes = 64L * 1024 * 1024
+                },
+                UserInterface = new UserInterfaceOptions
+                {
+                    PlayCompletionSounds = false
                 }
             }
         };
@@ -369,6 +373,7 @@ public sealed class SettingsViewModelTests
         Assert.Equal(125, vm.MinimumActionCountForNewExtensionWave);
         Assert.Equal(60, vm.MaximumSingleExtensionNewFileRatioPercent);
         Assert.Equal(64, vm.DestinationMinimumFreeMiB);
+        Assert.False(vm.PlayCompletionSounds);
         Assert.NotNull(changed);
         Assert.False(vm.HasConfigurationStatusMessage);
     }
@@ -386,7 +391,8 @@ public sealed class SettingsViewModelTests
             MaximumSingleExtensionNewFileRatioPercent = 95,
             MinimumActionCountForSameSizeOverwriteWave = 75,
             MaximumSameSizeOverwriteRatioPercent = 70,
-            DestinationMinimumFreeMiB = 128
+            DestinationMinimumFreeMiB = 128,
+            PlayCompletionSounds = false
         };
 
         await vm.SaveConfigurationAsync();
@@ -396,6 +402,7 @@ public sealed class SettingsViewModelTests
         Assert.Equal(0.95, saved.PlanSafety.MaximumSingleExtensionNewFileRatio);
         Assert.Equal(512L * 1024 * 1024 * 1024, saved.PlanSafety.MaximumOverwriteBytes);
         Assert.Equal(128L * 1024 * 1024, saved.DestinationSpace.MinimumFreeBytes);
+        Assert.False(saved.UserInterface.PlayCompletionSounds);
         Assert.Contains("active", vm.ConfigurationStatusMessage);
         Assert.Null(vm.ConfigurationErrorMessage);
     }
@@ -438,7 +445,8 @@ public sealed class SettingsViewModelTests
         {
             MinimumActionCountForNewExtensionWave = 200,
             MaximumSingleExtensionNewFileRatioPercent = 95,
-            DestinationMinimumFreeMiB = 128
+            DestinationMinimumFreeMiB = 128,
+            PlayCompletionSounds = false
         };
         var notified = false;
         vm.ConfigurationChanged += (_, _) => notified = true;
@@ -448,6 +456,7 @@ public sealed class SettingsViewModelTests
         Assert.Equal(50, vm.MinimumActionCountForNewExtensionWave);
         Assert.Equal(80, vm.MaximumSingleExtensionNewFileRatioPercent);
         Assert.Equal(1, vm.DestinationMinimumFreeMiB);
+        Assert.True(vm.PlayCompletionSounds);
         Assert.Empty(client.UpdateConfigurationCalls);
         Assert.False(notified);
         Assert.Contains("Press Save", vm.ConfigurationStatusMessage);

@@ -334,9 +334,10 @@
                         </Grid>
                     </GroupBox>
 
-                    <GroupBox Grid.Row="2" Header="Scan and build plan" Margin="0,0,0,12">
+                    <GroupBox Grid.Row="2" Header="Build review plan" Margin="0,0,0,12">
                         <Grid DataContext="{Binding CompareStep}" Margin="8">
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
@@ -344,10 +345,31 @@
                             </Grid.RowDefinitions>
 
                             <TextBlock Grid.Row="0"
+                                       FontWeight="SemiBold"
                                        Margin="0,0,0,8"
                                        Text="{Binding DisplayStatusText}" />
 
                             <TextBlock Grid.Row="1"
+                                       Foreground="#57606A"
+                                       Margin="0,0,0,8"
+                                       Text="AegisSync is reading source and destination file information so it can build the plan you will review next. No files are being copied or changed yet."
+                                       TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasErrorMessage}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding DataContext.HasPreparedPlanResult, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+
+                            <TextBlock Grid.Row="2"
                                        Foreground="DarkRed"
                                        Text="{Binding ErrorSummaryText}"
                                        TextWrapping="Wrap">
@@ -363,7 +385,7 @@
                                 </TextBlock.Style>
                             </TextBlock>
 
-                            <StackPanel Grid.Row="2" Margin="0,8,0,0">
+                            <StackPanel Grid.Row="3" Margin="0,8,0,0">
                                 <StackPanel.Style>
                                     <Style TargetType="StackPanel">
                                         <Setter Property="Visibility" Value="Visible" />
@@ -377,7 +399,84 @@
                                         </Style.Triggers>
                                     </Style>
                                 </StackPanel.Style>
-                                <TextBlock Text="{Binding LeftManifest.FileCount, StringFormat='Left manifest files: {0}', TargetNullValue='Left scan pending...'}" />
+                                <ProgressBar Height="12"
+                                             IsIndeterminate="{Binding ShowLiveProgress}"
+                                             Margin="0,0,0,8">
+                                    <ProgressBar.Style>
+                                        <Style TargetType="ProgressBar">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShowLiveProgress}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ProgressBar.Style>
+                                </ProgressBar>
+                                <TextBlock Foreground="#57606A"
+                                           Margin="0,0,0,6"
+                                           TextWrapping="Wrap">
+                                    <Run Text="These numbers are scan progress, not the final review plan." />
+                                    <LineBreak />
+                                    <Run Text="Step 2 will show the actual copy/overwrite/verify actions after AegisSync has finished scanning and comparing." />
+                                    <LineBreak />
+                                    <Run Text="The discovered scan workload can grow while folders are still being walked." />
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShowLiveProgress}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding ActivitySummaryText}"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasActivitySummary}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding CurrentItemProgressText}"
+                                           Foreground="#57606A"
+                                           Margin="0,3,0,0"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasCurrentItemProgressText}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding CurrentItemText}"
+                                           Foreground="#0969DA"
+                                           Margin="0,3,0,0"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasCurrentItemText}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding LeftManifest.FileCount, StringFormat='Left manifest files: {0}', TargetNullValue='Left scan pending...'}"
+                                           Margin="0,8,0,0" />
                                 <TextBlock Text="{Binding RightManifest.FileCount, StringFormat='Right manifest files: {0}', TargetNullValue='Right scan pending...'}" />
                                 <TextBlock Text="{Binding PlanResult.TotalActions, StringFormat='Plan actions: {0}', TargetNullValue='Plan pending...'}" />
                             </StackPanel>

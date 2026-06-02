@@ -27,6 +27,39 @@ public sealed class MasterEngineHttpContractTests
     }
 
     [Fact]
+    public async Task ScanEstimate_ReturnsCountsWithoutWritingManifest()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var source = Path.Combine(host.JobsRoot, "..", "EstimateSource");
+        Directory.CreateDirectory(source);
+        await File.WriteAllTextAsync(Path.Combine(source, "a.txt"), "alpha");
+        await File.WriteAllTextAsync(Path.Combine(source, "b.txt"), "beta");
+
+        var result = await client.EstimateScanAsync(new ScanEstimateRequestDto(source));
+
+        Assert.Equal(2, result.FileCount);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.True(result.TotalBytes > 0);
+        Assert.Empty(Directory.EnumerateFiles(host.ScratchFolder, "*.manifest.jsonl", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task ScanEstimate_MissingFolderAllowed_ReturnsEmptyEstimate()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+        var missing = Path.Combine(host.JobsRoot, "..", "MissingEstimate-" + Guid.NewGuid().ToString("N"));
+
+        var result = await client.EstimateScanAsync(new ScanEstimateRequestDto(missing, AllowMissingAsEmpty: true));
+
+        Assert.Equal(0, result.FileCount);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(0, result.TotalBytes);
+    }
+
+    [Fact]
     public async Task WizardTask_Scan_CanBeStartedAndPolledToResult()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

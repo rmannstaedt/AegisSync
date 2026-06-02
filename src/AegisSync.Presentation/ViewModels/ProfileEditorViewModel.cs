@@ -313,6 +313,34 @@ public partial class ProfileEditorViewModel : ObservableObject
         && (_generateIdentityOnSave || !string.IsNullOrWhiteSpace(ProfileName))
         && FolderPairs.Count > 0
         && FolderPairs.All(p => !string.IsNullOrWhiteSpace(p.LeftPath) && !string.IsNullOrWhiteSpace(p.RightPath));
+    public string? SaveRequirementMessage
+    {
+        get
+        {
+            if (CanSave)
+                return null;
+
+            if (IsBusy)
+                return "Wait for the current operation to finish.";
+
+            if (string.IsNullOrWhiteSpace(ProfileDisplayName))
+                return "Enter a job name to enable OK.";
+
+            if (!_generateIdentityOnSave && string.IsNullOrWhiteSpace(ProfileName))
+                return "Load or create a job definition before saving.";
+
+            if (FolderPairs.Count == 0)
+                return "Add at least one folder pair.";
+
+            return FolderPairs.Any(p =>
+                string.IsNullOrWhiteSpace(p.LeftPath) ||
+                string.IsNullOrWhiteSpace(p.RightPath))
+                ? "Complete the left and right paths for every folder pair."
+                : null;
+        }
+    }
+
+    public bool HasSaveRequirementMessage => !string.IsNullOrWhiteSpace(SaveRequirementMessage);
 
     partial void OnSelectedPairChanged(EditableFolderPair? value)
     {
@@ -427,6 +455,8 @@ public partial class ProfileEditorViewModel : ObservableObject
         PickRightForPairCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanSave));
         OnPropertyChanged(nameof(CanSaveChanges));
+        OnPropertyChanged(nameof(SaveRequirementMessage));
+        OnPropertyChanged(nameof(HasSaveRequirementMessage));
         OnPropertyChanged(nameof(CanPickFoldersForSelectedPair));
     }
 

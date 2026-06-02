@@ -49,6 +49,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private bool _backFromFirstPrepareReturnsToJobs;
     private CancellationTokenSource? _destinationSpaceCheckCts;
     private int _destinationSpaceCheckVersion;
+    private PreparationProgressScope? _preparationProgressScope;
 
     public FolderPairsStepViewModel PairsStep { get; }
     public PreflightStepViewModel PreflightStep { get; }
@@ -83,6 +84,9 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     [ObservableProperty]
     private string? _wizardStatusText;
+
+    [ObservableProperty]
+    private bool _playCompletionSounds = true;
 
     public bool HasWizardStatus => !string.IsNullOrWhiteSpace(WizardStatusText);
     public bool HasSubmitMessage => !string.IsNullOrWhiteSpace(SubmitMessage);
@@ -128,9 +132,15 @@ public partial class NewJobWizardViewModel : ObservableObject
     public event EventHandler<string>? JobDefinitionSaved;
     public event EventHandler? ReturnToJobsRequested;
     public event EventHandler<SubmittedRunEventArgs>? RunSubmitted;
+    public event EventHandler? PreparationCompleted;
 
-    public void ApplyRuntimeConfiguration(RuntimeConfigurationDto configuration) =>
-        PlanReviewStep.ConfigurePlanSafety(configuration.PlanSafety);
+    public void ApplyRuntimeConfiguration(RuntimeConfigurationDto configuration)
+    {
+        var normalized = configuration.Validate();
+        PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
+        RunDetails.PlayCompletionSounds = PlayCompletionSounds;
+        PlanReviewStep.ConfigurePlanSafety(normalized.PlanSafety);
+    }
 
     public string CurrentPairLabel
     {
@@ -749,6 +759,58 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
     }
 
+    public async Task LoadReviewedRunAsync(string runId, CancellationToken ct = default)
+    {
+        BeginFreshDefinition();
+        _backFromFirstPrepareReturnsToJobs = true;
+        _definitionSubmitted = true;
+        CurrentStep = WizardStep.Preflight;
+        WizardStatusText = $"Loading retained review plan for run '{runId}'...";
+        NotifyAllCanExecute();
+
+        try
+        {
+            var review = await _client.GetReviewPlansAsync(runId, ct);
+            if (review is null || review.Plans.Count == 0)
+            {
+                WizardStatusText = $"Run '{runId}' does not have a retained review plan available.";
+                return;
+            }
+
+            JobName = review.DisplayName;
+            _currentJobDefinitionName = review.JobDefinitionName;
+            _jobPairs.Clear();
+            _jobPairs.AddRange(review.Plans
+                .OrderBy(p => p.PlanIndex)
+                .Select(ToWizardPair));
+            _reviewedPlans.Clear();
+            _reviewedPlans.AddRange(review.Plans.Select(p => p.Plan));
+
+            PlanReviewStep.LoadCombined(review.Plans
+                .OrderBy(p => p.PlanIndex)
+                .Select(p => new SyncPlanReviewSource(
+                    p.PlanIndex,
+                    p.FolderPairId,
+                    p.FolderPairDisplayName,
+                    p.Plan))
+                .ToArray());
+            PlanPath = PlanReviewStep.PlanPath;
+            SubmitMessage = "Showing the retained review plan for an already-submitted run. This view will not submit another run.";
+            WizardStatusText = "Retained review plan loaded. This view is for inspection; it will not submit another run.";
+            CurrentStep = WizardStep.PlanReview;
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            WizardStatusText = $"Could not load retained review plan for run '{runId}': {ex.Message}";
+        }
+        finally
+        {
+            NotifyAllCanExecute();
+            NotifyDefinitionStateChanged();
+        }
+    }
+
     private async Task StartPreparedRunAsync(bool saveDefinition, CancellationToken ct)
     {
         _definitionSubmitted = false;
@@ -765,41 +827,105 @@ public partial class NewJobWizardViewModel : ObservableObject
     private async Task RunPrepareForAllPairsAsync(CancellationToken ct)
     {
         var aggregateIssues = new List<PreflightIssueDto>();
+        _preparationProgressScope = await CreatePreparationProgressScopeAsync(ct);
         _reviewedPlans.Clear();
         PlanReviewStep.Reset();
         PlanPath = null;
         SubmitMessage = null;
 
-        for (_currentPairIndex = 0; _currentPairIndex < _jobPairs.Count; _currentPairIndex++)
+        try
         {
-            var retainedIssueCount = aggregateIssues.Count;
-            var prepared = await RunPrepareForCurrentPairAsync(aggregateIssues, ct);
-            aggregateIssues.AddRange(PreflightStep.Issues.Skip(retainedIssueCount));
-            if (!prepared)
+            for (_currentPairIndex = 0; _currentPairIndex < _jobPairs.Count; _currentPairIndex++)
+            {
+                var retainedIssueCount = aggregateIssues.Count;
+                var prepared = await RunPrepareForCurrentPairAsync(aggregateIssues, ct);
+                aggregateIssues.AddRange(PreflightStep.Issues.Skip(retainedIssueCount));
+                if (!prepared)
+                    return;
+            }
+
+            PreflightStep.LoadResult(aggregateIssues);
+            _currentPairIndex = 0;
+
+            if (!HasReviewedPlansToSubmit)
+            {
+                LoadCombinedPlanReviewFromReviewedPlans();
+                CompareStep.StatusMessage = "Preparation complete.";
+                SubmitMessage = "No changes found in any folder pair. There is nothing to run.";
+                AppendWizardStatus(SubmitMessage);
+                CurrentStep = WizardStep.Compare;
+                NotifyAllCanExecute();
+                PreparationCompleted?.Invoke(this, EventArgs.Empty);
                 return;
-        }
+            }
 
-        PreflightStep.LoadResult(aggregateIssues);
-        _currentPairIndex = 0;
-
-        if (!HasReviewedPlansToSubmit)
-        {
             LoadCombinedPlanReviewFromReviewedPlans();
+            await RefreshDestinationSpaceBlockAsync(ct);
+            PlanPath = PlanReviewStep.PlanPath;
             CompareStep.StatusMessage = "Preparation complete.";
-            SubmitMessage = "No changes found in any folder pair. There is nothing to run.";
-            AppendWizardStatus(SubmitMessage);
+            AppendWizardStatus("Preparation complete. Review the generated plan before running.");
             CurrentStep = WizardStep.Compare;
             NotifyAllCanExecute();
-            return;
+            PreparationCompleted?.Invoke(this, EventArgs.Empty);
         }
+        finally
+        {
+            _preparationProgressScope = null;
+        }
+    }
 
-        LoadCombinedPlanReviewFromReviewedPlans();
-        await RefreshDestinationSpaceBlockAsync(ct);
-        PlanPath = PlanReviewStep.PlanPath;
-        CompareStep.StatusMessage = "Preparation complete.";
-        AppendWizardStatus("Preparation complete. Review the generated plan before running.");
-        CurrentStep = WizardStep.Compare;
-        NotifyAllCanExecute();
+    private async Task<PreparationProgressScope> CreatePreparationProgressScopeAsync(CancellationToken ct)
+    {
+        var startedAt = DateTimeOffset.UtcNow;
+        if (_jobPairs.Count == 0)
+            return new PreparationProgressScope(startedAt);
+
+        try
+        {
+            var estimates = await Task.WhenAll(_jobPairs.SelectMany(pair =>
+                new[]
+                {
+                    EstimateScanWorkAsync(pair.LeftPath, allowMissingAsEmpty: false, ct),
+                    EstimateScanWorkAsync(pair.RightPath, allowMissingAsEmpty: true, ct)
+                }));
+            var known = estimates.Where(e => e is not null).Cast<ScanEstimateDto>().ToArray();
+            if (known.Length == 0)
+                return new PreparationProgressScope(startedAt);
+
+            return new PreparationProgressScope(
+                startedAt,
+                totalFilesExpected: known.Sum(e => e.FileCount),
+                totalBytesExpected: known.Sum(e => e.TotalBytes));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return new PreparationProgressScope(startedAt);
+        }
+    }
+
+    private async Task<ScanEstimateDto?> EstimateScanWorkAsync(
+        string folder,
+        bool allowMissingAsEmpty,
+        CancellationToken ct)
+    {
+        try
+        {
+            return await _client.EstimateScanAsync(
+                new ScanEstimateRequestDto(folder, allowMissingAsEmpty),
+                ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private async Task<bool> RunPrepareForCurrentPairAsync(
@@ -832,7 +958,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         AppendWizardStatus($"Compare started for {pairLabel}.");
         CurrentStep = WizardStep.Compare;
         NotifyAllCanExecute();
-        await CompareStep.RunAsync(CurrentPair, ct);
+        await CompareStep.RunAsync(CurrentPair, _preparationProgressScope, ct);
         if (CompareStep.PlanResult is not null)
         {
             PlanPath = CompareStep.PlanResult.PlanPath;
@@ -960,6 +1086,26 @@ public partial class NewJobWizardViewModel : ObservableObject
                 ? syncMode
                 : SyncMode.OneWayLeftToRight,
             CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var compareMode)
+                ? compareMode
+                : CompareMode.Checksum,
+            ProfilePath = null
+        };
+
+    private static WizardPair ToWizardPair(JobReviewPlanDto reviewPlan) =>
+        new()
+        {
+            Id = string.IsNullOrWhiteSpace(reviewPlan.FolderPairId)
+                ? $"pair-{reviewPlan.PlanIndex + 1}"
+                : reviewPlan.FolderPairId!,
+            DisplayName = string.IsNullOrWhiteSpace(reviewPlan.FolderPairDisplayName)
+                ? $"Pair {reviewPlan.PlanIndex + 1}"
+                : reviewPlan.FolderPairDisplayName,
+            LeftPath = reviewPlan.Plan.LeftRoot,
+            RightPath = reviewPlan.Plan.RightRoot,
+            SyncMode = Enum.TryParse<SyncMode>(reviewPlan.Plan.SyncMode, ignoreCase: true, out var syncMode)
+                ? syncMode
+                : SyncMode.OneWayLeftToRight,
+            CompareMode = Enum.TryParse<CompareMode>(reviewPlan.Plan.CompareMode, ignoreCase: true, out var compareMode)
                 ? compareMode
                 : CompareMode.Checksum,
             ProfilePath = null
@@ -1095,6 +1241,9 @@ public partial class NewJobWizardViewModel : ObservableObject
             NotifyAllCanExecute();
         }
     }
+
+    partial void OnPlayCompletionSoundsChanged(bool value) =>
+        RunDetails.PlayCompletionSounds = value;
 
     private void AppendWizardStatus(string? message)
     {

@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -192,12 +193,30 @@ public partial class JobsView : UserControl
             return;
 
         if (_subscribedRunDetails is not null)
+        {
             _subscribedRunDetails.LiveFileEventsChanged -= OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached -= OnLiveRunTerminalStatusReached;
+        }
 
         _subscribedRunDetails = details;
 
         if (_subscribedRunDetails is not null)
+        {
             _subscribedRunDetails.LiveFileEventsChanged += OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached += OnLiveRunTerminalStatusReached;
+        }
+    }
+
+    private void OnLiveRunTerminalStatusReached(object? sender, EventArgs e)
+    {
+        if (sender is JobDetailsViewModel { PlayCompletionSounds: true })
+            PlayCompletionSound();
+    }
+
+    private static void PlayCompletionSound()
+    {
+        try { SystemSounds.Asterisk.Play(); }
+        catch { }
     }
 
     private void SubscribeToJobsList(JobsListViewModel? jobsList)

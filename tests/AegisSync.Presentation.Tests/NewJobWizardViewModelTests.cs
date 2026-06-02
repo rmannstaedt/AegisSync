@@ -142,7 +142,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Review plan", vm.NextButtonText);
         Assert.True(vm.HasWizardStatus);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
-        Assert.Equal(3, client.ScanCalls.Count);
+        Assert.Equal(2, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Equal(@"C:\scratch\out.plan.json", vm.PlanPath);
         Assert.Equal(3, vm.PlanReviewStep.Actions.Count);
@@ -246,7 +246,29 @@ public sealed class NewJobWizardViewModelTests
         Assert.False(vm.ShowRunButton);
         Assert.Equal("Review plan", vm.NextButtonText);
         Assert.Equal(2, client.PreflightCalls.Count);
-        Assert.Equal(6, client.ScanCalls.Count);
+        Assert.Collection(
+            client.ScanEstimateCalls,
+            call =>
+            {
+                Assert.Equal(@"D:\Photos", call.Folder);
+                Assert.False(call.AllowMissingAsEmpty);
+            },
+            call =>
+            {
+                Assert.Equal(@"H:\Photos", call.Folder);
+                Assert.True(call.AllowMissingAsEmpty);
+            },
+            call =>
+            {
+                Assert.Equal(@"D:\Docs", call.Folder);
+                Assert.False(call.AllowMissingAsEmpty);
+            },
+            call =>
+            {
+                Assert.Equal(@"H:\Docs", call.Folder);
+                Assert.True(call.AllowMissingAsEmpty);
+            });
+        Assert.Equal(4, client.ScanCalls.Count);
         Assert.Equal(2, client.PlanCalls.Count);
         Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
         Assert.DoesNotContain("plan review skipped", vm.WizardStatusText);
@@ -492,6 +514,10 @@ public sealed class NewJobWizardViewModelTests
                     PlanSafety = new PlanSafetyGuardOptions
                     {
                         MinimumActionCountForNewExtensionWave = 100
+                    },
+                    UserInterface = new UserInterfaceOptions
+                    {
+                        PlayCompletionSounds = false
                     }
                 })
         };
@@ -513,6 +539,8 @@ public sealed class NewJobWizardViewModelTests
                 .ToArray()));
 
         Assert.False(vm.PlanReviewStep.HasSafetyWarning);
+        Assert.False(vm.PlayCompletionSounds);
+        Assert.False(vm.RunDetails.PlayCompletionSounds);
     }
 
     [Fact]
@@ -619,7 +647,7 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         Assert.Single(client.PreflightCalls);
-        Assert.Equal(3, client.ScanCalls.Count);
+        Assert.Equal(2, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Equal(1, client.ClearCompletedWizardTaskCalls);
         Assert.Empty(client.SaveProfileCalls);
@@ -655,7 +683,7 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         Assert.Single(client.PreflightCalls);
-        Assert.Equal(3, client.ScanCalls.Count);
+        Assert.Equal(2, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Empty(client.SaveProfileCalls);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
@@ -770,7 +798,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.True(vm.ShowRunButton);
         Assert.Equal(2, vm.PlanReviewStep.Actions.Count);
         Assert.Equal(2, client.PreflightCalls.Count);
-        Assert.Equal(6, client.ScanCalls.Count);
+        Assert.Equal(4, client.ScanCalls.Count);
         Assert.Equal(2, client.PlanCalls.Count);
         Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
         Assert.Contains("2 action", vm.PlanReviewStep.Summary);
@@ -888,10 +916,57 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Photos", vm.JobName);
         Assert.Single(vm.PairsStep.JobPairs);
         Assert.Single(client.PreflightCalls);
-        Assert.Equal(3, client.ScanCalls.Count);
+        Assert.Equal(2, client.ScanCalls.Count);
         Assert.Single(client.PlanCalls);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
+    }
+
+    [Fact]
+    public async Task LoadReviewedRun_LoadsRetainedPlanReviewWithoutEnablingSubmit()
+    {
+        var client = new FakeMasterControlClient();
+        client.ReviewPlans["group-1"] = new JobReviewPlansDto(
+            "group-1",
+            "Backup",
+            "backup",
+            [
+                new JobReviewPlanDto(
+                    0,
+                    "photos",
+                    "Photos",
+                    new PlanResultDto(
+                        PlanPath: @"C:\Jobs\child-1\plan.json",
+                        LeftRoot: @"D:\Photos",
+                        RightRoot: @"H:\Photos",
+                        SyncMode: "OneWayLeftToRight",
+                        CompareMode: "Checksum",
+                        TotalActions: 1,
+                        CopyNew: 1,
+                        CopyOverwrite: 0,
+                        Verify: 0,
+                        Report: 0,
+                        TotalCopyBytes: 10,
+                        Actions:
+                        [
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "OnlyInLeft", 10)
+                        ]))
+            ]);
+
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("group-1");
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal("Backup", vm.JobName);
+        Assert.Equal("Step 2 - Plan review: Backup", vm.PlanReviewTitle);
+        Assert.True(vm.PlanReviewStep.HasPlan);
+        Assert.Single(vm.PlanReviewStep.Actions);
+        Assert.Equal("Photos", vm.CurrentPairLabel);
+        Assert.False(vm.ShowRunButton);
+        Assert.False(vm.CanSubmit);
+        Assert.Contains("Retained review plan", vm.WizardStatusText);
+        Assert.Contains("will not submit another run", vm.SubmitMessage);
     }
 
     private static FolderPairDto Pair(string id, string display, string left, string right) =>

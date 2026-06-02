@@ -161,7 +161,7 @@ public sealed class FileSystemJobStore : IJobStore
             if (!File.Exists(jobJsonPath)) continue;
             try
             {
-                using var doc = JsonDocument.Parse(File.ReadAllText(jobJsonPath));
+                using var doc = ReadJobJsonDocument(jobJsonPath);
                 var root = doc.RootElement;
                 var runId = root.GetProperty("runId").GetString()!;
                 var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
@@ -193,17 +193,55 @@ public sealed class FileSystemJobStore : IJobStore
             lastUpdatedAt = metadata.LastUpdatedAt
         };
         var path = Path.Combine(jobFolder, "job.json");
+        var tempPath = Path.Combine(jobFolder, $".job.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (var stream = new FileStream(
+                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 4096, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
+                await stream.FlushAsync(ct);
+            }
+
+            if (File.Exists(path))
+                File.Replace(tempPath, path, destinationBackupFileName: null);
+            else
+                File.Move(tempPath, path);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
+    }
+
+    private static JsonDocument ReadJobJsonDocument(string path)
+    {
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        return JsonDocument.Parse(stream);
+    }
+
+    private static async Task<JsonDocument> ReadJobJsonDocumentAsync(string path, CancellationToken ct)
+    {
         await using var stream = new FileStream(
-            path, FileMode.Create, FileAccess.Write, FileShare.None,
-            bufferSize: 4096, useAsync: true);
-        await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: ct);
     }
 
     private static async Task<JobMetadata> ReadJobJsonAsync(string jobFolder, CancellationToken ct)
     {
         var path = Path.Combine(jobFolder, "job.json");
-        await using var stream = File.OpenRead(path);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: ct);
+        using var doc = await ReadJobJsonDocumentAsync(path, ct);
         var root = doc.RootElement;
         return new JobMetadata
         {

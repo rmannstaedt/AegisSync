@@ -863,9 +863,6 @@
                         </StackPanel>
 
                         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,4,0,6">
-                            <Button AutomationProperties.AutomationId="JobDetails.Refresh"
-                                    Content="Refresh" Command="{Binding RefreshUserActionCommand}"
-                                    Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.Pause"
                                     Content="Pause" Command="{Binding PauseCommand}"
                                     Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
@@ -875,11 +872,14 @@
                             <Button AutomationProperties.AutomationId="JobDetails.Cancel"
                                     Content="Cancel" Command="{Binding CancelCommand}"
                                     Cursor="Arrow" Margin="0,0,16,0" Padding="10,4" />
+                            <Button AutomationProperties.AutomationId="JobDetails.ReviewPlan"
+                                    Content="Review plan" Command="{Binding ReviewPlanCommand}"
+                                    Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.OpenFolder"
-                                    Content="Open folder" Command="{Binding OpenJobFolderCommand}"
+                                    Content="{Binding OpenJobFolderButtonText}" Command="{Binding OpenJobFolderCommand}"
                                     Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.OpenReport"
-                                    Content="Open report" Command="{Binding OpenReportFileCommand}"
+                                    Content="{Binding OpenReportButtonText}" Command="{Binding OpenReportFileCommand}"
                                     Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.Detach"
                                     Content="Detach"

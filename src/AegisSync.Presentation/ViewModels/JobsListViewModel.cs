@@ -43,7 +43,11 @@ public partial class JobsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _currentJobActionErrorMessage;
 
+    [ObservableProperty]
+    private bool _playCompletionSounds = true;
+
     public event EventHandler<ProfileSummaryDto>? RunRequested;
+    public event EventHandler<string>? ReviewPlanRequested;
 
     public JobsListViewModel(
         IMasterControlClient client,
@@ -61,7 +65,11 @@ public partial class JobsListViewModel : ObservableObject
         InlineDefinitionEditor = new ProfileEditorViewModel(client, folderPicker);
         InlineDefinitionEditor.PropertyChanged += OnInlineDefinitionEditorPropertyChanged;
         if (Details is not null)
+        {
             Details.BeforeUserActionAsync = SaveInlineDefinitionEditsIfNeededAsync;
+            Details.PlayCompletionSounds = PlayCompletionSounds;
+            Details.ReviewPlanRequested += OnDetailsReviewPlanRequested;
+        }
     }
 
     public async Task RefreshAsync(CancellationToken ct = default)
@@ -446,7 +454,11 @@ public partial class JobsListViewModel : ObservableObject
         if (SelectedRun is not { } selected)
             return null;
 
-        var details = new JobDetailsViewModel(_client, _fileOpener);
+        var details = new JobDetailsViewModel(_client, _fileOpener)
+        {
+            PlayCompletionSounds = PlayCompletionSounds
+        };
+        details.ReviewPlanRequested += OnDetailsReviewPlanRequested;
         var selectedDisplayName = DisplayNameForRunDetails(selected);
 
         if (selected.IsDeepVerification)
@@ -460,6 +472,15 @@ public partial class JobsListViewModel : ObservableObject
             details.JobFolder = selected.JobFolder;
 
         return details;
+    }
+
+    private void OnDetailsReviewPlanRequested(object? sender, string runId) =>
+        ReviewPlanRequested?.Invoke(this, runId);
+
+    partial void OnPlayCompletionSoundsChanged(bool value)
+    {
+        if (Details is not null)
+            Details.PlayCompletionSounds = value;
     }
 
     private void EnsureSelectedRunDetailsLoaded()

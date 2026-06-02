@@ -12,6 +12,7 @@ public interface IMasterControlClient
     Task<JobRunDefinitionDto?> GetJobDefinitionAsync(string runId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default);
     Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default);
+    Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(string runId, int since = 0, CancellationToken cancellationToken = default);
     Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default);
     Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default);
@@ -19,6 +20,9 @@ public interface IMasterControlClient
     Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default);
+    Task<JobControlResult> CancelGroupAsync(string groupId, CancellationToken cancellationToken = default);
+    Task<JobControlResult> PauseGroupAsync(string groupId, CancellationToken cancellationToken = default);
+    Task<JobControlResult> ResumeGroupAsync(string groupId, CancellationToken cancellationToken = default);
     Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default);
     Task<RuntimeConfigurationDto> UpdateConfigurationAsync(
         RuntimeConfigurationDto configuration,
@@ -35,6 +39,7 @@ public interface IMasterControlClient
     // Engine operations (Phase 8.1, ADR-017). The master service runs scan/compare/plan/preflight
     // on behalf of the UI so the WPF executable never reads or writes files directly.
     Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
+    Task<ScanEstimateDto> EstimateScanAsync(ScanEstimateRequestDto request, CancellationToken cancellationToken = default);
     Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
     Task<PreflightResultDto> CheckDestinationSpaceAsync(DestinationSpaceCheckRequestDto request, CancellationToken cancellationToken = default);
@@ -79,12 +84,21 @@ public sealed record RuntimeConfigurationDto
 {
     public PlanSafetyGuardOptions PlanSafety { get; init; } = new();
     public DestinationSpaceSchedulerOptions DestinationSpace { get; init; } = new();
+    public UserInterfaceOptions UserInterface { get; init; } = new();
 
     public RuntimeConfigurationDto Validate() => this with
     {
         PlanSafety = (PlanSafety ?? new PlanSafetyGuardOptions()).Validate(),
-        DestinationSpace = (DestinationSpace ?? new DestinationSpaceSchedulerOptions()).Validate()
+        DestinationSpace = (DestinationSpace ?? new DestinationSpaceSchedulerOptions()).Validate(),
+        UserInterface = (UserInterface ?? new UserInterfaceOptions()).Validate()
     };
+}
+
+public sealed record UserInterfaceOptions
+{
+    public bool PlayCompletionSounds { get; init; } = true;
+
+    public UserInterfaceOptions Validate() => this;
 }
 
 public sealed record JobSummaryDto(
@@ -146,6 +160,18 @@ public sealed record JobGroupChildDto(
     JobStatus Status,
     string? JobFolder,
     DateTimeOffset? LastUpdatedAt);
+
+public sealed record JobReviewPlansDto(
+    string RunId,
+    string DisplayName,
+    string? JobDefinitionName,
+    IReadOnlyList<JobReviewPlanDto> Plans);
+
+public sealed record JobReviewPlanDto(
+    int PlanIndex,
+    string? FolderPairId,
+    string FolderPairDisplayName,
+    PlanResultDto Plan);
 
 public sealed record ActionEventDto(
     int Index,
@@ -213,6 +239,13 @@ public sealed record ClearDataPathResultDto(
 
 public sealed record ScanRequestDto(string Folder, bool Hash, bool AllowMissingAsEmpty = false);
 
+public sealed record ScanEstimateRequestDto(string Folder, bool AllowMissingAsEmpty = false);
+
+public sealed record ScanEstimateDto(
+    int FileCount,
+    int ErrorCount,
+    long TotalBytes);
+
 public sealed record WizardTaskDto(
     string TaskId,
     string Kind,
@@ -233,7 +266,11 @@ public sealed record WizardTaskProgressDto(
     int FilesProcessed,
     int ErrorCount,
     long BytesProcessed,
-    string? CurrentPath);
+    string? CurrentPath,
+    long CurrentItemBytesProcessed = 0,
+    long? CurrentItemTotalBytes = null,
+    long? TotalBytesExpected = null,
+    int? TotalFilesExpected = null);
 
 public sealed record ScanResultDto(
     string ManifestPath,

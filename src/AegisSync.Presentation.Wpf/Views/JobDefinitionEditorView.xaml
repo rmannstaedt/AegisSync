@@ -234,6 +234,21 @@
         <StackPanel Grid.Row="0" Orientation="Horizontal">
             <TextBlock Text="Job name:" Margin="0,0,4,0" VerticalAlignment="Center" />
             <TextBox Width="300" Text="{Binding ProfileDisplayName, UpdateSourceTrigger=PropertyChanged}" />
+            <TextBlock Margin="12,0,0,0"
+                       VerticalAlignment="Center"
+                       Foreground="DarkRed"
+                       Text="{Binding SaveRequirementMessage}">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasSaveRequirementMessage}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
         </StackPanel>
 
         <StackPanel Grid.Row="1" Margin="0,8,0,4" Orientation="Horizontal">
@@ -244,17 +259,21 @@
                     Command="{Binding RemoveSelectedPairCommand}" />
         </StackPanel>
 
-        <DataGrid Grid.Row="2"
+        <DataGrid x:Name="FolderPairsGrid"
+                  Grid.Row="2"
                   ItemsSource="{Binding FolderPairs}"
                   SelectedItem="{Binding SelectedPair, Mode=TwoWay}"
                   AutoGenerateColumns="False"
+                  AllowDrop="True"
                   CanUserAddRows="False"
                   CanUserDeleteRows="False"
                   RowHeight="24"
                   SelectionMode="Single"
                   SelectionUnit="FullRow"
                   CellStyle="{StaticResource FullRowSelectedCellStyle}"
-                  HeadersVisibility="Column">
+                  HeadersVisibility="Column"
+                  DragOver="OnFolderPairsGridDragOver"
+                  Drop="OnFolderPairsGridDrop">
             <DataGrid.Resources>
                 <SolidColorBrush x:Key="{x:Static SystemColors.HighlightBrushKey}" Color="#CFE8FF" />
                 <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightBrushKey}" Color="#CFE8FF" />
@@ -262,6 +281,35 @@
                 <SolidColorBrush x:Key="{x:Static SystemColors.InactiveSelectionHighlightTextBrushKey}" Color="#111827" />
             </DataGrid.Resources>
             <DataGrid.Columns>
+                <DataGridTemplateColumn Header="" Width="28" IsReadOnly="True">
+                    <DataGridTemplateColumn.CellTemplate>
+                        <DataTemplate>
+                            <Border AutomationProperties.Name="Drag folder pair"
+                                    ToolTip="Drag to reorder this folder pair."
+                                    Cursor="SizeAll"
+                                    Background="Transparent"
+                                    Padding="0"
+                                    HorizontalAlignment="Stretch"
+                                    VerticalAlignment="Stretch"
+                                    PreviewMouseLeftButtonDown="OnFolderPairDragHandlePreviewMouseLeftButtonDown"
+                                    PreviewMouseMove="OnFolderPairDragHandlePreviewMouseMove">
+                                <StackPanel Width="12"
+                                            HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                    <Border Height="1"
+                                            Margin="1.5"
+                                            Background="#9CA3AF" />
+                                    <Border Height="1"
+                                            Margin="1.5"
+                                            Background="#9CA3AF" />
+                                    <Border Height="1"
+                                            Margin="1.5"
+                                            Background="#9CA3AF" />
+                                </StackPanel>
+                            </Border>
+                        </DataTemplate>
+                    </DataGridTemplateColumn.CellTemplate>
+                </DataGridTemplateColumn>
                 <DataGridTemplateColumn Header="Left" Width="*">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
@@ -334,6 +382,8 @@
         <StackPanel Grid.Row="3" Orientation="Horizontal" Margin="0,8,0,0">
             <Button Content="OK" Padding="14,4"
                     IsEnabled="{Binding CanSave}"
+                    ToolTip="{Binding SaveRequirementMessage}"
+                    ToolTipService.ShowOnDisabled="True"
                     Click="OnSaveClick" />
             <Button Content="Cancel" Margin="8,0,0,0" Padding="14,4"
                     Click="OnCancelClick" />

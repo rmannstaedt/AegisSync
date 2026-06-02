@@ -23,6 +23,11 @@ public class ScanServiceTests
     private static FileSystemEntry MakeEntry(string relative, long size, DateTimeOffset mtime) =>
         new(RelativeFilePath.Parse(relative), @"C:\left\" + relative.Replace('/', '\\'), size, mtime);
 
+    private sealed class CaptureProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
+
     [Fact]
     public async Task ScanAsync_WritesHeaderWithCorrectFields()
     {
@@ -139,6 +144,27 @@ public class ScanServiceTests
     }
 
     [Fact]
+    public async Task EstimateWorkAsync_CountsMetadataWithoutHashingOrWritingManifest()
+    {
+        var entries = new[]
+        {
+            MakeEntry("a.txt", 10, FixedTime),
+            MakeEntry("b/c.txt", 20, FixedTime),
+            new FileSystemEntry(RelativeFilePath.Parse("blocked"), "", 0, default, "access denied")
+        };
+        var (service, writer, hasher) = Build(entries);
+
+        var result = await service.EstimateWorkAsync(@"C:\left");
+
+        Assert.Equal(2, result.FileCount);
+        Assert.Equal(1, result.ErrorCount);
+        Assert.Equal(30, result.TotalBytes);
+        Assert.Empty(hasher.RequestedPaths);
+        Assert.Null(writer.WrittenHeader);
+        Assert.Empty(writer.WrittenEntries);
+    }
+
+    [Fact]
     public async Task ScanAsync_WithComputeHash_WritesChecksumAndAlgorithm()
     {
         var entries = new[] { MakeEntry("a.txt", 1, FixedTime) };
@@ -151,6 +177,37 @@ public class ScanServiceTests
         Assert.Equal("abcdef", entry.Checksum);
         Assert.Equal("FAKE", entry.ChecksumAlgorithm);
         Assert.Equal(FileStatus.Ok, entry.Status);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WithComputeHash_ReportsCurrentFileHashProgress()
+    {
+        var entries = new[] { MakeEntry("large.bin", 1024, FixedTime) };
+        var hasher = new FakeHashCalculator(_ => new HashOutcome("FAKE", "abcdef", FileStatus.Ok))
+        {
+            OnCompute = (_, progress) => progress?.Report(new HashProgress(512, 1024))
+        };
+        var (service, _, _) = Build(entries, hasher);
+        var reports = new List<ScanProgress>();
+
+        await service.ScanAsync(
+            new ScanRequest(@"C:\left", "manifest.jsonl", ComputeHash: true),
+            progress: new CaptureProgress<ScanProgress>(reports.Add));
+
+        Assert.Contains(reports, p =>
+            p.CurrentPath == "large.bin" &&
+            p.BytesProcessed == 512 &&
+            p.CurrentItemBytesProcessed == 512 &&
+            p.CurrentItemTotalBytes == 1024);
+        Assert.Contains(reports, p =>
+            p.TotalBytesExpected == 1024 &&
+            p.TotalFilesExpected == 1);
+        Assert.Contains(reports, p =>
+            p.CurrentPath == "large.bin" &&
+            p.FilesProcessed == 1 &&
+            p.BytesProcessed == 1024 &&
+            p.CurrentItemBytesProcessed == 0 &&
+            p.CurrentItemTotalBytes is null);
     }
 
     [Fact]

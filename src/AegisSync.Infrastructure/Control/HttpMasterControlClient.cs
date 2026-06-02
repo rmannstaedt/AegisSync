@@ -74,6 +74,21 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         return await response.Content.ReadFromJsonAsync<JobGroupSummaryDto>(JsonOptions, cancellationToken);
     }
 
+    public async Task<JobReviewPlansDto?> GetReviewPlansAsync(
+        string runId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.GetAsync($"jobs/{Uri.EscapeDataString(runId)}/review-plans", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            response = await _http.GetAsync($"job-groups/{Uri.EscapeDataString(runId)}/review-plans", cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        }
+
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<JobReviewPlansDto>(JsonOptions, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
         string runId, int since = 0, CancellationToken cancellationToken = default)
     {
@@ -111,6 +126,15 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
 
     public Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default) =>
         PostControlAsync(runId, "resume", cancellationToken);
+
+    public Task<JobControlResult> CancelGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
+        PostGroupControlAsync(groupId, "cancel", cancellationToken);
+
+    public Task<JobControlResult> PauseGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
+        PostGroupControlAsync(groupId, "pause", cancellationToken);
+
+    public Task<JobControlResult> ResumeGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
+        PostGroupControlAsync(groupId, "resume", cancellationToken);
 
     public async Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default)
     {
@@ -179,6 +203,13 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         return (await response.Content.ReadFromJsonAsync<JobControlResult>(JsonOptions, ct))!;
     }
 
+    private async Task<JobControlResult> PostGroupControlAsync(string groupId, string verb, CancellationToken ct)
+    {
+        var response = await _http.PostAsync($"job-groups/{Uri.EscapeDataString(groupId)}/{verb}", content: null, ct);
+        await EnsureSuccessStatusCodeAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<JobControlResult>(JsonOptions, ct))!;
+    }
+
     // ── Phase 8.1 engine + profile endpoints ─────────────────────────────────
 
     public async Task<ScanResultDto> ScanAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
@@ -186,6 +217,15 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         var task = await StartScanTaskAsync(request, cancellationToken);
         task = await WaitForTaskAsync(task.TaskId, cancellationToken);
         return task.ScanResult ?? throw new InvalidOperationException("Scan task completed without a scan result.");
+    }
+
+    public async Task<ScanEstimateDto> EstimateScanAsync(
+        ScanEstimateRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("scan/estimate", request, JsonOptions, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ScanEstimateDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)

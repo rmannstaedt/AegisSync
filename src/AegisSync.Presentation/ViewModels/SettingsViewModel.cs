@@ -131,6 +131,9 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private double _destinationMinimumFreeMiB = 1;
 
+    [ObservableProperty]
+    private bool _playCompletionSounds = true;
+
     public SettingsViewModel(IMasterControlClient client, UiRuntimeDetails? uiRuntimeDetails = null)
     {
         _client = client;
@@ -431,6 +434,7 @@ public partial class SettingsViewModel : ObservableObject
         MinimumActionCountForSameSizeOverwriteWave = normalized.PlanSafety.MinimumActionCountForSameSizeOverwriteWave;
         MaximumSameSizeOverwriteRatioPercent = RatioToPercent(normalized.PlanSafety.MaximumSameSizeOverwriteRatio);
         DestinationMinimumFreeMiB = BytesToMiB(normalized.DestinationSpace.MinimumFreeBytes);
+        PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
         ConfigurationStatusMessage = statusMessage;
         if (notifyChanged)
             ConfigurationChanged?.Invoke(this, normalized);
@@ -464,6 +468,10 @@ public partial class SettingsViewModel : ObservableObject
             DestinationSpace = new DestinationSpaceSchedulerOptions
             {
                 MinimumFreeBytes = ToBytes(DestinationMinimumFreeMiB, MiB, "Destination free-space buffer")
+            },
+            UserInterface = new UserInterfaceOptions
+            {
+                PlayCompletionSounds = PlayCompletionSounds
             }
         }.Validate();
 

@@ -310,11 +310,15 @@ public sealed class WizardTaskService
             Save(current with
             {
                 Progress = new WizardTaskProgressDto(
-                    "Scanning...",
+                    string.IsNullOrWhiteSpace(p.Stage) ? "Scanning..." : p.Stage,
                     p.FilesProcessed,
                     p.ErrorCount,
                     p.BytesProcessed,
-                    p.CurrentPath)
+                    p.CurrentPath,
+                    p.CurrentItemBytesProcessed,
+                    p.CurrentItemTotalBytes,
+                    p.TotalBytesExpected,
+                    p.TotalFilesExpected)
             });
         });
 
@@ -329,7 +333,9 @@ public sealed class WizardTaskService
                 result.FileCount,
                 result.ErrorCount,
                 result.TotalBytes,
-                null),
+                null,
+                TotalBytesExpected: result.TotalBytes,
+                TotalFilesExpected: result.FileCount),
             ScanResult = result
         };
     }

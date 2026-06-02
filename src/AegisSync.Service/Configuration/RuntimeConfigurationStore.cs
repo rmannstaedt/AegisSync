@@ -55,6 +55,7 @@ public sealed class RuntimeConfigurationStore :
         var root = LoadExistingRoot();
         root["planSafety"] = JsonSerializer.SerializeToNode(configuration.PlanSafety, JsonOptions);
         root["destinationSpace"] = JsonSerializer.SerializeToNode(configuration.DestinationSpace, JsonOptions);
+        root["userInterface"] = JsonSerializer.SerializeToNode(configuration.UserInterface, JsonOptions);
 
         var tempPath = _configPath + ".tmp";
         File.WriteAllText(tempPath, root.ToJsonString(JsonOptions));

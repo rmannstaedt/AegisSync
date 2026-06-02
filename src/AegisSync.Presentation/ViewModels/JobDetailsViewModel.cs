@@ -8,6 +8,8 @@ public partial class JobDetailsViewModel : ObservableObject
     private readonly IMasterControlClient _client;
     private readonly IFileOpener? _fileOpener;
     private readonly Dictionary<string, int> _groupLastEventIndexes = new(StringComparer.Ordinal);
+    private bool _observedLiveRunInCurrentLoad;
+    private string? _notifiedTerminalRunId;
 
     [ObservableProperty]
     private string? _runId;
@@ -30,7 +32,9 @@ public partial class JobDetailsViewModel : ObservableObject
     public ObservableCollection<RunActionEventRowViewModel> LiveFileEvents { get; } = [];
     public ObservableCollection<JobGroupChildRowViewModel> GroupChildren { get; } = [];
     public event EventHandler<string>? RunAgainRequested;
+    public event EventHandler<string>? ReviewPlanRequested;
     public event EventHandler? LiveFileEventsChanged;
+    public event EventHandler? LiveRunTerminalStatusReached;
     public Func<CancellationToken, Task<bool>>? BeforeUserActionAsync { get; set; }
 
     private readonly Dictionary<string, RunActionEventRowViewModel> _liveFileEventsByKey = new(StringComparer.Ordinal);
@@ -46,6 +50,9 @@ public partial class JobDetailsViewModel : ObservableObject
 
     [ObservableProperty]
     private string? _reportFilePath;
+
+    [ObservableProperty]
+    private bool _playCompletionSounds = true;
 
     public JobDetailsViewModel(IMasterControlClient client, IFileOpener? fileOpener = null)
     {
@@ -67,6 +74,7 @@ public partial class JobDetailsViewModel : ObservableObject
         LastEventIndex = 0;
         Report = null;
         ReportFilePath = null;
+        ResetTerminalNotificationTracking();
         NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
@@ -84,6 +92,7 @@ public partial class JobDetailsViewModel : ObservableObject
         LastEventIndex = 0;
         Report = null;
         ReportFilePath = null;
+        ResetTerminalNotificationTracking();
         NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
@@ -106,6 +115,7 @@ public partial class JobDetailsViewModel : ObservableObject
         Report = null;
         JobFolder = null;
         ReportFilePath = null;
+        ResetTerminalNotificationTracking();
         NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
@@ -127,6 +137,7 @@ public partial class JobDetailsViewModel : ObservableObject
         JobFolder = null;
         ReportFilePath = null;
         ErrorMessage = null;
+        ResetTerminalNotificationTracking();
         NotifyStatusProjectionChanged();
     }
 
@@ -167,7 +178,7 @@ public partial class JobDetailsViewModel : ObservableObject
                         GroupChildren.Add(new JobGroupChildRowViewModel(child));
                     var childStatuses = await RefreshGroupChildrenAsync(group, ct);
                     Status = ToStatus(group, childStatuses);
-                    JobFolder = group.GroupFolder;
+                    ApplyGroupArtifactPaths(group);
                 }
                 return;
             }
@@ -215,7 +226,10 @@ public partial class JobDetailsViewModel : ObservableObject
         if (!await PrepareUserActionAsync(ct))
             return;
 
-        await _client.PauseAsync(RunId, ct);
+        if (IsGroup)
+            await _client.PauseGroupAsync(RunId, ct);
+        else
+            await _client.PauseAsync(RunId, ct);
         await RefreshAsync(ct);
     }
 
@@ -226,7 +240,10 @@ public partial class JobDetailsViewModel : ObservableObject
         if (!await PrepareUserActionAsync(ct))
             return;
 
-        await _client.ResumeAsync(RunId, ct);
+        if (IsGroup)
+            await _client.ResumeGroupAsync(RunId, ct);
+        else
+            await _client.ResumeAsync(RunId, ct);
         await RefreshAsync(ct);
     }
 
@@ -244,7 +261,10 @@ public partial class JobDetailsViewModel : ObservableObject
             return;
         }
 
-        await _client.CancelAsync(RunId, ct);
+        if (IsGroup)
+            await _client.CancelGroupAsync(RunId, ct);
+        else
+            await _client.CancelAsync(RunId, ct);
         await RefreshAsync(ct);
     }
 
@@ -256,12 +276,15 @@ public partial class JobDetailsViewModel : ObservableObject
     [ObservableProperty]
     private bool _isDeepVerification;
 
-    public bool CanPause => !IsDeepVerification && !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
-    public bool CanResume => !IsDeepVerification && !IsGroup && Status is { IsPaused: true };
+    public bool CanPause => !IsDeepVerification && Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
+    public bool CanResume => !IsDeepVerification && Status is { IsPaused: true };
     public bool CanCancel => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" or "Running" or "Cancelling" }
-        : !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status);
+        : Status is { } s && !JobStatuses.IsTerminal(s.Status);
     public bool CanRunAgain => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
+    public bool CanReviewPlan => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
+    public string OpenJobFolderButtonText => IsGroup ? "Open run folders" : "Open folder";
+    public string OpenReportButtonText => IsGroup ? "Open reports" : "Open report";
 
     public bool IsRunning => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" or "Running" or "Cancelling" }
@@ -481,6 +504,15 @@ public partial class JobDetailsViewModel : ObservableObject
         RunAgainRequested?.Invoke(this, RunId);
     }
 
+    [RelayCommand(CanExecute = nameof(CanReviewPlan))]
+    public void ReviewPlan()
+    {
+        if (string.IsNullOrWhiteSpace(RunId))
+            return;
+
+        ReviewPlanRequested?.Invoke(this, RunId);
+    }
+
     [RelayCommand(CanExecute = nameof(HasJobFolder))]
     public async Task OpenJobFolderAsync(CancellationToken ct = default)
     {
@@ -500,6 +532,12 @@ public partial class JobDetailsViewModel : ObservableObject
         if (_fileOpener is null) return;
         var report = ResolveReportFilePath();
         if (string.IsNullOrWhiteSpace(report)) return;
+        if (IsGroup)
+        {
+            _fileOpener.RevealInFolder(report);
+            return;
+        }
+
         _fileOpener.OpenFile(report);
     }
 
@@ -531,8 +569,10 @@ public partial class JobDetailsViewModel : ObservableObject
     {
         RefreshUserActionCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
+        ReviewPlanCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasRunId));
         OnPropertyChanged(nameof(CanRunAgain));
+        OnPropertyChanged(nameof(CanReviewPlan));
         OnPropertyChanged(nameof(RunIdText));
     }
 
@@ -541,7 +581,39 @@ public partial class JobDetailsViewModel : ObservableObject
 
     partial void OnStatusChanged(JobStatusDto? value)
     {
+        TrackTerminalNotification(value);
         NotifyStatusProjectionChanged();
+    }
+
+    private void TrackTerminalNotification(JobStatusDto? value)
+    {
+        if (IsDeepVerification || value is null)
+            return;
+
+        if (!JobStatuses.IsTerminal(value.Status))
+        {
+            _observedLiveRunInCurrentLoad = true;
+            return;
+        }
+
+        if (!_observedLiveRunInCurrentLoad)
+            return;
+
+        var runId = string.IsNullOrWhiteSpace(RunId) ? value.RunId : RunId;
+        if (string.IsNullOrWhiteSpace(runId) ||
+            string.Equals(_notifiedTerminalRunId, runId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _notifiedTerminalRunId = runId;
+        LiveRunTerminalStatusReached?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ResetTerminalNotificationTracking()
+    {
+        _observedLiveRunInCurrentLoad = false;
+        _notifiedTerminalRunId = null;
     }
 
     partial void OnIsGroupChanged(bool value)
@@ -550,7 +622,11 @@ public partial class JobDetailsViewModel : ObservableObject
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
+        ReviewPlanCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRunAgain));
+        OnPropertyChanged(nameof(CanReviewPlan));
+        OnPropertyChanged(nameof(OpenJobFolderButtonText));
+        OnPropertyChanged(nameof(OpenReportButtonText));
     }
 
     partial void OnIsDeepVerificationChanged(bool value)
@@ -559,7 +635,9 @@ public partial class JobDetailsViewModel : ObservableObject
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
+        ReviewPlanCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRunAgain));
+        OnPropertyChanged(nameof(CanReviewPlan));
         NotifyStatusProjectionChanged();
     }
 
@@ -740,6 +818,36 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(HasTerminalStatus));
         OnPropertyChanged(nameof(IsTerminalFailure));
         OnPropertyChanged(nameof(IsTerminalSuccess));
+    }
+
+    private void ApplyGroupArtifactPaths(JobGroupSummaryDto group)
+    {
+        var childFolders = group.Children
+            .Select(c => c.JobFolder)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .ToArray();
+        var commonParent = CommonParentDirectory(childFolders);
+
+        JobFolder = commonParent ?? group.GroupFolder;
+        ReportFilePath = Status is { } status && JobStatuses.IsTerminal(status.Status)
+            ? commonParent
+            : null;
+    }
+
+    private static string? CommonParentDirectory(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+            return null;
+
+        var parents = paths
+            .Select(Path.GetDirectoryName)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        return parents.Length == 1 ? parents[0] : paths[0];
     }
 
     private static string FormatCount(long count, string singular, string plural) =>

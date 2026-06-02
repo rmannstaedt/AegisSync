@@ -171,6 +171,27 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateStatus_CanReplaceJobJsonWhileStatusReaderHasFileOpen()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-live-metadata"));
+        var jobJsonPath = Path.Combine(job.JobFolder, "job.json");
+
+        await using var reader = new FileStream(
+            jobJsonPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+
+        await store.UpdateStatusAsync(job, JobStatus.Running);
+
+        var loaded = await store.LoadJobAsync("smoke-live-metadata");
+        Assert.Equal(JobStatus.Running, loaded.Metadata.Status);
+    }
+
+    [Fact]
     public async Task CreateJob_UnsafeRunIdCandidate_Throws()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());

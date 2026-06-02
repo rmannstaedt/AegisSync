@@ -175,6 +175,23 @@ public sealed class ProfileEditorViewModelTests
         Assert.Equal("archive-job", vm.ProfileName);
     }
 
+    [Fact]
+    public void NewProfile_ExplainsWhyOkIsDisabled()
+    {
+        var vm = new ProfileEditorViewModel(new FakeMasterControlClient());
+
+        vm.NewProfile();
+
+        Assert.False(vm.CanSave);
+        Assert.True(vm.HasSaveRequirementMessage);
+        Assert.Equal("Enter a job name to enable OK.", vm.SaveRequirementMessage);
+
+        vm.ProfileDisplayName = "Archive job";
+
+        Assert.False(vm.CanSave);
+        Assert.Equal("Complete the left and right paths for every folder pair.", vm.SaveRequirementMessage);
+    }
+
     private static EditableFolderPair Pair(string id, string left, string right) => new()
     {
         Id = id,

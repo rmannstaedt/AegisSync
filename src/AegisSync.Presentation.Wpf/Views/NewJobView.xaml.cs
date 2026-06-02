@@ -1,3 +1,4 @@
+using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -12,6 +13,7 @@ public partial class NewJobView : UserControl
 {
     private readonly DispatcherTimer _runProgressTimer;
     private JobDetailsViewModel? _subscribedRunDetails;
+    private NewJobWizardViewModel? _subscribedWizard;
     private bool _isRefreshingRunProgress;
 
     public NewJobView()
@@ -24,10 +26,10 @@ public partial class NewJobView : UserControl
             new MouseButtonEventHandler(OnPlanReviewRootPreviewMouseDown),
             true);
 
-        DataContextChanged += (_, _) => SubscribeToRunDetails();
+        DataContextChanged += (_, _) => SubscribeToWizard();
         Loaded += async (_, _) =>
         {
-            SubscribeToRunDetails();
+            SubscribeToWizard();
             _runProgressTimer.Start();
             if (DataContext is NewJobWizardViewModel vm)
                 await vm.RefreshProfilesAsync();
@@ -35,6 +37,7 @@ public partial class NewJobView : UserControl
         Unloaded += (_, _) =>
         {
             _runProgressTimer.Stop();
+            SubscribeToWizard(null);
             SubscribeToRunDetails(null);
         };
     }
@@ -68,18 +71,64 @@ public partial class NewJobView : UserControl
         SubscribeToRunDetails(runDetails);
     }
 
+    private void SubscribeToWizard() =>
+        SubscribeToWizard(DataContext as NewJobWizardViewModel);
+
+    private void SubscribeToWizard(NewJobWizardViewModel? wizard)
+    {
+        if (ReferenceEquals(_subscribedWizard, wizard))
+        {
+            SubscribeToRunDetails(wizard?.RunDetails);
+            return;
+        }
+
+        if (_subscribedWizard is not null)
+            _subscribedWizard.PreparationCompleted -= OnPreparationCompleted;
+
+        _subscribedWizard = wizard;
+
+        if (_subscribedWizard is not null)
+            _subscribedWizard.PreparationCompleted += OnPreparationCompleted;
+
+        SubscribeToRunDetails(_subscribedWizard?.RunDetails);
+    }
+
     private void SubscribeToRunDetails(JobDetailsViewModel? runDetails)
     {
         if (ReferenceEquals(_subscribedRunDetails, runDetails))
             return;
 
         if (_subscribedRunDetails is not null)
+        {
             _subscribedRunDetails.LiveFileEventsChanged -= OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached -= OnLiveRunTerminalStatusReached;
+        }
 
         _subscribedRunDetails = runDetails;
 
         if (_subscribedRunDetails is not null)
+        {
             _subscribedRunDetails.LiveFileEventsChanged += OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached += OnLiveRunTerminalStatusReached;
+        }
+    }
+
+    private void OnPreparationCompleted(object? sender, EventArgs e)
+    {
+        if (sender is NewJobWizardViewModel { PlayCompletionSounds: true })
+            PlayCompletionSound();
+    }
+
+    private void OnLiveRunTerminalStatusReached(object? sender, EventArgs e)
+    {
+        if (sender is JobDetailsViewModel { PlayCompletionSounds: true })
+            PlayCompletionSound();
+    }
+
+    private static void PlayCompletionSound()
+    {
+        try { SystemSounds.Asterisk.Play(); }
+        catch { }
     }
 
     private void OnLiveFileEventsChanged(object? sender, EventArgs e)

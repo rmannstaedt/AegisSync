@@ -1,0 +1,34 @@
+namespace AegisSync.Application;
+
+public static class SyncPlanDtoMapper
+{
+    public static PlanResultDto ToDto(SyncPlan plan, string planPath)
+    {
+        var byType = plan.Actions.GroupBy(a => a.Type).ToDictionary(g => g.Key, g => g.Count());
+        var totalCopyBytes = plan.Actions
+            .Where(a => a.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
+            .Sum(a => a.ExpectedSizeBytes ?? 0L);
+
+        return new PlanResultDto(
+            PlanPath: planPath,
+            LeftRoot: plan.LeftRoot,
+            RightRoot: plan.RightRoot,
+            SyncMode: plan.SyncMode.ToString(),
+            CompareMode: plan.CompareMode.ToString(),
+            TotalActions: plan.Actions.Count,
+            CopyNew: byType.GetValueOrDefault(SyncActionType.CopyNew),
+            CopyOverwrite: byType.GetValueOrDefault(SyncActionType.CopyOverwrite),
+            Verify: byType.GetValueOrDefault(SyncActionType.Verify),
+            Report: byType.GetValueOrDefault(SyncActionType.Report),
+            TotalCopyBytes: totalCopyBytes,
+            Actions: plan.Actions.Select(a => new PlanActionDto(
+                a.ActionId,
+                a.RelativePath.Value,
+                a.Type.ToString(),
+                a.Reason.ToString(),
+                a.ExpectedSizeBytes,
+                a.Approval.ToString(),
+                a.ExpectedDestinationSizeBytes,
+                a.Message)).ToArray());
+    }
+}
