@@ -5,6 +5,8 @@ namespace AegisSync.Service.Http;
 // Application services. Profile endpoints remain host-local profile management adapters.
 public static class MasterEngineEndpoints
 {
+    private const int ClientClosedRequestStatusCode = 499;
+
     public static void MapAll(WebApplication app)
     {
         app.MapPost("/wizard/tasks/scan", (
@@ -268,6 +270,10 @@ public static class MasterEngineEndpoints
                         DisplayName: profile.Name,
                         FolderPairCount: profile.FolderPairs.Count));
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    return Results.StatusCode(ClientClosedRequestStatusCode);
+                }
                 catch (Exception)
                 {
                     // Skip unreadable profiles; they show up via /profiles individually.
@@ -291,8 +297,15 @@ public static class MasterEngineEndpoints
             if (!File.Exists(path))
                 return Results.NotFound(new { error = "profile-not-found", name });
 
-            var profile = await profileRepo.ReadAsync(path, ct);
-            return Results.Ok(ProfileToDto(profile));
+            try
+            {
+                var profile = await profileRepo.ReadAsync(path, ct);
+                return Results.Ok(ProfileToDto(profile));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
         });
 
         app.MapDelete("/profiles/{name}", (

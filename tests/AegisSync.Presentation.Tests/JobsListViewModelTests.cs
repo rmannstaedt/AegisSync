@@ -629,7 +629,7 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task PrepareEmptyDefinitionForEditing_WithSelection_StartsEmptyEditor()
+    public async Task PrepareEmptyDefinitionForEditing_WithSelection_StartsWithOneBlankPair()
     {
         var client = new FakeMasterControlClient();
         SeedDefinition(client, "photos", "Photos backup");
@@ -641,7 +641,14 @@ public sealed class JobsListViewModelTests
 
         Assert.True(prepared);
         Assert.Null(editor.ProfileDisplayName);
-        Assert.Empty(editor.FolderPairs);
+        var pair = Assert.Single(editor.FolderPairs);
+        Assert.Same(pair, editor.SelectedPair);
+        Assert.Equal("pair-1", pair.Id);
+        Assert.Equal("Pair 1", pair.DisplayName);
+        Assert.Equal("OneWayLeftToRight", pair.SyncMode);
+        Assert.Equal("Checksum", pair.CompareMode);
+        Assert.Equal("", pair.LeftPath);
+        Assert.Equal("", pair.RightPath);
         Assert.False(editor.CanSave);
     }
 

@@ -141,7 +141,9 @@ public partial class ProfileEditorViewModel : ObservableObject
             ProfileId = null;
             ProfileDisplayName = null;
             FolderPairs.Clear();
-            SelectedPair = null;
+            var pair = CreateDefaultPair();
+            FolderPairs.Add(pair);
+            SelectedPair = pair;
             ErrorMessage = null;
             StatusMessage = "New unsaved job.";
             IsDirty = true;
@@ -205,18 +207,7 @@ public partial class ProfileEditorViewModel : ObservableObject
     [RelayCommand]
     public void AddPair()
     {
-        var nextId = $"pair-{FolderPairs.Count + 1}";
-        var pair = new EditableFolderPair
-        {
-            Id = nextId,
-            DisplayName = $"Pair {FolderPairs.Count + 1}",
-            IsEnabled = true,
-            SyncMode = "OneWayLeftToRight",
-            CompareMode = "Checksum",
-            VerificationMode = "ModifiedAndNewFilesOnly",
-            DeletePolicy = "ReportOnly",
-            ConflictPolicy = "LeaveUnresolved"
-        };
+        var pair = CreateDefaultPair();
         FolderPairs.Add(pair);
         SelectedPair = pair;
         NotifyCanSaveChanged();
@@ -409,6 +400,22 @@ public partial class ProfileEditorViewModel : ObservableObject
     {
         if (!_suppressDirtyTracking)
             IsDirty = true;
+    }
+
+    private EditableFolderPair CreateDefaultPair()
+    {
+        var nextNumber = FolderPairs.Count + 1;
+        return new EditableFolderPair
+        {
+            Id = $"pair-{nextNumber}",
+            DisplayName = $"Pair {nextNumber}",
+            IsEnabled = true,
+            SyncMode = "OneWayLeftToRight",
+            CompareMode = "Checksum",
+            VerificationMode = "ModifiedAndNewFilesOnly",
+            DeletePolicy = "ReportOnly",
+            ConflictPolicy = "LeaveUnresolved"
+        };
     }
 
     private void NotifyCanSaveChanged()

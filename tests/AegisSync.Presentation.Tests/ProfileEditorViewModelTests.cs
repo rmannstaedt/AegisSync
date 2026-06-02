@@ -162,7 +162,10 @@ public sealed class ProfileEditorViewModelTests
         var vm = new ProfileEditorViewModel(client);
         vm.NewProfile();
         vm.ProfileDisplayName = "Archive job";
-        vm.FolderPairs.Add(Pair("archive", @"D:\Archive", @"H:\Archive"));
+        vm.FolderPairs.Single().Id = "archive";
+        vm.FolderPairs.Single().DisplayName = "archive";
+        vm.FolderPairs.Single().LeftPath = @"D:\Archive";
+        vm.FolderPairs.Single().RightPath = @"H:\Archive";
 
         await vm.SaveAsync();
 

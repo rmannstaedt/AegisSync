@@ -368,15 +368,19 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button AutomationProperties.AutomationId="Jobs.AddDefinition"
                                 Content="Add job" Click="OnAddDefinitionClick"
+                                Cursor="Arrow"
                                 Margin="0,0,8,0" Padding="10,3" />
                         <Button AutomationProperties.AutomationId="Jobs.EditDefinition"
                                 Content="Edit" Click="OnEditDefinitionClick" IsEnabled="{Binding CanEditDefinition}"
+                                Cursor="Arrow"
                                 Margin="0,0,8,0" Padding="10,3" />
                         <Button AutomationProperties.AutomationId="Jobs.CopyDefinition"
                                 Content="Copy" Click="OnCopyDefinitionClick" IsEnabled="{Binding CanCopyDefinition}"
+                                Cursor="Arrow"
                                 Margin="0,0,8,0" Padding="10,3" />
                         <Button AutomationProperties.AutomationId="Jobs.DeleteDefinition"
                                 Content="Delete" Click="OnDeleteDefinitionClick" IsEnabled="{Binding CanDeleteDefinition}"
+                                Cursor="Arrow"
                                 Padding="10,3" />
                         <TextBlock AutomationProperties.AutomationId="Jobs.StatusMessage"
                                    Margin="16,0,0,0" Foreground="DarkGreen" Text="{Binding StatusMessage}" />
@@ -460,9 +464,12 @@
                                Margin="0,0,12,0" />
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button AutomationProperties.AutomationId="Jobs.Run"
-                                Content="Run" Command="{Binding RunCommand}" Margin="0,0,8,0" Padding="10,3" />
+                                Content="Run" Command="{Binding RunCommand}"
+                                Cursor="Arrow"
+                                Margin="0,0,8,0" Padding="10,3" />
                         <Button AutomationProperties.AutomationId="Jobs.DeepVerify"
                                 Content="Deep verify" Command="{Binding StartDeepVerificationCommand}"
+                                Cursor="Arrow"
                                 Padding="10,3" />
                         <TextBlock AutomationProperties.AutomationId="Jobs.CurrentJobActionError"
                                    Margin="16,0,0,0"
@@ -521,23 +528,27 @@
                                     <Button AutomationProperties.AutomationId="Jobs.InlineAddPair"
                                             Content="Add"
                                             Command="{Binding AddInlineFolderPairCommand}"
+                                            Cursor="Arrow"
                                             Padding="10,2"
                                             Margin="12,0,4,0" />
                                     <Button AutomationProperties.AutomationId="Jobs.InlineRemovePair"
                                             Content="Remove"
                                             Command="{Binding RemoveInlineFolderPairCommand}"
+                                            Cursor="Arrow"
                                             Padding="10,2"
                                             Margin="0,0,8,0" />
                                     <Button AutomationProperties.AutomationId="Jobs.InlineSavePairs"
                                             Content="Save"
                                             Command="{Binding SaveInlineDefinitionCommand}"
                                             ToolTip="Save the inline folder-pair edits to this job definition."
+                                            Cursor="Arrow"
                                             Padding="10,2"
                                             Margin="0,0,4,0" />
                                     <Button AutomationProperties.AutomationId="Jobs.InlineReloadPairs"
                                             Content="Reload"
                                             Command="{Binding ReloadInlineDefinitionCommand}"
                                             ToolTip="Reload the saved job definition into this pane."
+                                            Cursor="Arrow"
                                             Padding="10,2" />
                                 </StackPanel>
                             </StackPanel>
@@ -853,27 +864,35 @@
 
                         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,4,0,6">
                             <Button AutomationProperties.AutomationId="JobDetails.Refresh"
-                                    Content="Refresh" Command="{Binding RefreshUserActionCommand}" Margin="0,0,8,0" Padding="10,4" />
+                                    Content="Refresh" Command="{Binding RefreshUserActionCommand}"
+                                    Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.Pause"
-                                    Content="Pause" Command="{Binding PauseCommand}" Margin="0,0,8,0" Padding="10,4" />
+                                    Content="Pause" Command="{Binding PauseCommand}"
+                                    Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.Resume"
-                                    Content="Resume" Command="{Binding ResumeCommand}" Margin="0,0,8,0" Padding="10,4" />
+                                    Content="Resume" Command="{Binding ResumeCommand}"
+                                    Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.Cancel"
-                                    Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,16,0" Padding="10,4" />
+                                    Content="Cancel" Command="{Binding CancelCommand}"
+                                    Cursor="Arrow" Margin="0,0,16,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.OpenFolder"
-                                    Content="Open folder" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" Padding="10,4" />
+                                    Content="Open folder" Command="{Binding OpenJobFolderCommand}"
+                                    Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.OpenReport"
-                                    Content="Open report" Command="{Binding OpenReportFileCommand}" Margin="0,0,8,0" Padding="10,4" />
+                                    Content="Open report" Command="{Binding OpenReportFileCommand}"
+                                    Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.Detach"
                                     Content="Detach"
                                     IsEnabled="{Binding HasRunId}"
                                     Click="OnDetachRunDetailsClick"
+                                    Cursor="Arrow"
                                     Margin="0,0,8,0"
                                     Padding="10,4" />
                             <Button AutomationProperties.AutomationId="JobDetails.WizardTasks"
                                     Content="Wizard tasks"
                                     IsEnabled="{Binding HasRunId}"
                                     Click="OnOpenWizardTasksClick"
+                                    Cursor="Arrow"
                                     Padding="10,4" />
                         </StackPanel>
 
