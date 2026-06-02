@@ -317,9 +317,8 @@ public partial class JobDetailsViewModel : ObservableObject
         : $"Run id: {RunId}";
     public string LastUpdatedText => IsDeepVerification
         ? DeepVerificationLastUpdatedText()
-        : Status?.LastUpdatedAt is { } updated
-        ? $"Updated: {updated.LocalDateTime:G}"
         : "";
+    public bool HasLastUpdatedText => !string.IsNullOrWhiteSpace(LastUpdatedText);
     public string ProgressText => IsDeepVerification
         ? DeepVerificationProgressText()
         : Status is null
@@ -343,6 +342,8 @@ public partial class JobDetailsViewModel : ObservableObject
         : FormatTransferProgress(progress, Status.IsPaused);
     public string LatestActivityText => IsDeepVerification
         ? DeepVerificationActivityText()
+        : Status is { } status && JobStatuses.IsTerminal(status.Status)
+        ? ""
         : Events.LastOrDefault() is { } latest
         ? $"Latest: #{latest.Index:N0} {DisplayEventSubject(latest)} {DisplayState(latest.ToState)} - {DisplayMessage(latest.ToState, latest.Message)}"
         : IsGroup
@@ -350,6 +351,17 @@ public partial class JobDetailsViewModel : ObservableObject
             : RunId is null
                 ? "Latest: no action events yet."
                 : "Latest: waiting for file activity...";
+    public bool HasLatestActivity => !string.IsNullOrWhiteSpace(LatestActivityText);
+    public bool HasTerminalStatus => !string.IsNullOrWhiteSpace(TerminalStatusText);
+    public bool IsTerminalFailure => Status is { } status && JobStatuses.IsTerminal(status.Status) && IsFailedOutcome(status);
+    public bool IsTerminalSuccess => Status is { } status && status.Status == JobStatus.Completed && !HasFailureCounts(status);
+    public string TerminalStatusText => Status is not { } status || !JobStatuses.IsTerminal(status.Status)
+        ? ""
+        : IsFailedOutcome(status)
+            ? FormatFailedTerminalStatus(status)
+            : status.Status == JobStatus.Completed
+                ? FormatSuccessfulTerminalStatus(status)
+                : "";
 
     private bool HasGroupActionProgress =>
         IsGroup &&
@@ -647,7 +659,8 @@ public partial class JobDetailsViewModel : ObservableObject
             IsCancelRequested: childStatuses.Any(s => s.IsCancelRequested),
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
-            ExecutionProgress: group.ExecutionProgress);
+            ExecutionProgress: group.ExecutionProgress,
+            DestinationFreeSpace: CombineDestinationFreeSpace(childStatuses));
     }
 
     private static string PrefixGroupEventMessage(JobGroupChildDto child, string? message)
@@ -717,10 +730,16 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(DisplayNameText));
         OnPropertyChanged(nameof(RunIdText));
         OnPropertyChanged(nameof(LastUpdatedText));
+        OnPropertyChanged(nameof(HasLastUpdatedText));
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(PipelineText));
         OnPropertyChanged(nameof(TransferProgressText));
         OnPropertyChanged(nameof(LatestActivityText));
+        OnPropertyChanged(nameof(HasLatestActivity));
+        OnPropertyChanged(nameof(TerminalStatusText));
+        OnPropertyChanged(nameof(HasTerminalStatus));
+        OnPropertyChanged(nameof(IsTerminalFailure));
+        OnPropertyChanged(nameof(IsTerminalSuccess));
     }
 
     private static string FormatCount(long count, string singular, string plural) =>
@@ -949,6 +968,56 @@ public partial class JobDetailsViewModel : ObservableObject
 
     private static bool HasFailureCounts(JobStatusDto status) =>
         status is { Failed: > 0 } or { VerificationFailed: > 0 };
+
+    private static bool IsFailedOutcome(JobStatusDto status) =>
+        status.Status == JobStatus.Failed || HasFailureCounts(status);
+
+    private static string FormatFailedTerminalStatus(JobStatusDto status)
+    {
+        var details = new List<string>();
+        if (status.Failed > 0)
+            details.Add(FormatCount(status.Failed, "failed action", "failed actions"));
+        if (status.VerificationFailed > 0)
+            details.Add(FormatCount(status.VerificationFailed, "verification failure", "verification failures"));
+
+        return details.Count == 0
+            ? "Run failed."
+            : $"Run failed: {string.Join(", ", details)}.";
+    }
+
+    private static string FormatSuccessfulTerminalStatus(JobStatusDto status)
+    {
+        var destinationText = FormatDestinationFreeSpace(status.DestinationFreeSpace);
+        return string.IsNullOrWhiteSpace(destinationText)
+            ? "Run succeeded."
+            : $"Run succeeded. Destination free space: {destinationText}.";
+    }
+
+    private static string FormatDestinationFreeSpace(IReadOnlyList<DestinationVolumeFreeSpaceDto>? freeSpace)
+    {
+        if (freeSpace is null || freeSpace.Count == 0)
+            return "";
+
+        var parts = freeSpace
+            .Where(v => !string.IsNullOrWhiteSpace(v.Volume))
+            .OrderBy(v => v.Volume, StringComparer.OrdinalIgnoreCase)
+            .Select(v => v.AvailableFreeBytes is { } bytes
+                ? $"{v.Volume} {FormatBytes(bytes)}"
+                : $"{v.Volume} unavailable")
+            .ToArray();
+
+        return string.Join("; ", parts);
+    }
+
+    private static IReadOnlyList<DestinationVolumeFreeSpaceDto> CombineDestinationFreeSpace(
+        IReadOnlyList<JobStatusDto> childStatuses) =>
+        childStatuses
+            .SelectMany(s => s.DestinationFreeSpace ?? [])
+            .Where(v => !string.IsNullOrWhiteSpace(v.Volume))
+            .GroupBy(v => v.Volume, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.FirstOrDefault(v => v.AvailableFreeBytes is not null) ?? g.First())
+            .OrderBy(v => v.Volume, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 }
 
 public partial class RunActionEventRowViewModel : ObservableObject

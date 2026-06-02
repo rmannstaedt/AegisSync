@@ -453,6 +453,40 @@ public sealed class MasterHttpContractTests
     }
 
     [Fact]
+    public async Task GetJob_KnownRunId_IncludesDestinationFreeSpace()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-destination-space",
+            LeftRoot = @"C:\L",
+            RightRoot = host.EndpointJobsFolder,
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft
+                }
+            ]
+        };
+        await host.JobStore.CreateJobAsync(plan);
+
+        var status = await client.GetJobAsync("run-destination-space");
+
+        var freeSpace = Assert.Single(status!.DestinationFreeSpace!);
+        Assert.False(string.IsNullOrWhiteSpace(freeSpace.Volume));
+        Assert.True(freeSpace.AvailableFreeBytes > 0);
+    }
+
+    [Fact]
     public async Task GetEvents_IncludesPlanRelativePath()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

@@ -156,7 +156,7 @@ Suggested projects:
 - `AegisSync.Service`: Windows service host for master and endpoint roles; also runnable as a console host during development.
 - `AegisSync.Service.Endpoint`: Visual Studio launch helper used by `AegisSync.slnLaunch` to start a second service process with endpoint arguments while `AegisSync.Service` starts the master role. It links the shared service-host sources and is not a separate production endpoint architecture.
 - `AegisSync.Cli`: command-line access for development, diagnostics, automation, and isolated engine workflows.
-- `AegisSync.Presentation`: WPF view models, commands, UI state, job-definition editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency.
+- `AegisSync.Presentation`: WPF view models, commands, UI state, job-definition editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency. Plan-review projection helpers may live under `ViewModels/PlanReview/`; they organize filters, rows, display text, and warning projection from Application facts, but they do not own sync or safety policy.
 - `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.
 - `AegisSync.Domain.Tests`, `AegisSync.Application.Tests`, `AegisSync.Infrastructure.Tests`: xUnit test projects, one per implemented production layer. Additional service- and presentation-layer test projects are added as those layers come online.
 

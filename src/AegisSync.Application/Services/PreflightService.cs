@@ -3,8 +3,8 @@ namespace AegisSync.Application;
 // Runs profile validation plus filesystem-level checks (path existence, writable directories, free space).
 //
 // When a plan is supplied, destination-space checks prove the approved space-affecting actions
-// preserve a hard post-step free-space buffer on the destination volume. Without a plan, a
-// conservative 1 GiB floor is used.
+// preserve a hard post-step free-space buffer on the destination volume. Without a plan, low
+// free space is advisory because the user can still deselect actions during plan review.
 public sealed class PreflightService
 {
     // 1 GiB = 1024^3 bytes (binary-prefix interpretation).
@@ -72,8 +72,8 @@ public sealed class PreflightService
                 if (available < DefaultLowFreeSpaceThresholdBytes)
                 {
                     results.Add(new PreflightCheckResult(
-                        PreflightSeverity.Error, "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
-                        $"Destination volume has {FormatBytes(available)} free; the recommended floor is {FormatBytes(DefaultLowFreeSpaceThresholdBytes)}.",
+                        PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
+                        $"Destination volume has {FormatBytes(available)} free, below the recommended floor of {FormatBytes(DefaultLowFreeSpaceThresholdBytes)}. You can continue to plan review and deselect actions; the final Run step will still block if the approved actions do not fit.",
                         Subject: pair.RightPath));
                 }
                 else if (available < DefaultLowFreeSpaceThresholdBytes * 2)

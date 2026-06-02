@@ -43,6 +43,11 @@ Recent code-review hardening is also in the current tree:
   referenced by pending, claimed, or failed submit records.
 - The setup-data reset ownership implementation plan completed on 2026-06-01 and was moved to
   `.ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`.
+- Plan-review presentation decomposition completed on 2026-06-02. `PlanReviewStepViewModel`
+  remains the Presentation state/command orchestrator, while filtering, reason options, tree
+  construction, row-selection keys, display formatting, and safety-warning text projection live as
+  internal helpers under `src/AegisSync.Presentation/ViewModels/PlanReview/`. These helpers are
+  display/projection-only and do not own Application/master sync policy.
 
 The repository was clean at the start of the 2026-05-31 documentation refresh.
 
@@ -64,7 +69,9 @@ The repository was clean at the start of the 2026-05-31 documentation refresh.
   and suspicious overwrite/new-extension guard coverage.
 - **Phase 8.7** — Combined run-level, folder-structured plan review across all enabled folder
   pairs with filters, tree/grouped modes, detached review, details, approval persistence, and one
-  final `Run` command.
+  final `Run` command. The plan-review Presentation implementation is decomposed into focused
+  internal helpers under `ViewModels/PlanReview/` while the view model keeps WPF-facing state,
+  observable collections, and commands.
 - **Phase 9** — Deep verification from CLI and WPF, writing Markdown/JSON audit reports through a
   durable master-owned wizard task.
 - **Phase 9.1** — Application/master-service-owned live copy and verification progress snapshots,

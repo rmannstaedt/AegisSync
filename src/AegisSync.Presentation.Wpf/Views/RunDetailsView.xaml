@@ -24,7 +24,18 @@
                            Margin="0,0,16,0" />
                 <TextBlock AutomationProperties.AutomationId="JobDetails.LastUpdated"
                            Text="{Binding LastUpdatedText}"
-                           Foreground="#57606A" />
+                           Foreground="#57606A">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasLastUpdatedText}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
             </WrapPanel>
             <ProgressBar AutomationProperties.AutomationId="JobDetails.ProgressBar"
                          Minimum="0"
@@ -66,7 +77,18 @@
                        Text="{Binding LatestActivityText}"
                        Foreground="#0969DA"
                        TextWrapping="Wrap"
-                       Margin="0,2,0,0" />
+                       Margin="0,2,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasLatestActivity}" Value="True">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
             <TextBlock AutomationProperties.AutomationId="JobDetails.CancelRequested"
                        Text="{Binding Status.IsCancelRequested, StringFormat='Cancel requested: {0}'}"
                        Foreground="#57606A" />

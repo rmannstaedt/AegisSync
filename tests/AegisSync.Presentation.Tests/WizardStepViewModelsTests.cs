@@ -484,6 +484,8 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("<not present>", brugesHeader.RightFolderPresenceText);
         Assert.Contains("No matching folder or files were found", brugesHeader.RightFolderHoverInfoText);
         Assert.Contains(Path.Combine("Photos", "Brugge"), brugesHeader.RightFolderHoverInfoText);
+        Assert.Contains(@"Target folder: H:\Photos\Brugge", brugesHeader.RightFolderHoverInfoText);
+        Assert.Contains("Target status: not present", brugesHeader.RightFolderHoverInfoText);
 
         var rootFile = vm.ReviewRows
             .OfType<FileSyncRowViewModel>()
@@ -493,7 +495,9 @@ public sealed class WizardStepViewModelsTests
         Assert.True(rootFile.IndentWidth > headers.Single(row => row.RelativePath == "Brugge").IndentWidth);
         Assert.Contains("Containing folder: Brugge", rootFile.HoverInfoText);
         Assert.Contains("Decision: Included", rootFile.HoverInfoText);
-        Assert.Contains("Source: D:", rootFile.HoverInfoText);
+        Assert.Contains(@"Source: D:\Photos\Brugge\root.jpg", rootFile.HoverInfoText);
+        Assert.Contains(@"Target: H:\Photos\Brugge\root.jpg", rootFile.HoverInfoText);
+        Assert.Contains("Target status: not present", rootFile.HoverInfoText);
     }
 
     [Fact]
@@ -679,7 +683,7 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("Copy left to right", vm.SelectedDetails.PlannedActionText);
         Assert.Equal("Only on left", vm.SelectedDetails.ReasonText);
         Assert.Contains(@"D:\Source", vm.SelectedDetails.SourceText);
-        Assert.Equal("<not present>", vm.SelectedDetails.TargetText);
+        Assert.Equal(@"H:\Target\docs\manual.pdf (not present)", vm.SelectedDetails.TargetText);
 
         file.IsSkipped = true;
 
@@ -945,6 +949,92 @@ public sealed class WizardStepViewModelsTests
         vm.ReasonFilter = "All";
         vm.ApprovalFilter = "Ignore";
         Assert.Equal("act-0002", Assert.Single(vm.FilteredActions).ActionId);
+    }
+
+    [Fact]
+    public void PlanReviewStep_Load_ProjectsDistinctReasonFilterOptionsInStableOrder()
+    {
+        var vm = new PlanReviewStepViewModel();
+
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 4, CopyNew: 2, CopyOverwrite: 1, Verify: 0, Report: 1,
+            TotalCopyBytes: 300,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "photos/a.bin", "CopyNew", "OnlyInLeft", 100),
+                new PlanActionDto("act-0002", "docs/b.bin", "CopyOverwrite", "Different", 100),
+                new PlanActionDto("act-0003", "orphan.txt", "Report", "OnlyInRight", 0),
+                new PlanActionDto("act-0004", "photos/c.bin", "CopyNew", "onlyinleft", 100)
+            ]));
+
+        Assert.Equal(
+            ["All", "Different", "OnlyInLeft", "OnlyInRight"],
+            vm.ReasonFilters.Select(f => f.Value).ToArray());
+        Assert.Equal(
+            ["All reasons", "Files differ", "Only on left", "Only on right"],
+            vm.ReasonFilters.Select(f => f.Label).ToArray());
+    }
+
+    [Fact]
+    public void PlanReviewStep_FilterRebuild_PreservesSelectedVisibleFileRow()
+    {
+        var vm = new PlanReviewStepViewModel();
+
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 2, CopyNew: 1, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalCopyBytes: 200,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "photos/a.bin", "CopyNew", "OnlyInLeft", 100),
+                new PlanActionDto("act-0002", "docs/b.bin", "CopyOverwrite", "Different", 100)
+            ]));
+        vm.SelectedReviewRow = vm.ReviewRows
+            .OfType<FileSyncRowViewModel>()
+            .Single(row => row.RelativePath == "docs/b.bin");
+
+        vm.FilterText = "docs";
+
+        var selected = Assert.IsType<FileSyncRowViewModel>(vm.SelectedReviewRow);
+        Assert.Equal("docs/b.bin", selected.RelativePath);
+        Assert.Equal("act-0002", selected.Action!.ActionId);
+        Assert.Equal("b.bin", vm.SelectedDetails!.Title);
+    }
+
+    [Fact]
+    public void PlanReviewStep_CollapsedFolder_RemainsCollapsedAfterApprovalRefresh()
+    {
+        var vm = new PlanReviewStepViewModel();
+
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: @"D:\Photos", RightRoot: @"H:\Photos",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 2, CopyNew: 2, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 200,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "Brugge/root.jpg", "CopyNew", "OnlyInLeft", 100),
+                new PlanActionDto("act-0002", "Brugge/upload/direct.jpg", "CopyNew", "OnlyInLeft", 100)
+            ]));
+
+        var bruges = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.RelativePath == "Brugge");
+        bruges.ToggleExpandedCommand.Execute(null);
+
+        vm.Actions.Single(action => action.ActionId == "act-0001").Approval = "Ignore";
+
+        var rebuiltBruges = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.RelativePath == "Brugge");
+        Assert.False(rebuiltBruges.IsExpanded);
+        Assert.DoesNotContain(
+            vm.ReviewRows.OfType<FileSyncRowViewModel>(),
+            row => row.RelativePath.StartsWith("Brugge/", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(1, rebuiltBruges.Summary.SkippedFiles);
     }
 
     [Fact]

@@ -52,7 +52,9 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - `AegisSync.Service`: master and endpoint service host, preferably also runnable as a console process.
 - `AegisSync.Cli`: diagnostics, automation, isolated engine workflows.
 - `AegisSync.Presentation`: WPF ViewModels, commands, profile/folder-pair editing state, plan review, filtering, progress,
-  reports. Targets `net10.0` with no WPF dependency.
+  reports. Targets `net10.0` with no WPF dependency. Plan-review helpers under `ViewModels/PlanReview/` are
+  Presentation-owned projection/formatting helpers; they preserve MVVM bindings and display Application/master facts
+  without owning sync policy or safety decisions.
 - `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.
 - `AegisSync.Domain.Tests`, `AegisSync.Application.Tests`, `AegisSync.Infrastructure.Tests`: xUnit test projects,
   one per implemented production layer. Service- and presentation-layer test projects are added when those layers exist (Phases 7 and 8).

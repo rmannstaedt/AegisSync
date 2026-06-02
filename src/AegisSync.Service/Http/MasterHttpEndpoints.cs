@@ -102,7 +102,12 @@ public static class MasterHttpEndpoints
         });
 
         app.MapGet("/jobs/{runId}", async (
-            string runId, IJobStore jobStore, IJobPauseController pause, IClock clock, CancellationToken ct) =>
+            string runId,
+            IJobStore jobStore,
+            IJobPauseController pause,
+            IClock clock,
+            IFileSystem fileSystem,
+            CancellationToken ct) =>
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
@@ -128,7 +133,8 @@ public static class MasterHttpEndpoints
                 IsCancelRequested: pause.IsCancelRequested(job.RunId),
                 DisplayName: job.Metadata.DisplayName,
                 JobDefinitionName: job.Metadata.ProfileId,
-                ExecutionProgress: progress));
+                ExecutionProgress: progress,
+                DestinationFreeSpace: GetDestinationFreeSpace(job.Plan, fileSystem)));
         });
 
         app.MapGet("/jobs/{runId}/definition", async (
@@ -454,6 +460,40 @@ public static class MasterHttpEndpoints
             VerificationMode: VerificationMode.ModifiedAndNewFilesOnly.ToString(),
             DeletePolicy: DeletePolicy.ReportOnly.ToString(),
             ConflictPolicy: ConflictPolicy.LeaveUnresolved.ToString());
+
+    private static IReadOnlyList<DestinationVolumeFreeSpaceDto> GetDestinationFreeSpace(
+        SyncPlan plan,
+        IFileSystem fileSystem)
+    {
+        if (string.IsNullOrWhiteSpace(plan.RightRoot))
+            return [];
+
+        var volume = DestinationVolumeLabel(plan.RightRoot);
+        long? available;
+        try
+        {
+            available = fileSystem.GetAvailableFreeSpace(plan.RightRoot);
+        }
+        catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
+        {
+            available = null;
+        }
+
+        return [new DestinationVolumeFreeSpaceDto(volume, available)];
+    }
+
+    private static string DestinationVolumeLabel(string path)
+    {
+        try
+        {
+            var root = Path.GetPathRoot(path);
+            return string.IsNullOrWhiteSpace(root) ? path : root;
+        }
+        catch (ArgumentException)
+        {
+            return path;
+        }
+    }
 
     private static async Task<JobGroupSummaryDto> ToGroupDtoAsync(
         JobGroupRecord group,

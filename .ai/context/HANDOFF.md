@@ -31,8 +31,9 @@ AEGIS
 ## Restart Handoff — 2026-06-01
 
 Treat the current worktree and repository docs as the source of truth. The latest implementation
-cycles completed the setup-data reset ownership plan and the staged execution scheduling
-boundaries plan, and moved both to `.ai/implementation-plans/completed/`. Run
+cycles completed the setup-data reset ownership plan, the staged execution scheduling boundaries
+plan, and the plan-review Presentation decomposition plan, and moved them to
+`.ai/implementation-plans/completed/`. Run
 `git status --short` at the start of the next session, because the current tree intentionally
 contains implementation, test, documentation, runner, and plan updates that have not been committed.
 
@@ -80,6 +81,11 @@ Recent safety/code-review hardening now in the tree:
 - WPF `Configuration` edits master runtime safety policy through the HTTP control channel.
   Suspicious-plan guard fields use `0` as the explicit disable value for that guard/threshold; the
   destination-space buffer uses `0` for no extra buffer while destination-space proof still runs.
+- Plan-review Presentation code is now decomposed: `PlanReviewStepViewModel` owns WPF-facing state,
+  observable collections, commands, and binding stability, while internal helpers under
+  `src/AegisSync.Presentation/ViewModels/PlanReview/` own filtering, reason options, tree
+  construction, selection keys, display text, and safety-warning projection from existing
+  Application/master facts. Do not move sync or safety policy into these helpers.
 
 Recent planning/context work now in the tree:
 
@@ -88,10 +94,10 @@ Recent planning/context work now in the tree:
   implementation plans and the runner process.
 - Active implementation plans exist under `.ai/implementation-plans/active/`:
   - `2026-05-31-live-progress-projection-plan.md`
-  - `2026-05-31-plan-review-presentation-decomposition-plan.md`
 - Completed implementation plans exist under `.ai/implementation-plans/completed/`:
   - `2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
   - `2026-05-31-staged-execution-scheduling-boundaries-plan.md`
+  - `2026-05-31-plan-review-presentation-decomposition-plan.md`
 - The setup-data reset ownership plan completed Stages 1-6 on 2026-06-01. Code review resolved
   marker preservation for kept owned roots; documentation was aligned; architecture review found no
   blocking drift.
@@ -104,12 +110,8 @@ Start the next thread by reading the active plans in `.ai/implementation-plans/a
 which one the user wants to run. Use `.ai/skills/plan-runner.md`; do not run multiple
 active plans without explicit approval.
 
-The strongest candidates are:
-
-1. Run Stage 1 of the live progress projection plan if progress polling cost or Phase 9.3 readiness
-   is the priority.
-2. Run Stage 1 of the plan-review Presentation decomposition plan if UI refactor risk is the
-   priority.
+The current active plan candidate is the live progress projection plan if progress polling cost or
+Phase 9.3 readiness is the priority.
 
 If no active plan is selected, the next product slice is Phase 9.3:
 

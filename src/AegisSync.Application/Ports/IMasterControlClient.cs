@@ -113,7 +113,12 @@ public sealed record JobStatusDto(
     bool IsCancelRequested,
     string? DisplayName = null,
     string? JobDefinitionName = null,
-    JobExecutionProgressDto? ExecutionProgress = null);
+    JobExecutionProgressDto? ExecutionProgress = null,
+    IReadOnlyList<DestinationVolumeFreeSpaceDto>? DestinationFreeSpace = null);
+
+public sealed record DestinationVolumeFreeSpaceDto(
+    string Volume,
+    long? AvailableFreeBytes);
 
 public sealed record JobRunDefinitionDto(
     string RunId,

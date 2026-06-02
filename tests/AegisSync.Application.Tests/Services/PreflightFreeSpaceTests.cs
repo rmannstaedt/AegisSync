@@ -41,7 +41,7 @@ public class PreflightFreeSpaceTests
     }
 
     [Fact]
-    public void Run_NoPlan_RaisesError_WhenBelowOneGiB()
+    public void Run_NoPlan_RaisesWarning_WhenBelowRecommendedFloor()
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(@"C:\Left");
@@ -52,8 +52,11 @@ public class PreflightFreeSpaceTests
 
         var results = new PreflightService(fs).Run(profile, @"C:\Jobs");
 
-        Assert.Contains(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE"
-            && r.Severity == PreflightSeverity.Error);
+        var warning = Assert.Single(results, r => r.Code == "PREFLIGHT_LOW_FREE_SPACE");
+        Assert.Equal(PreflightSeverity.Warning, warning.Severity);
+        Assert.Contains("below the recommended floor", warning.Message);
+        Assert.Contains("continue to plan review", warning.Message);
+        Assert.DoesNotContain(results, r => r.Code == "PREFLIGHT_INSUFFICIENT_FREE_SPACE");
     }
 
     [Fact]

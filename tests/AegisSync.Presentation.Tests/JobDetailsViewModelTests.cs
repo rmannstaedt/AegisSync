@@ -123,7 +123,8 @@ public sealed class JobDetailsViewModelTests
         var row = Assert.Single(vm.LiveFileEvents);
         Assert.Equal("Done", row.DisplayState);
         Assert.Equal("File copied to the destination and verified.", row.DisplayMessage);
-        Assert.Contains("File copied to the destination and verified.", vm.LatestActivityText);
+        Assert.Equal("", vm.LatestActivityText);
+        Assert.False(vm.HasLatestActivity);
     }
 
     [Fact]
@@ -151,18 +152,50 @@ public sealed class JobDetailsViewModelTests
 
         Assert.Equal("Status: Failed", vm.StatusText);
         Assert.Contains("Failed=1", vm.PipelineText);
+        Assert.True(vm.IsTerminalFailure);
+        Assert.True(vm.HasTerminalStatus);
+        Assert.Equal("Run failed: 1 failed action.", vm.TerminalStatusText);
     }
 
     [Fact]
     public async Task Load_DisplaysSucceededOutcomeForCompletedRunWithoutFailures()
     {
         var client = new FakeMasterControlClient();
-        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Completed,
+            Now,
+            Now,
+            TotalActions: 1,
+            Approved: 0,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 1,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            DestinationFreeSpace:
+            [
+                new DestinationVolumeFreeSpaceDto(@"G:\", 7L * 1024 * 1024 * 1024)
+            ]);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.DestinationVerifying, ActionState.Finalized, "done", "a.bin")
+        ];
 
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
 
         Assert.Equal("Status: Succeeded", vm.StatusText);
+        Assert.Equal("", vm.LastUpdatedText);
+        Assert.False(vm.HasLastUpdatedText);
+        Assert.Equal("", vm.LatestActivityText);
+        Assert.False(vm.HasLatestActivity);
+        Assert.True(vm.IsTerminalSuccess);
+        Assert.True(vm.HasTerminalStatus);
+        Assert.Equal($@"Run succeeded. Destination free space: G:\ {(7d):N1} GB.", vm.TerminalStatusText);
     }
 
     [Fact]

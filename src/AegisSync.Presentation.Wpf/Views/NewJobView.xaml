@@ -1272,7 +1272,18 @@
                                 <TextBlock Text="{Binding ProgressText}"
                                            Margin="0,0,16,0" />
                                 <TextBlock Text="{Binding LastUpdatedText}"
-                                           Foreground="#57606A" />
+                                           Foreground="#57606A">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasLastUpdatedText}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                             </WrapPanel>
                             <ProgressBar Grid.Row="1"
                                          Minimum="0"
@@ -1315,7 +1326,18 @@
                                        Text="{Binding LatestActivityText}"
                                        Foreground="#0969DA"
                                        TextWrapping="Wrap"
-                                       Margin="0,3,0,0" />
+                                       Margin="0,3,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasLatestActivity}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </Grid>
                     </Border>
 
@@ -1485,6 +1507,34 @@
                                     <MultiDataTrigger.Conditions>
                                         <Condition Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}" />
                                         <Condition Binding="{Binding PlanReviewStep.IsCheckingExecutionSafety}" Value="True" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <TextBlock Grid.Column="1"
+                           Text="{Binding RunDetails.TerminalStatusText}"
+                           TextAlignment="Center"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center"
+                           Margin="24,0"
+                           FontWeight="SemiBold">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="#0969DA" />
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding RunDetails.IsTerminalFailure}" Value="True">
+                                    <Setter Property="Foreground" Value="DarkRed" />
+                                </DataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}" />
+                                        <Condition Binding="{Binding RunDetails.HasTerminalStatus}" Value="True" />
                                     </MultiDataTrigger.Conditions>
                                     <Setter Property="Visibility" Value="Visible" />
                                 </MultiDataTrigger>

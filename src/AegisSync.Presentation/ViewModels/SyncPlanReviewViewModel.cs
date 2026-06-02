@@ -26,6 +26,8 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string FolderPathLabel => "";
     public virtual string ReviewFolderPathText => "";
     public virtual string ReviewRightFolderPathText => "";
+    public virtual string FullReviewFolderPathText => "";
+    public virtual string FullReviewRightFolderPathText => "";
     public virtual string ContainingFolderDisplayName => "";
     public virtual string HoverInfoText => "";
     public virtual bool IsFolderMissingOnRight => false;
@@ -66,15 +68,17 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     private string BuildMissingRightFolderHoverInfo()
     {
         var folderName = string.IsNullOrWhiteSpace(FolderDisplayName) ? "Folder" : FolderDisplayName;
-        var source = string.IsNullOrWhiteSpace(ReviewFolderPathText) ? "<unknown>" : ReviewFolderPathText;
-        var target = string.IsNullOrWhiteSpace(ReviewRightFolderPathText) ? "<unknown>" : ReviewRightFolderPathText;
+        var source = string.IsNullOrWhiteSpace(FullReviewFolderPathText) ? "<unknown>" : FullReviewFolderPathText;
+        var target = string.IsNullOrWhiteSpace(FullReviewRightFolderPathText) ? "<unknown>" : FullReviewRightFolderPathText;
 
         return
             $"{folderName}{Environment.NewLine}" +
             "No matching folder or files were found on the right/destination side." +
             $"{Environment.NewLine}{Environment.NewLine}" +
             $"Source folder: {source}{Environment.NewLine}" +
-            $"Target folder: {target}{Environment.NewLine}{Environment.NewLine}" +
+            $"Target folder: {target}{Environment.NewLine}" +
+            "Target status: not present" +
+            $"{Environment.NewLine}{Environment.NewLine}" +
             "AegisSync will create the target folder if this run copies included files into it.";
     }
 }
@@ -157,6 +161,8 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         string folderContextText,
         string reviewFolderPathText,
         string reviewRightFolderPathText,
+        string fullReviewFolderPathText,
+        string fullReviewRightFolderPathText,
         int depth,
         bool isExpanded,
         FolderSummary summary,
@@ -168,6 +174,8 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         FolderContextText = folderContextText;
         ReviewFolderPathText = reviewFolderPathText;
         ReviewRightFolderPathText = reviewRightFolderPathText;
+        FullReviewFolderPathText = fullReviewFolderPathText;
+        FullReviewRightFolderPathText = fullReviewRightFolderPathText;
         Depth = depth;
         IsExpanded = isExpanded;
         Summary = summary;
@@ -187,6 +195,8 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public override string FolderPathLabel => FolderContextText;
     public override string ReviewFolderPathText { get; }
     public override string ReviewRightFolderPathText { get; }
+    public override string FullReviewFolderPathText { get; }
+    public override string FullReviewRightFolderPathText { get; }
     public override string GroupSummaryText => Summary.ToDisplayText();
     public override string ReasonLabel => GroupSummaryText;
     public override bool IsFolderMissingOnRight => Summary.TotalFiles > 0 && !Summary.HasRightSideEntries;
@@ -606,8 +616,8 @@ public sealed class SyncDecisionDetailsViewModel
                 string.IsNullOrWhiteSpace(fileRow.ContainingFolderDisplayName)
                     ? (string.IsNullOrWhiteSpace(action.ParentPath) ? "Root folder" : action.ParentPath)
                     : fileRow.ContainingFolderDisplayName,
-                action.LeftFullPath,
-                action.RightFullPath);
+                FormatDecisionPath(action.PlannedLeftFullPath, action.LeftFileExists),
+                FormatDecisionPath(action.PlannedRightFullPath, action.RightFileExists));
         }
 
         var title = string.IsNullOrWhiteSpace(row.FolderDisplayName)
@@ -626,4 +636,7 @@ public sealed class SyncDecisionDetailsViewModel
             "",
             "");
     }
+
+    private static string FormatDecisionPath(string plannedPath, bool exists) =>
+        exists ? plannedPath : $"{plannedPath} (not present)";
 }

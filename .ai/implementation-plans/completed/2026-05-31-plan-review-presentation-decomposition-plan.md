@@ -1,10 +1,10 @@
 # Implementation Plan: Plan Review Presentation Decomposition
 
-Status: Active
+Status: Complete
 Created: 2026-05-31
 Last updated: 2026-06-01
 Owner/context: AegisSync WPF plan-review change-safety refactor
-Plan file: `.ai/implementation-plans/active/2026-05-31-plan-review-presentation-decomposition-plan.md`
+Plan file: `.ai/implementation-plans/completed/2026-05-31-plan-review-presentation-decomposition-plan.md`
 
 ## Related Docs
 
@@ -200,14 +200,14 @@ the default or the stage text explicitly marks the question as blocking.
 
 ## Runner State
 
-- Next stage: Stage 1 - Characterize Existing Plan Review Behavior
-- Last runner update: None yet
-- Stage 1 status: Pending
-- Stage 2 status: Pending
-- Stage 3 status: Pending
-- Stage 4 status: Pending
-- Stage 5 status: Pending
-- Stage 6 status: Pending
+- Next stage: None - plan complete
+- Last runner update: 2026-06-02 - Stage 6 documentation/context refresh completed; plan archived.
+- Stage 1 status: Complete
+- Stage 2 status: Complete
+- Stage 3 status: Complete
+- Stage 4 status: Complete
+- Stage 5 status: Complete
+- Stage 6 status: Complete
 - Notes: This is a Presentation-only refactor plan. Any discovered backend policy issue should become a separate plan or explicit user-approved scope change.
 
 ## End-of-Stage Gates
@@ -223,7 +223,7 @@ the default or the stage text explicitly marks the question as blocking.
 
 ### Stage 1 - Characterize Existing Plan Review Behavior
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -291,7 +291,7 @@ Runner completion update:
 
 ### Stage 2 - Extract Filter State and Matching
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -363,7 +363,7 @@ Runner completion update:
 
 ### Stage 3 - Extract Tree Building and Selection Restoration
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -435,7 +435,7 @@ Runner completion update:
 
 ### Stage 4 - Extract Display Formatting and Safety Warning Projection
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -508,7 +508,7 @@ Runner completion update:
 
 ### Stage 5 - Code Review Follow-up
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -574,7 +574,7 @@ Runner completion update:
 
 ### Stage 6 - Documentation and Context Refresh
 
-Status: Pending
+Status: Complete
 
 User input required before work starts: No
 
@@ -683,3 +683,53 @@ that they are unsafe or incompatible with the codebase.
 - 2026-06-01: Added mandatory post-completion user test instructions. The runner must surface
   these instructions when the plan is fully implemented; the test is mandatory for user acceptance
   but is not a runner-blocking gate after implementation is complete.
+- 2026-06-02: Stage 1 complete. Added characterization tests in
+  `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs` for distinct reason-filter
+  option projection, selected visible file-row restoration after a filter rebuild, and collapsed
+  folder persistence after approval-triggered refresh. Verification:
+  `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  passed with 157 tests. End-of-stage user action: No blocking user action. Continuing
+  automatically to Stage 2.
+- 2026-06-02: Stage 2 complete. Extracted Presentation-owned filter helpers under
+  `src/AegisSync.Presentation/ViewModels/PlanReview/`: `PlanReviewFilterCriteria`,
+  `PlanReviewFilterMatcher`, and `PlanReviewFilterOptions`. `PlanReviewStepViewModel` still owns
+  observable filter properties, commands, and collections for XAML stability, while matching and
+  reason/filter option projection moved out of the large view model. Verification:
+  `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  passed with 157 tests. End-of-stage user action: No blocking user action. Continuing
+  automatically to Stage 3.
+- 2026-06-02: Stage 3 complete. Extracted Presentation-owned tree and selection helpers under
+  `src/AegisSync.Presentation/ViewModels/PlanReview/`: `PlanReviewTreeBuilder`,
+  `PlanReviewTreeKey`, `PlanReviewTreeFolderNode`, and `PlanReviewRowSelectionKey`. The view model
+  still owns observable row collections and WPF-facing row view model creation, preserving binding
+  behavior while moving pure tree construction and selection-key matching out of the large class.
+  Verification:
+  `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  passed with 157 tests. End-of-stage user action: No blocking user action. Continuing
+  automatically to Stage 4.
+- 2026-06-02: Stage 4 complete. Extracted Presentation-owned display and safety-warning projection
+  helpers under `src/AegisSync.Presentation/ViewModels/PlanReview/`:
+  `PlanReviewDisplayFormatter` and `PlanReviewSafetyWarningProjector`. The safety projector only
+  formats findings from the existing `IPlanSafetyGuard`; it does not introduce new backend policy.
+  `PlanReviewStepViewModel` remains the state/command orchestrator. Verification:
+  `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  passed with 157 tests, and `dotnet test AegisSync.slnx -nodeReuse:false -p:UseSharedCompilation=false`
+  passed with expected skips for WPF smoke tests and the large representative deep-verification
+  performance test. End-of-stage user action: No blocking user action. Continuing automatically to
+  Stage 5.
+- 2026-06-02: Stage 5 complete. Ran a focused code-review pass over the Presentation
+  decomposition. No behavior drift, MVVM boundary issue, duplicated backend policy, or high-severity
+  finding was found. Accepted follow-up: narrowed the extracted `PlanReview/*` helper types from
+  public to internal so they remain Presentation implementation details rather than an accidental
+  public API. Verification:
+  `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  passed with 157 tests. End-of-stage user action: No blocking user action. Continuing
+  automatically to Stage 6.
+- 2026-06-02: Stage 6 complete. Updated `docs/PROJECT-GUIDE.md`, `.ai/context/architecture.md`,
+  `.ai/context/progress.md`, and `.ai/context/HANDOFF.md` to record the durable convention:
+  plan-review projection helpers live under `src/AegisSync.Presentation/ViewModels/PlanReview/`
+  as internal Presentation helpers, while Application/master remain responsible for sync and
+  safety policy. Confirmed final user test instructions remain accurate. No build required for
+  documentation-only changes after source verification; final source verification already included
+  focused Presentation tests and a full solution test. End-of-stage user action: Mandatory
+  post-completion user test, not runner-blocking. Plan complete and ready to archive.

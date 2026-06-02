@@ -897,27 +897,15 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private SyncDecisionDetailsViewModel? _selectedDetails;
 
-    public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } =
-    [
-        new("All", "All"),
-        new("CopyNew", "Copy new"),
-        new("CopyOverwrite", "Overwrite"),
-        new("Verify", "Verify"),
-        new("Report", "Report only")
-    ];
-    public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } =
-    [
-        new("All", "All decisions"),
-        new("Process", "Include (process)"),
-        new("Ignore", "Skip (ignore)")
-    ];
+    public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } = PlanReviewFilterOptions.TypeFilters;
+    public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } = PlanReviewFilterOptions.DecisionFilters;
     public ObservableCollection<PlanActionReasonFilterOption> ReasonFilters { get; } = [];
 
     public void ConfigurePlanSafety(PlanSafetyGuardOptions options)
     {
         _safetyGuard = new SuspiciousBatchPlanSafetyGuard(options);
         if (Review.HasPlan)
-            SafetyWarningText = BuildSafetyWarning(CurrentReviewSources());
+            SafetyWarningText = PlanReviewSafetyWarningProjector.Project(CurrentReviewSources(), _safetyGuard);
     }
 
     public void Load(PlanResultDto plan)
@@ -938,7 +926,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         TypeFilter = "All";
         ApprovalFilter = "All";
         ReasonFilter = "All";
-        SafetyWarningText = BuildSafetyWarning(sources);
+        SafetyWarningText = PlanReviewSafetyWarningProjector.Project(sources, _safetyGuard);
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
         _approvalRevision = 0;
@@ -1036,12 +1024,12 @@ public partial class PlanReviewStepViewModel : ObservableObject
         .Sum(a => a.ExpectedSizeBytes ?? 0);
     public string Statistics => !HasPlan
         ? ""
-        : $"Showing {FilteredCount:N0} of {FormatCount(AllCount, "action", "actions")}  ·  data≈{FormatDisplayBytes(FilteredBytes)}  ·  include={ProcessCount:N0}  ·  skip={IgnoreCount:N0}";
+        : $"Showing {FilteredCount:N0} of {PlanReviewDisplayFormatter.FormatCount(AllCount, "action", "actions")}  ·  data≈{PlanReviewDisplayFormatter.FormatDisplayBytes(FilteredBytes)}  ·  include={ProcessCount:N0}  ·  skip={IgnoreCount:N0}";
     public string ExecutionSummary => !HasPlan
         ? ""
         : HasNoActions
             ? "Nothing will be run because no changes were found."
-            : $"Ready to run: {FormatCount(IncludedActionCount, "included action", "included actions")}, {FormatCount(SkippedActionCount, "skipped action", "skipped actions")}, data≈{FormatDisplayBytes(IncludedBytes)}.";
+            : $"Ready to run: {PlanReviewDisplayFormatter.FormatCount(IncludedActionCount, "included action", "included actions")}, {PlanReviewDisplayFormatter.FormatCount(SkippedActionCount, "skipped action", "skipped actions")}, data≈{PlanReviewDisplayFormatter.FormatDisplayBytes(IncludedBytes)}.";
     public string CurrentReviewContextText =>
         GetViewportFolderPathText(ViewportReviewRow ?? SelectedReviewRow ?? ReviewRows.FirstOrDefault());
     public bool UsesViewportPathHeaders => true;
@@ -1224,68 +1212,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
                 p.Plan))
             .ToArray();
 
-    private string? BuildSafetyWarning(IReadOnlyList<SyncPlanReviewSource> sources)
-    {
-        var warnings = sources
-            .Select(source => new
-            {
-                source.FolderPairDisplayName,
-                Warning = BuildSafetyWarning(source.Plan)
-            })
-            .Where(item => !string.IsNullOrWhiteSpace(item.Warning))
-            .Select(item => sources.Count == 1
-                ? item.Warning!
-                : $"{item.FolderPairDisplayName}: {item.Warning}")
-            .ToArray();
-
-        return warnings.Length == 0 ? null : string.Join(Environment.NewLine, warnings);
-    }
-
-    private string? BuildSafetyWarning(PlanResultDto plan)
-    {
-        SyncPlan syncPlan;
-        try
-        {
-            syncPlan = new SyncPlan
-            {
-                RunIdCandidate = Path.GetFileNameWithoutExtension(plan.PlanPath),
-                LeftRoot = plan.LeftRoot,
-                RightRoot = plan.RightRoot,
-                SyncMode = ParseOrDefault(plan.SyncMode, SyncMode.OneWayLeftToRight),
-                CompareMode = ParseOrDefault(plan.CompareMode, CompareMode.Checksum),
-                GeneratedAt = DateTimeOffset.UtcNow,
-                Actions = plan.Actions.Select(ToSyncAction).ToArray()
-            };
-        }
-        catch
-        {
-            return null;
-        }
-
-        var assessment = _safetyGuard.Assess(syncPlan);
-        if (!assessment.IsBlocked)
-            return null;
-
-        return "Safety review: " +
-            string.Join("; ", assessment.Findings.Select(f => $"{f.Code}: {f.Message}"));
-    }
-
-    private static SyncAction ToSyncAction(PlanActionDto action) => new()
-    {
-        ActionId = action.ActionId,
-        RelativePath = RelativeFilePath.Parse(action.RelativePath),
-        Type = ParseOrDefault(action.Type, SyncActionType.Report),
-        Reason = ParseOrDefault(action.Reason, ActionReason.Different),
-        ExpectedSizeBytes = action.ExpectedSizeBytes,
-        ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes,
-        Approval = ParseOrDefault(action.Approval, PlanActionApproval.Process),
-        Message = action.Message
-    };
-
-    private static TEnum ParseOrDefault<TEnum>(string? value, TEnum fallback)
-        where TEnum : struct =>
-        Enum.TryParse<TEnum>(value, ignoreCase: true, out var parsed) ? parsed : fallback;
-
     private void AddAction(PlanActionReviewViewModel action)
     {
         action.PropertyChanged += OnActionPropertyChanged;
@@ -1317,39 +1243,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void ReloadReasonFilters()
     {
         ReasonFilters.Clear();
-        ReasonFilters.Add(new("All", "All reasons"));
-        foreach (var reason in Actions
-            .Select(a => a.Reason)
-            .Where(r => !string.IsNullOrWhiteSpace(r))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.OrdinalIgnoreCase))
-        {
-            ReasonFilters.Add(new(reason, PlanActionReviewViewModel.ToReasonLabel(reason)));
-        }
+        foreach (var filter in PlanReviewFilterOptions.BuildReasonFilters(Actions))
+            ReasonFilters.Add(filter);
     }
 
     private void ApplyFilters()
     {
-        var query = Actions.AsEnumerable();
-        if (!string.IsNullOrWhiteSpace(FilterText))
-        {
-            var needle = FilterText.Trim();
-            query = query.Where(a =>
-                a.RelativePath.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
-                a.ActionId.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
-                a.FolderPairDisplayName.Contains(needle, StringComparison.OrdinalIgnoreCase) ||
-                a.ParentPath.Contains(needle, StringComparison.OrdinalIgnoreCase));
-        }
-
-        if (!string.IsNullOrWhiteSpace(TypeFilter) && TypeFilter != "All")
-            query = query.Where(a => string.Equals(a.Type, TypeFilter, StringComparison.OrdinalIgnoreCase));
-        if (!string.IsNullOrWhiteSpace(ApprovalFilter) && ApprovalFilter != "All")
-            query = query.Where(a => string.Equals(a.Approval, ApprovalFilter, StringComparison.OrdinalIgnoreCase));
-        if (!string.IsNullOrWhiteSpace(ReasonFilter) && ReasonFilter != "All")
-            query = query.Where(a => string.Equals(a.Reason, ReasonFilter, StringComparison.OrdinalIgnoreCase));
-
         FilteredActions.Clear();
-        var filtered = query.ToArray();
+        var filtered = PlanReviewFilterMatcher.Apply(
+            Actions,
+            new PlanReviewFilterCriteria(FilterText, TypeFilter, ApprovalFilter, ReasonFilter));
 
         foreach (var action in filtered)
             FilteredActions.Add(action);
@@ -1359,7 +1262,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     private void RebuildReviewRows(IReadOnlyList<PlanActionReviewViewModel> actions)
     {
-        var selectedKey = ReviewRowSelectionKey.From(SelectedReviewRow);
+        var selectedKey = PlanReviewRowSelectionKey.From(SelectedReviewRow);
         ReviewRows.Clear();
 
         RebuildTreeRows(actions);
@@ -1371,62 +1274,33 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private void RebuildTreeRows(IReadOnlyList<PlanActionReviewViewModel> actions)
     {
         foreach (var planActions in actions
-            .GroupBy(a => new PlanTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot))
+            .GroupBy(a => new PlanReviewTreeKey(a.PlanIndex, a.PlanPath, a.LeftRoot, a.RightRoot))
             .OrderBy(g => g.Key.PlanIndex))
         {
-            var root = BuildTree(planActions.Key, planActions);
+            var root = PlanReviewTreeBuilder.Build(planActions.Key, planActions);
             AddTreeNodeRows(root);
         }
     }
 
-    private TreeFolderNode BuildTree(PlanTreeKey key, IEnumerable<PlanActionReviewViewModel> actions)
-    {
-        var root = new TreeFolderNode(key, "", 0);
-        var nodes = new Dictionary<string, TreeFolderNode>(StringComparer.OrdinalIgnoreCase)
-        {
-            [""] = root
-        };
-
-        foreach (var action in actions.OrderBy(a => a.RelativePath, StringComparer.OrdinalIgnoreCase))
-        {
-            var parentPath = NormalizeFolderPath(action.ParentPath);
-            var node = EnsureNode(key, nodes, parentPath);
-            node.DirectActions.Add(action);
-        }
-
-        return root;
-    }
-
-    private static TreeFolderNode EnsureNode(
-        PlanTreeKey key,
-        IDictionary<string, TreeFolderNode> nodes,
-        string relativeFolderPath)
-    {
-        if (nodes.TryGetValue(relativeFolderPath, out var existing))
-            return existing;
-
-        var parentPath = GetParentFolderPath(relativeFolderPath);
-        var parent = EnsureNode(key, nodes, parentPath);
-        var node = new TreeFolderNode(key, relativeFolderPath, parent.Depth + 1);
-        nodes[relativeFolderPath] = node;
-        parent.Children.Add(node);
-        return node;
-    }
-
-    private void AddTreeNodeRows(TreeFolderNode node)
+    private void AddTreeNodeRows(PlanReviewTreeFolderNode node)
     {
         var descendants = node.AllActions().ToArray();
         var isExpanded = !_collapsedTreeFolders.Contains(node.FolderKey);
-        var displayName = FormatTreeFolderDisplayName(node);
-        var contextText = FormatFolderContextText(node.PlanKey.LeftRoot, node.PlanKey.RightRoot, node.RelativeFolderPath);
+        var displayName = PlanReviewDisplayFormatter.FormatTreeFolderDisplayName(node);
+        var contextText = PlanReviewDisplayFormatter.FormatFolderContextText(
+            node.PlanKey.LeftRoot,
+            node.PlanKey.RightRoot,
+            node.RelativeFolderPath);
 
         ReviewRows.Add(new FolderTreeHeaderRowViewModel(
             node.FolderKey,
             node.RelativeFolderPath,
             displayName,
             contextText,
-            FormatReviewFolderPathText(node.PlanKey.LeftRoot, node.RelativeFolderPath),
-            FormatReviewFolderPathText(node.PlanKey.RightRoot, node.RelativeFolderPath),
+            PlanReviewDisplayFormatter.FormatReviewFolderPathText(node.PlanKey.LeftRoot, node.RelativeFolderPath),
+            PlanReviewDisplayFormatter.FormatReviewFolderPathText(node.PlanKey.RightRoot, node.RelativeFolderPath),
+            PlanReviewDisplayFormatter.FormatFullFolderPathText(node.PlanKey.LeftRoot, node.RelativeFolderPath),
+            PlanReviewDisplayFormatter.FormatFullFolderPathText(node.PlanKey.RightRoot, node.RelativeFolderPath),
             node.Depth,
             isExpanded,
             new FolderSummary(node.DirectActions, descendants, node.Children.Count),
@@ -1439,13 +1313,13 @@ public partial class PlanReviewStepViewModel : ObservableObject
         AddChildFolderRows(node);
     }
 
-    private void AddChildFolderRows(TreeFolderNode node)
+    private void AddChildFolderRows(PlanReviewTreeFolderNode node)
     {
         foreach (var child in node.Children.OrderBy(c => c.RelativeFolderPath, StringComparer.OrdinalIgnoreCase))
             AddTreeNodeRows(child);
     }
 
-    private void AddDirectFileRows(TreeFolderNode node, string containingFolderDisplayName)
+    private void AddDirectFileRows(PlanReviewTreeFolderNode node, string containingFolderDisplayName)
     {
         foreach (var action in node.DirectActions.OrderBy(a => a.FileName, StringComparer.OrdinalIgnoreCase))
             ReviewRows.Add(new FileSyncRowViewModel(
@@ -1477,80 +1351,10 @@ public partial class PlanReviewStepViewModel : ObservableObject
         return folderKey.StartsWith(descendantPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static string FormatTreeFolderDisplayName(TreeFolderNode node)
-    {
-        if (!string.IsNullOrWhiteSpace(node.RelativeFolderPath))
-        {
-            var segment = node.RelativeFolderPath.Split('/').LastOrDefault();
-            return string.IsNullOrWhiteSpace(segment) ? node.RelativeFolderPath : segment;
-        }
-
-        var rootName = GetRootFolderName(node.PlanKey.LeftRoot);
-        return string.IsNullOrWhiteSpace(rootName) ? "Root folder" : rootName;
-    }
-
-    private static string GetRootFolderName(string path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-            return "";
-
-        var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        var name = Path.GetFileName(trimmed);
-        return string.IsNullOrWhiteSpace(name) ? trimmed : name;
-    }
-
     private static string FormatFolderDisplayName(string relativeFolderPath) =>
         string.IsNullOrWhiteSpace(relativeFolderPath)
             ? "Root folder"
             : relativeFolderPath.Replace('/', Path.DirectorySeparatorChar);
-
-    private static string FormatFolderContextText(string leftRoot, string rightRoot, string relativeFolderPath)
-    {
-        var left = CombineForDisplay(leftRoot, relativeFolderPath);
-        var right = CombineForDisplay(rightRoot, relativeFolderPath);
-
-        return string.IsNullOrWhiteSpace(right)
-            ? left
-            : $"{left} -> {right}";
-    }
-
-    private static string FormatReviewFolderPathText(string leftRoot, string relativeFolderPath)
-    {
-        var rootName = GetRootFolderName(leftRoot);
-        var relative = relativeFolderPath.Replace('/', Path.DirectorySeparatorChar);
-
-        if (string.IsNullOrWhiteSpace(relative))
-            return string.IsNullOrWhiteSpace(rootName) ? "Root folder" : rootName;
-
-        return string.IsNullOrWhiteSpace(rootName)
-            ? relative
-            : Path.Combine(rootName, relative);
-    }
-
-    private static string CombineForDisplay(string root, string relativeFolderPath)
-    {
-        if (string.IsNullOrWhiteSpace(root))
-            return relativeFolderPath.Replace('/', Path.DirectorySeparatorChar);
-        if (string.IsNullOrWhiteSpace(relativeFolderPath))
-            return root;
-
-        return Path.Combine(root, relativeFolderPath.Replace('/', Path.DirectorySeparatorChar));
-    }
-
-    private static string NormalizeFolderPath(string folderPath) =>
-        string.IsNullOrWhiteSpace(folderPath)
-            ? ""
-            : folderPath.Replace('\\', '/').Trim('/');
-
-    private static string GetParentFolderPath(string relativeFolderPath)
-    {
-        var normalized = NormalizeFolderPath(relativeFolderPath);
-        if (string.IsNullOrWhiteSpace(normalized))
-            return "";
-
-        var index = normalized.LastIndexOf('/');
-        return index < 0 ? "" : normalized[..index];
-    }
 
     private int CountType(string type) =>
         Actions.Count(a => string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
@@ -1558,99 +1362,19 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private int CountIncludedType(string type) =>
         Actions.Count(a => a.IsIncluded && string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));
 
-    private string BuildSummaryText()
-    {
-        var decisionText = SkippedActionCount > 0
-            ? $"  ·  {IncludedActionCount:N0} included  ·  {SkippedActionCount:N0} skipped"
-            : "";
+    private string BuildSummaryText() =>
+        PlanReviewDisplayFormatter.BuildSummaryText(
+            AllCount,
+            IncludedActionCount,
+            SkippedActionCount,
+            CountIncludedType("CopyNew"),
+            CountIncludedType("CopyOverwrite"),
+            CountIncludedType("Verify"),
+            CountIncludedType("Report"),
+            IncludedBytes);
 
-        return $"{FormatCount(AllCount, "action", "actions")}{decisionText}  ·  " +
-            $"Copy new={CountIncludedType("CopyNew"):N0}  ·  " +
-            $"Overwrite={CountIncludedType("CopyOverwrite"):N0}  ·  " +
-            $"Verify={CountIncludedType("Verify"):N0}  ·  " +
-            $"Report={CountIncludedType("Report"):N0}  ·  " +
-            $"data≈{FormatDisplayBytes(IncludedBytes)}";
-    }
-
-    private string BuildSummaryToolTip()
-    {
-        var lines = new List<string>
-        {
-            $"Included action data total: {FormatDisplayBytes(IncludedBytes)}.",
-            "This is the total across all selected folder pairs; it is not a single-drive free-space requirement.",
-            "Sizes use the file-manager convention: 1 GB = 1024 MB.",
-            "",
-            "Included copy data by destination drive:"
-        };
-
-        var groups = Actions
-            .Where(a => a.IsIncluded && IsCopyAction(a))
-            .GroupBy(a => DestinationDriveLabel(a.RightRoot), StringComparer.OrdinalIgnoreCase)
-            .OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new
-            {
-                Destination = g.Key,
-                Count = g.Count(),
-                Bytes = g.Sum(a => a.ExpectedSizeBytes ?? 0L),
-                Roots = g.Select(a => a.RightRoot)
-                    .Where(root => !string.IsNullOrWhiteSpace(root))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Order(StringComparer.OrdinalIgnoreCase)
-                    .ToArray()
-            })
-            .ToArray();
-
-        if (groups.Length == 0)
-        {
-            lines.Add("None. No included copy-new or overwrite actions are currently selected.");
-            return string.Join(Environment.NewLine, lines);
-        }
-
-        foreach (var group in groups)
-        {
-            var roots = group.Roots.Length == 0
-                ? ""
-                : $" ({string.Join(", ", group.Roots)})";
-            lines.Add($"{group.Destination} - {FormatDisplayBytes(group.Bytes)} across {FormatCount(group.Count, "copy action", "copy actions")}{roots}.");
-        }
-
-        return string.Join(Environment.NewLine, lines);
-    }
-
-    private static bool IsCopyAction(PlanActionReviewViewModel action) =>
-        string.Equals(action.Type, "CopyNew", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(action.Type, "CopyOverwrite", StringComparison.OrdinalIgnoreCase);
-
-    private static string DestinationDriveLabel(string root)
-    {
-        if (string.IsNullOrWhiteSpace(root))
-            return "Unknown destination";
-
-        try
-        {
-            var drive = Path.GetPathRoot(root);
-            return string.IsNullOrWhiteSpace(drive) ? root : drive;
-        }
-        catch (ArgumentException)
-        {
-            return root;
-        }
-    }
-
-    private static string FormatDisplayBytes(long bytes)
-    {
-        const long KB = 1024;
-        const long MB = 1024 * KB;
-        const long GB = 1024 * MB;
-
-        if (bytes >= GB) return $"{bytes / (double)GB:0.##} GB";
-        if (bytes >= MB) return $"{bytes / (double)MB:0.##} MB";
-        if (bytes >= KB) return $"{bytes / (double)KB:0.##} KB";
-        return bytes == 0 ? "0 KB" : "<1 KB";
-    }
-
-    private static string FormatCount(long count, string singular, string plural) =>
-        $"{count:N0} {(count == 1 ? singular : plural)}";
+    private string BuildSummaryToolTip() =>
+        PlanReviewDisplayFormatter.BuildSummaryToolTip(Actions, IncludedBytes);
 
     private void NotifyPlanStatsChanged()
     {
@@ -1690,90 +1414,6 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(RightReviewHeaderText));
     }
 
-    private sealed record PlanTreeKey(
-        int PlanIndex,
-        string PlanPath,
-        string LeftRoot,
-        string RightRoot);
-
-    private sealed record ReviewRowSelectionKey(
-        SyncPlanRowKind Kind,
-        string PlanPath,
-        string ActionId,
-        string RelativePath,
-        string ContextText)
-    {
-        public static ReviewRowSelectionKey? From(SyncPlanRowViewModel? row)
-        {
-            if (row is null)
-                return null;
-
-            if (row.Action is { } action)
-            {
-                return new ReviewRowSelectionKey(
-                    row.Kind,
-                    action.PlanPath,
-                    action.ActionId,
-                    row.RelativePath,
-                    "");
-            }
-
-            return new ReviewRowSelectionKey(
-                row.Kind,
-                "",
-                "",
-                row.RelativePath,
-                row.FolderContextText);
-        }
-
-        public SyncPlanRowViewModel? Find(IEnumerable<SyncPlanRowViewModel> rows) =>
-            rows.FirstOrDefault(Matches);
-
-        private bool Matches(SyncPlanRowViewModel row)
-        {
-            if (row.Kind != Kind)
-                return false;
-
-            if (row.Action is { } action)
-            {
-                return string.Equals(action.PlanPath, PlanPath, StringComparison.OrdinalIgnoreCase) &&
-                    string.Equals(action.ActionId, ActionId, StringComparison.OrdinalIgnoreCase);
-            }
-
-            return string.Equals(row.RelativePath, RelativePath, StringComparison.OrdinalIgnoreCase) &&
-                string.Equals(row.FolderContextText, ContextText, StringComparison.OrdinalIgnoreCase);
-        }
-    }
-
-    private sealed class TreeFolderNode
-    {
-        public TreeFolderNode(PlanTreeKey planKey, string relativeFolderPath, int depth)
-        {
-            PlanKey = planKey;
-            RelativeFolderPath = relativeFolderPath;
-            Depth = depth;
-            FolderKey = $"{planKey.PlanIndex}|{planKey.PlanPath}|{relativeFolderPath}";
-        }
-
-        public PlanTreeKey PlanKey { get; }
-        public string RelativeFolderPath { get; }
-        public int Depth { get; }
-        public string FolderKey { get; }
-        public List<TreeFolderNode> Children { get; } = [];
-        public List<PlanActionReviewViewModel> DirectActions { get; } = [];
-
-        public IEnumerable<PlanActionReviewViewModel> AllActions()
-        {
-            foreach (var action in DirectActions)
-                yield return action;
-
-            foreach (var child in Children)
-            {
-                foreach (var action in child.AllActions())
-                    yield return action;
-            }
-        }
-    }
 }
 
 public partial class PlanActionReviewViewModel : ObservableObject
@@ -1823,6 +1463,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string ParentPath => _parentPath;
     public string LeftFullPath => LeftFileExists ? CombineForDisplay(LeftRoot, RelativePath) : "<not present>";
     public string RightFullPath => RightFileExists ? CombineForDisplay(RightRoot, RelativePath) : "<not present>";
+    public string PlannedLeftFullPath => CombineForDisplay(LeftRoot, RelativePath);
+    public string PlannedRightFullPath => CombineForDisplay(RightRoot, RelativePath);
     public string FileKindLabel => GetFileKindLabel(_fileName);
     public bool LeftFileExists => !string.Equals(Reason, "OnlyInRight", StringComparison.OrdinalIgnoreCase) &&
         !IsNameConflictOnSide("right");
@@ -1870,14 +1512,17 @@ public partial class PlanActionReviewViewModel : ObservableObject
             ? (string.IsNullOrWhiteSpace(ParentPath) ? "Root folder" : ParentPath)
             : containingFolderDisplayName;
 
+        var sourceStatus = LeftFileExists ? "" : $"{Environment.NewLine}Source status: not present";
+        var targetStatus = RightFileExists ? "" : $"{Environment.NewLine}Target status: not present";
+
         return
             $"{FileName}{Environment.NewLine}" +
             $"Containing folder: {containing}{Environment.NewLine}{Environment.NewLine}" +
             $"Decision: {decision}{Environment.NewLine}" +
             $"Planned action: {OperationLabel}{Environment.NewLine}" +
             $"Reason: {ReasonLabel}{Environment.NewLine}{Environment.NewLine}" +
-            $"Source: {LeftFullPath}{Environment.NewLine}" +
-            $"Target: {RightFullPath}";
+            $"Source: {PlannedLeftFullPath}{sourceStatus}{Environment.NewLine}" +
+            $"Target: {PlannedRightFullPath}{targetStatus}";
     }
 
     private string BuildReasonHoverInfoText()
