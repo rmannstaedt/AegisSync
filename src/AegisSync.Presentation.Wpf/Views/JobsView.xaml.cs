@@ -13,6 +13,10 @@ namespace AegisSync.Presentation.Wpf.Views;
 
 public partial class JobsView : UserControl
 {
+    private const string PaneDragFormat = "AegisSync.JobsPane";
+    private const double PaneTitleDragHeight = 30;
+    private static readonly PaneId[] DefaultLeftPaneOrder = [PaneId.NamedJobs];
+    private static readonly PaneId[] DefaultRightPaneOrder = [PaneId.SelectedJob, PaneId.Runs, PaneId.RunDetails];
     private readonly DispatcherTimer _timer;
     private bool _layoutApplied;
     private bool _isRefreshing;
@@ -22,11 +26,16 @@ public partial class JobsView : UserControl
     private bool _isApplyingDefinitionSelection;
     private bool _isClosingAfterUnsavedDecision;
     private int _openInlineDropDowns;
+    private Point? _folderPairDragStart;
+    private EditableFolderPair? _draggedFolderPair;
+    private Point? _paneDragStart;
+    private PaneId? _draggedPane;
 
     public JobsView()
     {
         InitializeComponent();
-        // Auto-refresh the named job list + selected run details while the view is loaded.
+        // Poll only live run details. The job list/editor refresh is user-triggered so editing
+        // controls, drop-downs, and context menus keep ownership of their interaction state.
         _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
         _timer.Tick += OnTimerTick;
         DataContextChanged += OnDataContextChanged;
@@ -96,6 +105,80 @@ public partial class JobsView : UserControl
     }
 
     private void OnSplitterDragCompleted(object sender, DragCompletedEventArgs e) => SaveLayout();
+
+    private void OnPaneHeaderPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _paneDragStart = null;
+        _draggedPane = null;
+
+        if (IsPaneHeaderInteractiveElement(e.OriginalSource as DependencyObject))
+            return;
+
+        if (sender is not FrameworkElement { Tag: string paneIdText } ||
+            !TryParsePaneId(paneIdText, out var paneId) ||
+            !IsPaneTitleDragSurface(sender, e))
+        {
+            return;
+        }
+
+        _paneDragStart = e.GetPosition(JobsLayoutRoot);
+        _draggedPane = paneId;
+        e.Handled = true;
+    }
+
+    private void OnPaneHeaderPreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed ||
+            _paneDragStart is not { } start ||
+            _draggedPane is not { } paneId)
+        {
+            return;
+        }
+
+        var current = e.GetPosition(JobsLayoutRoot);
+        if (Math.Abs(current.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(current.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        var data = new DataObject();
+        data.SetData(PaneDragFormat, paneId.ToString());
+        DragDrop.DoDragDrop(JobsLayoutRoot, data, DragDropEffects.Move);
+        _paneDragStart = null;
+        _draggedPane = null;
+        e.Handled = true;
+    }
+
+    private void OnPaneHostDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = TryGetDraggedPane(e, out _)
+            ? DragDropEffects.Move
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnPaneHostDrop(object sender, DragEventArgs e)
+    {
+        if (sender is not Grid host ||
+            !TryGetDraggedPane(e, out var paneId))
+        {
+            return;
+        }
+
+        var leftOrder = GetPaneOrder(LeftPaneHost);
+        var rightOrder = GetPaneOrder(RightPaneHost);
+        leftOrder.Remove(paneId);
+        rightOrder.Remove(paneId);
+
+        var targetOrder = ReferenceEquals(host, LeftPaneHost) ? leftOrder : rightOrder;
+        var targetIndex = ResolvePaneDropIndex(host, e.GetPosition(host));
+        targetOrder.Insert(Math.Clamp(targetIndex, 0, targetOrder.Count), paneId);
+
+        ApplyPaneLayout(leftOrder, rightOrder);
+        SaveLayout();
+        e.Handled = true;
+    }
 
     private void SubscribeToRunDetails()
     {
@@ -325,6 +408,66 @@ public partial class JobsView : UserControl
             await OpenSelectedDefinitionEditorAsync();
     }
 
+    private void OnFolderPairDragHandlePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _folderPairDragStart = null;
+        _draggedFolderPair = null;
+
+        if (sender is not FrameworkElement { DataContext: EditableFolderPair pair })
+            return;
+
+        _folderPairDragStart = e.GetPosition(FolderPairsGrid);
+        _draggedFolderPair = pair;
+        e.Handled = true;
+    }
+
+    private void OnFolderPairDragHandlePreviewMouseMove(object sender, MouseEventArgs e)
+    {
+        if (e.LeftButton != MouseButtonState.Pressed ||
+            _folderPairDragStart is not { } start ||
+            _draggedFolderPair is not { } pair)
+        {
+            return;
+        }
+
+        var current = e.GetPosition(FolderPairsGrid);
+        if (Math.Abs(current.X - start.X) < SystemParameters.MinimumHorizontalDragDistance &&
+            Math.Abs(current.Y - start.Y) < SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        DragDrop.DoDragDrop(FolderPairsGrid, pair, DragDropEffects.Move);
+        _folderPairDragStart = null;
+        _draggedFolderPair = null;
+        e.Handled = true;
+    }
+
+    private void OnFolderPairsGridDragOver(object sender, DragEventArgs e)
+    {
+        e.Effects = e.Data.GetDataPresent(typeof(EditableFolderPair))
+            ? DragDropEffects.Move
+            : DragDropEffects.None;
+        e.Handled = true;
+    }
+
+    private void OnFolderPairsGridDrop(object sender, DragEventArgs e)
+    {
+        if (DataContext is not JobsListViewModel vm ||
+            e.Data.GetData(typeof(EditableFolderPair)) is not EditableFolderPair pair)
+        {
+            return;
+        }
+
+        var targetRow = FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject);
+        var targetIndex = targetRow?.Item is EditableFolderPair target
+            ? vm.InlineDefinitionEditor.FolderPairs.IndexOf(target)
+            : vm.InlineDefinitionEditor.FolderPairs.Count - 1;
+
+        vm.InlineDefinitionEditor.MovePair(pair, targetIndex);
+        e.Handled = true;
+    }
+
     private async Task OpenSelectedDefinitionEditorAsync()
     {
         if (DataContext is not JobsListViewModel { DefinitionEditor: { } editor } vm)
@@ -505,12 +648,35 @@ public partial class JobsView : UserControl
         if (ShouldDeferAutoRefresh())
             return;
 
-        await RefreshJobsViewAsync();
+        await RefreshLiveRunDetailsAsync();
     }
 
     private bool ShouldDeferAutoRefresh() =>
         _openInlineDropDowns > 0 ||
         (FolderPairsExpander.IsExpanded && FolderPairsExpander.IsKeyboardFocusWithin);
+
+    private async Task RefreshLiveRunDetailsAsync()
+    {
+        if (_isRefreshing)
+            return;
+
+        if (DataContext is not JobsListViewModel { Details: { IsRunning: true } details })
+            return;
+
+        _isRefreshing = true;
+        try
+        {
+            await details.RefreshAsync();
+        }
+        catch
+        {
+            // Live refresh errors are surfaced inside the run details view model.
+        }
+        finally
+        {
+            _isRefreshing = false;
+        }
+    }
 
     private async Task RefreshJobsViewAsync()
     {
@@ -535,6 +701,172 @@ public partial class JobsView : UserControl
         }
     }
 
+    private void ApplyPaneLayout(IReadOnlyList<PaneId> leftOrder, IReadOnlyList<PaneId> rightOrder)
+    {
+        var normalized = NormalizePaneLayout(leftOrder, rightOrder);
+        ApplyPaneHostLayout(LeftPaneHost, normalized.Left);
+        ApplyPaneHostLayout(RightPaneHost, normalized.Right);
+    }
+
+    private void ApplyPaneHostLayout(Grid host, IReadOnlyList<PaneId> order)
+    {
+        host.Children.Clear();
+        host.RowDefinitions.Clear();
+
+        for (var i = 0; i < order.Count; i++)
+        {
+            var pane = GetPane(order[i]);
+            RemoveFromCurrentParent(pane);
+
+            host.RowDefinitions.Add(new RowDefinition
+            {
+                Height = GetDefaultPaneHeight(order[i], isLast: i == order.Count - 1),
+                MinHeight = GetPaneMinimumHeight(order[i])
+            });
+
+            Grid.SetRow(pane, host.RowDefinitions.Count - 1);
+            Grid.SetColumn(pane, 0);
+            host.Children.Add(pane);
+
+            if (i == order.Count - 1)
+                continue;
+
+            host.RowDefinitions.Add(new RowDefinition { Height = new GridLength(8) });
+            var splitter = new GridSplitter
+            {
+                Height = 8,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Center,
+                ResizeDirection = GridResizeDirection.Rows,
+                ResizeBehavior = GridResizeBehavior.PreviousAndNext,
+                Style = (Style)FindResource("HorizontalSplitterStyle")
+            };
+            splitter.DragCompleted += OnSplitterDragCompleted;
+            Grid.SetRow(splitter, host.RowDefinitions.Count - 1);
+            host.Children.Add(splitter);
+        }
+    }
+
+    private (IReadOnlyList<PaneId> Left, IReadOnlyList<PaneId> Right) NormalizePaneLayout(
+        IReadOnlyList<PaneId> leftOrder,
+        IReadOnlyList<PaneId> rightOrder)
+    {
+        var known = new HashSet<PaneId>();
+        var left = new List<PaneId>();
+        var right = new List<PaneId>();
+
+        AddKnown(leftOrder, left);
+        AddKnown(rightOrder, right);
+
+        foreach (var pane in DefaultLeftPaneOrder.Concat(DefaultRightPaneOrder))
+        {
+            if (known.Add(pane))
+                right.Add(pane);
+        }
+
+        return left.Count == 0 && right.Count == 0
+            ? (DefaultLeftPaneOrder, DefaultRightPaneOrder)
+            : (left, right);
+
+        void AddKnown(IEnumerable<PaneId> source, List<PaneId> target)
+        {
+            foreach (var pane in source)
+            {
+                if (known.Add(pane))
+                    target.Add(pane);
+            }
+        }
+    }
+
+    private List<PaneId> GetPaneOrder(Grid host) =>
+        host.Children
+            .OfType<GroupBox>()
+            .Select(pane => TryParsePaneId(pane.Tag as string, out var id) ? id : (PaneId?)null)
+            .Where(id => id is not null)
+            .Select(id => id!.Value)
+            .ToList();
+
+    private int ResolvePaneDropIndex(Grid host, Point dropPoint)
+    {
+        var panes = host.Children.OfType<GroupBox>().ToList();
+        for (var i = 0; i < panes.Count; i++)
+        {
+            var paneTop = panes[i].TranslatePoint(new Point(0, 0), host).Y;
+            var paneMiddle = paneTop + panes[i].ActualHeight / 2;
+            if (dropPoint.Y < paneMiddle)
+                return i;
+        }
+
+        return panes.Count;
+    }
+
+    private GroupBox GetPane(PaneId paneId) => paneId switch
+    {
+        PaneId.NamedJobs => NamedJobsPane,
+        PaneId.SelectedJob => SelectedJobPane,
+        PaneId.Runs => RunsPane,
+        PaneId.RunDetails => RunDetailsPane,
+        _ => throw new ArgumentOutOfRangeException(nameof(paneId), paneId, null)
+    };
+
+    private static GridLength GetDefaultPaneHeight(PaneId paneId, bool isLast) => paneId switch
+    {
+        PaneId.SelectedJob => GridLength.Auto,
+        PaneId.Runs => new GridLength(170),
+        PaneId.NamedJobs => isLast ? new GridLength(1, GridUnitType.Star) : new GridLength(240),
+        PaneId.RunDetails => isLast ? new GridLength(1, GridUnitType.Star) : new GridLength(280),
+        _ => new GridLength(1, GridUnitType.Star)
+    };
+
+    private static double GetPaneMinimumHeight(PaneId paneId) => paneId switch
+    {
+        PaneId.SelectedJob => 110,
+        PaneId.Runs => 100,
+        PaneId.NamedJobs => 140,
+        PaneId.RunDetails => 170,
+        _ => 100
+    };
+
+    private static void RemoveFromCurrentParent(FrameworkElement element)
+    {
+        if (element.Parent is Panel panel)
+            panel.Children.Remove(element);
+    }
+
+    private static bool TryParsePaneId(string? value, out PaneId paneId) =>
+        Enum.TryParse(value, ignoreCase: true, out paneId);
+
+    private static bool TryGetDraggedPane(DragEventArgs e, out PaneId paneId)
+    {
+        paneId = default;
+        return e.Data.GetDataPresent(PaneDragFormat) &&
+               TryParsePaneId(e.Data.GetData(PaneDragFormat) as string, out paneId);
+    }
+
+    private static bool IsPaneTitleDragSurface(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not FrameworkElement element)
+            return false;
+
+        if (element is not GroupBox)
+            return true;
+
+        return e.GetPosition(element).Y <= PaneTitleDragHeight;
+    }
+
+    private static bool IsPaneHeaderInteractiveElement(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is ButtonBase or TextBoxBase or ComboBox)
+                return true;
+
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return false;
+    }
+
     private void ApplySavedLayout()
     {
         if (_layoutApplied)
@@ -546,6 +878,10 @@ public partial class JobsView : UserControl
             JobsListColumn.Width = new GridLength(layout.JobsListWeight!.Value, GridUnitType.Star);
             JobDetailsColumn.Width = new GridLength(layout.DetailsWeight!.Value, GridUnitType.Star);
         }
+
+        var leftOrder = ParsePaneOrder(layout.LeftPanes, DefaultLeftPaneOrder);
+        var rightOrder = ParsePaneOrder(layout.RightPanes, DefaultRightPaneOrder);
+        ApplyPaneLayout(leftOrder, rightOrder);
 
         _layoutApplied = true;
     }
@@ -562,7 +898,23 @@ public partial class JobsView : UserControl
         {
             state.Jobs.JobsListWeight = JobsListColumn.ActualWidth;
             state.Jobs.DetailsWeight = JobDetailsColumn.ActualWidth;
+            state.Jobs.LeftPanes = GetPaneOrder(LeftPaneHost).Select(pane => pane.ToString()).ToList();
+            state.Jobs.RightPanes = GetPaneOrder(RightPaneHost).Select(pane => pane.ToString()).ToList();
         });
+    }
+
+    private static IReadOnlyList<PaneId> ParsePaneOrder(IReadOnlyList<string>? values, IReadOnlyList<PaneId> fallback)
+    {
+        if (values is null || values.Count == 0)
+            return fallback;
+
+        var result = values
+            .Select(value => TryParsePaneId(value, out var pane) ? pane : (PaneId?)null)
+            .Where(pane => pane is not null)
+            .Select(pane => pane!.Value)
+            .ToArray();
+
+        return result.Length == 0 ? fallback : result;
     }
 
     private static bool IsPositive(double? value) => value is > 0;
@@ -588,5 +940,13 @@ public partial class JobsView : UserControl
     {
         SwitchJob,
         CloseApplication
+    }
+
+    private enum PaneId
+    {
+        NamedJobs,
+        SelectedJob,
+        Runs,
+        RunDetails
     }
 }

@@ -38,6 +38,40 @@ public sealed class ProfileEditorViewModelTests
     }
 
     [Fact]
+    public void MovePair_ReordersFolderPairsAndSelectsMovedPair()
+    {
+        var vm = new ProfileEditorViewModel(new FakeMasterControlClient());
+        var first = Pair("first", @"D:\First", @"H:\First");
+        var second = Pair("second", @"D:\Second", @"H:\Second");
+        var third = Pair("third", @"D:\Third", @"H:\Third");
+        vm.FolderPairs.Add(first);
+        vm.FolderPairs.Add(second);
+        vm.FolderPairs.Add(third);
+        vm.IsDirty = false;
+
+        var moved = vm.MovePair(third, 0);
+
+        Assert.True(moved);
+        Assert.Equal(["third", "first", "second"], vm.FolderPairs.Select(p => p.Id).ToArray());
+        Assert.Same(third, vm.SelectedPair);
+        Assert.True(vm.IsDirty);
+    }
+
+    [Fact]
+    public void MovePair_ReturnsFalse_WhenPairIsAlreadyAtTarget()
+    {
+        var vm = new ProfileEditorViewModel(new FakeMasterControlClient());
+        var pair = Pair("only", @"D:\Only", @"H:\Only");
+        vm.FolderPairs.Add(pair);
+        vm.IsDirty = false;
+
+        var moved = vm.MovePair(pair, 0);
+
+        Assert.False(moved);
+        Assert.False(vm.IsDirty);
+    }
+
+    [Fact]
     public async Task Save_TreatsProfileFolderPairsAsEnabled()
     {
         var client = new FakeMasterControlClient();

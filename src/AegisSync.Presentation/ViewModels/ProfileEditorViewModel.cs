@@ -231,6 +231,25 @@ public partial class ProfileEditorViewModel : ObservableObject
         NotifyCanSaveChanged();
     }
 
+    public bool MovePair(EditableFolderPair? pair, int targetIndex)
+    {
+        if (pair is null)
+            return false;
+
+        var currentIndex = FolderPairs.IndexOf(pair);
+        if (currentIndex < 0)
+            return false;
+
+        var boundedTargetIndex = Math.Clamp(targetIndex, 0, FolderPairs.Count - 1);
+        if (currentIndex == boundedTargetIndex)
+            return false;
+
+        FolderPairs.Move(currentIndex, boundedTargetIndex);
+        SelectedPair = pair;
+        NotifyCanSaveChanged();
+        return true;
+    }
+
     [RelayCommand(CanExecute = nameof(CanPickFoldersForSelectedPair))]
     public async Task PickLeftForSelectedAsync()
     {
