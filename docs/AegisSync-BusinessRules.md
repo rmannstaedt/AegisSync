@@ -96,19 +96,26 @@ reasons. They must be counted in summaries and preserved in reports.
 
 ### BR-ONEWAY-001 — Left-to-right authority
 
-In one-way left-to-right mode, the left side is authoritative.
+In copy and mirror left-to-right modes, the left side is authoritative.
 
 ### BR-ONEWAY-002 — Right-to-left authority
 
 In one-way right-to-left mode, the right side is authoritative.
 
-### BR-ONEWAY-003 — Non-authoritative-only files are reported by default
+### BR-ONEWAY-003 — Copy/update does not manage extras
 
-Files that exist only on the non-authoritative side are reported by default.
+In copy/update modes, files that exist only on the non-authoritative side are outside the run. They
+are not copied, deleted, quarantined, or reported as normal run work.
 
 ### BR-ONEWAY-004 — Authoritative side is not modified
 
 One-way sync must not modify the authoritative side.
+
+### BR-ONEWAY-005 — Mirror cleanup is explicit
+
+In mirror modes, files and folders that exist only on the non-authoritative side are actionable only
+as explicit cleanup plan actions. They must be reviewable, skippable, counted in summaries, and
+preserved in reports.
 
 ## Two-way sync rules
 

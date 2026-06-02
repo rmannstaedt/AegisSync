@@ -63,7 +63,7 @@ Recent safety/code-review hardening now in the tree:
   configured destination folder does not exist.
 - Destination-space proof is a hard Application-owned gate before CLI `execute` or master submit
   processing creates runnable copy work. It models staging peaks, the configured post-step buffer
-  (1 MB by default), ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing. Missing
+  (1 MB by default), ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing. Missing
   source sizes, unreadable free space, insufficient projected space, or safety that requires
   currently unsupported action reordering blocks the run.
 - Failed file-based submissions become normal failed job artifacts when safe/readable, or

@@ -387,7 +387,7 @@ Decisions:
 - CLI `execute` and master submit processing require a `DestinationSpaceScheduler`; this is not an
   optional safety add-on.
 - Approved copy actions are modeled per destination volume with staging peaks, the configured
-  post-step free-space buffer (1 MB by default), ignored/report-only actions excluded, shrinking
+  post-step free-space buffer (1 MB by default), ignored/non-copy actions excluded, shrinking
   overwrites accounted only after finalization, and nearest-existing-parent probing when the
   destination folder does not yet exist.
 - If required source sizes are missing, destination free space cannot be read, projected free space
@@ -427,3 +427,25 @@ Consequences:
 - Sequential execution remains the runtime default until durable in-flight state, recovery,
   progress, and ETA behavior are implemented for the pipeline.
 - ETA must remain sequential until the execution model changes.
+
+## ADR-028 — Copy and mirror are separate one-way modes
+
+Copy left-to-right and Mirror left-to-right are distinct user-facing concepts.
+
+Decisions:
+
+- Copy left-to-right updates/adds source-side content on the destination, but destination-only
+  files and folders are outside normal run work.
+- Mirror left-to-right makes the destination match the source and owns destination-only cleanup
+  planning.
+- Destination-only reporting remains useful in verify/audit workflows, where inspection is the
+  purpose of the operation.
+- Mirror cleanup must be represented as explicit reviewed plan actions such as quarantine or
+  advanced delete; copy/update mode must not quietly grow into cleanup behavior.
+
+Consequences:
+
+- Documentation and implementation plans should not describe right-only report rows as default
+  copy-left-to-right behavior.
+- Existing planner/UI seams that still treat destination-only extras as ordinary one-way report
+  rows should be aligned during the Mirror left-to-right phase.

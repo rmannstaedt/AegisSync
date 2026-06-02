@@ -142,9 +142,12 @@ executed, skipped, failed, and verified.
 ## 6. Synchronization modes
 
 - **Verify only**: no modification is performed; AegisSync compares and reports differences.
-- **One-way left to right**: left is authoritative; right is updated according to the approved plan;
-  left is never modified.
-- **One-way right to left**: mirror of left-to-right, implemented after left-to-right is stable.
+- **Copy left to right**: left is authoritative for copy/update work; right is updated according
+  to the approved copy/overwrite plan; destination-only files are not managed by this run.
+- **Mirror left to right**: left is authoritative for the whole mirrored tree; right is updated and
+  destination-only files/folders are planned as explicit cleanup work.
+- **One-way right to left**: reverse-direction counterpart, implemented after left-to-right is
+  stable.
 - **Two-way**: both sides may contribute changes, but only with stored baseline state and explicit
   conflict handling.
 
@@ -290,8 +293,13 @@ current-state file.
 
 AegisSync does not delete files or folders by default.
 
-For non-authoritative-side-only files or folders in one-way sync, available policies should include
-report only, ignore, move to quarantine, and explicit advanced delete.
+Pure copy/update modes do not manage files or folders that exist only on the non-authoritative side.
+Those destination-only items are intentionally outside the run. Verification/audit workflows may
+report them for inspection.
+
+Mirror modes are the user-facing place where non-authoritative-side-only files or folders become
+actionable. Available mirror cleanup policies should include ignore/report for deliberate
+non-mirror exceptions, move to quarantine, and explicit advanced delete.
 
 When the selected sync/copy policy permits delete or overwrite work, those operations must appear as
 specific planned actions with reasons and counts. AegisSync should block or escalate suspicious

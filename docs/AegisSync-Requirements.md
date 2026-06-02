@@ -63,17 +63,30 @@ synchronization mode, compare mode, and verification mode.
 
 ### FR-006 — Synchronization modes
 
-Each folder pair shall support verify-only, one-way left-to-right, one-way right-to-left, and two-way modes in the data model.
-Initial execution may support only verify-only and one-way left-to-right.
+Each folder pair shall support verify-only, copy left-to-right, mirror left-to-right,
+one-way right-to-left, and two-way modes in the data model. Initial execution may support only
+verify-only and copy left-to-right.
 
-### FR-007 — One-way left-to-right behavior
+### FR-007 — Copy left-to-right behavior
 
-In one-way left-to-right mode, the left side shall be authoritative. AegisSync shall copy files missing on the right, replace right-side files
-determined to differ, report right-only files, and avoid modifying the left side.
+In copy left-to-right mode, the left side shall be authoritative for copy/update work. AegisSync
+shall copy files missing on the right, replace right-side files determined to differ, avoid
+modifying the left side, and avoid managing destination-only files as part of the run.
+Destination-only reporting belongs to verify/audit workflows and mirror modes, not to pure
+copy/update mode.
+
+### FR-007A — Mirror left-to-right behavior
+
+In mirror left-to-right mode, the left side shall be authoritative for the complete mirrored tree.
+AegisSync shall copy files missing on the right, replace right-side files determined to differ, and
+plan right-only files/folders as explicit cleanup actions according to the selected cleanup policy.
+Cleanup actions shall be reviewable, skippable, reportable, and protected by destructive-action
+safety gates.
 
 ### FR-008 — One-way right-to-left behavior
 
-In one-way right-to-left mode, the right side shall be authoritative. Behaviour shall mirror one-way left-to-right with direction reversed.
+In one-way right-to-left modes, the right side shall be authoritative. Behaviour shall mirror the
+corresponding left-to-right copy/update or mirror mode with direction reversed.
 
 ### FR-009 — Two-way baseline requirement
 
@@ -108,8 +121,9 @@ proposed action, action reason, relevant left/right metadata, and checksum infor
 
 ### FR-015 — Action reasons
 
-Each generated action shall include a reason, such as missing on right, missing on left, size differs, timestamp differs, checksum differs,
-exists only on non-authoritative side, name conflict, conflict, file unreadable, or source changed during scan.
+Each generated action shall include a reason, such as missing on right, missing on left, size differs,
+timestamp differs, checksum differs, exists only on non-authoritative side when the selected mode
+plans such work, name conflict, conflict, file unreadable, or source changed during scan.
 
 ### FR-016 — Plan review stage
 
@@ -465,7 +479,7 @@ A first useful one-way version is acceptable when it can:
 6. Submit the approved plan to the FIREBIRD master service.
 7. Copy missing files from left to right through the master service.
 8. Replace changed files on the right side through staged transfer and endpoint finalization.
-9. Avoid deleting right-only files by default.
+9. Leave right-only files outside the copy/update run.
 10. Verify copied/replaced files using checksums.
 11. Produce a final report listing successes, skips, errors, and checksum mismatches.
 12. Resume an interrupted job at job/action level, redoing interrupted individual file transfers from the beginning.

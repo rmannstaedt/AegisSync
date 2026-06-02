@@ -384,14 +384,14 @@ aegissync plan --left <a.jsonl> --right <b.jsonl> --mode <oneway-lr|verify-only>
 |---------------|------------------|--------------------|
 | `Same`        | omit             | omit               |
 | `OnlyInLeft`  | `CopyNew`        | `Report`           |
-| `OnlyInRight` | `Report`         | `Report`           |
+| `OnlyInRight` | omit             | `Report`           |
 | `Different`   | `CopyOverwrite`  | `Report`           |
 | `Unstable`    | `Report`         | `Report`           |
 |---------------|------------------|--------------------|
 
 3. Assign sequential action IDs (`act-0001`, `act-0002`, …).
 4. Copy actions carry source-side expected metadata (size, mtime, checksum, algorithm).
-   `Report` actions for right-only files carry right-side metadata.
+   `Report` actions carry the side metadata needed to explain verify/audit findings.
 5. Write the plan as indented JSON with `schemaVersion: "1"`.
 
 The plan is **immutable**. It is never auto-modified between generation and execution.
@@ -517,12 +517,12 @@ This is the part that often surprises people coming from other sync tools:
 
 The two-document split is intentional and worth understanding:
 
-- A **profile** says *"I want D:\Photos and H:\Backup\Photos to stay in sync, by Mirror 1→2,
-  fast compare."* It's user intent. It's stable across runs. You version it in source control
-  or save it to disk like a saved game.
+- A **profile** says *"I want D:\Photos copied left-to-right into H:\Backup\Photos, by fast
+  compare."* It's user intent. It's stable across runs. You version it in source control or save it
+  to disk like a saved game.
 - A **plan** says *"Right now, given what's actually on disk, here are 124 files to copy,
-  8 to overwrite, 3 to report on, 0 to delete."* It's a snapshot of work to do. It's specific
-  to one moment in time.
+  8 to overwrite, and no destination cleanup work in this copy/update mode."* It's a snapshot of
+  work to do. It's specific to one moment in time.
 
 Profiles encode policy; plans encode pending work. The reviewable-plan safety model needs a fresh
 plan per execution; profiles let the user not re-declare the policy every time. The current CLI
@@ -644,7 +644,7 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
    - Free-space check on the right volume:
      - With `--plan`: Error if destination-space safety cannot be proved for approved
        `CopyNew`/`CopyOverwrite` actions. The proof models staging peaks, the configured
-       post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking
+       post-step free-space buffer (1 MB by default), ignored/non-copy actions, shrinking
        overwrites, and missing destination folders through the nearest existing parent/root.
      - If the proof is safe only by changing execution order, preflight reports an error because
        current execution preserves the reviewed action order.

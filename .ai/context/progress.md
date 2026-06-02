@@ -23,7 +23,7 @@ Recent code-review hardening is also in the current tree:
 - Destination-space proof is a hard Application-owned gate before CLI `execute` or master submit
   processing creates runnable copy work. It models staging peaks, the configured post-step buffer
   (1 MB by default),
-  ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing. Missing
+  ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing. Missing
   source sizes, unreadable free space, insufficient projected space, or safety that requires
   currently unsupported action reordering blocks the run.
 - Failed file-based submissions become either a normal failed job artifact or a durable
@@ -78,7 +78,7 @@ The repository was clean at the start of the 2026-05-31 documentation refresh.
   current and last-minute MB/s, cautious sequential ETA with confidence/ranges, paused ETA display,
   and WPF formatting/display.
 - **Phase 9.2** — Application-owned destination-space proof before preflight/execution for current
-  copy plans, including staging peaks, the configured post-step buffer (1 MB by default), ignored/report-only actions,
+  copy plans, including staging peaks, the configured post-step buffer (1 MB by default), ignored/non-copy actions,
   shrinking overwrites, nearest-existing-parent probing, and hard CLI/master execution blocking
   when proof fails or would require reordered execution.
 

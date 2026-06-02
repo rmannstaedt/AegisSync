@@ -224,7 +224,7 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 ## Initial milestones
 
 1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a
-   one-way left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
+   copy left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
 2. **Service-based execution**: introduce the FIREBIRD master service, durable approved jobs, job-level resume, and service-owned execution.
 3. **Endpoint verification**: introduce the AEGIS endpoint service, staged payloads, ready markers, local hashing, verified finalization,
    and failure artifacts.

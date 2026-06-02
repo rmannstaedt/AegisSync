@@ -81,7 +81,7 @@ You can currently:
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Block preflight and execution when destination-space safety for approved copy actions cannot be
   proved. The Application-owned proof models destination-volume staging peaks, the configured
-  post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking overwrites,
+  post-step free-space buffer (1 MB by default), ignored/non-copy actions, shrinking overwrites,
   and nearest-existing-parent probing when the destination folder does not yet exist. If a plan can
   be safe only by changing execution order, AegisSync blocks instead of running until reordered
   execution is implemented. Grouped multi-folder-pair submissions are proved as one aggregate
@@ -194,11 +194,15 @@ Presentation view models should depend on Application services and abstractions,
 The model should support:
 
 - Verify only.
-- One-way left to right.
-- One-way right to left.
+- Copy left to right.
+- Mirror left to right.
+- One-way right to left counterparts.
 - Two-way.
 
-Initial implementation should focus on verify-only and one-way left-to-right.
+Initial implementation should focus on verify-only and copy left-to-right.
+Copy left-to-right updates/adds source-side content on the destination but does not manage
+destination-only files. Mirror left-to-right is the later mode that makes the destination match the
+source by planning destination-only cleanup actions.
 Two-way sync is a later feature and requires stored baseline state from a previous successful sync or initialization run.
 
 ## Compare and verification modes

@@ -76,7 +76,7 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 |---|---|---|---|
 | 0 | Implemented | Solution skeleton, `Directory.Build.props`, `AegisSync.slnx`, Domain test bootstrap. | None for this phase. |
 | 1 | Implemented | `scan`, `inspect-file`, JSONL manifests, streaming SHA-256 hashing, scan progress/error records. | None for this phase. |
-| 2 | Implemented | Fast/checksum compare, one-way left-to-right plan generation, immutable JSON plans, no filesize-only mode. | None for this phase. |
+| 2 | Implemented | Fast/checksum compare, copy left-to-right plan generation, immutable JSON plans, no filesize-only mode. | None for this phase. |
 | 3 | Implemented | Profiles, preflight, durable job store/event log, local verified execution, Markdown/JSON reports. | None for this phase. |
 | 4 | Implemented | Single-file staged payloads, ready markers, endpoint processing, endpoint result artifacts; later hardening added signed markers and optional restricted-path policy. | None for this phase. |
 | 5 | Implemented | Whole-plan staged execution, endpoint drain loop, per-action events, verification/failure report fields. | None for this phase. |
@@ -89,9 +89,10 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 | 8.7 | Implemented for current product surface | Combined run-level review, grouped-folder and folder-tree modes, detached large review, filters/search, explicit missing-side markers, explanatory hover text, keyboard navigation, selected-row details, and final run summary. | Advanced polish only: click-to-drill folder summary rows, column customization, pinned/richer hover cards, and future action categories. |
 | 9 | Implemented | Deep verification service, CLI/WPF deep verification, durable wizard-task orchestration, Markdown/JSON deep-audit reports, focused tests, and opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains later work. |
 | 9.1 | Implemented for current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, current and one-minute throughput, cautious structured ETA, paused ETA display, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
-| 9.2 | Implemented for current copy-action safety | Application-owned destination-space proof runs in preflight, CLI `execute`, and master submit processing. It models per-volume staging peaks, the configured post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing for destinations that do not yet exist. | Execution still preserves reviewed action order. Plans that are safe only if actions are reordered are blocked until reordered execution can be reviewed and applied. Delete/quarantine/rename space-release cases await those action phases. |
+| 9.2 | Implemented for current copy-action safety | Application-owned destination-space proof runs in preflight, CLI `execute`, and master submit processing. It models per-volume staging peaks, the configured post-step free-space buffer (1 MB by default), ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing for destinations that do not yet exist. | Execution still preserves reviewed action order. Plans that are safe only if actions are reordered are blocked until reordered execution can be reviewed and applied. Delete/quarantine/rename space-release cases await those action phases. |
 | 9.3 | Outstanding | Current staged executor is sequential and waits for endpoint verification/finalization before starting the next copy. | Add bounded concurrent staged execution with deterministic pause/cancel/resume/recovery and pipelined ETA. |
 | 10 | Outstanding | Preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
+| 10.5 | Outstanding | `DeletePolicy` has forward-compatible values, but copy/update, audit/report, and mirror cleanup semantics are not cleanly separated yet. | Add Mirror left to right planning, reviewed destination-only cleanup actions, execution, reports, UI/CLI controls, and tests; align copy left-to-right so destination-only items are outside normal run work. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
 | 12 | Outstanding | No durable baseline implementation found. | Baseline schema/store, init/show/update flows, CLI/WPF surface, and tests. |
 | 13 | Outstanding | `SyncMode.TwoWay`, conflict policy, and directional approval values exist as forward-compatible schema hooks. | Two-way planner/executor, conflict records/resolution UI, baseline use, reports, and tests. |
@@ -107,10 +108,12 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
    verification, and finalization within peak-space-aware in-flight limits.
 4. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
    and tests.
-5. Implement Phase 11 one-way right-to-left planning and execution.
-6. Implement Phase 12 durable baseline state for future two-way sync.
-7. Implement Phase 13 two-way planning, conflict review, execution, and reports.
-8. Complete Phase 14 operational hardening, including Windows-service installation, generated
+5. Implement Phase 10.5 Mirror left to right so destination-only files/folders can be explicitly
+   cleaned up without waiting for two-way sync.
+6. Implement Phase 11 one-way right-to-left planning and execution.
+7. Implement Phase 12 durable baseline state for future two-way sync.
+8. Implement Phase 13 two-way planning, conflict review, execution, and reports.
+9. Complete Phase 14 operational hardening, including Windows-service installation, generated
    endpoint setup/pairing bundles, ACL/service-account hardening, throttling, retention, and
    report-history polish.
 
@@ -134,7 +137,7 @@ Older completed phases are summarized here so the active plan remains readable.
 Status: implemented for current one-way copy-action safety. Preflight, CLI `execute`, and master
 submit processing now use an Application-owned `DestinationSpaceScheduler` as a hard gate before
 runnable work is created. The proof accounts for destination-volume staging peaks, the configured
-post-step free-space buffer (1 MB by default), ignored/report-only actions, shrinking overwrites,
+post-step free-space buffer (1 MB by default), ignored/non-copy actions, shrinking overwrites,
 and nearest-existing-parent probing when the configured destination folder does not exist.
 
 The current executor still preserves the reviewed action order. If a plan can be proved safe only
@@ -162,7 +165,7 @@ deletions.
   merely after the final run state.
 - Treat space-releasing work conservatively:
   - only explicit approved destination-side delete actions may release space;
-  - report-only right-side files and default/no-delete policy outputs do not release space;
+  - report-only/audit actions and default/no-delete policy outputs do not release space;
   - quarantine or rename-incoming actions release space only if their approved destination moves
     actually leave the constrained volume;
   - shrinking overwrites may improve later free space only after their staged payload has been
@@ -185,12 +188,12 @@ affected volume/action and missing proof.
 3. Confirm preflight blocks the run and identifies the affected volume and missing space.
 4. Add a reviewed plan with explicit approved space-releasing work when available.
 5. Confirm only explicit approved delete/shrink work is counted as releasing space.
-6. Confirm report-only target-only files are not counted as freeable space.
+6. Confirm report-only/audit target-only files are not counted as freeable space.
 
 ### Automated tests
 
 - Application tests for peak staging pressure, 1 MB buffer, multi-volume plans, shrinking
-  overwrites, and report-only target-only files.
+  overwrites, and report-only/audit target-only files.
 - Infrastructure tests for volume/free-space abstraction behavior.
 - Service/Presentation tests proving blocked plans surface clear messages and cannot be submitted.
 
@@ -273,6 +276,65 @@ reports showing the exact original and final paths.
 - Quarantine and rename-incoming flows are executable from CLI and WPF.
 - Reports preserve traceability for every moved or renamed item.
 
+## 10.5. Phase 10.5 - Mirror left to right
+
+Status: outstanding. The current executable product surface is copy/update oriented. `DeletePolicy`
+contains forward-compatible values, but AegisSync does not yet expose a clear Mirror left to right
+mode, does not execute destination-only cleanup actions, and still has documentation/code seams
+where report-only destination extras are treated as normal one-way copy work.
+
+### Purpose
+
+Provide a user-facing one-way mirror mode where the left side is authoritative and the right side is
+made to match it. This is not two-way synchronization and does not require baseline state.
+
+### Engineering work
+
+- Add explicit product terminology and schema support for "Mirror left to right" distinct from
+  copy/update and two-way synchronization.
+- Align pure Copy left-to-right so destination-only files/folders are outside normal run work and
+  are not shown as ordinary report-only actions.
+- Keep destination-only reporting available in verify/audit workflows where the information is
+  the point of the operation.
+- In Mirror left-to-right, plan destination-only files/folders as explicit cleanup actions instead
+  of silently ignoring them.
+- Support safe cleanup policies for destination-only items:
+  - quarantine outside the mirrored destination tree when preservation is desired;
+  - permanent delete only as an explicit advanced choice;
+  - report/ignore where the user intentionally wants non-mirror behavior.
+- Ensure every cleanup action is reviewable, skippable, reportable, and protected by suspicious
+  delete-wave guards before execution.
+- Teach destination-space proof that only approved cleanup actions may release space, and only at
+  the point where the reviewed action order actually performs them.
+- Add WPF and CLI controls that make the difference between "Copy left to right" and "Mirror left
+  to right" unmistakable.
+
+### User-testable deliverable
+
+The user can choose Mirror left to right for a folder pair, review the exact destination-only
+files/folders that will be quarantined or deleted, run the plan, and verify that the destination no
+longer accumulates items that are absent from the source.
+
+### Automated tests
+
+- Planner tests for left-only copy, differing overwrite, same no-op, and right-only cleanup actions.
+- Executor/staging tests for quarantine and explicit delete actions, including endpoint-backed
+  destinations.
+- Safety tests for suspicious delete waves, cleanup approval, and destination-space accounting.
+- WPF/CLI tests proving mirror wording, cleanup review, skip behavior, and reports are clear.
+- Tests proving pure copy/update mode does not surface destination-only items as normal run work.
+
+### Exit criteria
+
+- Mirror left to right is available only when destination cleanup planning and execution are complete.
+- Left remains authoritative and is never modified.
+- Copy left-to-right updates/adds source content but does not list or manage destination-only
+  files/folders as normal run work.
+- Destination-only files/folders are never removed silently; they appear as explicit reviewed
+  cleanup actions.
+- Reports list each cleanup action, original destination path, chosen policy, final outcome, and
+  quarantine path where applicable.
+
 ## 11. Phase 11 - One-way right-to-left
 
 Status: outstanding. `SyncMode.OneWayRightToLeft` exists as a forward-compatible schema value, but
@@ -296,7 +358,7 @@ side as authoritative.
 
 ### Automated tests
 
-- Planner tests for right-to-left authority and report-only left-only files.
+- Planner tests for right-to-left copy/update authority and ignored left-only extras.
 - Execution/staging tests for reverse-direction transfer.
 - UI/CLI tests proving unsupported partial modes are not exposed as runnable.
 

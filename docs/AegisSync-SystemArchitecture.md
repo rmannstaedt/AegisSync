@@ -192,7 +192,7 @@ expected source hash, finalization mode, and quarantine/replacement policy.
 Before CLI `execute` or master submit processing creates runnable work, the Application layer proves
 destination-space safety for approved copy actions. `DestinationSpaceScheduler` models actions per
 destination volume, including staging peaks, the configured post-step free-space buffer (1 MB by
-default), ignored/report-only actions, shrinking overwrites, and nearest-existing-parent probing
+default), ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing
 for destination folders that do not yet exist.
 
 Grouped multi-folder-pair submissions are checked as one aggregate action set per destination
