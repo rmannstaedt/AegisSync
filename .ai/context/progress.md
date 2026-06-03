@@ -6,7 +6,8 @@ AegisSync is implemented through Phase 9.2 hard destination-space safety for the
 surface. The local verified
 one-way engine, staged master/endpoint protocol, job-level resume, HTTP control channel, WPF
 control surface, durable wizard tasks, combined multi-pair plan review, deep verification, and live
-progress/ETA are all present. The CLI, console-runnable `AegisSync.Service`, `AegisSync.Presentation`
+progress/ETA are all present. The CLI, console-runnable `AegisSync.Service`,
+`AegisSync.Service.Endpoint` Visual Studio endpoint launch helper, `AegisSync.Presentation`
 ViewModels, and WPF executable remain active surfaces.
 
 Recent code-review hardening is also in the current tree:
@@ -49,7 +50,7 @@ Recent code-review hardening is also in the current tree:
   internal helpers under `src/AegisSync.Presentation/ViewModels/PlanReview/`. These helpers are
   display/projection-only and do not own Application/master sync policy.
 
-The repository was clean at the start of the 2026-05-31 documentation refresh.
+The repository was clean at the start of the 2026-06-03 documentation refresh.
 
 ## Implemented Phases
 
@@ -147,6 +148,11 @@ Continue the planned path:
 
 Keep one narrow phase correct, buildable, and tested before moving on.
 
+Implementation planning currently has two layers: the short `.ai/implementation-plans/active/`
+runner plans for immediate staged work, and the longer durable roadmap in
+`docs/AegisSync-ImplementationPlan.md`. Treat the active runner plans as near-term execution
+guidance, not as a replacement for the full roadmap.
+
 ## Solution Layout
 
 ```text
@@ -156,6 +162,7 @@ src/
   AegisSync.Infrastructure/          net10.0
   AegisSync.Cli/                     net10.0
   AegisSync.Service/                 net10.0 (Web)
+  AegisSync.Service.Endpoint/        net10.0 (Visual Studio endpoint launch helper)
   AegisSync.Presentation/            net10.0
   AegisSync.Presentation.Wpf/        net10.0-windows
 

@@ -28,14 +28,14 @@ AEGIS
   AegisSync Service - endpoint role
 ```
 
-## Restart Handoff — 2026-06-01
+## Restart Handoff — 2026-06-03
 
-Treat the current worktree and repository docs as the source of truth. The latest implementation
-cycles completed the setup-data reset ownership plan, the staged execution scheduling boundaries
-plan, and the plan-review Presentation decomposition plan, and moved them to
-`.ai/implementation-plans/completed/`. Run
-`git status --short` at the start of the next session, because the current tree intentionally
-contains implementation, test, documentation, runner, and plan updates that have not been committed.
+Treat the current worktree and repository docs as the source of truth. The latest completed
+implementation cycles moved the setup-data reset ownership plan, the staged execution scheduling
+boundaries plan, and the plan-review Presentation decomposition plan to
+`.ai/implementation-plans/completed/`. The plan-review Presentation decomposition was completed on
+2026-06-02 and is currently in user testing. Run `git status --short` at the start of the next
+session and preserve any user test changes.
 
 Current implementation state:
 
@@ -86,6 +86,9 @@ Recent safety/code-review hardening now in the tree:
   `src/AegisSync.Presentation/ViewModels/PlanReview/` own filtering, reason options, tree
   construction, selection keys, display text, and safety-warning projection from existing
   Application/master facts. Do not move sync or safety policy into these helpers.
+- `AegisSync.Service.Endpoint` is a Visual Studio endpoint launch helper used by
+  `AegisSync.slnLaunch` to start a second service process with endpoint arguments. It links the
+  shared service-host sources and is not a separate production endpoint architecture.
 
 Recent planning/context work now in the tree:
 
@@ -101,14 +104,17 @@ Recent planning/context work now in the tree:
 - The setup-data reset ownership plan completed Stages 1-6 on 2026-06-01. Code review resolved
   marker preservation for kept owned roots; documentation was aligned; architecture review found no
   blocking drift.
-- The remaining active plans start with behavior-preserving characterization/design stages unless
-  their active plan files say otherwise.
+- The implementation plan structure is intentionally two-layered: short `.ai/implementation-plans/`
+  runner plans for immediate staged work, and the longer durable roadmap in
+  `docs/AegisSync-ImplementationPlan.md`.
+- The remaining active plan starts with behavior-preserving characterization/design stages unless
+  its active plan file says otherwise.
 
 ## Current Recommended Next Step
 
-Start the next thread by reading the active plans in `.ai/implementation-plans/active/` and asking
-which one the user wants to run. Use `.ai/skills/plan-runner.md`; do not run multiple
-active plans without explicit approval.
+Start by reading the active plans in `.ai/implementation-plans/active/` and confirming whether the
+user wants to run one. Use `.ai/skills/plan-runner.md`; do not run multiple active plans without
+explicit approval.
 
 The current active plan candidate is the live progress projection plan if progress polling cost or
 Phase 9.3 readiness is the priority.

@@ -34,7 +34,9 @@ long-running operations should live in services rather than the UI, and file-sys
 - `docs/AegisSync-UIBehaviour.md`: stable UI behaviour rules.
 - `docs/AegisSync-UIConcept.md`: current WPF product-shape and plan-review concept.
 - `.ai/context/*`: current architecture, decisions, progress, and handoff context for AI-assisted work.
-- `.ai/implementation-plans/*`: task-specific implementation plans with milestones, acceptance criteria, and handoff context.
+- `.ai/implementation-plans/*`: short, task-specific implementation plans with milestones, acceptance criteria, and handoff context.
+  The longer durable roadmap remains `docs/AegisSync-ImplementationPlan.md`; the `.ai/implementation-plans/active/`
+  files are immediate runner plans for near-term work.
 - `.ai/skills/*`: task-specific workflows for documentation, review, refactoring, architecture review, and handoff generation.
 - `.ai/standards/*`: project standards for architecture, coding, services, persistence, safety, and UI mechanics.
 
@@ -288,8 +290,8 @@ Before accepting a change, check:
 ## Build commands
 
 ```powershell
-dotnet build AegisSync.slnx
-dotnet test AegisSync.slnx
+dotnet build AegisSync.slnx -nodeReuse:false
+dotnet test AegisSync.slnx -nodeReuse:false
 ```
 
 WPF UI automation tests live in `tests/AegisSync.Presentation.Wpf.Tests`. They launch the
@@ -298,7 +300,7 @@ by the normal solution test run unless explicitly enabled:
 
 ```powershell
 $env:AEGISSYNC_RUN_UI_TESTS = "1"
-dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
 Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
 ```
 
@@ -333,13 +335,13 @@ The commands below assume a Debug build and PowerShell. Replace paths with your 
 Build first:
 
 ```powershell
-dotnet build AegisSync.slnx
+dotnet build AegisSync.slnx -nodeReuse:false
 ```
 
 If another AegisSync process has the normal output DLLs locked, build to a temporary output directory:
 
 ```powershell
-dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
 ```
 
 Use `aegissync.exe` from `src\AegisSync.Cli\bin\Debug\net10.0\`, or run the DLL:
