@@ -45,6 +45,7 @@
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/active/">
+    <File Path=".ai/implementation-plans/active/2026-06-03-master-endpoint-preparation-parallelization-plan.md" />
     <File Path=".ai/implementation-plans/active/2026-05-31-live-progress-projection-plan.md" />
   </Folder>
 

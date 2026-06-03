@@ -106,6 +106,53 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void CompareStep_LiveScanProgress_ShowsEtaWhenDiscoveredBytesRemain()
+    {
+        var vm = new CompareStepViewModel(new FakeMasterControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
+        var task = new WizardTaskDto(
+            TaskId: "scan-1",
+            Kind: "Scan",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Scanning right side...",
+                FilesProcessed: 5,
+                ErrorCount: 0,
+                BytesProcessed: 50 * 1024 * 1024,
+                CurrentPath: "movies.rpa",
+                CurrentItemBytesProcessed: 10 * 1024 * 1024,
+                CurrentItemTotalBytes: 100 * 1024 * 1024,
+                TotalBytesExpected: 200 * 1024 * 1024,
+                TotalFilesExpected: 414),
+            ScanResult: null,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+
+        InvokeUpdateFromTask(vm, task, "Scanning right side...");
+
+        Assert.Contains("Discovered scan work: 414 known files", vm.ActivitySummaryText);
+        Assert.Contains("Scan speed:", vm.ActivitySummaryText);
+        Assert.Contains("ETA for discovered scan work: about", vm.ActivitySummaryText);
+        Assert.DoesNotContain("ETA for discovered scan work: estimating", vm.ActivitySummaryText);
+    }
+
+    private static void InvokeUpdateFromTask(
+        CompareStepViewModel vm,
+        WizardTaskDto task,
+        string fallbackStage)
+    {
+        var method = typeof(CompareStepViewModel).GetMethod(
+            "UpdateFromTask",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(method);
+        method.Invoke(vm, [task, fallbackStage]);
+    }
+
+    [Fact]
     public async Task PreflightStep_RunWithErrors_BlocksAdvance()
     {
         var client = new FakeMasterControlClient
@@ -288,6 +335,118 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(@"C:\R", client.ScanCalls[2].Folder);
         Assert.Empty(client.PreflightCalls);
         Assert.Single(client.PlanCalls);
+    }
+
+    [Fact]
+    public async Task CompareStep_ChecksumNonEmptyDestination_StartsSourceAndDestinationHashScansInParallel()
+    {
+        var hashScanStartCount = 0;
+        var bothHashScansStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakeMasterControlClient();
+        client.StartScanTaskFactory = request =>
+        {
+            if (!request.Hash)
+            {
+                return Task.FromResult(SucceededScanTask(
+                    "capacity-scan",
+                    new ScanResultDto("right-sizing.manifest.jsonl", 1, 0, 10)));
+            }
+
+            var task = RunningScanTask(request.Folder == @"C:\L" ? "left-hash" : "right-hash", request.Folder);
+            client.WizardTasks.Insert(0, task);
+            if (Interlocked.Increment(ref hashScanStartCount) == 2)
+                bothHashScansStarted.SetResult();
+            return Task.FromResult(task);
+        };
+
+        var vm = new CompareStepViewModel(client);
+        var runTask = vm.RunAsync(new WizardPair
+        {
+            LeftPath = @"C:\L",
+            RightPath = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum
+        });
+
+        await bothHashScansStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal(3, client.ScanCalls.Count);
+        Assert.Collection(
+            client.ScanCalls.Skip(1),
+            call =>
+            {
+                Assert.True(call.Hash);
+                Assert.Equal(@"C:\L", call.Folder);
+            },
+            call =>
+            {
+                Assert.True(call.Hash);
+                Assert.Equal(@"C:\R", call.Folder);
+            });
+
+        CompleteScanTask(client, "left-hash", new ScanResultDto("left.manifest.jsonl", 207, 0, 13_900_000_000));
+        CompleteScanTask(client, "right-hash", new ScanResultDto("right.manifest.jsonl", 207, 0, 13_900_000_000));
+        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(vm.HasResult);
+        Assert.Single(client.PlanCalls);
+        Assert.Equal("left.manifest.jsonl", client.PlanCalls[0].LeftManifestPath);
+        Assert.Equal("right.manifest.jsonl", client.PlanCalls[0].RightManifestPath);
+    }
+
+    private static WizardTaskDto RunningScanTask(string taskId, string currentPath)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new WizardTaskDto(
+            TaskId: taskId,
+            Kind: "Scan",
+            Status: "Running",
+            CreatedAt: now,
+            StartedAt: now,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Scanning...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 0,
+                CurrentPath: currentPath),
+            ScanResult: null,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+    }
+
+    private static WizardTaskDto SucceededScanTask(string taskId, ScanResultDto result)
+    {
+        var now = DateTimeOffset.UtcNow;
+        return new WizardTaskDto(
+            TaskId: taskId,
+            Kind: "Scan",
+            Status: "Succeeded",
+            CreatedAt: now,
+            StartedAt: now,
+            CompletedAt: now,
+            Progress: new WizardTaskProgressDto(
+                "Scan complete.",
+                result.FileCount,
+                result.ErrorCount,
+                result.TotalBytes,
+                CurrentPath: null,
+                TotalBytesExpected: result.TotalBytes,
+                TotalFilesExpected: result.FileCount),
+            ScanResult: result,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+    }
+
+    private static void CompleteScanTask(
+        FakeMasterControlClient client,
+        string taskId,
+        ScanResultDto result)
+    {
+        client.WizardTasks.RemoveAll(task => task.TaskId == taskId);
+        client.WizardTasks.Insert(0, SucceededScanTask(taskId, result));
     }
 
     [Fact]

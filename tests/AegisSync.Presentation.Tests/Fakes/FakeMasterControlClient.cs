@@ -248,6 +248,7 @@ public sealed class FakeMasterControlClient : IMasterControlClient
 
     public List<ScanRequestDto> ScanCalls { get; } = [];
     public Func<ScanRequestDto, ScanResultDto>? ScanResultFactory { get; set; }
+    public Func<ScanRequestDto, Task<WizardTaskDto>>? StartScanTaskFactory { get; set; }
     public List<ScanEstimateRequestDto> ScanEstimateCalls { get; } = [];
     public Func<ScanEstimateRequestDto, ScanEstimateDto>? ScanEstimateResultFactory { get; set; }
     public List<PlanRequestDto> PlanCalls { get; } = [];
@@ -363,6 +364,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default)
     {
         ScanCalls.Add(request);
+        if (StartScanTaskFactory is not null)
+            return StartScanTaskFactory(request);
+
         var result = ScanResultFactory?.Invoke(request) ?? new ScanResultDto(
             ManifestPath: $"scratch/{Guid.NewGuid():N}.manifest.jsonl",
             FileCount: 0, ErrorCount: 0, TotalBytes: 0);

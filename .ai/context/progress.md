@@ -128,6 +128,11 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`.
 - **Phase 9.3 bounded concurrent staged execution** — current staged execution is sequential and
   waits for endpoint verification/finalization before starting the next copy. Pipelined copy/verify
   concurrency and pipelined ETA remain planned.
+- **Endpoint-local preparation scan/hash** — current WPF prepare-run scan tasks are master HTTP
+  wizard tasks. Source and destination prepare scans can run concurrently in that task model, but
+  destination tree hashing for plan preparation is not yet delegated to the AEGIS endpoint service.
+  Endpoint-owned destination scan/hash needs a separate Application/service design slice so the
+  master can request trusted endpoint-local manifests without reading destination contents over SMB.
 - **Advanced plan-review polish** — click-to-drill folder summaries, column customization,
   pinned/richer hover cards, and future action categories as later phases add quarantine,
   right-to-left, and two-way conflict choices.
