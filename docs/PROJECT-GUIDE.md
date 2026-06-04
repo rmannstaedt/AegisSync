@@ -106,7 +106,13 @@ You can currently:
   latest activity, per-action events, JSON report summaries, pause/resume/cancel request state, and
   job details that stay tied to the current selection in the WPF Jobs page. Run details can be
   detached into a separate window pinned to the selected run snapshot; selecting another run changes
-  the embedded details pane, not already detached windows.
+  the embedded details pane, not already detached windows. The Jobs page and detached details
+  windows expose `Run details` for live/retained execution details and `Review plan` for the
+  retained submitted plan. Technical artifact actions are grouped behind a secondary `More` menu:
+  open artifact folder(s), open report/report folder, and retained preparation tasks.
+- Use the focused WPF run shell without accidentally exiting the app: closing the main window from
+  Stage 1/Prepare, Stage 2/Plan review, Stage 3/Run details, or a retained submitted-run view
+  returns to the Jobs page. Closing from the Jobs page still closes the application.
 - Inspect durable job status from the master job folder.
 - Generate and print Markdown/JSON reports.
 - Run a deep verification audit from CLI or the WPF Jobs page; it hashes all files in enabled

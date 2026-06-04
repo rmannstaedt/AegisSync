@@ -68,6 +68,12 @@ When a run is started from a selected named job, Back from the first Prepare-run
 the Jobs page. The older ad-hoc folder-pair entry form is not part of the normal run flow; named job
 creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
 
+When the focused named-job run shell is showing Stage 1/Prepare, Stage 2/Plan review, Stage 3/Run
+details, or a retained submitted-run view, closing the main window with the title-bar close button
+should behave as "return to Jobs" rather than closing the application. This close-as-navigation
+rule applies only to the focused run shell. Closing from the Jobs page still exits the UI normally,
+and the older folder-pair entry step is not intercepted.
+
 When preparation produces proposed actions, the UI should pause on the Prepare-run screen with the
 combined review ready, then let the user explicitly advance to Plan review. This keeps preflight,
 scan, and plan-generation results readable instead of flashing directly into the action grid.
@@ -200,7 +206,9 @@ fresh prepare/plan-review sequence so file-system changes on either side are rec
 the user can run anything.
 
 After a job is submitted, its retained preparation task records may still be inspected from a
-job-specific command in the Jobs details pane.
+job-specific command in the Jobs details pane. These records are operational preparation details,
+not the normal user path, and should be placed behind an advanced/technical menu rather than shown
+as a primary command when no task details exist.
 
 ### UI-EXEC-006 — Job details follow the current selection
 
@@ -255,6 +263,17 @@ verification, or ETA policy.
 The embedded Run details pane should follow the currently selected job/run. A detached Run details
 window should remain pinned to the run snapshot it was created for, so users can compare multiple
 runs without later selection changes rewriting older detached windows.
+
+The Jobs page should provide both `Run details` and `Review plan` commands for a selected run when
+the corresponding artifacts are available. `Run details` opens the live or retained execution
+details surface, including after success; `Review plan` opens the retained plan review so the user
+can inspect which files and folders were selected. Detached Run details windows should expose the
+same run-details and review-plan navigation commands as the embedded details pane.
+
+Technical artifact commands such as opening job artifact folders, opening report files/folders, and
+opening retained preparation task details should be grouped behind a secondary `More` menu. They
+are useful for diagnostics and audit, but should not compete with the primary run control and
+inspection commands.
 
 ## Warning behaviour
 

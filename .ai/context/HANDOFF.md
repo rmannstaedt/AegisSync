@@ -47,6 +47,14 @@ Current implementation state:
 - Run details show live per-file rows, copy/verify bytes, current and last-minute throughput,
   cautious sequential ETA, and paused ETA markers.
 - Run details can be detached into windows pinned to the selected run snapshot.
+- Embedded and detached Run details surfaces expose both `Run details` and `Review plan`. `Run
+  details` opens live or retained execution detail; `Review plan` opens the retained submitted plan
+  so the user can inspect which files/folders were selected. Technical artifact commands are now
+  grouped behind a `More` menu as `Open artifact folder(s)`, `Open report` / `Open report folder`,
+  and `Preparation tasks`.
+- In the focused named-job run shell, closing the main window from Stage 1/Prepare, Stage 2/Plan
+  review, Stage 3/Run details, or a retained submitted-run view navigates back to Jobs instead of
+  exiting the UI. Closing from Jobs still closes the app normally.
 - Deep verification is master-service owned, available from CLI and WPF, and writes Markdown/JSON
   reports.
 - Reports include clear summaries plus per-action detail including expected/actual hashes. Cancelled
@@ -97,6 +105,7 @@ Recent planning/context work now in the tree:
   implementation plans and the runner process.
 - Active implementation plans exist under `.ai/implementation-plans/active/`:
   - `2026-05-31-live-progress-projection-plan.md`
+  - `2026-06-03-master-endpoint-preparation-parallelization-plan.md`
 - Completed implementation plans exist under `.ai/implementation-plans/completed/`:
   - `2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
   - `2026-05-31-staged-execution-scheduling-boundaries-plan.md`
@@ -107,8 +116,8 @@ Recent planning/context work now in the tree:
 - The implementation plan structure is intentionally two-layered: short `.ai/implementation-plans/`
   runner plans for immediate staged work, and the longer durable roadmap in
   `docs/AegisSync-ImplementationPlan.md`.
-- The remaining active plan starts with behavior-preserving characterization/design stages unless
-  its active plan file says otherwise.
+- Active plans may start with behavior-preserving characterization/design stages; read the selected
+  active plan file before implementation.
 
 ## Current Recommended Next Step
 
@@ -116,8 +125,9 @@ Start by reading the active plans in `.ai/implementation-plans/active/` and conf
 user wants to run one. Use `.ai/skills/plan-runner.md`; do not run multiple active plans without
 explicit approval.
 
-The current active plan candidate is the live progress projection plan if progress polling cost or
-Phase 9.3 readiness is the priority.
+Current active plan candidates are the live progress projection plan if progress polling cost or
+Phase 9.3 readiness is the priority, and the master/endpoint preparation parallelization plan if
+Stage 1 scan/hash topology is the priority.
 
 If no active plan is selected, the next product slice is Phase 9.3:
 
@@ -164,6 +174,16 @@ For Phase 9.3 progress/ETA work, also inspect:
 - `src/AegisSync.Application/Services/JobPauseController.cs`
 - `src/AegisSync.Service/Http/MasterHttpEndpoints.cs`
 - `src/AegisSync.Presentation/ViewModels/JobDetailsViewModel.cs`
+
+For Jobs/run-flow UI behavior, also inspect:
+
+- `src/AegisSync.Presentation/ViewModels/MainWindowViewModel.cs`
+- `src/AegisSync.Presentation/ViewModels/JobsListViewModel.cs`
+- `src/AegisSync.Presentation/ViewModels/NewJobWizardViewModel.cs`
+- `src/AegisSync.Presentation/ViewModels/JobDetailsViewModel.cs`
+- `src/AegisSync.Presentation.Wpf/MainWindow.xaml.cs`
+- `src/AegisSync.Presentation.Wpf/Views/JobsView.xaml`
+- `src/AegisSync.Presentation.Wpf/Views/RunDetailsView.xaml`
 
 ## Critical Invariants
 

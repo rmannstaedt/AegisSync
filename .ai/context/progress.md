@@ -90,10 +90,16 @@ The repository was clean at the start of the 2026-06-03 documentation refresh.
   wizard task context in the background.
 - A selected job exposes `Run`, `Deep verify`, `Edit`, `Copy`, and `Delete`.
 - Run details show progress counts, copy/verify bytes, current and last-minute throughput, cautious
-  ETA, latest activity, report/open-folder actions, and per-file event rows that tail live activity
-  for running jobs.
+  ETA, latest activity, primary run/review commands, secondary artifact actions, and per-file event
+  rows that tail live activity for running jobs.
 - Run details can be detached. A detached window stays pinned to the selected run snapshot instead
-  of changing when another job/run is selected.
+  of changing when another job/run is selected. Embedded and detached run details now expose both
+  `Run details` and `Review plan`; the former shows live/retained execution detail and the latter
+  opens the retained submitted plan. Technical artifact commands are grouped behind `More` as
+  `Open artifact folder(s)`, `Open report` / `Open report folder`, and `Preparation tasks`.
+- In the focused named-job run shell, closing the main window from Stage 1/Prepare, Stage 2/Plan
+  review, Stage 3/Run details, or a retained submitted-run view navigates back to Jobs instead of
+  exiting the UI. Closing from Jobs still exits normally.
 - Wizard task and report list ViewModels/views still exist, but they are supporting/contextual
   surfaces rather than the primary left-pane navigation model.
 - Runtime details exposes `Clear setup` for explicit previewed cleanup of submit queue records,
@@ -157,6 +163,11 @@ Implementation planning currently has two layers: the short `.ai/implementation-
 runner plans for immediate staged work, and the longer durable roadmap in
 `docs/AegisSync-ImplementationPlan.md`. Treat the active runner plans as near-term execution
 guidance, not as a replacement for the full roadmap.
+
+Current active runner plans:
+
+- `2026-05-31-live-progress-projection-plan.md`
+- `2026-06-03-master-endpoint-preparation-parallelization-plan.md`
 
 ## Solution Layout
 

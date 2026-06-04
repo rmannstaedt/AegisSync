@@ -54,6 +54,12 @@ The plan review page is the final review surface. There is no separate user-faci
 the primary WPF flow. Pressing `Run` submits the reviewed plan artifacts to the master service and
 navigates back to Jobs with the new run selected.
 
+The focused run shell treats the main window title-bar close button as navigation back to Jobs
+while the user is in Prepare run, Plan review, Run details, or a retained submitted-run view. This
+keeps the desktop UI centered on the Jobs hub and avoids accidentally exiting the control surface
+when the user reflexively closes a focused run surface. Closing from the Jobs page still closes the
+application normally.
+
 ## 5. Combined plan review
 
 For named jobs with multiple folder pairs, the user reviews one combined run-level plan. Internal
@@ -126,6 +132,15 @@ Run details show:
 
 Embedded run details follow the selected job/run. Detached run-details windows remain pinned to the
 run snapshot selected at the time they were opened.
+
+The Jobs page exposes `Run details` for live or retained execution details and `Review plan` for
+the retained submitted plan. The two commands are intentionally separate: run details answer "what
+is happening or what happened," while review plan answers "which files/folders were selected and
+why." Detached Run details windows expose the same navigation commands as the embedded pane.
+
+Operational artifact commands are secondary. Opening job artifact folders, opening report
+files/folders, and opening retained preparation task details live behind a `More` menu because they
+are primarily diagnostic/audit tools rather than the normal user workflow.
 
 ## 8. Setup-data cleanup
 
