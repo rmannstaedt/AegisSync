@@ -1,10 +1,18 @@
 # Implementation Plan: Live Progress Projection
 
-Status: Active
+Status: Superseded
 Created: 2026-05-31
-Last updated: 2026-06-01
+Last updated: 2026-06-04
 Owner/context: AegisSync Phase 9 live progress and ETA hardening
-Plan file: `.ai/implementation-plans/active/2026-05-31-live-progress-projection-plan.md`
+Plan file: `.ai/implementation-plans/superseded/2026-05-31-live-progress-projection-plan.md`
+Superseded by: `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`
+Supersession date: 2026-06-04
+
+## Supersession Notice
+
+Do not run this plan directly. Its progress-projection concerns remain valid design input, but progress ownership is now part of the
+broader Orchestrator + Two Endpoint topology refactor. Carry forward useful projection ideas into the active plan's progress,
+execution, recovery, and documentation stages.
 
 ## Related Docs
 
@@ -162,9 +170,10 @@ The first implementation should preserve existing user-visible progress values a
 
 ## Execution Control
 
-Use `.ai/skills/plan-runner.md` when executing this plan.
+This historical plan must not be executed directly with `.ai/skills/plan-runner.md`. Use
+`.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md` instead.
 
-Run only this active plan unless the user explicitly approves combining it with another active plan.
+If this file is inspected for context, treat its pending stages as superseded design notes, not as runnable implementation work.
 
 After each stage:
 
@@ -181,15 +190,15 @@ the default or the stage text explicitly marks the question as blocking.
 
 ## Runner State
 
-- Next stage: Stage 1 - Define Projection Contract and Fallback Semantics
-- Last runner update: None yet
-- Stage 1 status: Pending
-- Stage 2 status: Pending
-- Stage 3 status: Pending
-- Stage 4 status: Pending
-- Stage 5 status: Pending
-- Stage 6 status: Pending
-- Notes: This plan chooses a separate `progress.json` projection unless implementation finds a strong reason to propose another artifact shape.
+- Next stage: None - superseded by `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`
+- Last runner update: 2026-06-04 / Superseded before execution so progress work can be designed with the new Orchestrator + two Endpoint topology.
+- Stage 1 status: Superseded
+- Stage 2 status: Superseded
+- Stage 3 status: Superseded
+- Stage 4 status: Superseded
+- Stage 5 status: Superseded
+- Stage 6 status: Superseded
+- Notes: A separate `progress.json` projection remains a useful candidate design, but the active topology plan owns any durable progress artifact decision now.
 
 ## End-of-Stage Gates
 

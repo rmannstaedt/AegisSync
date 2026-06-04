@@ -1,10 +1,18 @@
 # Implementation Plan: Master/Endpoint Preparation Pipeline Parallelization
 
-Status: Active
+Status: Superseded
 Created: 2026-06-03
 Last updated: 2026-06-04
 Owner/context: AegisSync prepare-run topology, endpoint-local hashing, all-folder-pair Stage 1 progress, and FIREBIRD/AEGIS runtime alignment
-Plan file: `.ai/implementation-plans/active/2026-06-03-master-endpoint-preparation-parallelization-plan.md`
+Plan file: `.ai/implementation-plans/superseded/2026-06-03-master-endpoint-preparation-parallelization-plan.md`
+Superseded by: `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`
+Supersession date: 2026-06-04
+
+## Supersession Notice
+
+Do not run this plan directly. Stage 1 characterization work remains useful and should be preserved as input to the
+Orchestrator + Two Endpoint topology refactor. The remaining stages assume the older asymmetric Master/Endpoint topology and are
+superseded by the active Orchestrator plan.
 
 Related docs:
 - `README.md`
@@ -378,9 +386,10 @@ Rollback strategy:
 
 ## Execution Control
 
-Codex may execute this plan stage by stage using the `plan-runner` skill.
+This historical plan must not be executed directly with the `plan-runner` skill. Use
+`.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md` instead.
 
-Codex must stop before proceeding when:
+If this plan is inspected for context, Codex must stop before using any pending stage as implementation guidance when:
 
 * an open question affects the current or next stage;
 * tests or verification fail;
@@ -401,19 +410,19 @@ test the fully implemented result and whether that user test is mandatory after 
 
 ## Runner State
 
-Next stage: Stage 2 - Define Run-Level Preparation Director Contract
-Last runner update: 2026-06-04 / Stage 1 completed: characterization tests now capture current Presentation-owned pair preparation order and root-scoped wizard scan tasks.
+Next stage: None - superseded by `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`
+Last runner update: 2026-06-04 / Superseded after Stage 1 characterization because the project is moving to Orchestrator + two symmetric Endpoints.
 
 Stage 1 status: Completed
-Stage 2 status: Pending
-Stage 3 status: Pending
-Stage 4 status: Pending
-Stage 5 status: Pending
-Stage 6 status: Pending
-Stage 7 status: Pending
-Stage 8 status: Pending
-Stage 9 status: Pending
-Stage 10 status: Pending
+Stage 2 status: Superseded
+Stage 3 status: Superseded
+Stage 4 status: Superseded
+Stage 5 status: Superseded
+Stage 6 status: Superseded
+Stage 7 status: Superseded
+Stage 8 status: Superseded
+Stage 9 status: Superseded
+Stage 10 status: Superseded
 
 Notes:
 
@@ -422,6 +431,8 @@ Notes:
 - Endpoint-local destination preparation is not implemented at this plan update.
 - This plan supersedes the earlier narrower "source/destination within one pair" parallelization shape. Pair-local parallelism remains
   useful, but the target design is now all-enabled-folder-pairs as one run-level preparation workload.
+- The active Orchestrator plan now supersedes this plan's remaining Master/Endpoint-specific stages. Carry forward the Stage 1
+  characterization tests and observations only.
 
 ## Review Stop Points
 
@@ -525,7 +536,7 @@ Runner completion/update:
 - Files changed:
   - `tests/AegisSync.Presentation.Tests/NewJobWizardViewModelTests.cs`
   - `tests/AegisSync.Application.Tests/Services/WizardTaskServiceTests.cs`
-  - `.ai/implementation-plans/active/2026-06-03-master-endpoint-preparation-parallelization-plan.md`
+  - `.ai/implementation-plans/superseded/2026-06-03-master-endpoint-preparation-parallelization-plan.md`
 - Implementation summary:
   - Added a Presentation characterization test proving the wizard currently drives all pair preparation serially from the UI path: pair preflight, left scan, right scan, plan, then the next pair.
   - Added an Application characterization test proving `WizardTaskService.StartScan` still creates a single-root scan task, not a run-scoped preparation task.

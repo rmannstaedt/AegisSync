@@ -13,6 +13,17 @@ Historical phase detail is intentionally collapsed. Completed phase implementati
 recoverable from git history and completed implementation-plan records, while this document stays
 focused on current and future work.
 
+Current steering update, 2026-06-04:
+
+- The active implementation plan is
+  `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`.
+- That plan is the next work to run. It refactors the current `master` role into an Orchestrator
+  plus two symmetric Endpoints: one for FIREBIRD-local roots and one for AEGIS-local roots.
+- The current code still exposes `master` and `endpoint` service roles. Treat `master` as the
+  current implementation name and `Orchestrator` as the durable steering direction.
+- Older active plans for master/endpoint preparation parallelization and live-progress projection
+  were moved to `superseded/`; carry forward only their useful characterization/projection notes.
+
 ## 2. Guiding strategy
 
 Build AegisSync in small, deliverable-oriented slices. Each phase should produce a buildable,
@@ -21,11 +32,19 @@ runnable, user-testable capability that automated tests defend.
 Strategy:
 
 1. Preserve the verified one-way synchronization core before expanding sync modes.
-2. Keep the WPF UI as a control surface; long-running work stays in services.
-3. Keep FIREBIRD as the master-service owner of approved execution and durable job state.
-4. Keep AEGIS endpoint work narrow: trust checks, optional path restrictions, local verification,
-   finalization, failed-payload handling, and result artifacts.
-5. Add advanced safety, scheduling, and sync modes only when their review/reporting surfaces are
+2. Keep the WPF UI as a control surface; long-running work stays in the Orchestrator and Endpoint
+   services.
+3. Run the Orchestrator + two Endpoint topology refactor before adding more master-specific
+   preparation, progress, or execution scheduling work.
+4. Split the current FIREBIRD master role into:
+   - an Orchestrator that owns policy, approvals, durable job state, safety gates, progress
+     aggregation, recovery, and reports;
+   - a FIREBIRD Endpoint that owns FIREBIRD-local file stats, enumeration, hashing, and source-side
+     file work.
+5. Keep both Endpoint workers narrow: trust checks, optional path restrictions, endpoint-local file
+   operations, local verification/finalization where applicable, failed-payload handling, and
+   result/progress artifacts.
+6. Add advanced safety, scheduling, and sync modes only when their review/reporting surfaces are
    ready.
 
 The first stable release target remains verified one-way synchronization with inspectable artifacts,
@@ -42,8 +61,12 @@ resume/recovery, explicit plan review, endpoint-local verification, and conserva
 - `AegisSync.Presentation` contains ViewModels and presentation state and has no WPF dependencies.
 - The WPF UI never performs transfer, hashing, verification, endpoint finalization, durable job
   execution, or resume logic.
-- The master service owns approved job execution, transfer, job state, resume, and coordination.
-- The endpoint service does not decide sync policy and must not execute arbitrary commands.
+- The current `master` service role owns approved job execution, transfer, job state, resume, and
+  coordination. The active topology refactor will split that role into Orchestrator ownership plus
+  FIREBIRD Endpoint-local file work.
+- The Orchestrator owns sync policy, approvals, durable job state, safety gates, progress
+  aggregation, recovery, and reports.
+- Endpoint services do not decide sync policy and must not execute arbitrary commands.
 - Job-level resume is required. Interrupted individual file transfers may be redone from the
   beginning.
 - Two-way synchronization is later-stage and requires durable baseline state.
@@ -80,8 +103,8 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 | 3 | Implemented | Profiles, preflight, durable job store/event log, local verified execution, Markdown/JSON reports. | None for this phase. |
 | 4 | Implemented | Single-file staged payloads, ready markers, endpoint processing, endpoint result artifacts; later hardening added signed markers and optional restricted-path policy. | None for this phase. |
 | 5 | Implemented | Whole-plan staged execution, endpoint drain loop, per-action events, verification/failure report fields. | None for this phase. |
-| 6 | Implemented | `AegisSync.Service` master/endpoint roles, file-based submit queue, `submit`, `status`, console-host smoke coverage. | Windows-service installation remains Phase 14. |
-| 7 | Implemented | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Master-side stale staged-payload reaper is deferred until reverse-direction staging exists. |
+| 6 | Implemented in current topology | `AegisSync.Service` master/endpoint roles, file-based submit queue, `submit`, `status`, console-host smoke coverage. | Orchestrator role naming and symmetric endpoint topology are now the active refactor. Windows-service installation remains Phase 14. |
+| 7 | Implemented in current topology | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Recovery/reconciliation must be migrated to Orchestrator + two Endpoints during the active topology refactor. Master-side stale staged-payload reaper is deferred until reverse-direction staging exists. |
 | 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/job-definition surfaces, pause/resume/cancel. | Production deployment polish remains Phase 14. |
 | 8.1 | Implemented | Wizard scan/plan/preflight/profile-backed definition endpoints and WPF wizard/definition editing integration. | Older synchronous endpoints remain for compatibility. |
 | 8.5 | Implemented for current product surface | Durable wizard tasks, startup cleanup, task cancellation/status, per-file approval, grouped submission, retained task inspection, required named jobs, rerun-from-previous-job loading, safe task IDs, service-lifetime task draining, and reference-aware scratch cleanup. | Long-term report retention remains Phase 14. |
@@ -90,7 +113,7 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 | 9 | Implemented | Deep verification service, CLI/WPF deep verification, durable wizard-task orchestration, Markdown/JSON deep-audit reports, focused tests, and opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains later work. |
 | 9.1 | Implemented for current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, current and one-minute throughput, cautious structured ETA, paused ETA display, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
 | 9.2 | Implemented for current copy-action safety | Application-owned destination-space proof runs in preflight, CLI `execute`, and master submit processing. It models per-volume staging peaks, the configured post-step free-space buffer (1 MB by default), ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing for destinations that do not yet exist. | Execution still preserves reviewed action order. Plans that are safe only if actions are reordered are blocked until reordered execution can be reviewed and applied. Delete/quarantine/rename space-release cases await those action phases. |
-| 9.3 | Outstanding | Current staged executor is sequential and waits for endpoint verification/finalization before starting the next copy. | Add bounded concurrent staged execution with deterministic pause/cancel/resume/recovery and pipelined ETA. |
+| 9.3 | Outstanding, rescoped by active topology refactor | Current staged executor is sequential and waits for endpoint verification/finalization before starting the next copy. | Do not implement the old master-overlap model directly. Revisit bounded execution after Orchestrator + endpoint-symmetric execution contracts are in place. |
 | 10 | Outstanding | Preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 10.5 | Outstanding | `DeletePolicy` has forward-compatible values, but copy/update, audit/report, and mirror cleanup semantics are not cleanly separated yet. | Add Mirror left to right planning, reviewed destination-only cleanup actions, execution, reports, UI/CLI controls, and tests; align copy left-to-right so destination-only items are outside normal run work. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -100,20 +123,24 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 
 ## 6. Current outstanding action order
 
-1. Keep deferred Phase 8.6 safety follow-ups queued until prerequisite surfaces exist:
+1. Run `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`.
+   This is the current top-level architecture refactor and should be the only active plan unless
+   the user explicitly introduces another one.
+2. Keep deferred Phase 8.6 safety follow-ups queued until prerequisite surfaces exist:
    delete-wave detection and scheduled-job guard coverage.
-2. Finish remaining Phase 9.2 execution-order polish: expose and apply a reviewable reordered
-   schedule for plans that require approved space-releasing work before later copies.
-3. Complete Phase 9.3 bounded concurrent staged execution: overlap master copy work, endpoint
-   verification, and finalization within peak-space-aware in-flight limits.
-4. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
+3. Finish remaining Phase 9.2 execution-order polish as Orchestrator-owned work: expose and apply
+   a reviewable reordered schedule for plans that require approved space-releasing work before
+   later copies.
+4. Revisit Phase 9.3 bounded staged execution only after the Orchestrator + endpoint-symmetric
+   execution contract is defined and tested.
+5. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
    and tests.
-5. Implement Phase 10.5 Mirror left to right so destination-only files/folders can be explicitly
+6. Implement Phase 10.5 Mirror left to right so destination-only files/folders can be explicitly
    cleaned up without waiting for two-way sync.
-6. Implement Phase 11 one-way right-to-left planning and execution.
-7. Implement Phase 12 durable baseline state for future two-way sync.
-8. Implement Phase 13 two-way planning, conflict review, execution, and reports.
-9. Complete Phase 14 operational hardening, including Windows-service installation, generated
+7. Implement Phase 11 one-way right-to-left planning and execution.
+8. Implement Phase 12 durable baseline state for future two-way sync.
+9. Implement Phase 13 two-way planning, conflict review, execution, and reports.
+10. Complete Phase 14 operational hardening, including Windows-service installation, generated
    endpoint setup/pairing bundles, ACL/service-account hardening, throttling, retention, and
    report-history polish.
 
@@ -148,9 +175,9 @@ reviewable reordered schedule remains follow-up work.
 
 Prevent AegisSync from starting a run that cannot safely fit on the affected destination volume.
 The check must account for staging peaks, not only net final size, and must preserve at least a
-configured free-space buffer after every scheduled step. When space is tight, the master may choose
-a safe execution order, but it must never invent destructive work or treat report-only files as
-deletions.
+configured free-space buffer after every scheduled step. When space is tight, the Orchestrator may
+choose a safe execution order, but it must never invent destructive work or treat report-only files
+as deletions.
 
 ### Engineering work
 
@@ -170,7 +197,7 @@ deletions.
     actually leave the constrained volume;
   - shrinking overwrites may improve later free space only after their staged payload has been
     copied, verified, and finalized.
-- Add a reviewable Application/master-service execution-order surface for space-constrained runs.
+- Add a reviewable Application/Orchestrator execution-order surface for space-constrained runs.
   A safe ordering is: explicit approved destination deletes first; then verified shrinking
   overwrites; then copies and growing overwrites; then non-space-affecting work. Until this order
   can be shown and applied deterministically, reorder-required plans remain blocked.
@@ -201,23 +228,28 @@ affected volume/action and missing proof.
 
 - AegisSync can prove or reject destination-space safety before execution.
 - The proof accounts for staging peaks and preserves the 1 MB buffer after every simulated step.
-- Reorder-required plans are blocked until execution ordering is Application/master-service-owned,
+- Reorder-required plans are blocked until execution ordering is Application/Orchestrator-owned,
   reviewable, and inspectable.
 
 ## 9. Phase 9.3 - Bounded concurrent staged execution
 
-Status: outstanding. The current master executor processes approved staged actions sequentially and
-waits for endpoint verification/finalization before starting the next copy.
+Status: outstanding and rescoped by the active Orchestrator + two Endpoint topology refactor. The
+current master executor processes approved staged actions sequentially and waits for endpoint
+verification/finalization before starting the next copy. Do not implement the older model of merely
+overlapping master copy work with endpoint verification until the Orchestrator and endpoint-symmetric
+execution contracts are defined.
 
 ### Purpose
 
-Improve throughput by allowing the master to stage later files while the endpoint verifies and
-finalizes earlier files, without losing deterministic safety, pause/cancel/resume behavior, or
-destination-space accounting.
+Improve throughput after the topology split by allowing endpoint-local work to overlap safely while
+the Orchestrator owns durable scheduling, progress aggregation, safety gates, pause/cancel/resume,
+and recovery. The eventual design should let source-side endpoint work and destination-side
+verification/finalization overlap without weakening destination-space accounting or checksum proof.
 
 ### Engineering work
 
-- Add an Application/master-service scheduler with a bounded number of in-flight staged actions.
+- Complete the Orchestrator + two Endpoint topology refactor first.
+- Add an Application/Orchestrator scheduler with a bounded number of in-flight endpoint work items.
 - Preserve Phase 9.2 peak-space constraints while multiple staged payloads exist.
 - Keep state transitions durable and replayable from existing job/event artifacts.
 - Ensure pause, resume, cancel, and restart recovery do not orphan work or duplicate finalized
@@ -227,8 +259,9 @@ destination-space accounting.
 
 ### User-testable deliverable
 
-In a multi-file staged run, the master can copy file N+1 while the endpoint verifies/finalizes file
-N, with visible bounded in-flight work and coherent progress/ETA.
+In a multi-file staged run, Orchestrator-owned scheduling can keep bounded endpoint work in flight
+while destination-local verification/finalization remains the proof of success, with coherent
+progress/ETA.
 
 ### Automated tests
 
@@ -238,7 +271,8 @@ N, with visible bounded in-flight work and coherent progress/ETA.
 
 ### Exit criteria
 
-- Multi-file staged runs can overlap master copy and endpoint verification/finalization.
+- Multi-file staged runs can overlap endpoint-local source/transfer work and destination
+  verification/finalization under Orchestrator-owned scheduling.
 - The in-flight scheduler is bounded, deterministic, restart-safe, and peak-space-aware.
 - Pause, resume, cancel, and recovery remain explicit and inspectable.
 - ETA and progress display reflect the pipelined execution model.

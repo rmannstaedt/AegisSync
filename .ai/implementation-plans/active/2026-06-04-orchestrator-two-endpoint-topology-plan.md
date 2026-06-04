@@ -1,0 +1,2043 @@
+# Implementation Plan: Orchestrator + Two Endpoint Topology Refactor
+
+Status: Active
+Created: 2026-06-04
+Last updated: 2026-06-04
+Owner/context: AegisSync whole-solution runtime topology, service roles, endpoint symmetry, preparation, execution, recovery, UI control, and documentation alignment
+Plan file: `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`
+
+Related docs:
+- `README.md`
+- `AGENTS.md`
+- `docs/PROJECT-GUIDE.md`
+- `docs/AegisSync-Design.md`
+- `docs/AegisSync-Requirements.md`
+- `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-ImplementationPlan.md`
+- `docs/AegisSync-ResumeRecoveryDesign.md`
+- `docs/AegisSync-CliReference.md`
+- `docs/AegisSync-Performance-Evaluation-Design.md`
+- `docs/AegisSync-UIBehaviour.md`
+- `docs/AegisSync-QualityRequirements.md`
+- `docs/AegisSync-SafetyRequirements.md`
+- `.ai/context/architecture.md`
+- `.ai/context/decisions.md`
+- `.ai/context/progress.md`
+- `.ai/context/HANDOFF.md`
+- `.ai/standards/architecture-principles.md`
+- `.ai/standards/coding-standards.md`
+- `.ai/standards/service-and-job-design.md`
+- `.ai/standards/persistence-and-artifacts.md`
+- `.ai/standards/ui-mechanics.md`
+
+Related skills:
+- `refactor-planning`
+- `architecture-review`
+- `code-review`
+- `documentation-refresh`
+- `plan-runner`
+
+## Refactor Verdict
+
+Justified.
+
+The current runtime role named `master` combines two different responsibilities:
+
+- a FIREBIRD-local filesystem worker that can scan, hash, stage, and read local files;
+- an orchestration/control role that owns policy, plan generation, approvals, safety gates, durable job state, progress aggregation, recovery, reports, and the UI-facing control surface.
+
+The endpoint role already models the second machine as a local filesystem worker. The cleaner long-term topology is therefore:
+
+```text
+WPF
+  controls and observes only
+        |
+        v
+Orchestrator
+  owns policy, planning, job state, progress aggregation, approvals, safety gates, reports
+        |
+        +--> FIREBIRD Endpoint
+        |      local preflight probes, stats, enumerate, hash, source staging/transfer work
+        |
+        +--> AEGIS Endpoint
+               local preflight probes, stats, enumerate, hash, destination staging, verification, finalization
+```
+
+The refactor is broad enough to need a separate implementation plan. It is not a small extension of
+`2026-06-03-master-endpoint-preparation-parallelization-plan.md`, which still treats FIREBIRD as a special master that performs local
+source preparation directly. This plan supersedes that plan after its Stage 1 characterization work.
+
+## Goal
+
+Refactor the whole solution to a clean role split:
+
+- **Orchestrator**: one policy/control component that owns named jobs, profiles, preflight coordination, run-level preparation,
+  manifest import, compare/plan generation, plan review state, suspicious-plan and destination-space gates, execution scheduling,
+  durable job state, recovery/reconciliation, progress/ETA aggregation, reports, setup cleanup, runtime configuration, and the
+  loopback UI control surface.
+- **Endpoint**: one symmetric worker role, instantiated once for FIREBIRD-local roots and once for AEGIS-local roots, that owns
+  only endpoint-local capabilities: safe local path validation, optional restricted-path enforcement, file stats, ordered enumeration,
+  hashing, source-read/staging work when assigned, destination-volume staging, local verification, finalization, endpoint operation
+  state, and endpoint result/progress artifacts.
+- **Presentation**: WPF continues to control and observe the orchestrator. It does not perform backend work and does not directly
+  command endpoint workers.
+
+The user-visible outcome should be the same product, but with the runtime topology expressed honestly:
+
+```text
+UI -> Orchestrator -> Endpoint(FIREBIRD)
+                  -> Endpoint(AEGIS)
+```
+
+The first major product benefit is endpoint-symmetric preparation: both LEFT and RIGHT roots are scanned/hashed by the endpoint that
+owns those roots, and the orchestrator consumes imported manifests. The longer-term benefit is endpoint-symmetric execution: the
+orchestrator coordinates transfer and verification while endpoints perform local file I/O.
+
+## Non-goals
+
+- Do not implement arbitrary remote command execution.
+- Do not add endpoint HTTP/HTTPS APIs as the default endpoint transport.
+- Do not make WPF perform file I/O, hashing, transfer, endpoint finalization, durable job execution, or policy decisions.
+- Do not weaken trusted-pair authorization, endpoint identity checks, HMAC/signature validation, optional restricted-path policy, or
+  ready-marker safety.
+- Do not change sync semantics, compare semantics, action approval semantics, suspicious-plan semantics, destination-space proof, or
+  verification requirements except where explicitly staged and reviewed.
+- Do not add two-way sync, mirror cleanup, right-to-left execution, quarantine, rename-incoming, delete actions, database catalogs,
+  compression, deduplication, or block-level transfer as part of this topology refactor.
+- Do not require endpoint services to expose open network ports.
+- Do not require all endpoint paths or file contents to be visible to the orchestrator.
+- Do not remove current master-role compatibility until replacement surfaces are implemented, tested, and documented.
+
+## Durable Decisions Already Accepted
+
+- Use file-based endpoint job/result/progress artifacts by default. Avoid endpoint HTTP/HTTPS because it adds firewall, TLS/certificate,
+  discovery, and remote API surface complexity.
+- Treat "endpoint-local preparation unavailable" as an explicit unavailable/unsafe/unsupported/failed condition, not as "late." Slow
+  endpoint progress is still running and should be waited on with progress/cancellation.
+- Distinguish endpoint failure categories:
+  - no valid endpoint response / endpoint unavailable;
+  - endpoint responded with explicit failure;
+  - invalid or untrusted response, which fails closed.
+- Import/copy endpoint-produced manifests into orchestrator scratch after validation so compare/plan generation can consume local
+  manifest paths while endpoint originals remain audit artifacts.
+- Effective system speed for preparation is wall-clock throughput including producer/queue wait time, not raw hash-loop speed.
+- Normal concurrent preparation should not display a single current filename except in errors/failures.
+
+## Assumptions
+
+- The current code still has an `AegisSync.Service` host with `master` and `endpoint` roles.
+- The current WPF control client still talks to a loopback HTTP channel named around "master."
+- The current master role owns wizard scan/preflight/plan tasks, file-based submit processing, destination-space gates, suspicious-plan
+  gates, job recovery, staged transfer, endpoint result polling, reports, setup cleanup, and runtime configuration.
+- The current endpoint role owns ready-marker processing, trusted-master authorization, optional restricted-path enforcement, local
+  verification/finalization, endpoint recovery, failed payloads, and endpoint result artifacts.
+- Current endpoint communication is file-based through endpoint job/staging/result folders and should remain inspectable.
+- The current plan-review UI and job hub should remain behaviorally stable while runtime roles are renamed and refactored behind the
+  Application/service contracts.
+- `2026-06-03-master-endpoint-preparation-parallelization-plan.md` Stage 1 characterization tests are useful and should be kept, but
+  the rest of that plan is architecturally superseded by this topology plan.
+- The previous live-progress projection plan is also superseded as a standalone active plan. Its progress-projection ideas remain useful
+  design input for this plan's progress, execution, and recovery stages.
+
+Before continuing this plan, verify these assumptions against the current code, tests, active plans, docs, and git status.
+
+## Current Problem
+
+The name `master` currently means both "orchestrator" and "FIREBIRD-local worker." That was acceptable for the initial topology, but it
+now obscures ownership:
+
+- endpoint-local destination preparation is planned, but FIREBIRD-local source preparation is still modeled as special master work;
+- execution code treats the master as the file-transfer actor, even though file I/O is really endpoint-local work;
+- UI control, job policy, local scan/hash, transfer, endpoint coordination, and recovery converge in master-named services;
+- progress/ETA and preparation ownership are drifting toward Application/master code, but the actual desired topology is
+  Application/orchestrator code delegating to endpoint workers;
+- future right-to-left, two-way, and multi-endpoint work will be harder if "master" remains special.
+
+The goal is not to rename symbols for aesthetics. The goal is to remove a false asymmetry that will otherwise distort preparation,
+execution, recovery, tests, docs, and future feature work.
+
+## Desired End State
+
+### Runtime roles
+
+```text
+Orchestrator service
+  - loopback HTTP control channel for WPF
+  - profiles/job definitions/runtime configuration
+  - run-level preparation director
+  - manifest import/validation
+  - compare and plan generation
+  - plan review persistence
+  - suspicious-plan and destination-space gates
+  - execution scheduling and durable job state
+  - endpoint request submission and result import
+  - recovery/reconciliation
+  - progress/ETA aggregation
+  - reports and setup cleanup
+
+Endpoint service: FIREBIRD
+  - trusted orchestrator authorization
+  - optional restricted roots
+  - local stats/enumeration/hashing for LEFT roots
+  - source file stability proof and source-read/staging work when assigned
+  - endpoint-local progress/result artifacts
+
+Endpoint service: AEGIS
+  - trusted orchestrator authorization
+  - optional restricted roots
+  - local stats/enumeration/hashing for RIGHT roots
+  - destination-volume staging validation
+  - local staged-payload verification
+  - finalization into destination paths
+  - failed/abandoned payload handling
+  - endpoint-local progress/result artifacts
+```
+
+### Communication
+
+- WPF communicates only with the orchestrator through loopback HTTP.
+- The orchestrator communicates with endpoints through file-based job/result/progress artifacts.
+- Endpoints communicate their outcomes through durable artifacts, not through arbitrary callbacks.
+- Endpoint jobs are safe operation requests, not arbitrary commands.
+
+### Preparation
+
+1. WPF asks the orchestrator to prepare a named job.
+2. The orchestrator submits preparation work to the FIREBIRD endpoint for all LEFT roots and the AEGIS endpoint for all RIGHT roots.
+3. Each endpoint runs local stats, ordered path enumeration, and ordered hashing through bounded streaming queues.
+4. Endpoints write progress, manifests, and result artifacts.
+5. The orchestrator validates endpoint results, imports manifests into orchestrator scratch, aggregates progress, and builds per-pair
+   plans plus one combined review plan.
+6. WPF displays one run-level preparation snapshot.
+
+### Execution
+
+The target execution model should be endpoint-symmetric, but the exact transfer direction is a decision gate.
+
+Recommended default:
+
+```text
+source endpoint reads source file and writes to destination endpoint staging share
+destination endpoint verifies staged payload locally and finalizes
+orchestrator coordinates, persists state, and aggregates progress/results
+```
+
+This preserves the current SMB/file-based operational style, avoids endpoint HTTP, and lets the endpoint that owns the source prove
+source stability while the endpoint that owns the destination proves received content/finalization.
+
+Alternative execution model:
+
+```text
+destination endpoint pulls from a source endpoint-visible share
+```
+
+This may reduce source endpoint write privileges to destination staging but requires different share/permission assumptions and should be
+decided explicitly before execution stages.
+
+## Correct Ownership / Boundary
+
+- Domain: endpoint identities, side identities, safe state names, operation kinds, progress/result concepts, action/job state, manifests,
+  plans, and value objects. Domain does not know about filesystem, JSON, HTTP, SMB, WPF, Windows services, or host roles.
+- Application: orchestrator workflow policy, endpoint work contracts, preparation orchestration, progress aggregation semantics,
+  manifest import policy, compare/plan/safety gates, execution scheduling, cancellation, recovery/reconciliation, and report models.
+- Infrastructure: filesystem enumeration/copy/hash, JSON/JSONL artifact persistence, endpoint job folder implementation, HTTP clients,
+  report writers, setup cleanup filesystem mechanics, OS abstractions.
+- Service host: role parsing, DI composition, hosted-service lifetimes, HTTP endpoint mapping, local console/Windows-service execution.
+- Endpoint service: endpoint-local safe operations only. It verifies authorization and path policy before local I/O and writes truthful
+  result/progress artifacts. It does not decide sync policy.
+- Presentation: UI state, commands, display text, plan-review projection, and interaction mechanics. It observes orchestrator snapshots.
+
+## Behavior-Preserving Boundary
+
+Must remain unchanged until a stage explicitly says otherwise:
+
+- WPF still requires preparation, combined plan review, approval, and `Run` before execution.
+- Existing named jobs, profile JSON, manifests, plans, reports, action approvals, and job status semantics remain compatible.
+- Existing current master/endpoint CLI and service workflows remain available through compatibility aliases until the plan reaches the
+  documented migration stage.
+- Fast compare remains size plus modified timestamp.
+- Checksum compare remains content checksum.
+- Copy completion alone is not success.
+- Default verification remains checksum verification of modified/new files.
+- Destination-space proof and suspicious-plan gates remain Application/orchestrator-owned hard gates.
+- Endpoint services do not support arbitrary remote command execution.
+- Endpoint operations require trusted-orchestrator authorization before endpoint-local I/O.
+- Optional restricted-path policy remains available and fail-closed.
+- Ready markers are still written only after staged payload copy is complete and closed.
+- Finalization is still blocked until destination-local hash verification succeeds.
+- Failed/abandoned artifacts remain durable and inspectable.
+- Setup cleanup remains previewed, conservative, and source/destination folders are not cleanup targets.
+
+Intentional behavior changes:
+
+- `master` becomes a compatibility term, not the durable architecture term.
+- The orchestrator delegates both LEFT and RIGHT preparation to endpoint workers.
+- WPF observes orchestrator-owned run-level preparation and execution snapshots.
+- Execution should eventually be coordinated by the orchestrator but performed as endpoint-local work.
+
+## Affected Areas
+
+Likely affected source and test areas:
+
+- `src/AegisSync.Domain/`
+  - endpoint identity/role concepts if new value objects are needed.
+- `src/AegisSync.Application/Ports/`
+  - `IMasterControlClient` eventually becomes `IOrchestratorControlClient` or equivalent.
+  - endpoint work client/store contracts.
+  - endpoint artifact readers/writers.
+- `src/AegisSync.Application/Services/`
+  - `WizardTaskService`
+  - `WizardEngineService`
+  - `ScanService`
+  - `PreflightService`
+  - `MasterPlanSubmissionService`
+  - `MasterStagingService`
+  - `MasterJobRecoveryService`
+  - `MasterJobReconciliationService`
+  - `StagedTransferExecutor`
+  - `ResumableStagedExecutor`
+  - `EndpointService`
+  - `EndpointRunner`
+  - `EndpointRecoveryService`
+  - new orchestrator services:
+    - `RunPreparationDirector`
+    - `EndpointWorkCoordinator`
+    - `EndpointManifestImportService`
+    - `RunExecutionOrchestrator`
+    - `OrchestratorJobRecoveryService`
+- `src/AegisSync.Infrastructure/`
+  - endpoint artifact persistence.
+  - HTTP control client rename/adapter.
+  - filesystem endpoint work clients.
+  - JSON/JSONL endpoint progress/result formats.
+- `src/AegisSync.Service/`
+  - `Program.cs`
+  - `Roles/MasterHostedService.cs`
+  - `Roles/EndpointHostedService.cs`
+  - `Http/Master*.cs`
+  - service config and role parsing.
+- `src/AegisSync.Service.Endpoint/`
+  - launch helper naming and role arguments.
+- `src/AegisSync.Presentation/`
+  - control client abstraction usage.
+  - run/preparation status wording.
+- `src/AegisSync.Presentation.Wpf/`
+  - composition root and command-line option names if needed.
+- `src/AegisSync.Cli/`
+  - role commands and compatibility aliases.
+- Tests:
+  - `tests/AegisSync.Application.Tests/`
+  - `tests/AegisSync.Infrastructure.Tests/`
+  - `tests/AegisSync.Service.Tests/`
+  - `tests/AegisSync.Presentation.Tests/`
+  - `tests/AegisSync.Presentation.Wpf.Tests/`
+  - `tests/AegisSync.Cli.Tests/`
+- Documentation/context:
+  - `README.md`
+  - `docs/PROJECT-GUIDE.md`
+  - `docs/AegisSync-SystemArchitecture.md`
+  - `docs/AegisSync-Design.md`
+  - `docs/AegisSync-Requirements.md`
+  - `docs/AegisSync-CliReference.md`
+  - `docs/AegisSync-Performance-Evaluation-Design.md`
+  - `.ai/context/architecture.md`
+  - `.ai/context/decisions.md`
+  - `.ai/context/progress.md`
+  - `.ai/context/HANDOFF.md`
+  - this plan.
+
+## Active Plan Interaction
+
+- `2026-06-03-master-endpoint-preparation-parallelization-plan.md`:
+  - Keep Stage 1 characterization changes.
+  - Remaining stages are superseded by this plan.
+  - Bookkeeping completed on 2026-06-04: moved to `.ai/implementation-plans/superseded/`.
+- `2026-05-31-live-progress-projection-plan.md`:
+  - Superseded as a standalone active plan on 2026-06-04.
+  - Fold any remaining useful projection tests or decisions into the orchestrator progress stages.
+
+Do not run this plan and the older superseded plans concurrently. `.ai/implementation-plans/active/` should contain this plan only until
+the user explicitly introduces another active plan.
+
+## Final User Test Instructions
+
+Prerequisites/setup after implementation:
+
+- Build and test the solution.
+- Start the orchestrator service on FIREBIRD with a loopback UI control port and configured endpoint job roots.
+- Start a FIREBIRD endpoint service for local source roots.
+- Start an AEGIS endpoint service for destination roots.
+- Ensure both endpoints are paired/trusted with the orchestrator.
+- Configure a named job with at least two enabled folder pairs, with LEFT roots assigned to the FIREBIRD endpoint and RIGHT roots assigned
+  to the AEGIS endpoint.
+
+User actions:
+
+1. Open WPF against the orchestrator loopback URL.
+2. Select the named job and choose `Run`.
+3. Observe Stage 1 preparation.
+4. Confirm preparation is one run-level stage across all folder pairs.
+5. Confirm FIREBIRD and AEGIS endpoint preparation artifacts are produced.
+6. Review the combined plan.
+7. Approve and run a small safe copy plan.
+8. Observe execution progress and final report.
+
+Expected success result:
+
+- The UI identifies the backend as the orchestrator or neutral service, not as a special master executor.
+- Both endpoint services produce local preparation manifests/results.
+- The orchestrator imports endpoint manifests and builds the combined plan.
+- Destination files are modified only after reviewed execution.
+- Destination finalization happens only after destination-local verification.
+- Reports and job artifacts remain inspectable and connect orchestrator job state to endpoint work artifacts.
+
+Expected failure/safety result:
+
+- If either endpoint is untrusted, unavailable, explicitly failed, or returns invalid artifacts, preparation or execution fails visibly.
+- Slow endpoint work is reported as running/waiting, not treated as unavailable.
+- Malformed endpoint artifacts fail closed.
+- No endpoint performs local I/O before authorization and path policy pass.
+
+Artifacts/logs to inspect:
+
+- Orchestrator job folders, imported manifests, plans, action events, progress snapshots, reports.
+- FIREBIRD endpoint job/result/progress artifacts.
+- AEGIS endpoint job/result/progress artifacts.
+- Endpoint failed/abandoned folders for negative tests.
+
+Cleanup:
+
+- Use WPF `Clear setup` after implementation supports the new orchestrator/endpoint artifact categories.
+- Otherwise remove only temporary test roots created for this topology test.
+
+Post-completion user test: mandatory.
+
+## Runner State
+
+Next stage: Stage 1 - Decision Gate and Active-Plan Realignment
+Last runner update: 2026-06-04 / Plan created by refactor-planning for the Orchestrator + two Endpoints topology.
+
+Stage 1 status: Pending
+Stage 2 status: Pending
+Stage 3 status: Pending
+Stage 4 status: Pending
+Stage 5 status: Pending
+Stage 6 status: Pending
+Stage 7 status: Pending
+Stage 8 status: Pending
+Stage 9 status: Pending
+Stage 10 status: Pending
+Stage 11 status: Pending
+Stage 12 status: Pending
+Stage 13 status: Pending
+Stage 14 status: Pending
+Stage 15 status: Pending
+
+Notes:
+
+- This is a topology refactor for the whole solution. It should be run with `plan-runner`, one stage at a time.
+- Decision points must be surfaced before implementation stages that depend on them.
+- Prefer compatibility aliases during migration. Do not remove current user-facing commands until replacement commands pass tests and docs are updated.
+
+## Review Stop Points
+
+- Stop after Stage 1 because topology and execution-transfer decisions affect the whole plan.
+- Stop after Stage 3 because endpoint artifact contracts and trust terms become durable.
+- Stop after Stage 5 because UI/control contracts and compatibility aliases affect user-visible behavior.
+- Stop after Stage 8 because endpoint-local preparation changes runtime behavior and artifact flow.
+- Stop after Stage 10 because execution ownership changes safety-sensitive transfer behavior.
+- Stop after Stage 12 because recovery/cancellation semantics must be reviewed.
+- Stop after Stage 13 because CLI/service role migration changes public commands and docs.
+- Stop after Stage 14 for code and architecture review findings.
+- Stop after Stage 15 before documentation closure and final active/completed plan bookkeeping.
+
+## Implementation Stages
+
+### Stage 1 - Decision Gate and Active-Plan Realignment
+
+Stage type: Decision / Planning
+Status: Pending
+
+User input required before this stage:
+- Yes
+
+Review stop after this stage:
+- Yes
+- Reason: The topology and execution-transfer defaults must be accepted before implementation.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: This stage defines the architectural direction for the rest of the plan.
+
+Goal:
+
+Surface and resolve the remaining decisions that control the Orchestrator + two Endpoints refactor. Confirm active-plan bookkeeping still
+leaves only one topology plan executable.
+
+Resolved decisions before this stage:
+
+- Durable role names: use `Orchestrator` and `Endpoint`.
+- Endpoint transport: use file-based endpoint job/result/progress artifacts by default.
+- Old active plan handling: move the old preparation plan and live-progress projection plan to `superseded/`, preserving useful notes.
+
+Decision points to surface:
+
+1. Role migration:
+   - Recommended: keep `master` as a temporary CLI/config compatibility alias while introducing `orchestrator`.
+   - Alternatives: hard rename immediately; keep both indefinitely.
+   - Exact answer needed: approve temporary alias strategy or choose alias lifetime.
+2. Endpoint pairing identity:
+   - Recommended: both FIREBIRD and AEGIS endpoints pair with the orchestrator, even when the FIREBIRD endpoint is local to the orchestrator machine.
+   - Alternatives: local FIREBIRD endpoint bypasses pairing; local endpoint starts in-process only.
+   - Exact answer needed: approve symmetric endpoint authorization or define a local exception.
+3. FIREBIRD endpoint process boundary:
+   - Recommended: start with a local adapter behind the endpoint contract for safer migration, then support a separate FIREBIRD endpoint process.
+   - Alternatives: require a separate FIREBIRD endpoint process immediately; keep FIREBIRD endpoint in-process permanently.
+   - Exact answer needed: approve local-adapter-first migration or choose another process boundary.
+4. Execution transfer direction:
+   - Recommended: source endpoint pushes to destination endpoint staging share, destination endpoint verifies/finalizes.
+   - Alternatives: destination endpoint pulls from source share; orchestrator brokers copy; keep orchestrator/master copy permanently.
+   - Exact answer needed: choose the execution transfer model before Stage 9.
+
+Affected files/classes:
+
+- `.ai/implementation-plans/superseded/2026-06-03-master-endpoint-preparation-parallelization-plan.md`
+- `.ai/implementation-plans/superseded/2026-05-31-live-progress-projection-plan.md`
+- `AegisSync.slnx` if plans are moved between active/superseded.
+- This plan.
+
+Concrete implementation steps:
+
+1. Ask the user to answer unresolved decision points above.
+2. Record accepted decisions in this plan.
+3. Verify the old preparation plan and live-progress plan are superseded and `AegisSync.slnx` bookkeeping is current.
+4. Confirm `.ai/implementation-plans/active/` contains only this plan unless the user explicitly introduced another active plan.
+5. Update `.ai/context/decisions.md` only in the later documentation stage unless the user explicitly asks for immediate durable ADR updates.
+
+Behavior that must remain unchanged:
+
+- No source-code behavior changes.
+- Existing tests and active changes remain untouched.
+
+Tests to add/update:
+
+- None.
+
+Verification commands or manual checks:
+
+```powershell
+git status --short --untracked-files=all
+git diff --check
+```
+
+Risks:
+
+- Running two topology plans concurrently will create contradictory work.
+- Hard renaming too early can break UI, CLI, and test fixtures before the replacement contracts exist.
+
+Rollback point:
+
+- Restore the old active plan status and keep this plan as planning-only if the topology direction is rejected.
+
+Stop/review criteria:
+
+- Stop until decision points are answered.
+
+Documentation impact:
+
+- Durable docs wait until later stages, but the decision log will need updates.
+
+Follow-on actions:
+
+- Stage 2 adds characterization tests around current role behavior.
+
+Completion criteria:
+
+- The user-approved topology and plan-bookkeeping decisions are recorded.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 2 - Characterize Current Master/Endpoint Runtime Behavior
+
+Stage type: Verification / Characterization
+Status: Pending
+
+User input required before this stage:
+- No, if Stage 1 decisions are complete.
+
+Review stop after this stage:
+- No
+
+Runner may continue automatically after this stage:
+- Yes, if characterization tests pass and no stale-plan contradiction appears.
+
+Goal:
+
+Lock down current behavior before renaming or moving ownership.
+
+Affected files/classes:
+
+- `tests/AegisSync.Service.Tests/`
+- `tests/AegisSync.Application.Tests/`
+- `tests/AegisSync.Presentation.Tests/`
+- `tests/AegisSync.Cli.Tests/`
+- Existing Stage 1 characterization tests from the superseded preparation plan.
+
+Concrete implementation steps:
+
+1. Add or identify tests proving `master` role currently owns:
+   - loopback HTTP control;
+   - wizard scan/preflight/plan tasks;
+   - file-based submit processing;
+   - destination-space and suspicious-plan gates;
+   - staged transfer and endpoint result polling;
+   - job recovery/reconciliation.
+2. Add or identify tests proving `endpoint` role currently owns:
+   - ready-marker authorization;
+   - optional restricted roots;
+   - staged payload verification/finalization;
+   - failed/abandoned artifacts;
+   - endpoint recovery.
+3. Add or identify tests proving WPF currently depends on `IMasterControlClient`.
+4. Add or identify tests proving CLI/service role parsing uses `master` and `endpoint`.
+5. Record any existing tests that already cover these behaviors in this plan.
+
+Behavior that must remain unchanged:
+
+- No production behavior changes.
+
+Tests to add/update:
+
+- Focused characterization tests only.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Characterization can become brittle if it asserts incidental names rather than behavior.
+
+Rollback point:
+
+- Remove only characterization tests added in this stage.
+
+Stop/review criteria:
+
+- Stop if current behavior differs materially from assumptions.
+
+Documentation impact:
+
+- None yet.
+
+Follow-on actions:
+
+- Stage 3 introduces neutral contracts.
+
+Completion criteria:
+
+- Current topology behavior is protected by tests or recorded as already protected.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 3 - Define Neutral Orchestrator and Endpoint Contracts
+
+Stage type: Implementation / Contract
+Status: Pending
+
+User input required before this stage:
+- No, if Stage 1 decisions are complete.
+
+Review stop after this stage:
+- Yes
+- Reason: Contract and artifact names affect later durable formats and all role wiring.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Review the contract before moving behavior onto it.
+
+Goal:
+
+Introduce Application-owned neutral contracts for orchestrator coordination and endpoint work without changing runtime behavior yet.
+
+Affected files/classes:
+
+- `src/AegisSync.Domain/`
+- `src/AegisSync.Application/Ports/`
+- `src/AegisSync.Application/Services/`
+- `tests/AegisSync.Domain.Tests/`
+- `tests/AegisSync.Application.Tests/`
+
+Concrete implementation steps:
+
+1. Add neutral role/value concepts only where they express durable meaning:
+   - orchestrator identity;
+   - endpoint identity;
+   - endpoint side/capability;
+   - endpoint operation kind/status;
+   - endpoint availability/failure classification.
+2. Add Application endpoint contracts for:
+   - preparation request/progress/result;
+   - endpoint manifest result;
+   - endpoint operation submission/status/cancel;
+   - endpoint artifact validation/import.
+3. Add orchestrator-level progress snapshot models for preparation and execution if current DTOs cannot safely represent the state.
+4. Keep `master`-named classes alive; adapt them later.
+5. Add tests for contract validation, failure classification, and endpoint operation status transitions.
+
+Behavior that must remain unchanged:
+
+- Existing service roles, HTTP endpoints, CLI commands, WPF flow, and artifact formats remain unchanged.
+
+Tests to add/update:
+
+- Domain/Application contract tests.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Adding too many models before behavior lands can create ceremony. Keep contracts narrow and tied to staged work.
+- Naming can leak UI wording into Application. Prefer semantic fields over display strings.
+
+Rollback point:
+
+- Remove new contract types if review rejects the abstraction.
+
+Stop/review criteria:
+
+- Stop if contracts imply endpoint policy decisions or arbitrary command execution.
+
+Documentation impact:
+
+- Record contract decisions later in ADR/docs.
+
+Follow-on actions:
+
+- Stage 4 adapts host role composition.
+
+Completion criteria:
+
+- Neutral contracts compile, tests pass, and current behavior remains unchanged.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 4 - Introduce Orchestrator Host Role with Master Compatibility Alias
+
+Stage type: Implementation / Migration
+Status: Pending
+
+User input required before this stage:
+- No, if alias strategy was approved in Stage 1.
+
+Review stop after this stage:
+- Conditional
+- Reason: Stop if command names or role labels need product review.
+
+Runner may continue automatically after this stage:
+- Yes, if compatibility tests pass and user-visible behavior is unchanged.
+
+Goal:
+
+Make the service host understand `orchestrator` as the durable role while preserving `master` as a compatibility alias.
+
+Affected files/classes:
+
+- `src/AegisSync.Service/Program.cs`
+- `src/AegisSync.Service/Roles/MasterHostedService.cs`
+- new or renamed role option classes if useful.
+- `tests/AegisSync.Service.Tests/`
+- `tests/AegisSync.Cli.Tests/` if role help/commands are tested.
+
+Concrete implementation steps:
+
+1. Add `orchestrator` role parsing.
+2. Route `master` and `orchestrator` to the same existing composition path initially.
+3. Introduce `OrchestratorServiceOptions` and `OrchestratorHostedService` as wrappers or aliases where safe.
+4. Keep current master-named internals until behavior migrates.
+5. Update health response to expose neutral role metadata while preserving compatibility fields if current clients need them.
+6. Add tests for `--role orchestrator`, `--role master`, and configuration-file role parsing.
+
+Behavior that must remain unchanged:
+
+- Existing `--role master` workflows still work.
+- Existing WPF client still connects.
+- Existing endpoint role still works.
+
+Tests to add/update:
+
+- Service host role parsing and health contract tests.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Health/status contract changes can break WPF or tests.
+- Premature renames can create noisy diffs.
+
+Rollback point:
+
+- Remove `orchestrator` alias and keep `master` role.
+
+Stop/review criteria:
+
+- Stop if user-facing role labels need a naming decision.
+
+Documentation impact:
+
+- CLI/service docs update later.
+
+Follow-on actions:
+
+- Stage 5 updates UI/control naming behind compatibility.
+
+Completion criteria:
+
+- `orchestrator` and `master` roles both start the existing orchestrator/master behavior.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 5 - Rename UI Control Boundary to Orchestrator Without Breaking WPF
+
+Stage type: Implementation / Presentation Boundary
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: UI/control contract naming is user-visible in docs and sometimes labels.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Review compatibility and naming before behavior migration.
+
+Goal:
+
+Move Presentation and Infrastructure control-boundary names from master-oriented terminology toward orchestrator terminology while preserving existing HTTP routes and WPF behavior.
+
+Affected files/classes:
+
+- `src/AegisSync.Application/Ports/IMasterControlClient.cs`
+- `src/AegisSync.Infrastructure/Control/HttpMasterControlClient.cs`
+- `src/AegisSync.Presentation/`
+- `src/AegisSync.Presentation.Wpf/`
+- `tests/AegisSync.Presentation.Tests/Fakes/FakeMasterControlClient.cs`
+- `tests/AegisSync.Service.Tests/MasterHttp*`
+
+Concrete implementation steps:
+
+1. Introduce `IOrchestratorControlClient` as the preferred Application port.
+2. Keep `IMasterControlClient` as a compatibility alias or adapter until all callers migrate.
+3. Introduce `HttpOrchestratorControlClient` while keeping route compatibility.
+4. Rename fake test clients incrementally or provide adapter fakes.
+5. Keep WPF command-line option `--master-url` as an alias while adding `--orchestrator-url` if needed.
+6. Update tests to prove old and new names work during migration.
+
+Behavior that must remain unchanged:
+
+- WPF UI behavior remains unchanged.
+- Existing `--master-url` launches still work.
+- Existing HTTP endpoints remain compatible.
+
+Tests to add/update:
+
+- Presentation tests for new control client abstraction.
+- WPF composition/argument tests if available.
+- Service HTTP contract tests remain green.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Broad rename churn can obscure behavior changes. Use adapters first, then cleanup later.
+
+Rollback point:
+
+- Keep `IMasterControlClient` and remove neutral aliases.
+
+Stop/review criteria:
+
+- Stop if labels or command-line aliases need user approval.
+
+Documentation impact:
+
+- CLI/WPF docs update later.
+
+Follow-on actions:
+
+- Stage 6 defines endpoint artifact protocol.
+
+Completion criteria:
+
+- Presentation depends on a neutral orchestrator control port or has a clear adapter path, and WPF behavior remains unchanged.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 6 - Define File-Based Endpoint Work Protocol v1
+
+Stage type: Implementation / Durable Artifact Contract
+Status: Pending
+
+User input required before this stage:
+- No, if file-based transport was confirmed in Stage 1.
+
+Review stop after this stage:
+- Yes
+- Reason: Endpoint work artifacts are durable safety-sensitive contracts.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Review schema, trust, failure, and cleanup behavior before endpoint execution.
+
+Goal:
+
+Generalize the current ready-marker/result folder model into a safe endpoint work protocol that can represent preparation, source-transfer, destination-verification/finalization, deep verification, status/progress, cancellation, failure, and abandonment.
+
+Affected files/classes:
+
+- `src/AegisSync.Domain/`
+- `src/AegisSync.Application/Services/EndpointJobLayout.cs`
+- `src/AegisSync.Application/Services/ReadyMarkerTrust.cs`
+- `src/AegisSync.Application/Services/EndpointService.cs`
+- `src/AegisSync.Application/Services/EndpointRecoveryService.cs`
+- `src/AegisSync.Infrastructure/Endpoint/`
+- `tests/AegisSync.Application.Tests/`
+- `tests/AegisSync.Infrastructure.Tests/`
+- `tests/AegisSync.Service.Tests/`
+
+Concrete implementation steps:
+
+1. Define endpoint work request/result/progress schemas with schema versions.
+2. Preserve current ready-marker execution as a supported work type or compatibility sub-protocol.
+3. Rename trust concepts from trusted master to trusted orchestrator in new artifacts while retaining old field compatibility where needed.
+4. Define file-based progress heartbeat/state artifacts that do not use time-based stale decisions for safety.
+5. Define explicit failure categories:
+   - unavailable/no valid response;
+   - explicit endpoint failure;
+   - invalid/untrusted response;
+   - cancelled;
+   - abandoned/recovered.
+6. Define cleanup ownership markers for orchestrator/endpoint work artifacts.
+7. Add artifact reader/writer tests, malformed artifact tests, signature tests, and compatibility tests.
+
+Behavior that must remain unchanged:
+
+- Existing ready markers and endpoint results remain readable.
+- Current staged execution still works.
+- Endpoint authorization remains fail-closed.
+
+Tests to add/update:
+
+- Artifact round-trip tests.
+- Malformed/unsigned/wrong-identity rejection tests.
+- Backward compatibility tests for current ready-marker artifacts.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Durable format changes can break real artifacts. Keep versioned compatibility.
+- Endpoint work requests can accidentally become arbitrary command execution. Restrict operation kinds and fields.
+
+Rollback point:
+
+- Keep current ready-marker protocol and defer generalized endpoint work.
+
+Stop/review criteria:
+
+- Stop if schema, signature, or failure semantics are unclear.
+
+Documentation impact:
+
+- Requires later architecture and safety docs.
+
+Follow-on actions:
+
+- Stage 7 implements a FIREBIRD endpoint adapter.
+
+Completion criteria:
+
+- Endpoint work protocol v1 is defined, tested, and compatible with current staged execution.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 7 - Implement FIREBIRD Endpoint Worker Behind the Endpoint Contract
+
+Stage type: Implementation
+Status: Pending
+
+User input required before this stage:
+- Conditional. Ask if Stage 1 did not resolve whether local FIREBIRD endpoint may start as in-process or must be a separate process.
+
+Review stop after this stage:
+- Conditional
+- Reason: Stop if local endpoint authorization or process boundary semantics differ from Stage 1 decisions.
+
+Runner may continue automatically after this stage:
+- Yes, if tests pass and behavior remains compatible.
+
+Goal:
+
+Make FIREBIRD-local filesystem work available through the same endpoint worker contract used by AEGIS, without changing user-visible behavior yet.
+
+Affected files/classes:
+
+- `src/AegisSync.Application/Ports/`
+- `src/AegisSync.Application/Services/ScanService.cs`
+- `src/AegisSync.Application/Services/WizardEngineService.cs`
+- `src/AegisSync.Infrastructure/FileSystem/FileSystemReader.cs`
+- `src/AegisSync.Infrastructure/Hashing/StreamingSha256HashCalculator.cs`
+- `src/AegisSync.Service/Program.cs`
+- `tests/AegisSync.Application.Tests/`
+- `tests/AegisSync.Infrastructure.Tests/`
+- `tests/AegisSync.Service.Tests/`
+
+Concrete implementation steps:
+
+1. Implement a local endpoint worker adapter for FIREBIRD local roots.
+2. Support file stats, ordered enumeration, hashing, and manifest writing through endpoint preparation contracts.
+3. Preserve deterministic root and file ordering.
+4. Ensure local endpoint work still uses cancellation tokens and streaming file operations.
+5. Add tests that compare direct scan results and FIREBIRD endpoint-worker scan results for the same root.
+6. Keep current wizard/master scan route operational for compatibility.
+
+Behavior that must remain unchanged:
+
+- Current WPF prepare flow still works.
+- Current scan CLI/HTTP behavior still works.
+
+Tests to add/update:
+
+- Endpoint-worker local preparation tests.
+- Compatibility tests against current `ScanService`.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Local adapter can become a hidden master-only path if it does not use the same endpoint contract.
+
+Rollback point:
+
+- Keep direct `ScanService` calls and remove the local endpoint adapter.
+
+Stop/review criteria:
+
+- Stop if local endpoint authorization or process isolation contradicts the accepted topology.
+
+Documentation impact:
+
+- Document later as migration detail.
+
+Follow-on actions:
+
+- Stage 8 implements endpoint-symmetric preparation.
+
+Completion criteria:
+
+- FIREBIRD local preparation can be performed through endpoint worker contracts while current behavior remains compatible.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 8 - Implement Endpoint-Symmetric Run-Level Preparation
+
+Stage type: Implementation / Verification
+Status: Pending
+
+User input required before this stage:
+- No, if prior contracts were approved.
+
+Review stop after this stage:
+- Yes
+- Reason: This replaces the old master-special preparation topology.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Review endpoint-local preparation behavior before execution refactor.
+
+Goal:
+
+Implement run-level preparation where the orchestrator delegates LEFT preparation to the FIREBIRD endpoint and RIGHT preparation to the AEGIS endpoint, imports manifests, builds plans, and exposes a UI-neutral run-level progress snapshot.
+
+Affected files/classes:
+
+- `src/AegisSync.Application/Services/`
+  - new `RunPreparationDirector`
+  - `WizardTaskService`
+  - `WizardEngineService`
+  - `PreflightService`
+  - compare/plan services.
+- `src/AegisSync.Service/Http/`
+- `src/AegisSync.Presentation/ViewModels/NewJobWizardViewModel.cs`
+- `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+- Tests across Application, Service, Presentation.
+
+Concrete implementation steps:
+
+1. Create an Application-owned `RunPreparationDirector`.
+2. Submit one preparation request per endpoint per run containing all relevant roots.
+3. Track endpoint stats, producer completion, hash consumer completion, manifest durability, errors, and cancellation.
+4. Import endpoint manifests into orchestrator scratch after validation.
+5. Build per-pair plans and one combined review plan from imported manifests.
+6. Expose preparation snapshots through the orchestrator control channel.
+7. Update WPF to observe preparation snapshots instead of driving pair-serial scan/preflight/plan loops.
+8. Preserve current review UI and approval mapping.
+9. Add tests for:
+   - both endpoints participate;
+   - slow endpoint is reported as running, not unavailable;
+   - endpoint unavailable fails visibly;
+   - explicit endpoint failure fails visibly;
+   - invalid endpoint result fails closed;
+   - no pair 2 visual phase;
+   - no progress rollback.
+
+Behavior that must remain unchanged:
+
+- Plan review remains combined.
+- Per-pair manifests and plan artifacts remain inspectable.
+- Destination files are not modified during preparation.
+
+Tests to add/update:
+
+- Application preparation director tests.
+- Service endpoint-preparation contract tests.
+- Presentation run-level preparation tests.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- WPF state assumptions may still depend on pair-loop orchestration.
+- Endpoint progress artifacts can be over-polled or under-specified.
+
+Rollback point:
+
+- Keep old wizard pair-serial preparation route as a temporary fallback until run-level preparation passes.
+
+Stop/review criteria:
+
+- Stop if endpoint preparation cannot be made fail-closed and inspectable.
+
+Documentation impact:
+
+- Architecture/progress docs must update later.
+
+Follow-on actions:
+
+- Stage 9 adapts execution scheduling contracts.
+
+Completion criteria:
+
+- A multi-pair job prepares through two endpoint workers and reaches combined plan review.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 9 - Define Endpoint-Symmetric Execution Contract
+
+Stage type: Decision / Implementation
+Status: Pending
+
+User input required before this stage:
+- Yes, unless Stage 1 already selected the execution transfer model.
+
+Review stop after this stage:
+- Yes
+- Reason: Execution transfer is safety-sensitive and changes runtime ownership.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Review before changing copy/finalization behavior.
+
+Goal:
+
+Define the execution contract for orchestrator-coordinated, endpoint-performed copy/verify/finalize work while preserving plan-before-execution, destination-space proof, suspicious-plan gates, source stability proof, and endpoint-local finalization.
+
+Decision point to surface if unresolved:
+
+- Which transfer model should be implemented?
+  - Recommended: source endpoint pushes bytes to destination endpoint staging share, while computing source hash/stability proof.
+  - Alternative: destination endpoint pulls from source share.
+  - Alternative: keep orchestrator as transfer actor temporarily.
+
+Affected files/classes:
+
+- `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
+- `src/AegisSync.Application/Services/ResumableStagedExecutor.cs`
+- `src/AegisSync.Application/Services/MasterStagingService.cs`
+- `src/AegisSync.Application/Services/MasterPlanSubmissionService.cs`
+- endpoint work contracts from Stage 6.
+- tests across Application and Service.
+
+Concrete implementation steps:
+
+1. Define endpoint execution work types:
+   - source proof / source-read stability;
+   - stage payload to destination staging;
+   - destination verify staged payload;
+   - destination finalize;
+   - cancellation/failure.
+2. Define orchestrator job state transitions for endpoint-performed work.
+3. Preserve destination-space proof before execution dispatch.
+4. Preserve plan checksum proof and source metadata/checksum proof before staging.
+5. Preserve ready-marker/finalization semantics or replace them with an equivalent versioned endpoint work marker.
+6. Add tests for contract validation and state transitions without changing production copy behavior yet.
+
+Behavior that must remain unchanged:
+
+- Current sequential staged execution still works.
+- Current endpoint ready-marker finalization still works.
+
+Tests to add/update:
+
+- Application execution contract tests.
+- Failure-state and cancellation-state tests.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Execution contracts can accidentally let endpoints decide policy. Keep endpoints as workers only.
+- Transfer permissions can become unclear between source and destination shares.
+
+Rollback point:
+
+- Keep existing `StagedTransferExecutor` as the only execution path.
+
+Stop/review criteria:
+
+- Stop if transfer direction or destination-space proof integration is unresolved.
+
+Documentation impact:
+
+- Execution topology docs must update later.
+
+Follow-on actions:
+
+- Stage 10 implements execution migration.
+
+Completion criteria:
+
+- Endpoint-symmetric execution contract is defined and tested without breaking current execution.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 10 - Migrate Execution to Orchestrator-Coordinated Endpoint Work
+
+Stage type: Implementation / Verification
+Status: Pending
+
+User input required before this stage:
+- No, if Stage 9 contract was approved.
+
+Review stop after this stage:
+- Yes
+- Reason: This changes safety-sensitive copy/verification/finalization ownership.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Review execution artifacts and failure behavior before cleanup/renaming.
+
+Goal:
+
+Move copy/update execution from master-as-transfer-actor to orchestrator-coordinated endpoint work, preserving all safety invariants.
+
+Affected files/classes:
+
+- Execution services and endpoint services named in Stage 9.
+- `src/AegisSync.Service/Roles/`
+- `src/AegisSync.Service/Program.cs`
+- Service and Application tests.
+
+Concrete implementation steps:
+
+1. Keep existing sequential execution as compatibility baseline.
+2. Implement endpoint-symmetric execution behind an opt-in or feature flag if needed.
+3. Have the orchestrator create durable job/action events for endpoint dispatch, source staging/proof, destination verification, finalization, and failures.
+4. Have source endpoint perform source-local read/hash/stability proof and stage payload according to the chosen transfer model.
+5. Have destination endpoint verify and finalize locally.
+6. Have the orchestrator reconcile endpoint result artifacts into job state.
+7. Add failure tests for:
+   - source changed during read;
+   - endpoint unavailable;
+   - explicit endpoint failure;
+   - invalid endpoint result;
+   - destination verification mismatch;
+   - finalization failure;
+   - cancellation.
+8. Preserve current reports and user-visible job status semantics.
+
+Behavior that must remain unchanged:
+
+- Execution requires reviewed/approved plans.
+- Destination-space proof remains hard gate.
+- Suspicious-plan guard remains hard/escalation gate.
+- Finalization requires destination-local checksum success.
+
+Tests to add/update:
+
+- Application execution workflow tests.
+- Service integration tests.
+- Report/recovery tests for new event sequence.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Highest-risk stage in the plan.
+- Incorrect transfer ownership could weaken source proof, destination finalization, or recovery.
+
+Rollback point:
+
+- Disable endpoint-symmetric execution and keep old staged executor.
+
+Stop/review criteria:
+
+- Stop if any safety checklist item is unresolved.
+
+Documentation impact:
+
+- Major architecture docs update required later.
+
+Follow-on actions:
+
+- Stage 11 updates progress/ETA and setup cleanup for new topology.
+
+Completion criteria:
+
+- A reviewed plan can execute through orchestrator-coordinated endpoint work with truthful artifacts and passing tests.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 11 - Update Progress, ETA, Reports, and Setup Cleanup
+
+Stage type: Implementation / Verification
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Conditional
+- Reason: Stop if user-visible progress wording needs review.
+
+Runner may continue automatically after this stage:
+- Yes, if wording remains consistent with prior UI direction and tests pass.
+
+Goal:
+
+Align progress/ETA/report/cleanup surfaces with the orchestrator + endpoint topology.
+
+Affected files/classes:
+
+- Application progress snapshot services.
+- Report builder/writers.
+- Setup cleanup services.
+- WPF ViewModels/views.
+- Tests across Application, Presentation, Service.
+
+Concrete implementation steps:
+
+1. Aggregate progress from FIREBIRD and AEGIS endpoint work into orchestrator snapshots.
+2. Keep ETA cautious and model-specific.
+3. Update reports to identify orchestrator and endpoint workers without overexposing internal IDs in primary UI text.
+4. Update setup cleanup preview to include orchestrator artifacts and both endpoint artifact roots.
+5. Preserve `Clear setup` source/destination safety.
+6. Add tests for progress aggregation, report metadata, cleanup preview, and UI formatting.
+
+Behavior that must remain unchanged:
+
+- WPF displays, but does not calculate, progress/ETA.
+- Reports remain inspectable Markdown/JSON.
+- Cleanup remains previewed and conservative.
+
+Tests to add/update:
+
+- Application progress tests.
+- Report writer tests.
+- Setup cleanup tests.
+- Presentation formatting tests.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Progress can become noisy if endpoint details leak directly to WPF.
+- Cleanup can become unsafe if new endpoint roots are not marker-proven.
+
+Rollback point:
+
+- Keep old progress/report fields while adding neutral endpoint metadata.
+
+Stop/review criteria:
+
+- Stop if progress wording or cleanup categories need user approval.
+
+Documentation impact:
+
+- UI behavior and artifact docs update later.
+
+Follow-on actions:
+
+- Stage 12 updates recovery/cancellation.
+
+Completion criteria:
+
+- Orchestrator snapshots, reports, and setup cleanup reflect the new topology without weakening existing behavior.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 12 - Refactor Recovery, Reconciliation, Cancellation, and Pause/Resume
+
+Stage type: Implementation / Verification
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: Recovery/cancellation semantics are safety-sensitive.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Review explicit durable-state behavior before public migration.
+
+Goal:
+
+Make restart recovery, reconciliation, cancellation, pause/resume, failed/abandoned artifacts, and no-time-based state rules work across orchestrator plus two endpoints.
+
+Affected files/classes:
+
+- `MasterJobRecoveryService` -> orchestrator equivalent.
+- `MasterJobReconciliationService` -> orchestrator equivalent.
+- `EndpointRecoveryService`
+- `EndpointRunner`
+- job/action event models.
+- endpoint operation registry/artifacts.
+- tests across Application and Service.
+
+Concrete implementation steps:
+
+1. Rename and adapt recovery/reconciliation services to orchestrator terminology.
+2. Reconcile endpoint results from both FIREBIRD and AEGIS endpoint roots.
+3. Preserve no-time-based stale classification.
+4. Ensure cancellation propagates to endpoint work requests and is recorded durably.
+5. Ensure pause/resume remains orchestrator-owned and does not require endpoints to decide policy.
+6. Add restart recovery tests for:
+   - orchestrator restart;
+   - FIREBIRD endpoint restart;
+   - AEGIS endpoint restart;
+   - endpoint completed result missed by orchestrator;
+   - abandoned work;
+   - invalid/untrusted artifacts.
+
+Behavior that must remain unchanged:
+
+- Job-level resume remains supported.
+- Interrupted file transfers may be redone from the beginning.
+- Terminal states remain `Completed`, `Failed`, and `Cancelled`.
+
+Tests to add/update:
+
+- Application recovery tests.
+- Service recovery integration tests.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+```
+
+Risks:
+
+- Recovery can synthesize false success if endpoint artifacts are not validated correctly.
+- Cancellation can leave orphaned endpoint work if not represented explicitly.
+
+Rollback point:
+
+- Keep old recovery path for old staged executor until new recovery tests pass.
+
+Stop/review criteria:
+
+- Stop if any recovery path relies on file age/time thresholds.
+
+Documentation impact:
+
+- Resume/recovery design docs update later.
+
+Follow-on actions:
+
+- Stage 13 migrates CLI/service UX.
+
+Completion criteria:
+
+- Restart/cancellation/reconciliation are truthful across orchestrator and two endpoints.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 13 - Migrate CLI, Service Launch, and Compatibility Aliases
+
+Stage type: Implementation / Public Surface
+Status: Pending
+
+User input required before this stage:
+- Conditional. Ask if compatibility alias lifetime was not settled in Stage 1.
+
+Review stop after this stage:
+- Yes
+- Reason: Public command names and startup docs change.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Review public surface before documentation closure.
+
+Goal:
+
+Expose the orchestrator/two-endpoint topology through CLI, service-host commands, launch profiles, and WPF command-line options while retaining approved compatibility aliases.
+
+Affected files/classes:
+
+- `src/AegisSync.Service/Program.cs`
+- `src/AegisSync.Service.Endpoint/`
+- `src/AegisSync.Cli/`
+- `src/AegisSync.Presentation.Wpf/`
+- `AegisSync.slnLaunch`
+- tests across CLI, Service, WPF.
+
+Concrete implementation steps:
+
+1. Add or finalize `--role orchestrator`.
+2. Keep or deprecate `--role master` according to Stage 1 decision.
+3. Add endpoint launch profiles for FIREBIRD and AEGIS roles as needed.
+4. Add WPF `--orchestrator-url` while retaining `--master-url` alias if approved.
+5. Rename CLI helper commands from `master ...` to `orchestrator ...` where needed, with aliases if approved.
+6. Update tests for help text, parsing, launch profiles, and compatibility.
+
+Behavior that must remain unchanged:
+
+- Existing documented commands continue during the compatibility window.
+- WPF can still connect through existing arguments.
+
+Tests to add/update:
+
+- CLI parser tests.
+- Service parser tests.
+- WPF argument/composition tests if available.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+$env:AEGISSYNC_RUN_UI_TESTS='1'; dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false -p:OutDir=C:\Tmp\AegisSyncWpfTests\ -m:1; Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
+```
+
+Risks:
+
+- Public command churn can confuse users if docs lag.
+- WPF tests may require temp output due locked app binaries.
+
+Rollback point:
+
+- Keep aliases and defer removing old names.
+
+Stop/review criteria:
+
+- Stop if command names or aliases need user acceptance.
+
+Documentation impact:
+
+- CLI and project guide docs must update.
+
+Follow-on actions:
+
+- Stage 14 review.
+
+Completion criteria:
+
+- Public startup/control surfaces support the new topology and compatibility strategy.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 14 - Code Review and Architecture Review
+
+Stage type: Review
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: Whole-solution topology changes require explicit review disposition.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: High-severity findings may require owner decisions.
+
+Goal:
+
+Review the implemented topology for safety, layering, endpoint trust, runtime boundaries, durable artifacts, recovery, cancellation, progress ownership, and UI boundaries.
+
+Affected files/classes:
+
+- All files changed by Stages 1-13.
+
+Concrete implementation steps:
+
+1. Use `.ai/skills/code-review.md`.
+2. Use `.ai/skills/architecture-review.md`.
+3. Check dependency direction.
+4. Check orchestrator owns policy and endpoints own local work only.
+5. Check endpoint operations are not arbitrary remote commands.
+6. Check trust/pairing and optional restricted-path policy are enforced before endpoint I/O.
+7. Check progress/ETA remains Application/orchestrator-owned.
+8. Check WPF only observes/controls.
+9. Check all durable artifacts are versioned, inspectable, validated, and fail-closed.
+10. Resolve accepted findings or record explicit deferrals.
+
+Behavior that must remain unchanged:
+
+- Review-only unless fixes are accepted.
+
+Tests to add/update:
+
+- Tests for accepted findings.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test AegisSync.slnx -nodeReuse:false
+```
+
+Risks:
+
+- Review may uncover that an endpoint contract is too broad or that execution migration should be split further.
+
+Rollback point:
+
+- Disable new endpoint-symmetric execution while preserving preparation and compatibility.
+
+Stop/review criteria:
+
+- Stop if unresolved high-severity safety, topology, artifact, or recovery findings remain.
+
+Documentation impact:
+
+- Review findings drive Stage 15.
+
+Follow-on actions:
+
+- Stage 15 integrated verification and documentation refresh.
+
+Completion criteria:
+
+- No unresolved high-severity architecture or code-review findings remain.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 15 - Integrated Verification, Documentation Refresh, and Plan Closure
+
+Stage type: Verification / Documentation / Cleanup
+Status: Pending
+
+User input required before this stage:
+- Conditional. Ask if manual topology setup needs machine-specific paths, credentials, or service account choices.
+
+Review stop after this stage:
+- Yes
+- Reason: This is the closure stage.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: User acceptance and final manual test remain required.
+
+Goal:
+
+Verify the complete topology and update durable docs/context so the repository source of truth matches the implemented Orchestrator + two Endpoints architecture.
+
+Affected files/classes:
+
+- `README.md`
+- `docs/PROJECT-GUIDE.md`
+- `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-Design.md`
+- `docs/AegisSync-Requirements.md`
+- `docs/AegisSync-ImplementationPlan.md`
+- `docs/AegisSync-CliReference.md`
+- `docs/AegisSync-Performance-Evaluation-Design.md`
+- `docs/AegisSync-UIBehaviour.md`
+- `.ai/context/architecture.md`
+- `.ai/context/decisions.md`
+- `.ai/context/progress.md`
+- `.ai/context/HANDOFF.md`
+- `.ai/standards/service-and-job-design.md` if standards terminology changes.
+- Active/superseded implementation plan folders and `AegisSync.slnx`.
+
+Concrete implementation steps:
+
+1. Run full relevant automated verification.
+2. Run or document a local three-role topology smoke test:
+   - orchestrator;
+   - FIREBIRD endpoint;
+   - AEGIS endpoint.
+3. Inspect orchestrator and endpoint artifacts.
+4. Use `.ai/skills/documentation-refresh.md`.
+5. Update architecture docs and ADR decisions from Master/Endpoint to Orchestrator/Endpoint where implementation now supports it.
+6. Update CLI/service startup commands and compatibility notes.
+7. Update final user test instructions with exact implemented commands and artifact paths.
+8. Confirm superseded-plan bookkeeping still matches `.ai/implementation-plans/superseded/` and `AegisSync.slnx`.
+9. Recommend moving this plan to completed only after user acceptance.
+
+Behavior that must remain unchanged:
+
+- Documentation-only unless verification finds defects.
+
+Tests to add/update:
+
+- Regression tests only for defects found during verification.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+$env:AEGISSYNC_RUN_UI_TESTS='1'; dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false -p:OutDir=C:\Tmp\AegisSyncWpfTests\ -m:1; Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false -m:1
+rg -n "master service|Master Service|trusted master|IMasterControlClient|HttpMasterControlClient" README.md docs .ai src tests
+git diff --check
+```
+
+Risks:
+
+- Documentation can overstate topology if compatibility master aliases remain.
+- WPF tests can fail due locked output files; use temp output and sequential execution.
+
+Rollback point:
+
+- Revert inaccurate documentation edits or keep docs explicit about transitional compatibility.
+
+Stop/review criteria:
+
+- Stop if docs and implementation disagree.
+- Stop if integrated topology cannot be tested and remaining risk is high.
+
+Documentation impact:
+
+- This is the documentation stage.
+
+Follow-on actions:
+
+- Move plan to completed after user acceptance.
+
+Completion criteria:
+
+- Automated verification passes, docs match implementation, final manual test instructions are concrete, and superseded plans are cleaned up.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+## Overall Verification Strategy
+
+Automated verification:
+
+- Domain tests for role/identity/status value concepts.
+- Application tests for orchestrator contracts, endpoint contracts, preparation, execution, progress, safety gates, cancellation, and recovery.
+- Infrastructure tests for endpoint artifact readers/writers, manifest import, JSON/JSONL compatibility, filesystem endpoint workers, and HTTP control client adapters.
+- Service tests for orchestrator role parsing, endpoint role parsing, loopback HTTP contracts, endpoint job processing, recovery, and compatibility aliases.
+- CLI tests for service/role command names and aliases.
+- Presentation tests for orchestrator control abstraction, run-level preparation, progress display, plan review, and retained run details.
+- WPF tests for startup/composition and key UI workflows when enabled.
+
+Manual verification:
+
+- Start orchestrator + FIREBIRD endpoint + AEGIS endpoint.
+- Prepare a two-folder-pair named job.
+- Confirm both endpoints produce local preparation artifacts.
+- Confirm orchestrator imports manifests and builds combined review.
+- Execute a small approved copy plan.
+- Confirm destination-local verification/finalization and final report.
+- Run endpoint unavailable, explicit failure, invalid artifact, and cancellation scenarios where practical.
+
+Do not claim verification passed unless it was actually run.
+
+## Risks and Rollback Points
+
+Highest risks:
+
+- Execution transfer ownership can weaken safety if source proof, destination verification, or ready-marker semantics are mishandled.
+- Endpoint work contracts can become too broad and resemble arbitrary remote command execution.
+- Recovery across orchestrator plus two endpoints can synthesize false success if endpoint artifacts are not validated fail-closed.
+- Broad renaming can create noisy diffs and hide behavior changes.
+- Documentation may lag transitional compatibility aliases.
+
+Rollback strategy:
+
+- Keep current master/asymmetric execution path until endpoint-symmetric execution passes tests.
+- Introduce neutral contracts first, then move behavior behind them.
+- Preserve `master` compatibility aliases until the replacement public surfaces are tested and documented.
+- Use feature flags or parallel services for execution migration if needed.
+- Make each stage independently testable and revertible.
+
+## Documentation Impact
+
+This plan will require a major documentation refresh after implementation:
+
+- System architecture changes from UI + Master + Endpoint to UI + Orchestrator + Endpoint + Endpoint.
+- Requirements terminology must distinguish Orchestrator from Endpoint.
+- Design docs must state endpoints are symmetric local workers that do not decide sync policy.
+- CLI reference must document `orchestrator` role and compatibility aliases.
+- Performance design must model two endpoint workers and orchestrator aggregation.
+- UI behavior docs must call the backend control surface Orchestrator where appropriate.
+- `.ai/context` and standards must be updated to avoid reintroducing master-special assumptions.
+
+## Open Questions
+
+1. Should `master` remain as a temporary compatibility alias or be removed once `orchestrator` is implemented?
+   - Suggested default: temporary compatibility alias until docs, tests, and user startup habits migrate.
+2. Should the FIREBIRD endpoint be a separate process from the beginning, or may it first be an in-process/local adapter behind the endpoint contract?
+   - Suggested default: start with a local adapter for safe migration, then support a separate FIREBIRD endpoint process.
+3. Should the local FIREBIRD endpoint require symmetric pairing/trust?
+   - Suggested default: yes for the durable endpoint protocol, with an in-process adapter exception only while migrating.
+4. Which execution transfer model should endpoint-symmetric execution use?
+   - Suggested default: source endpoint pushes to destination endpoint staging share while computing source hash/stability proof; destination endpoint verifies/finalizes.
+
+## Resolved Bookkeeping Decisions
+
+- 2026-06-04: The old master/endpoint preparation plan was moved to `superseded/`; keep its Stage 1 characterization notes as input to
+  this plan.
+- 2026-06-04: The live-progress projection plan was moved to `superseded/`; carry forward useful progress-projection ideas into this
+  plan's progress, execution, and recovery stages.
+- 2026-06-04: The durable role names are `Orchestrator` and `Endpoint`.
+- 2026-06-04: File-based endpoint job/result/progress artifacts remain the default endpoint transport.
+
+## Completion Log
+
+- 2026-06-04: Created new active refactor plan after user proposed splitting the current Master role into a true Orchestrator plus two symmetric Endpoints.
+- 2026-06-04: Updated plan bookkeeping for immediate execution: older active plans moved to `superseded/`, leaving this as the only active plan.
