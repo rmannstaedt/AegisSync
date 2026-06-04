@@ -112,6 +112,15 @@ orchestrator coordinates transfer and verification while endpoints perform local
 
 - Use file-based endpoint job/result/progress artifacts by default. Avoid endpoint HTTP/HTTPS because it adds firewall, TLS/certificate,
   discovery, and remote API surface complexity.
+- Keep current `master` command/config/control names as temporary compatibility aliases while introducing `orchestrator` names. Do not
+  remove old public names inside this topology refactor unless a later explicit cleanup plan says to.
+- Start the FIREBIRD endpoint as a local adapter behind the endpoint contract for the first migration path, then add support for a
+  separate FIREBIRD endpoint process after the contract is stable.
+- Require symmetric trusted-orchestrator authorization for durable endpoint protocol work. The temporary in-process/local FIREBIRD
+  adapter may use an internal trusted identity while it is not an externally addressable endpoint process.
+- Use the source-endpoint-push execution model: the source endpoint reads the source file, writes to the destination endpoint staging
+  share, and computes source hash/stability proof; the destination endpoint verifies and finalizes locally; the orchestrator
+  coordinates durable state and progress.
 - Treat "endpoint-local preparation unavailable" as an explicit unavailable/unsafe/unsupported/failed condition, not as "late." Slow
   endpoint progress is still running and should be waited on with progress/cancellation.
 - Distinguish endpoint failure categories:
@@ -212,9 +221,7 @@ Endpoint service: AEGIS
 
 ### Execution
 
-The target execution model should be endpoint-symmetric, but the exact transfer direction is a decision gate.
-
-Recommended default:
+The selected target execution model is endpoint-symmetric source push:
 
 ```text
 source endpoint reads source file and writes to destination endpoint staging share
@@ -223,16 +230,9 @@ orchestrator coordinates, persists state, and aggregates progress/results
 ```
 
 This preserves the current SMB/file-based operational style, avoids endpoint HTTP, and lets the endpoint that owns the source prove
-source stability while the endpoint that owns the destination proves received content/finalization.
-
-Alternative execution model:
-
-```text
-destination endpoint pulls from a source endpoint-visible share
-```
-
-This may reduce source endpoint write privileges to destination staging but requires different share/permission assumptions and should be
-decided explicitly before execution stages.
+source stability while the endpoint that owns the destination proves received content/finalization. If implementation evidence shows this
+model cannot satisfy destination-space proof, trust, or permission constraints, the runner must stop and surface that as a material
+deviation.
 
 ## Correct Ownership / Boundary
 
@@ -414,10 +414,11 @@ Post-completion user test: mandatory.
 
 ## Runner State
 
-Next stage: Stage 1 - Decision Gate and Active-Plan Realignment
-Last runner update: 2026-06-04 / Plan created by refactor-planning for the Orchestrator + two Endpoints topology.
+Next stage: Stage 2 - Characterize Current Master/Endpoint Runtime Behavior
+Last runner update: 2026-06-04 / Stage 1 completed by plan-readiness update: avoidable decisions were resolved, superseded-plan
+bookkeeping was confirmed, and the plan is ready for plan-runner execution with minimal user input.
 
-Stage 1 status: Pending
+Stage 1 status: Completed
 Stage 2 status: Pending
 Stage 3 status: Pending
 Stage 4 status: Pending
@@ -436,68 +437,60 @@ Stage 15 status: Pending
 Notes:
 
 - This is a topology refactor for the whole solution. It should be run with `plan-runner`, one stage at a time.
-- Decision points must be surfaced before implementation stages that depend on them.
-- Prefer compatibility aliases during migration. Do not remove current user-facing commands until replacement commands pass tests and docs are updated.
+- No unresolved upfront decisions remain. The runner should use the durable decisions in this plan as implementation defaults.
+- Prefer compatibility aliases during migration. Do not remove current user-facing commands inside this plan; any later cleanup belongs in
+  a separate explicit cleanup plan.
 
-## Review Stop Points
+## Conditional Stop Points
 
-- Stop after Stage 1 because topology and execution-transfer decisions affect the whole plan.
-- Stop after Stage 3 because endpoint artifact contracts and trust terms become durable.
-- Stop after Stage 5 because UI/control contracts and compatibility aliases affect user-visible behavior.
-- Stop after Stage 8 because endpoint-local preparation changes runtime behavior and artifact flow.
-- Stop after Stage 10 because execution ownership changes safety-sensitive transfer behavior.
-- Stop after Stage 12 because recovery/cancellation semantics must be reviewed.
-- Stop after Stage 13 because CLI/service role migration changes public commands and docs.
-- Stop after Stage 14 for code and architecture review findings.
-- Stop after Stage 15 before documentation closure and final active/completed plan bookkeeping.
+These are not generic approval gates. The runner should continue automatically after a stage when verification passes, the implementation
+matches this plan, and no concrete blocking action exists.
+
+- Stop if implementation evidence contradicts the accepted topology, transfer model, compatibility-alias strategy, or endpoint trust
+  model.
+- Stop if a stage introduces a new public command/label, durable artifact shape, safety behavior, or endpoint permission requirement not
+  covered by this plan.
+- Stop if verification fails, cannot be run for a risky stage, or finds unresolved safety, topology, artifact, recovery, or dependency
+  direction issues.
+- Stop if local/manual topology setup needs real machine-specific paths, credentials, service accounts, or sandbox permissions that the
+  runner cannot infer.
+- Do not stop for optional review-only summaries when tests pass and the next stage is clear.
 
 ## Implementation Stages
 
 ### Stage 1 - Decision Gate and Active-Plan Realignment
 
 Stage type: Decision / Planning
-Status: Pending
+Status: Completed
 
 User input required before this stage:
-- Yes
+- No
 
 Review stop after this stage:
-- Yes
-- Reason: The topology and execution-transfer defaults must be accepted before implementation.
+- No
+- Reason: Upfront decisions have been resolved in this plan.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: This stage defines the architectural direction for the rest of the plan.
+- Yes
+- Reason: No blocking decision remains; proceed to characterization.
 
 Goal:
 
-Surface and resolve the remaining decisions that control the Orchestrator + two Endpoints refactor. Confirm active-plan bookkeeping still
-leaves only one topology plan executable.
+Confirm the Orchestrator + two Endpoints refactor is ready for execution with no avoidable upfront user prompts. Confirm active-plan
+bookkeeping still leaves only one topology plan executable.
 
-Resolved decisions before this stage:
+Resolved decisions:
 
 - Durable role names: use `Orchestrator` and `Endpoint`.
 - Endpoint transport: use file-based endpoint job/result/progress artifacts by default.
 - Old active plan handling: move the old preparation plan and live-progress projection plan to `superseded/`, preserving useful notes.
-
-Decision points to surface:
-
-1. Role migration:
-   - Recommended: keep `master` as a temporary CLI/config compatibility alias while introducing `orchestrator`.
-   - Alternatives: hard rename immediately; keep both indefinitely.
-   - Exact answer needed: approve temporary alias strategy or choose alias lifetime.
-2. Endpoint pairing identity:
-   - Recommended: both FIREBIRD and AEGIS endpoints pair with the orchestrator, even when the FIREBIRD endpoint is local to the orchestrator machine.
-   - Alternatives: local FIREBIRD endpoint bypasses pairing; local endpoint starts in-process only.
-   - Exact answer needed: approve symmetric endpoint authorization or define a local exception.
-3. FIREBIRD endpoint process boundary:
-   - Recommended: start with a local adapter behind the endpoint contract for safer migration, then support a separate FIREBIRD endpoint process.
-   - Alternatives: require a separate FIREBIRD endpoint process immediately; keep FIREBIRD endpoint in-process permanently.
-   - Exact answer needed: approve local-adapter-first migration or choose another process boundary.
-4. Execution transfer direction:
-   - Recommended: source endpoint pushes to destination endpoint staging share, destination endpoint verifies/finalizes.
-   - Alternatives: destination endpoint pulls from source share; orchestrator brokers copy; keep orchestrator/master copy permanently.
-   - Exact answer needed: choose the execution transfer model before Stage 9.
+- Role migration: keep `master` as a temporary CLI/config compatibility alias while introducing `orchestrator`; do not remove the alias
+  in this plan.
+- Endpoint pairing identity: both FIREBIRD and AEGIS endpoints use trusted-orchestrator authorization for durable endpoint protocol work.
+- FIREBIRD endpoint process boundary: start with a local adapter behind the endpoint contract, then support a separate process once the
+  contract is stable.
+- Execution transfer direction: source endpoint pushes to destination endpoint staging share while computing source proof; destination
+  endpoint verifies/finalizes.
 
 Affected files/classes:
 
@@ -508,11 +501,10 @@ Affected files/classes:
 
 Concrete implementation steps:
 
-1. Ask the user to answer unresolved decision points above.
-2. Record accepted decisions in this plan.
-3. Verify the old preparation plan and live-progress plan are superseded and `AegisSync.slnx` bookkeeping is current.
-4. Confirm `.ai/implementation-plans/active/` contains only this plan unless the user explicitly introduced another active plan.
-5. Update `.ai/context/decisions.md` only in the later documentation stage unless the user explicitly asks for immediate durable ADR updates.
+1. Record accepted decisions in this plan.
+2. Verify the old preparation plan and live-progress plan are superseded and `AegisSync.slnx` bookkeeping is current.
+3. Confirm `.ai/implementation-plans/active/` contains only this plan unless the user explicitly introduced another active plan.
+4. Update `.ai/context/decisions.md` only in the later documentation stage unless the user explicitly asks for immediate durable ADR updates.
 
 Behavior that must remain unchanged:
 
@@ -541,7 +533,7 @@ Rollback point:
 
 Stop/review criteria:
 
-- Stop until decision points are answered.
+- No stop required unless active-plan bookkeeping has drifted or a new unresolved decision appears.
 
 Documentation impact:
 
@@ -553,20 +545,31 @@ Follow-on actions:
 
 Completion criteria:
 
-- The user-approved topology and plan-bookkeeping decisions are recorded.
+- Accepted topology, transfer, compatibility, endpoint trust, local adapter, and plan-bookkeeping decisions are recorded.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-04
 - Files changed:
+  - `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`
+  - `.ai/implementation-plans/superseded/2026-06-03-master-endpoint-preparation-parallelization-plan.md`
+  - `.ai/implementation-plans/superseded/2026-05-31-live-progress-projection-plan.md`
+  - `AegisSync.slnx`
+  - `docs/AegisSync-ImplementationPlan.md`
 - Implementation summary:
+  - Moved older active plans to superseded bookkeeping.
+  - Recorded implementation defaults so the runner can proceed with minimal user input.
 - Tests added or updated:
 - Verification run:
+  - `git status --short --untracked-files=all`
+  - `git diff --check`
 - Verification result:
-- Final user test instructions updated:
-- Deviations from plan:
-- New risks or assumptions:
-- New open questions:
-- Next recommended stage:
+  - Passed for plan readiness on 2026-06-04. `git diff --check` reported no whitespace errors; Git emitted only the expected
+    LF-to-CRLF working-copy warning for this Markdown file. Active-plan inventory contains only this plan, plus the repository template.
+- Final user test instructions updated: No.
+- Deviations from plan: Stage 1 was completed during planning readiness rather than left as a runner-blocking user decision stage.
+- New risks or assumptions: None.
+- New open questions: None.
+- Next recommended stage: Stage 2 - Characterize Current Master/Endpoint Runtime Behavior.
 
 ### Stage 2 - Characterize Current Master/Endpoint Runtime Behavior
 
@@ -574,7 +577,7 @@ Stage type: Verification / Characterization
 Status: Pending
 
 User input required before this stage:
-- No, if Stage 1 decisions are complete.
+- No
 
 Review stop after this stage:
 - No
@@ -673,15 +676,15 @@ Stage type: Implementation / Contract
 Status: Pending
 
 User input required before this stage:
-- No, if Stage 1 decisions are complete.
+- No
 
 Review stop after this stage:
-- Yes
-- Reason: Contract and artifact names affect later durable formats and all role wiring.
+- Conditional
+- Reason: Continue if tests pass and contracts preserve the accepted endpoint-worker boundary; stop only for a new durable artifact,
+  safety, or public contract decision not covered by this plan.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: Review the contract before moving behavior onto it.
+- Yes, if verification passes and the contracts do not give endpoints sync-policy authority or arbitrary-command capability.
 
 Goal:
 
@@ -771,11 +774,12 @@ Stage type: Implementation / Migration
 Status: Pending
 
 User input required before this stage:
-- No, if alias strategy was approved in Stage 1.
+- No
 
 Review stop after this stage:
 - Conditional
-- Reason: Stop if command names or role labels need product review.
+- Reason: Stop only if implementation needs public names outside the accepted `orchestrator`, `endpoint`, and temporary `master`
+  compatibility terms.
 
 Runner may continue automatically after this stage:
 - Yes, if compatibility tests pass and user-visible behavior is unchanged.
@@ -829,7 +833,7 @@ Rollback point:
 
 Stop/review criteria:
 
-- Stop if user-facing role labels need a naming decision.
+- Stop if user-facing role labels require names outside the accepted terminology.
 
 Documentation impact:
 
@@ -865,12 +869,11 @@ User input required before this stage:
 - No
 
 Review stop after this stage:
-- Yes
-- Reason: UI/control contract naming is user-visible in docs and sometimes labels.
+- Conditional
+- Reason: Continue if old and new launch/control names remain compatible; stop only for unexpected public wording or alias removal.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: Review compatibility and naming before behavior migration.
+- Yes, if compatibility tests pass and user-visible behavior remains stable.
 
 Goal:
 
@@ -923,7 +926,7 @@ Rollback point:
 
 Stop/review criteria:
 
-- Stop if labels or command-line aliases need user approval.
+- Stop if labels or command-line aliases require new public terminology or removal of existing compatibility aliases.
 
 Documentation impact:
 
@@ -956,15 +959,14 @@ Stage type: Implementation / Durable Artifact Contract
 Status: Pending
 
 User input required before this stage:
-- No, if file-based transport was confirmed in Stage 1.
+- No
 
 Review stop after this stage:
-- Yes
-- Reason: Endpoint work artifacts are durable safety-sensitive contracts.
+- Conditional
+- Reason: Continue if schema, trust, failure, and cleanup semantics match the accepted file-based fail-closed protocol.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: Review schema, trust, failure, and cleanup behavior before endpoint execution.
+- Yes, if artifact tests pass and the endpoint protocol remains constrained to enumerated safe operation kinds.
 
 Goal:
 
@@ -1062,11 +1064,12 @@ Stage type: Implementation
 Status: Pending
 
 User input required before this stage:
-- Conditional. Ask if Stage 1 did not resolve whether local FIREBIRD endpoint may start as in-process or must be a separate process.
+- No
 
 Review stop after this stage:
 - Conditional
-- Reason: Stop if local endpoint authorization or process boundary semantics differ from Stage 1 decisions.
+- Reason: Continue with the accepted local-adapter-first migration; stop only if local endpoint authorization or process boundary
+  semantics cannot satisfy the endpoint contract.
 
 Runner may continue automatically after this stage:
 - Yes, if tests pass and behavior remains compatible.
@@ -1157,15 +1160,14 @@ Stage type: Implementation / Verification
 Status: Pending
 
 User input required before this stage:
-- No, if prior contracts were approved.
+- No
 
 Review stop after this stage:
-- Yes
-- Reason: This replaces the old master-special preparation topology.
+- Conditional
+- Reason: Continue if endpoint-local preparation is fail-closed, inspectable, and behaviorally compatible with plan review.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: Review endpoint-local preparation behavior before execution refactor.
+- Yes, if preparation tests pass and no endpoint trust/artifact issue remains unresolved.
 
 Goal:
 
@@ -1263,30 +1265,29 @@ Runner completion/update:
 
 ### Stage 9 - Define Endpoint-Symmetric Execution Contract
 
-Stage type: Decision / Implementation
+Stage type: Implementation / Contract
 Status: Pending
 
 User input required before this stage:
-- Yes, unless Stage 1 already selected the execution transfer model.
+- No
 
 Review stop after this stage:
-- Yes
-- Reason: Execution transfer is safety-sensitive and changes runtime ownership.
+- Conditional
+- Reason: Continue if the contract implements the accepted source-endpoint-push model and preserves destination-space, source-proof,
+  ready-marker, verification, and finalization invariants.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: Review before changing copy/finalization behavior.
+- Yes, if execution contract tests pass and current execution remains compatible.
 
 Goal:
 
 Define the execution contract for orchestrator-coordinated, endpoint-performed copy/verify/finalize work while preserving plan-before-execution, destination-space proof, suspicious-plan gates, source stability proof, and endpoint-local finalization.
 
-Decision point to surface if unresolved:
+Selected transfer model:
 
-- Which transfer model should be implemented?
-  - Recommended: source endpoint pushes bytes to destination endpoint staging share, while computing source hash/stability proof.
-  - Alternative: destination endpoint pulls from source share.
-  - Alternative: keep orchestrator as transfer actor temporarily.
+- Source endpoint pushes bytes to the destination endpoint staging share while computing source hash/stability proof.
+- Destination endpoint verifies the staged payload locally and finalizes.
+- Orchestrator coordinates durable state, cancellation, progress, and result import.
 
 Affected files/classes:
 
@@ -1372,15 +1373,14 @@ Stage type: Implementation / Verification
 Status: Pending
 
 User input required before this stage:
-- No, if Stage 9 contract was approved.
+- No
 
 Review stop after this stage:
-- Yes
-- Reason: This changes safety-sensitive copy/verification/finalization ownership.
+- Conditional
+- Reason: Continue if all safety checklist items are satisfied and execution remains fail-closed and inspectable.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: Review execution artifacts and failure behavior before cleanup/renaming.
+- Yes, if execution migration tests pass and no safety checklist item remains unresolved.
 
 Goal:
 
@@ -1479,7 +1479,7 @@ User input required before this stage:
 
 Review stop after this stage:
 - Conditional
-- Reason: Stop if user-visible progress wording needs review.
+- Reason: Continue if progress/report/cleanup wording stays within accepted Orchestrator/Endpoint terminology and existing UI tone.
 
 Runner may continue automatically after this stage:
 - Yes, if wording remains consistent with prior UI direction and tests pass.
@@ -1537,7 +1537,7 @@ Rollback point:
 
 Stop/review criteria:
 
-- Stop if progress wording or cleanup categories need user approval.
+- Stop if progress wording or cleanup categories introduce new user-facing concepts or cleanup targets not covered by this plan.
 
 Documentation impact:
 
@@ -1573,12 +1573,11 @@ User input required before this stage:
 - No
 
 Review stop after this stage:
-- Yes
-- Reason: Recovery/cancellation semantics are safety-sensitive.
+- Conditional
+- Reason: Continue if recovery/cancellation tests pass and durable state remains explicit, non-time-based, and fail-closed.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: Review explicit durable-state behavior before public migration.
+- Yes, if no recovery path relies on file age/time thresholds and no endpoint work can be orphaned without durable state.
 
 Goal:
 
@@ -1671,15 +1670,14 @@ Stage type: Implementation / Public Surface
 Status: Pending
 
 User input required before this stage:
-- Conditional. Ask if compatibility alias lifetime was not settled in Stage 1.
+- No
 
 Review stop after this stage:
-- Yes
-- Reason: Public command names and startup docs change.
+- Conditional
+- Reason: Continue if `orchestrator` names are added while `master` compatibility aliases remain intact.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: Review public surface before documentation closure.
+- Yes, if CLI/service/WPF compatibility tests pass and no existing public command is removed.
 
 Goal:
 
@@ -1697,10 +1695,10 @@ Affected files/classes:
 Concrete implementation steps:
 
 1. Add or finalize `--role orchestrator`.
-2. Keep or deprecate `--role master` according to Stage 1 decision.
+2. Keep `--role master` as a temporary compatibility alias.
 3. Add endpoint launch profiles for FIREBIRD and AEGIS roles as needed.
-4. Add WPF `--orchestrator-url` while retaining `--master-url` alias if approved.
-5. Rename CLI helper commands from `master ...` to `orchestrator ...` where needed, with aliases if approved.
+4. Add WPF `--orchestrator-url` while retaining `--master-url` as a compatibility alias.
+5. Rename CLI helper commands from `master ...` to `orchestrator ...` where needed, with `master ...` aliases retained.
 6. Update tests for help text, parsing, launch profiles, and compatibility.
 
 Behavior that must remain unchanged:
@@ -1733,7 +1731,7 @@ Rollback point:
 
 Stop/review criteria:
 
-- Stop if command names or aliases need user acceptance.
+- Stop if implementation would remove existing public command names or require new names beyond accepted Orchestrator/Endpoint terminology.
 
 Documentation impact:
 
@@ -1769,12 +1767,11 @@ User input required before this stage:
 - No
 
 Review stop after this stage:
-- Yes
-- Reason: Whole-solution topology changes require explicit review disposition.
+- Conditional
+- Reason: Continue if code-review and architecture-review find no unresolved high-severity safety, topology, artifact, or recovery issues.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: High-severity findings may require owner decisions.
+- Yes, if review findings are resolved or safely deferred by the runner without changing accepted behavior.
 
 Goal:
 
@@ -1854,15 +1851,17 @@ Stage type: Verification / Documentation / Cleanup
 Status: Pending
 
 User input required before this stage:
-- Conditional. Ask if manual topology setup needs machine-specific paths, credentials, or service account choices.
+- Conditional. Ask only if local temporary topology verification cannot be performed without real machine-specific paths, credentials,
+  service accounts, or sandbox/process permissions.
 
 Review stop after this stage:
-- Yes
-- Reason: This is the closure stage.
+- Conditional
+- Reason: Stop only if docs and implementation disagree, integrated topology verification cannot be performed safely, or a blocking
+  environment-specific setup/access issue remains.
 
 Runner may continue automatically after this stage:
-- No
-- Reason: User acceptance and final manual test remain required.
+- Yes, after automated verification and documentation refresh are complete. The final user acceptance test remains mandatory
+  post-completion, but it is not a runner-blocking implementation gate.
 
 Goal:
 
@@ -1899,7 +1898,8 @@ Concrete implementation steps:
 6. Update CLI/service startup commands and compatibility notes.
 7. Update final user test instructions with exact implemented commands and artifact paths.
 8. Confirm superseded-plan bookkeeping still matches `.ai/implementation-plans/superseded/` and `AegisSync.slnx`.
-9. Recommend moving this plan to completed only after user acceptance.
+9. Recommend moving this plan to completed after implementation verification and documentation refresh are complete. The final user
+   acceptance test remains mandatory post-completion.
 
 Behavior that must remain unchanged:
 
@@ -1944,7 +1944,7 @@ Documentation impact:
 
 Follow-on actions:
 
-- Move plan to completed after user acceptance.
+- Move plan to completed after implementation verification and documentation refresh are complete.
 
 Completion criteria:
 
@@ -2019,16 +2019,13 @@ This plan will require a major documentation refresh after implementation:
 
 ## Open Questions
 
-1. Should `master` remain as a temporary compatibility alias or be removed once `orchestrator` is implemented?
-   - Suggested default: temporary compatibility alias until docs, tests, and user startup habits migrate.
-2. Should the FIREBIRD endpoint be a separate process from the beginning, or may it first be an in-process/local adapter behind the endpoint contract?
-   - Suggested default: start with a local adapter for safe migration, then support a separate FIREBIRD endpoint process.
-3. Should the local FIREBIRD endpoint require symmetric pairing/trust?
-   - Suggested default: yes for the durable endpoint protocol, with an in-process adapter exception only while migrating.
-4. Which execution transfer model should endpoint-symmetric execution use?
-   - Suggested default: source endpoint pushes to destination endpoint staging share while computing source hash/stability proof; destination endpoint verifies/finalizes.
+None currently.
 
-## Resolved Bookkeeping Decisions
+The runner should not ask the user to re-approve decisions already recorded below. It should stop only for new material deviations,
+failed/incomplete verification, unresolved safety or architecture findings, real environment/access constraints, or implementation evidence
+that contradicts the accepted defaults.
+
+## Resolved Decisions
 
 - 2026-06-04: The old master/endpoint preparation plan was moved to `superseded/`; keep its Stage 1 characterization notes as input to
   this plan.
@@ -2036,6 +2033,14 @@ This plan will require a major documentation refresh after implementation:
   plan's progress, execution, and recovery stages.
 - 2026-06-04: The durable role names are `Orchestrator` and `Endpoint`.
 - 2026-06-04: File-based endpoint job/result/progress artifacts remain the default endpoint transport.
+- 2026-06-04: Keep `master` and `--master-url` as temporary compatibility aliases while adding `orchestrator` and
+  `--orchestrator-url`; do not remove old public names inside this plan.
+- 2026-06-04: Start the FIREBIRD endpoint as a local adapter behind the endpoint contract, then add separate-process support after the
+  contract is stable.
+- 2026-06-04: Durable endpoint protocol work uses trusted-orchestrator authorization for both FIREBIRD and AEGIS endpoints. The
+  temporary in-process FIREBIRD adapter may use an internal trusted identity during migration.
+- 2026-06-04: Endpoint-symmetric execution uses the source-endpoint-push model: source endpoint writes to destination endpoint staging
+  share while computing source proof; destination endpoint verifies/finalizes; orchestrator coordinates state and progress.
 
 ## Completion Log
 
