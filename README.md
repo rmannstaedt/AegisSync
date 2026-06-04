@@ -1,12 +1,13 @@
 # AegisSync
 
-AegisSync is a Windows-based verified file synchronization system for controlled synchronization between local and networked machines.
+AegisSync is a Windows-based verified file synchronization system for controlled synchronization
+between local and networked machines.
 
-Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and verifiable synchronization jobs
-so copied files can be trusted after transfer.
+Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and
+verifiable synchronization jobs so copied files can be trusted after transfer.
 
-The first real-world target is synchronization between **FIREBIRD** and **AEGIS**, especially for large multi-terabyte file sets where
-ordinary network-based verification is too slow or unreliable.
+The first real-world target is synchronization between **FIREBIRD** and **AEGIS**, especially for
+large multi-terabyte file sets where ordinary network-based verification is too slow or unreliable.
 
 ## Core idea
 
@@ -20,49 +21,52 @@ The central safety rule is:
 
 > Copy completion alone is not proof of success.
 
-By default, AegisSync verifies copied or modified files with checksums. For networked folder pairs, endpoint services calculate
-checksums locally where possible so large destination files do not need to be read back across the network only for verification.
+By default, AegisSync verifies copied or modified files with checksums. For networked folder pairs,
+endpoint services calculate checksums locally where possible so large destination files do not need
+to be read back across the network only for verification.
 
 ## Runtime topology
 
 ```text
-FIREBIRD
-  AegisSync UI
-  AegisSync Service - orchestrator role
-  AegisSync Service - endpoint role for FIREBIRD-local roots
-
-AEGIS
-  AegisSync Service - endpoint role
+UI -> Orchestrator -> Endpoint firebird/FIREBIRD
+                 \-> Endpoint aegis/AEGIS
 ```
 
-- **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports.
-  It does not perform long-running file transfers.
-- **AegisSync Orchestrator** owns durable approved jobs, sync policy, safety gates, run-level preparation
-  coordination, endpoint manifest import, job-level resume/recovery, progress aggregation, reports, logs, and status.
-- **Endpoint services** own local file stats, enumeration, hashing, endpoint-local verification/finalization,
-  optional restricted-path enforcement, failed payload handling, and result artifacts for their assigned roots.
-- The current service host still accepts `--role master`, `--master-url`, and master-named ready-marker fields as
-  compatibility aliases. New work should prefer Orchestrator terminology and `--role orchestrator` /
-  `--orchestrator-url`.
+- **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval,
+  progress, setup cleanup, and reports. It controls and observes; it does not perform long-running
+  file transfers.
+- **AegisSync Orchestrator** owns durable approved jobs, sync policy, safety gates, run-level
+  preparation coordination, endpoint manifest import, job-level resume/recovery, endpoint
+  coordination, progress aggregation, reports, logs, and status.
+- **Endpoint services** own local file stats, enumeration, hashing, endpoint-local source proof,
+  destination verification/finalization, optional restricted-path enforcement, failed payload
+  handling, and endpoint-work result artifacts for their assigned roots.
+
+Endpoint communication is file-based. The orchestrator writes signed endpoint-work requests into
+endpoint-id-specific roots. Each endpoint claims local work, writes progress, and publishes a
+terminal completed or failed result artifact.
 
 ## Key safety principles
 
 - Sync plans are generated and reviewed before execution.
 - The authoritative side is not modified in one-way sync.
 - Deletion is never default behavior, and destructive operations must be explicit planned actions.
-- Suspicious mass changes must be blocked or escalated before AegisSync propagates them to another machine or backup set.
+- Suspicious mass changes must be blocked or escalated before AegisSync propagates them to another
+  machine or backup set.
 - Fast compare means file size plus modified timestamp; there is no filesize-only compare mode.
 - Default verification is checksum verification of modified and new files.
 - Deep verification can checksum all files when needed.
-- Compatibility staged payloads are not trusted until a ready marker exists; endpoint-symmetric
-  work requires a signed endpoint-work request and terminal endpoint-work result evidence.
+- Endpoint work requires a signed trusted-orchestrator request and terminal endpoint-work result
+  evidence.
 - Receiver-side finalization requires successful destination-local checksum verification.
 - Destination-space safety is proved before execution for copy actions; execution is blocked when
   required source sizes, destination free space, or the current approved order cannot be proved safe.
-- Safety-affecting artifact values fail closed: invalid plan approvals or profile enum values are rejected rather than silently defaulted.
+- Safety-affecting artifact values fail closed: invalid plan approvals or profile enum values are
+  rejected rather than silently defaulted.
 - Jobs are resumable at job level.
 - Interrupted individual file transfers may be redone from the beginning.
-- Jobs have explicit terminal outcomes, including `Failed` for automatic safety failures or action failures.
+- Jobs have explicit terminal outcomes, including `Failed` for automatic safety failures or action
+  failures.
 - Two-way sync requires stored baseline state and is not an initial feature.
 
 ## Current solution structure
@@ -75,7 +79,7 @@ src/
   AegisSync.Application/
   AegisSync.Infrastructure/
   AegisSync.Cli/
-  AegisSync.Service/             (console-runnable orchestrator/endpoint host; master alias retained)
+  AegisSync.Service/             (console-runnable orchestrator/endpoint host)
   AegisSync.Service.Endpoint/    (Visual Studio endpoint launch helper)
   AegisSync.Presentation/        (ViewModels, no WPF dependency)
   AegisSync.Presentation.Wpf/    (WPF executable and composition root)
@@ -119,43 +123,50 @@ The exact project layout may evolve, but the dependency direction should remain 
 
 ### `AegisSync.Domain`
 
-Pure domain model: profiles, folder pairs, endpoints, manifests, sync plans, sync actions, job/action state, enums, and value objects.
-Domain must not depend on WPF, file-system APIs, JSON persistence, Windows services, SMB, or infrastructure details.
+Pure domain model: profiles, folder pairs, endpoints, manifests, sync plans, sync actions,
+job/action state, enums, and value objects. Domain must not depend on WPF, file-system APIs, JSON
+persistence, Windows services, SMB, or infrastructure details.
 
 ### `AegisSync.Application`
 
-Use cases and policy: preflight, compare, plan generation, plan review rules, execution coordination, verification coordination,
-report model creation, and service interfaces. Application owns sync-policy decisions.
+Use cases and policy: preflight, compare, plan generation, plan review rules, execution
+coordination, endpoint-work coordination, verification coordination, report model creation, and
+service interfaces. Application owns sync-policy decisions.
 
 ### `AegisSync.Infrastructure`
 
-Concrete implementation details: file-system scanning, streaming copy, hashing, JSON/JSONL persistence, job folders, report writing,
-operating-system abstractions, and endpoint job stores. Infrastructure implements Application abstractions and must not own sync policy.
+Concrete implementation details: file-system scanning, streaming copy, hashing, JSON/JSONL
+persistence, job folders, endpoint-work artifact stores, report writing, operating-system
+abstractions, and endpoint work transport. Infrastructure implements Application abstractions and
+must not own sync policy.
 
 ### `AegisSync.Service`
 
-Windows service host for orchestrator and endpoint roles. During development it should also be runnable as a console process.
-The older `master` role name remains a compatibility alias for the orchestrator role.
+Windows service host for orchestrator and endpoint roles. During development it is also runnable as
+a console process.
 
 ### `AegisSync.Service.Endpoint`
 
-Visual Studio launch helper used by `AegisSync.slnLaunch` to start a second service process with endpoint arguments while
-`AegisSync.Service` starts the orchestrator role. Current launch profiles include FIREBIRD and AEGIS endpoint
-instances so the preferred topology can be smoke-tested from Visual Studio. It links the shared service-host sources
-and is not a separate production endpoint architecture.
+Visual Studio launch helper used by `AegisSync.slnLaunch` to start extra endpoint service processes
+while `AegisSync.Service` starts the orchestrator role. Current launch profiles include FIREBIRD and
+AEGIS endpoint instances so the three-process topology can be smoke-tested from Visual Studio. It
+links the shared service-host sources and is not a separate production endpoint architecture.
 
 ### `AegisSync.Cli`
 
-Command-line tool for development, diagnostics, automation, and isolated engine workflows.
+Command-line tool for development, diagnostics, automation, local engine workflows, submit/status
+helpers, and pairing-key generation.
 
 ### `AegisSync.Presentation`
 
-WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan review, progress/status,
-and report-opening state. Targets `net10.0`; contains no WPF dependencies.
+WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan
+review, progress/status, setup cleanup, and report-opening state. Targets `net10.0`; contains no
+WPF dependencies.
 
 ### `AegisSync.Presentation.Wpf`
 
-WPF executable and composition root. It wires dependencies and owns WPF application startup. Targets `net10.0-windows`.
+WPF executable and composition root. It wires dependencies and owns WPF application startup. Targets
+`net10.0-windows`.
 
 ## Build
 
@@ -177,8 +188,9 @@ Run tests:
 dotnet test AegisSync.slnx -nodeReuse:false
 ```
 
-WPF UI automation tests live in `tests\AegisSync.Presentation.Wpf.Tests`. They launch the real WPF executable plus
-orchestrator/endpoint service-host processes, so they are opt-in and skipped by the normal solution test run unless explicitly enabled:
+WPF UI automation tests live in `tests\AegisSync.Presentation.Wpf.Tests`. They launch the real WPF
+executable plus orchestrator/endpoint service-host processes, so they are opt-in and skipped by the
+normal solution test run unless explicitly enabled:
 
 ```powershell
 $env:AEGISSYNC_RUN_UI_TESTS = "1"
@@ -186,7 +198,8 @@ dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Te
 Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
 ```
 
-If an app or service locks output files during development, stop the process or build to a temporary output directory:
+If an app or service locks output files during development, stop the process or build to a temporary
+output directory:
 
 ```powershell
 dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
@@ -202,7 +215,7 @@ pause/resume/cancel controls. Live execution progress and cautious ETA are produ
 Application/orchestrator code and displayed by the UI; WPF does not own transfer, hashing,
 verification, or ETA policy.
 
-For a local development run, generate manifests, a plan, execute it, and inspect the report:
+For a local development run, generate manifests, a plan, execute it locally, and inspect the report:
 
 ```powershell
 aegissync scan "C:\Source" --hash --out "C:\Tmp\left.manifest.jsonl"
@@ -217,84 +230,77 @@ aegissync report --job <runId>
 aegissync verify --profile "C:\Tmp\profile.json" --mode deep-all --out "C:\Tmp\AegisVerify"
 ```
 
-For the current service-host topology, run endpoint and orchestrator hosts in separate consoles, then submit a plan.
-The AEGIS endpoint below is the default staged-execution endpoint. A FIREBIRD endpoint host is also available for
-the preferred two-endpoint topology and for endpoint-local preparation smoke tests:
+For the current service-host topology, run endpoint and orchestrator hosts in separate consoles, then
+submit a plan:
 
 ```powershell
-AegisSync.Service --role endpoint --console --jobs "C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-id firebird --pairing-key "local-dev-pairing-key"
-AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\AegisEndpointJobs" --endpoint-id aegis --pairing-key "local-dev-pairing-key"
-AegisSync.Service --role orchestrator --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\AegisEndpointJobs" --endpoint-job-root firebird="C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-job-root aegis="D:\AegisDemo\AegisEndpointJobs" --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs" --profiles-folder "C:\Tmp\AegisDemo\Profiles" --http-port 9444 --master-id local-orchestrator --endpoint-id aegis --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role endpoint --console --jobs "C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-id firebird --orchestrator-id local-orchestrator --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\AegisEndpointJobs" --endpoint-id aegis --orchestrator-id local-orchestrator --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role orchestrator --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-job-root firebird="C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-job-root aegis="D:\AegisDemo\AegisEndpointJobs" --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs" --profiles-folder "C:\Tmp\AegisDemo\Profiles" --http-port 9444 --orchestrator-id local-orchestrator --pairing-key "local-dev-pairing-key"
 aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
 aegissync status --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs"
 AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
 ```
 
-`--role master` and `--master-url` continue to work as compatibility aliases.
+See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-CliReference.md` for
+the full command reference.
 
-See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-CliReference.md` for the full command reference.
+## Current progress
 
-## Initial milestones
+Implemented for the current product surface:
 
-1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a
-   copy left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
-2. **Service-based execution**: introduce the orchestrator service, durable approved jobs, job-level resume, and service-owned execution.
-3. **Endpoint verification**: introduce endpoint services, staged payloads, ready markers, local hashing, verified finalization,
-   and failure artifacts.
-4. **WPF control surface**: manage profiles, folder pairs, compare, plan review, job approval, monitoring, reports, and explicit setup-data cleanup.
-5. **Deep verification, progress, and hardening**: deep checksums, live copy/verify throughput,
-   cautious ETA, fail-closed artifact parsing, durable failed-submission records, cleanup policy,
-   cancellation, pause/resume polish, and report history.
+- core scan/compare/plan/execute/report engine;
+- checksum and deep verification;
+- fail-closed plan/profile parsing;
+- terminal `Failed` job status;
+- source-checksum proof before staged execution;
+- case-only name-conflict report actions;
+- durable failed-submission artifacts;
+- streaming directory enumeration;
+- explicit previewed `Clear setup`;
+- hard destination-space proof before CLI/orchestrator execution;
+- CLI job-status persistence;
+- WPF control surface with combined multi-pair review and final `Run`;
+- orchestrator service role;
+- FIREBIRD and AEGIS endpoint service roles;
+- endpoint-work preparation and execution contracts;
+- signed trusted-orchestrator endpoint-work requests;
+- endpoint-local verification/finalization and failed payload evidence;
+- endpoint-id-rooted service execution when both `firebird` and `aegis` roots are configured.
 
-Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
+Two-way synchronization, scheduler hardening, delete/quarantine/rename action phases, and bounded
+concurrent execution are future product slices.
 
-Current status: the core engine, staged transfer protocol, endpoint verification,
-console-runnable orchestrator/endpoint service host, job-level resume, HTTP control channel, WPF control
-surface, durable wizard tasks, combined folder-structured multi-pair plan review, endpoint trust
-hardening, suspicious-plan guards, deep verification from CLI/WPF, and Phase 9.1 live execution
-progress/ETA are implemented for the current product surface. Recent safety hardening also added
-strict plan/profile enum parsing, terminal `Failed` job status, source-checksum proof before staged
-execution, case-only name-conflict report actions, durable failed-submission artifacts, streaming
-directory enumeration, reference-aware scratch cleanup, explicit previewed `Clear setup` with
-owned-root marker proof, hard destination-space proof before CLI/orchestrator execution, and CLI `execute`
-job-status persistence. The primary GUI review surface now prepares all enabled folder
-pairs, presents one combined run-level review, and starts execution with a final `Run` command after
-approval. The Orchestrator + two Endpoint topology refactor has introduced the preferred
-orchestrator role, FIREBIRD/AEGIS endpoint launch profiles, endpoint preparation contracts,
-validated endpoint manifest import, and endpoint-symmetric execution contracts. The service-host
-execution path is now endpoint-symmetric when both FIREBIRD and AEGIS endpoint job roots are configured.
-The ready-marker staged executor remains available as a compatibility path and still retains some
-master-named compatibility classes and ready-marker fields. The next planned product
-slices are remaining Phase 9.2 execution-order polish for space-releasing plans and Phase 9.3
-bounded concurrent staged execution.
 Active implementation plans, when present, live under `.ai/implementation-plans/active/`.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation
 
-- `AGENTS.md` — required entry point for coding agents.
-- `docs/PROJECT-GUIDE.md` — human-facing architecture and workflow guide.
-- `docs/AegisSync-Design.md` — product and design model.
-- `docs/AegisSync-Requirements.md` — functional, safety, GUI, CLI, data, and non-functional requirements.
-- `docs/AegisSync-ImplementationPlan.md` — staged implementation plan.
-- `docs/AegisSync-SystemArchitecture.md` — runtime topology, service roles, transfer lifecycle, and resumability.
-- `docs/AegisSync-ResumeRecoveryDesign.md` — durable resume/recovery model and no-time-based stale classification rules.
-- `docs/AegisSync-CliReference.md` — user-facing reference for the current `aegissync` CLI commands.
-- `docs/AegisSync-Performance-Evaluation-Design.md` — live execution progress, throughput, ETA, and future performance history design.
-- `docs/AegisSync-NumberedRules-Index.md` — index of numbered rule catalogs.
-- `docs/AegisSync-BusinessRules.md` — stable product and workflow rules.
-- `docs/AegisSync-SafetyRequirements.md` — file, endpoint, verification, staging, and operational safety requirements.
-- `docs/AegisSync-QualityRequirements.md` — reliability, auditability, scalability, performance, maintainability, testability,
+- `AGENTS.md` - required entry point for coding agents.
+- `docs/PROJECT-GUIDE.md` - human-facing architecture and workflow guide.
+- `docs/AegisSync-Design.md` - product and design model.
+- `docs/AegisSync-Requirements.md` - functional, safety, GUI, CLI, data, and non-functional requirements.
+- `docs/AegisSync-ImplementationPlan.md` - staged implementation plan.
+- `docs/AegisSync-SystemArchitecture.md` - runtime topology, service roles, transfer lifecycle, and resumability.
+- `docs/AegisSync-ResumeRecoveryDesign.md` - durable resume/recovery model and no-time-based stale classification rules.
+- `docs/AegisSync-CliReference.md` - user-facing reference for the current `aegissync` CLI commands.
+- `docs/AegisSync-Performance-Evaluation-Design.md` - live execution progress, throughput, ETA, and future performance history design.
+- `docs/AegisSync-NumberedRules-Index.md` - index of numbered rule catalogs.
+- `docs/AegisSync-BusinessRules.md` - stable product and workflow rules.
+- `docs/AegisSync-SafetyRequirements.md` - file, endpoint, verification, staging, and operational safety requirements.
+- `docs/AegisSync-QualityRequirements.md` - reliability, auditability, scalability, performance, maintainability, testability,
   and operational quality requirements.
-- `docs/AegisSync-UIBehaviour.md` — stable UI behaviour independent of exact screen layout.
-- `docs/AegisSync-UIConcept.md` — current WPF product-shape and plan-review concept.
+- `docs/AegisSync-UIBehaviour.md` - stable UI behaviour independent of exact screen layout.
+- `docs/AegisSync-UIConcept.md` - current WPF product-shape and plan-review concept.
 
 ## Development philosophy
 
 AegisSync should be calm, explicit, and auditable.
 
-Prefer small classes with clear responsibilities, streaming file operations, inspectable JSON/JSONL/Markdown/HTML artifacts,
-conservative safety defaults, explicit state transitions, durable logs and reports, and simple service boundaries.
+Prefer small classes with clear responsibilities, streaming file operations, inspectable
+JSON/JSONL/Markdown/HTML artifacts, conservative safety defaults, explicit state transitions,
+durable logs and reports, and simple service boundaries.
 
-Avoid hidden sync decisions, broad remote execution, loading large files into memory, UI-owned backend work, silent destructive operations,
-premature two-way sync, and abstractions that add ceremony without clarifying ownership.
+Avoid hidden sync decisions, broad remote execution, loading large files into memory, UI-owned
+backend work, silent destructive operations, premature two-way sync, and abstractions that add
+ceremony without clarifying ownership.

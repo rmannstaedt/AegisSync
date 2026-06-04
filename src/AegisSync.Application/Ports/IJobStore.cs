@@ -14,7 +14,7 @@ public interface IJobStore
 
     Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default);
 
-    // Phase 7/8: only jobs whose Status is not terminal. Used by master-host startup recovery.
+    // Only jobs whose Status is not terminal. Used by orchestrator startup recovery.
     Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
 
     // Phase 7/8: persist a lifecycle transition. Updates

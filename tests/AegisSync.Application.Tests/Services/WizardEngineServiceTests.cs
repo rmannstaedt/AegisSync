@@ -5,43 +5,6 @@ public sealed class WizardEngineServiceTests
     private static readonly DateTimeOffset Now = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
 
     [Fact]
-    public async Task ScanAsync_WhenMissingFolderAllowed_WritesEmptyManifest()
-    {
-        var manifestWriter = new FakeManifestWriter();
-        var service = CreateService(manifestWriter: manifestWriter);
-        var workspace = new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", @"C:\EndpointJobs");
-
-        var result = await service.ScanAsync(
-            new ScanRequestDto(@"C:\Missing", Hash: true, AllowMissingAsEmpty: true),
-            workspace);
-
-        Assert.Equal(0, result.FileCount);
-        Assert.Equal(0, result.ErrorCount);
-        Assert.Equal(0, result.TotalBytes);
-        Assert.Equal(@"C:\Missing", manifestWriter.WrittenHeader!.RootPath);
-        Assert.Equal(0, manifestWriter.WrittenFooter!.TotalFiles);
-    }
-
-    [Fact]
-    public async Task ScanAsync_SameFolderAndTimestamp_UsesDistinctManifestPaths()
-    {
-        var service = CreateService();
-        var workspace = new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", @"C:\EndpointJobs");
-
-        var first = await service.ScanAsync(
-            new ScanRequestDto(@"C:\Missing\Large Files", Hash: true, AllowMissingAsEmpty: true),
-            workspace);
-        var second = await service.ScanAsync(
-            new ScanRequestDto(@"D:\Other\Large Files", Hash: true, AllowMissingAsEmpty: true),
-            workspace);
-
-        Assert.NotEqual(first.ManifestPath, second.ManifestPath);
-        Assert.StartsWith(@"C:\Scratch\20260102T030405000-Large Files-", first.ManifestPath);
-        Assert.EndsWith(".manifest.jsonl", first.ManifestPath);
-        Assert.EndsWith(".manifest.jsonl", second.ManifestPath);
-    }
-
-    [Fact]
     public async Task PlanAsync_BuildsPlanAndPersistsResult()
     {
         var leftManifest = Manifest(@"C:\Left",
@@ -64,7 +27,7 @@ public sealed class WizardEngineServiceTests
                 ["right.manifest.jsonl"] = rightManifest
             }),
             planWriter: planWriter);
-        var workspace = new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", @"C:\EndpointJobs");
+        var workspace = new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["aegis"] = @"C:\EndpointJobs" }));
 
         var result = await service.PlanAsync(
             new PlanRequestDto("left.manifest.jsonl", "right.manifest.jsonl", "OneWayLeftToRight", "Checksum"),
@@ -81,15 +44,12 @@ public sealed class WizardEngineServiceTests
 
     private static WizardEngineService CreateService(
         IManifestReader? manifestReader = null,
-        IManifestWriter? manifestWriter = null,
         ISyncPlanWriter? planWriter = null)
     {
         var fs = new FakeFileSystem();
         var clock = new FakeClock(Now);
         return new WizardEngineService(
-            new ScanService(new FakeFileSystemReader([]), new FakeHashCalculator(), manifestWriter ?? new FakeManifestWriter(), clock),
             manifestReader ?? new MapManifestReader(new Dictionary<string, ManifestDocument>()),
-            manifestWriter ?? new FakeManifestWriter(),
             planWriter ?? new CapturingPlanWriter(),
             new StubProfileRepository(),
             new StubPlanReader(),

@@ -25,8 +25,25 @@ public sealed class CurrentTopologyControlClientTests
     }
 
     [Fact]
-    public void MasterControlClientRemainsCompatibilityAlias()
+    public void LegacyControlClientCompatibilityAliasIsRemoved()
     {
-        Assert.True(typeof(IOrchestratorControlClient).IsAssignableFrom(typeof(IMasterControlClient)));
+        var source = ReadRepoFile("src/AegisSync.Application/Ports/IOrchestratorControlClient.cs");
+
+        Assert.DoesNotContain("I" + "Mas" + "terControlClient", source);
+    }
+
+    private static string ReadRepoFile(string relativePath)
+    {
+        var normalized = relativePath.Replace('/', Path.DirectorySeparatorChar);
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
+             directory is not null;
+             directory = directory.Parent)
+        {
+            var path = Path.Combine(directory.FullName, normalized);
+            if (File.Exists(path))
+                return File.ReadAllText(path);
+        }
+
+        throw new FileNotFoundException($"Could not locate repository file '{relativePath}'.");
     }
 }

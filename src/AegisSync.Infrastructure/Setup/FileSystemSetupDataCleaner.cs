@@ -264,13 +264,21 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
     private static IReadOnlyList<SetupDataResetPreviewItem> PreviewEndpointJobArtifacts(
         string path,
         CancellationToken cancellationToken) =>
-        PreviewFiles(Path.Combine(path, "incoming"), "*.ready.json", cancellationToken)
-            .Concat(PreviewFiles(Path.Combine(path, "incoming"), "*.ready.json.tmp", cancellationToken))
-            .Concat(PreviewEndpointResultDirectories(Path.Combine(path, "completed"), "result.json", cancellationToken))
-            .Concat(PreviewEndpointResultDirectories(Path.Combine(path, "failed"), "failure.json", cancellationToken))
+        PreviewFiles(Path.Combine(path, EndpointJobLayout.IncomingDir), "*.endpoint-work.json", cancellationToken)
+            .Concat(PreviewFiles(Path.Combine(path, EndpointJobLayout.IncomingDir), "*.endpoint-work.json.tmp", cancellationToken))
+            .Concat(PreviewFiles(Path.Combine(path, EndpointJobLayout.WorkingDir), "*.endpoint-work.json", cancellationToken))
+            .Concat(PreviewFiles(Path.Combine(path, EndpointJobLayout.WorkingDir), "*.endpoint-progress.json", cancellationToken))
+            .Concat(PreviewEndpointWorkResultDirectories(
+                Path.Combine(path, EndpointJobLayout.CompletedDir),
+                "result.json",
+                cancellationToken))
+            .Concat(PreviewEndpointWorkResultDirectories(
+                Path.Combine(path, EndpointJobLayout.FailedDir),
+                "failure.json",
+                cancellationToken))
             .ToArray();
 
-    private static IReadOnlyList<SetupDataResetPreviewItem> PreviewEndpointResultDirectories(
+    private static IReadOnlyList<SetupDataResetPreviewItem> PreviewEndpointWorkResultDirectories(
         string path,
         string markerFileName,
         CancellationToken cancellationToken)
@@ -390,6 +398,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
                 string.Equals(name, "_groups", StringComparison.OrdinalIgnoreCase),
             SetupDataResetTargetKind.EndpointJobsRoot =>
                 string.Equals(name, "incoming", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(name, "working", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "completed", StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(name, "failed", StringComparison.OrdinalIgnoreCase),
             SetupDataResetTargetKind.WizardScratch =>

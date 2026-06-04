@@ -3,168 +3,13 @@ namespace AegisSync.Presentation.Tests;
 public sealed class WizardStepViewModelsTests
 {
     [Fact]
-    public void PreparationProgressScope_Project_AddsCompletedAndCurrentScanWork()
-    {
-        var scope = new PreparationProgressScope(DateTimeOffset.UtcNow);
-        scope.CompleteScan(new WizardTaskDto(
-            TaskId: "scan-1",
-            Kind: "Scan",
-            Status: "Succeeded",
-            CreatedAt: DateTimeOffset.UtcNow,
-            StartedAt: DateTimeOffset.UtcNow,
-            CompletedAt: DateTimeOffset.UtcNow,
-            Progress: new WizardTaskProgressDto(
-                "Scan complete.",
-                FilesProcessed: 1,
-                ErrorCount: 0,
-                BytesProcessed: 1024,
-                CurrentPath: null,
-                TotalBytesExpected: 1024,
-                TotalFilesExpected: 1),
-            ScanResult: new ScanResultDto("one.manifest.jsonl", 1, 0, 1024),
-            PlanResult: null,
-            PreflightResult: null,
-            ErrorMessage: null));
-
-        var projected = scope.Project(new WizardTaskDto(
-            TaskId: "scan-2",
-            Kind: "Scan",
-            Status: "Running",
-            CreatedAt: DateTimeOffset.UtcNow,
-            StartedAt: DateTimeOffset.UtcNow,
-            CompletedAt: null,
-            Progress: new WizardTaskProgressDto(
-                "Scanning...",
-                FilesProcessed: 1,
-                ErrorCount: 0,
-                BytesProcessed: 512,
-                CurrentPath: "two.bin",
-                TotalBytesExpected: 2048,
-                TotalFilesExpected: 2),
-            ScanResult: null,
-            PlanResult: null,
-            PreflightResult: null,
-            ErrorMessage: null));
-
-        Assert.Equal(2, projected.FilesProcessed);
-        Assert.Equal(1536, projected.BytesProcessed);
-        Assert.Equal(3072, projected.TotalBytesExpected);
-        Assert.Equal(3, projected.TotalFilesExpected);
-    }
-
-    [Fact]
-    public void PreparationProgressScope_Project_AddsOtherActiveScanWork()
-    {
-        var scope = new PreparationProgressScope(DateTimeOffset.UtcNow);
-        var leftTask = new WizardTaskDto(
-            TaskId: "scan-left",
-            Kind: "Scan",
-            Status: "Running",
-            CreatedAt: DateTimeOffset.UtcNow,
-            StartedAt: DateTimeOffset.UtcNow,
-            CompletedAt: null,
-            Progress: new WizardTaskProgressDto(
-                "Scanning left side...",
-                FilesProcessed: 10,
-                ErrorCount: 0,
-                BytesProcessed: 4_000,
-                CurrentPath: "left.bin",
-                TotalBytesExpected: 10_000,
-                TotalFilesExpected: 20),
-            ScanResult: null,
-            PlanResult: null,
-            PreflightResult: null,
-            ErrorMessage: null);
-        var rightTask = new WizardTaskDto(
-            TaskId: "scan-right",
-            Kind: "Scan",
-            Status: "Running",
-            CreatedAt: DateTimeOffset.UtcNow,
-            StartedAt: DateTimeOffset.UtcNow,
-            CompletedAt: null,
-            Progress: new WizardTaskProgressDto(
-                "Scanning right side...",
-                FilesProcessed: 5,
-                ErrorCount: 0,
-                BytesProcessed: 3_000,
-                CurrentPath: "right.bin",
-                TotalBytesExpected: 10_000,
-                TotalFilesExpected: 20),
-            ScanResult: null,
-            PlanResult: null,
-            PreflightResult: null,
-            ErrorMessage: null);
-
-        scope.UpdateScan(leftTask);
-        var projected = scope.Project(rightTask);
-
-        Assert.Equal(15, projected.FilesProcessed);
-        Assert.Equal(7_000, projected.BytesProcessed);
-        Assert.Equal(20_000, projected.TotalBytesExpected);
-        Assert.Equal(40, projected.TotalFilesExpected);
-    }
-
-    [Fact]
-    public void PreparationProgressScope_Project_UsesWholeJobEstimateWhenProvided()
-    {
-        var scope = new PreparationProgressScope(
-            DateTimeOffset.UtcNow,
-            totalFilesExpected: 207,
-            totalBytesExpected: 15_032_164_426);
-        scope.CompleteScan(new WizardTaskDto(
-            TaskId: "scan-1",
-            Kind: "Scan",
-            Status: "Succeeded",
-            CreatedAt: DateTimeOffset.UtcNow,
-            StartedAt: DateTimeOffset.UtcNow,
-            CompletedAt: DateTimeOffset.UtcNow,
-            Progress: new WizardTaskProgressDto(
-                "Scan complete.",
-                FilesProcessed: 2,
-                ErrorCount: 0,
-                BytesProcessed: 13_877_258_365,
-                CurrentPath: null,
-                TotalBytesExpected: 13_877_258_365,
-                TotalFilesExpected: 2),
-            ScanResult: new ScanResultDto("large.manifest.jsonl", 2, 0, 13_877_258_365),
-            PlanResult: null,
-            PreflightResult: null,
-            ErrorMessage: null));
-
-        var projected = scope.Project(new WizardTaskDto(
-            TaskId: "scan-2",
-            Kind: "Scan",
-            Status: "Running",
-            CreatedAt: DateTimeOffset.UtcNow,
-            StartedAt: DateTimeOffset.UtcNow,
-            CompletedAt: null,
-            Progress: new WizardTaskProgressDto(
-                "Scanning...",
-                FilesProcessed: 3,
-                ErrorCount: 0,
-                BytesProcessed: 20_707_000,
-                CurrentPath: "photos/a.jpg",
-                TotalBytesExpected: 1_154_906_061,
-                TotalFilesExpected: 205),
-            ScanResult: null,
-            PlanResult: null,
-            PreflightResult: null,
-            ErrorMessage: null));
-
-        Assert.Equal(5, projected.FilesProcessed);
-        Assert.Equal(13_897_965_365, projected.BytesProcessed);
-        Assert.Equal(15_032_164_426, projected.TotalBytesExpected);
-        Assert.Equal(207, projected.TotalFilesExpected);
-    }
-
-    [Fact]
     public void CompareStep_LiveScanProgress_ShowsEtaWhenDiscoveredBytesRemain()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient());
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -179,21 +24,19 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemTotalBytes: 100 * 1024 * 1024,
                 TotalBytesExpected: 200 * 1024 * 1024,
                 TotalFilesExpected: 414),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
 
-        InvokeRecordScanProgressSample(
+        InvokeRecordProgressSample(
             vm,
-            task,
             task.Progress with { BytesProcessed = 10 * 1024 * 1024 },
             startedAt,
             DateTimeOffset.UtcNow - TimeSpan.FromSeconds(2));
         InvokeUpdateFromTask(vm, task, "Scanning right side...");
 
-        Assert.Contains("Scan speed:", vm.ActivitySummaryText);
-        Assert.DoesNotContain("ETA for discovered scan work", vm.ActivitySummaryText);
+        Assert.Contains("Preparation speed:", vm.ActivitySummaryText);
+        Assert.DoesNotContain("ETA for discovered preparation work", vm.ActivitySummaryText);
         Assert.StartsWith("Read:", vm.StatusMessage);
         Assert.Contains($"{Environment.NewLine}Errors: 0", vm.StatusMessage);
         Assert.Contains($"{Environment.NewLine}ETA: ~", vm.StatusMessage);
@@ -201,25 +44,25 @@ public sealed class WizardStepViewModelsTests
         Assert.Null(vm.CurrentItemText);
         Assert.Null(vm.CurrentItemProgressText);
         Assert.DoesNotContain("The discovered total comes from", vm.ActivitySummaryText);
-        Assert.DoesNotContain("ETA for discovered scan work: estimating", vm.ActivitySummaryText);
+        Assert.DoesNotContain("ETA for discovered preparation work: estimating", vm.ActivitySummaryText);
         Assert.DoesNotContain("Read/hash work completed", vm.ActivitySummaryText);
         Assert.DoesNotContain("Read/hash progress", vm.ActivitySummaryText);
         Assert.DoesNotContain("No scan errors so far", vm.ActivitySummaryText);
         Assert.False(vm.IsLiveProgressIndeterminate);
         Assert.True(vm.LiveProgressValue > 0);
-        Assert.False(vm.ShowScanWorkloadGrowthHint);
+        Assert.False(vm.ShowPreparationWorkloadGrowthHint);
     }
 
     [Fact]
     public void CompareStep_LiveScanProgress_SpeedUsesRecentDeltaNotStartupAverage()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient());
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.Parse("2026-06-03T12:00:00Z");
         var firstSampleAt = startedAt + TimeSpan.FromSeconds(10);
         var secondSampleAt = firstSampleAt + TimeSpan.FromSeconds(2);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -234,14 +77,13 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemTotalBytes: 500 * 1024 * 1024,
                 TotalBytesExpected: 1_000 * 1024 * 1024,
                 TotalFilesExpected: 2),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
 
-        var firstSpeed = InvokeRecordScanProgressSample(vm, task, task.Progress, startedAt, firstSampleAt);
+        var firstSpeed = InvokeRecordProgressSample(vm, task.Progress, startedAt, firstSampleAt);
         var secondProgress = task.Progress with { BytesProcessed = 300 * 1024 * 1024 };
-        var secondSpeed = InvokeRecordScanProgressSample(vm, task, secondProgress, startedAt, secondSampleAt);
+        var secondSpeed = InvokeRecordProgressSample(vm, secondProgress, startedAt, secondSampleAt);
 
         Assert.Null(firstSpeed);
         Assert.Equal(100 * 1024 * 1024, secondSpeed!.Value, precision: 0);
@@ -250,12 +92,12 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_SpeedDoesNotRampFromOldSlowSamples()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient());
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.Parse("2026-06-03T12:00:00Z");
         var firstSampleAt = startedAt + TimeSpan.FromSeconds(10);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -270,21 +112,18 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemTotalBytes: 2_000 * 1024 * 1024,
                 TotalBytesExpected: 4_000L * 1024 * 1024,
                 TotalFilesExpected: 2),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
 
-        _ = InvokeRecordScanProgressSample(vm, task, task.Progress, startedAt, firstSampleAt);
-        _ = InvokeRecordScanProgressSample(
+        _ = InvokeRecordProgressSample(vm, task.Progress, startedAt, firstSampleAt);
+        _ = InvokeRecordProgressSample(
             vm,
-            task,
             task.Progress with { BytesProcessed = 500 * 1024 * 1024 },
             startedAt,
             firstSampleAt + TimeSpan.FromSeconds(2));
-        var recoveredSpeed = InvokeRecordScanProgressSample(
+        var recoveredSpeed = InvokeRecordProgressSample(
             vm,
-            task,
             task.Progress with { BytesProcessed = 1_300 * 1024 * 1024 },
             startedAt,
             firstSampleAt + TimeSpan.FromSeconds(4));
@@ -295,11 +134,11 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_WithKnownTotalUsesIndeterminateUntilRecentSample()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient()) { IsRunning = true };
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient()) { IsRunning = true };
         var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -314,7 +153,6 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemTotalBytes: 100 * 1024 * 1024,
                 TotalBytesExpected: 200 * 1024 * 1024,
                 TotalFilesExpected: 2),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -326,9 +164,8 @@ public sealed class WizardStepViewModelsTests
         Assert.True(vm.ShowLiveProgressDetails);
         Assert.StartsWith("Read:", vm.StatusMessage);
 
-        InvokeRecordScanProgressSample(
+        InvokeRecordProgressSample(
             vm,
-            task,
             task.Progress,
             startedAt,
             DateTimeOffset.UtcNow - TimeSpan.FromSeconds(2));
@@ -352,11 +189,11 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_UsesCurrentFileLowerBoundWhenTotalIsProvisional()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient()) { IsRunning = true };
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient()) { IsRunning = true };
         var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -371,7 +208,6 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemTotalBytes: 7_120L * 1024 * 1024,
                 TotalBytesExpected: 113 * 1024 * 1024,
                 TotalFilesExpected: 2),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -383,9 +219,8 @@ public sealed class WizardStepViewModelsTests
         Assert.StartsWith("Read:", vm.StatusMessage);
         Assert.Null(vm.CurrentItemText);
 
-        InvokeRecordScanProgressSample(
+        InvokeRecordProgressSample(
             vm,
-            task,
             task.Progress,
             startedAt,
             DateTimeOffset.UtcNow - TimeSpan.FromSeconds(2));
@@ -403,7 +238,7 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_DoesNotStoreHiddenProvisionalTargetBeforeReadFrame()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient())
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient())
         {
             IsRunning = true,
             StatusMessage = "Scanning files..."
@@ -413,7 +248,7 @@ public sealed class WizardStepViewModelsTests
         SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow);
         var firstTask = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -426,7 +261,6 @@ public sealed class WizardStepViewModelsTests
                 CurrentPath: "Jiburiu 1+2.mp4",
                 TotalBytesExpected: 113 * 1024 * 1024,
                 TotalFilesExpected: 2),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -445,9 +279,8 @@ public sealed class WizardStepViewModelsTests
             }
         };
 
-        InvokeRecordScanProgressSample(
+        InvokeRecordProgressSample(
             vm,
-            secondTask,
             secondTask.Progress with
             {
                 BytesProcessed = 10 * 1024 * 1024,
@@ -466,11 +299,11 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_RetainsVisibleFrameWhenSiblingScanUpdateIsIncomplete()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient()) { IsRunning = true };
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient()) { IsRunning = true };
         var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
         var stableTask = new WizardTaskDto(
             TaskId: "scan-left",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -485,7 +318,6 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemTotalBytes: 7_120L * 1024 * 1024,
                 TotalBytesExpected: 28L * 1024 * 1024 * 1024,
                 TotalFilesExpected: 414),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -502,7 +334,7 @@ public sealed class WizardStepViewModelsTests
         SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
         var incompleteSiblingTask = new WizardTaskDto(
             TaskId: "scan-right",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -515,7 +347,6 @@ public sealed class WizardStepViewModelsTests
                 CurrentPath: null,
                 TotalBytesExpected: 28L * 1024 * 1024 * 1024,
                 TotalFilesExpected: 414),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -531,11 +362,11 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_RemainsVisibleAfterProgressFrameWhenStatusChanges()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient()) { IsRunning = true };
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient()) { IsRunning = true };
         var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -550,7 +381,6 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemTotalBytes: 7_120L * 1024 * 1024,
                 TotalBytesExpected: 28L * 1024 * 1024 * 1024,
                 TotalFilesExpected: 414),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -569,12 +399,12 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_HidesDetailsUntilReadHeadlineIsReady()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient())
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient())
         {
             IsRunning = true,
             StatusMessage = "Scanning right side...",
             LiveProgressValue = 67,
-            ActivitySummaryText = "Scan speed: 3.35 GB/s recent average"
+            ActivitySummaryText = "Preparation speed: 3.35 GB/s recent average"
         };
 
         Assert.False(vm.IsLiveProgressIndeterminate);
@@ -584,7 +414,7 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_ShowsDetailsForIndeterminateBridge()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient())
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient())
         {
             IsRunning = true,
             StatusMessage = "Scanning files...",
@@ -597,11 +427,11 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_WithoutKnownTotalUsesIndeterminateWarmup()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient()) { IsRunning = true };
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient()) { IsRunning = true };
         var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -614,7 +444,6 @@ public sealed class WizardStepViewModelsTests
                 CurrentPath: "large.bin",
                 CurrentItemBytesProcessed: 50 * 1024 * 1024,
                 CurrentItemTotalBytes: 100 * 1024 * 1024),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -628,11 +457,11 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_SeparatesBytesReadFromFilesFinished()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient());
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -647,7 +476,6 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemTotalBytes: 7L * 1024 * 1024 * 1024,
                 TotalBytesExpected: 28L * 1024 * 1024 * 1024,
                 TotalFilesExpected: 414),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -667,11 +495,11 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public void CompareStep_LiveScanProgress_ShowsDiscoveryHintBeforeTotalsAreKnown()
     {
-        var vm = new CompareStepViewModel(new FakeMasterControlClient());
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
         var task = new WizardTaskDto(
             TaskId: "scan-1",
-            Kind: "Scan",
+            Kind: "RunPreparation",
             Status: "Running",
             CreatedAt: startedAt,
             StartedAt: startedAt,
@@ -682,7 +510,6 @@ public sealed class WizardStepViewModelsTests
                 ErrorCount: 0,
                 BytesProcessed: 50 * 1024 * 1024,
                 CurrentPath: "movies.rpa"),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
@@ -690,7 +517,7 @@ public sealed class WizardStepViewModelsTests
         InvokeUpdateFromTask(vm, task, "Scanning left side...");
 
         Assert.StartsWith("Read:", vm.StatusMessage);
-        Assert.True(vm.ShowScanWorkloadGrowthHint);
+        Assert.True(vm.ShowPreparationWorkloadGrowthHint);
     }
 
     private static void InvokeUpdateFromTask(
@@ -705,18 +532,17 @@ public sealed class WizardStepViewModelsTests
         method.Invoke(vm, [task, fallbackStage]);
     }
 
-    private static double? InvokeRecordScanProgressSample(
+    private static double? InvokeRecordProgressSample(
         CompareStepViewModel vm,
-        WizardTaskDto task,
         WizardTaskProgressDto progress,
         DateTimeOffset startedAt,
         DateTimeOffset now)
     {
         var method = typeof(CompareStepViewModel).GetMethod(
-            "RecordScanProgressSample",
+            "RecordProgressSample",
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         Assert.NotNull(method);
-        return (double?)method.Invoke(vm, [task, progress, startedAt, now]);
+        return (double?)method.Invoke(vm, [progress, startedAt, now]);
     }
 
     private static void SetPrivateField<T>(object instance, string fieldName, T value)
@@ -731,7 +557,7 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public async Task PreflightStep_RunWithErrors_BlocksAdvance()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
             PreflightResultFactory = _ => new PreflightResultDto(
                 [new PreflightIssueDto("Error", "MISSING", "left path missing", "L")])
@@ -751,7 +577,7 @@ public sealed class WizardStepViewModelsTests
     [Fact]
     public async Task PreflightStep_RunWithoutErrors_AllowsAdvance()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
             PreflightResultFactory = _ => new PreflightResultDto(
                 [new PreflightIssueDto("Info", "INFO", "informational", null)])
@@ -768,290 +594,86 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
-    public async Task CompareStep_Run_EmptyDestinationReusesSourceSizeScanForPlan()
+    public async Task CompareStep_RunPreparation_CompletesAndExposesSinglePlan()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
-            ScanResultFactory = request => request.Folder == @"C:\R"
-                ? new ScanResultDto("scratch/right-empty.manifest.jsonl", 0, 0, 0)
-                : new ScanResultDto("scratch/left-size.manifest.jsonl", 1, 0, 10),
-            PlanResultFactory = req => new PlanResultDto(
-                PlanPath: "/tmp/out.plan.json",
-                LeftRoot: "L", RightRoot: "R",
-                SyncMode: req.SyncMode, CompareMode: req.CompareMode,
-                TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
-                TotalCopyBytes: 10,
-                Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)])
+            RunPreparationResultFactory = request =>
+            {
+                var plan = new PlanResultDto(
+                    PlanPath: "/tmp/out.plan.json",
+                    LeftRoot: request.FolderPairs[0].LeftPath,
+                    RightRoot: request.FolderPairs[0].RightPath,
+                    SyncMode: "OneWayLeftToRight",
+                    CompareMode: "Checksum",
+                    TotalActions: 1,
+                    CopyNew: 1,
+                    CopyOverwrite: 0,
+                    Verify: 0,
+                    Report: 0,
+                    TotalCopyBytes: 10,
+                    Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]);
+                return new RunPreparationResultDto(
+                    [plan],
+                    new PreflightResultDto([]),
+                    new RunPreparationSnapshotDto(
+                        "prep-1",
+                        "Succeeded",
+                        1,
+                        1,
+                        1,
+                        10,
+                        []));
+            }
         };
         var vm = new CompareStepViewModel(client);
-        await vm.RunAsync(new WizardPair
-        {
-            LeftPath = @"C:\L", RightPath = @"C:\R",
-            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum
-        });
 
-        Assert.Equal(2, client.ScanCalls.Count);
-        Assert.False(client.ScanCalls[0].Hash);
-        Assert.Equal(@"C:\R", client.ScanCalls[0].Folder);
-        Assert.True(client.ScanCalls[0].AllowMissingAsEmpty);
-        Assert.False(client.ScanCalls[1].Hash);
-        Assert.Equal(@"C:\L", client.ScanCalls[1].Folder);
-        Assert.False(client.ScanCalls[1].AllowMissingAsEmpty);
-        Assert.Single(client.PlanCalls);
-        Assert.Equal("scratch/left-size.manifest.jsonl", client.PlanCalls[0].LeftManifestPath);
-        Assert.Equal("scratch/right-empty.manifest.jsonl", client.PlanCalls[0].RightManifestPath);
-        Assert.Equal("OneWayLeftToRight", client.PlanCalls[0].SyncMode);
+        var result = await vm.RunPreparationAsync(RunPreparationRequest());
+
+        Assert.Same(result, vm.PreparationResult);
         Assert.True(vm.HasResult);
         Assert.Equal("/tmp/out.plan.json", vm.PlanResult!.PlanPath);
         Assert.True(vm.HasPlannedActions);
         Assert.False(vm.HasNoActions);
         Assert.Contains("1 action", vm.PlanStatusText);
+        Assert.Single(client.RunPreparationCalls);
     }
 
     [Fact]
-    public async Task CompareStep_Run_ZeroActionPlan_ShowsNoChangesMessage()
+    public async Task CompareStep_RunPreparationFailure_SurfacesReason()
     {
-        var client = new FakeMasterControlClient();
-        var vm = new CompareStepViewModel(client);
-
-        await vm.RunAsync(new WizardPair
+        var client = new FakeOrchestratorControlClient
         {
-            LeftPath = @"C:\L", RightPath = @"C:\R",
-            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum
-        });
-
-        Assert.True(vm.HasResult);
-        Assert.True(vm.HasNoActions);
-        Assert.False(vm.HasPlannedActions);
-        Assert.Equal("No changes found.", vm.PlanStatusText);
-        Assert.Contains("no plan review needed", vm.PlanGuidanceText);
-    }
-
-    [Fact]
-    public async Task CompareStep_FastCompareMode_RunsScansWithoutHash()
-    {
-        var client = new FakeMasterControlClient();
-        var vm = new CompareStepViewModel(client);
-        await vm.RunAsync(new WizardPair
-        {
-            LeftPath = "L", RightPath = "R",
-            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Fast
-        });
-        Assert.All(client.ScanCalls, c => Assert.False(c.Hash));
-    }
-
-    [Fact]
-    public async Task CompareStep_ChecksumEmptyDestinationStopsBeforeHashingWhenCapacityCannotFit()
-    {
-        var client = new FakeMasterControlClient
-        {
-            ScanResultFactory = request =>
-            {
-                if (request.Hash)
-                    throw new InvalidOperationException("Hash scan should not run.");
-
-                return request.Folder == @"C:\R"
-                    ? new ScanResultDto("right-empty.manifest.jsonl", 0, 0, 0)
-                    : new ScanResultDto("left-size.manifest.jsonl", 33, 0, 98L * 1024 * 1024 * 1024);
-            },
-            PreflightResultFactory = request => request.EstimatedDestinationBytes is not null
-                ? new PreflightResultDto(
-                    [new PreflightIssueDto(
-                        "Error",
-                        "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
-                        "Destination volume has 7.7 GB free, but the destination is empty, so the source file set requires 98 GB plus a 1 MB buffer.",
-                        @"C:\R")])
-                : new PreflightResultDto([])
+            RunPreparationResultFactory = _ => throw new InvalidOperationException("Endpoint unavailable.")
         };
         var vm = new CompareStepViewModel(client);
 
-        await vm.RunAsync(new WizardPair
-        {
-            LeftPath = @"C:\L",
-            RightPath = @"C:\R",
-            SyncMode = SyncMode.OneWayLeftToRight,
-            CompareMode = CompareMode.Checksum
-        });
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            vm.RunPreparationAsync(RunPreparationRequest()));
 
+        Assert.Equal("Endpoint unavailable.", ex.Message);
         Assert.False(vm.HasResult);
-        Assert.NotNull(vm.ErrorMessage);
-        Assert.Contains("Destination capacity check failed", vm.ErrorMessage);
-        Assert.Contains("PREFLIGHT_INSUFFICIENT_FREE_SPACE", vm.ErrorMessage);
-        Assert.Equal(2, client.ScanCalls.Count);
-        Assert.All(client.ScanCalls, c => Assert.False(c.Hash));
-        Assert.Empty(client.PlanCalls);
+        Assert.Equal("Endpoint unavailable.", vm.ErrorMessage);
+        Assert.Equal("Preparation stopped.", vm.DisplayStatusText);
+        Assert.Contains("Endpoint unavailable.", vm.ErrorSummaryText);
     }
 
-    [Fact]
-    public async Task CompareStep_ChecksumNonEmptyDestinationContinuesToFullCompare()
-    {
-        var client = new FakeMasterControlClient
-        {
-            ScanResultFactory = request => request.Folder == @"C:\R" && !request.Hash
-                ? new ScanResultDto("right-sizing.manifest.jsonl", 1, 0, 10)
-                : new ScanResultDto($"{request.Folder}-{request.Hash}.manifest.jsonl", 1, 0, 10)
-        };
-        var vm = new CompareStepViewModel(client);
-
-        await vm.RunAsync(new WizardPair
-        {
-            LeftPath = @"C:\L",
-            RightPath = @"C:\R",
-            SyncMode = SyncMode.OneWayLeftToRight,
-            CompareMode = CompareMode.Checksum
-        });
-
-        Assert.True(vm.HasResult);
-        Assert.Equal(3, client.ScanCalls.Count);
-        Assert.False(client.ScanCalls[0].Hash);
-        Assert.Equal(@"C:\R", client.ScanCalls[0].Folder);
-        Assert.True(client.ScanCalls[1].Hash);
-        Assert.Equal(@"C:\L", client.ScanCalls[1].Folder);
-        Assert.True(client.ScanCalls[2].Hash);
-        Assert.Equal(@"C:\R", client.ScanCalls[2].Folder);
-        Assert.Empty(client.PreflightCalls);
-        Assert.Single(client.PlanCalls);
-    }
-
-    [Fact]
-    public async Task CompareStep_ChecksumNonEmptyDestination_StartsSourceAndDestinationHashScansInParallel()
-    {
-        var hashScanStartCount = 0;
-        var bothHashScansStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var client = new FakeMasterControlClient();
-        client.StartScanTaskFactory = request =>
-        {
-            if (!request.Hash)
-            {
-                return Task.FromResult(SucceededScanTask(
-                    "capacity-scan",
-                    new ScanResultDto("right-sizing.manifest.jsonl", 1, 0, 10)));
-            }
-
-            var task = RunningScanTask(request.Folder == @"C:\L" ? "left-hash" : "right-hash", request.Folder);
-            client.WizardTasks.Insert(0, task);
-            if (Interlocked.Increment(ref hashScanStartCount) == 2)
-                bothHashScansStarted.SetResult();
-            return Task.FromResult(task);
-        };
-
-        var vm = new CompareStepViewModel(client);
-        var runTask = vm.RunAsync(new WizardPair
-        {
-            LeftPath = @"C:\L",
-            RightPath = @"C:\R",
-            SyncMode = SyncMode.OneWayLeftToRight,
-            CompareMode = CompareMode.Checksum
-        });
-
-        await bothHashScansStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
-
-        Assert.Equal(3, client.ScanCalls.Count);
-        Assert.Collection(
-            client.ScanCalls.Skip(1),
-            call =>
-            {
-                Assert.True(call.Hash);
-                Assert.Equal(@"C:\L", call.Folder);
-            },
-            call =>
-            {
-                Assert.True(call.Hash);
-                Assert.Equal(@"C:\R", call.Folder);
-            });
-
-        CompleteScanTask(client, "left-hash", new ScanResultDto("left.manifest.jsonl", 207, 0, 13_900_000_000));
-        CompleteScanTask(client, "right-hash", new ScanResultDto("right.manifest.jsonl", 207, 0, 13_900_000_000));
-        await runTask.WaitAsync(TimeSpan.FromSeconds(5));
-
-        Assert.True(vm.HasResult);
-        Assert.Single(client.PlanCalls);
-        Assert.Equal("left.manifest.jsonl", client.PlanCalls[0].LeftManifestPath);
-        Assert.Equal("right.manifest.jsonl", client.PlanCalls[0].RightManifestPath);
-    }
-
-    private static WizardTaskDto RunningScanTask(string taskId, string currentPath)
-    {
-        var now = DateTimeOffset.UtcNow;
-        return new WizardTaskDto(
-            TaskId: taskId,
-            Kind: "Scan",
-            Status: "Running",
-            CreatedAt: now,
-            StartedAt: now,
-            CompletedAt: null,
-            Progress: new WizardTaskProgressDto(
-                "Scanning...",
-                FilesProcessed: 0,
-                ErrorCount: 0,
-                BytesProcessed: 0,
-                CurrentPath: currentPath),
-            ScanResult: null,
-            PlanResult: null,
-            PreflightResult: null,
-            ErrorMessage: null);
-    }
-
-    private static WizardTaskDto SucceededScanTask(string taskId, ScanResultDto result)
-    {
-        var now = DateTimeOffset.UtcNow;
-        return new WizardTaskDto(
-            TaskId: taskId,
-            Kind: "Scan",
-            Status: "Succeeded",
-            CreatedAt: now,
-            StartedAt: now,
-            CompletedAt: now,
-            Progress: new WizardTaskProgressDto(
-                "Scan complete.",
-                result.FileCount,
-                result.ErrorCount,
-                result.TotalBytes,
-                CurrentPath: null,
-                TotalBytesExpected: result.TotalBytes,
-                TotalFilesExpected: result.FileCount),
-            ScanResult: result,
-            PlanResult: null,
-            PreflightResult: null,
-            ErrorMessage: null);
-    }
-
-    private static void CompleteScanTask(
-        FakeMasterControlClient client,
-        string taskId,
-        ScanResultDto result)
-    {
-        client.WizardTasks.RemoveAll(task => task.TaskId == taskId);
-        client.WizardTasks.Insert(0, SucceededScanTask(taskId, result));
-    }
-
-    [Fact]
-    public async Task CompareStep_Run_SourceScanFailure_SurfacesOperationAndPath()
-    {
-        var client = new FakeMasterControlClient
-        {
-            ScanResultFactory = _ => throw new UnauthorizedAccessException("Access to the path is denied.")
-        };
-        var vm = new CompareStepViewModel(client);
-
-        await vm.RunAsync(new WizardPair
-        {
-            LeftPath = @"C:\L",
-            RightPath = @"D:\R",
-            SyncMode = SyncMode.OneWayLeftToRight,
-            CompareMode = CompareMode.Checksum
-        });
-
-        Assert.False(vm.HasResult);
-        Assert.NotNull(vm.ErrorMessage);
-        Assert.Contains("Source scan failed", vm.ErrorMessage);
-        Assert.Contains(@"C:\L", vm.ErrorMessage);
-        Assert.Contains("Access to the path is denied.", vm.ErrorMessage);
-        Assert.Equal("Scan and build plan stopped.", vm.DisplayStatusText);
-        Assert.Contains("Source scan failed", vm.ErrorSummaryText);
-        Assert.Contains("Reason: Access to the path is denied.", vm.ErrorSummaryText);
-        Assert.DoesNotContain("UnauthorizedAccessException", vm.ErrorSummaryText);
-    }
+    private static RunPreparationRequestDto RunPreparationRequest() => new(
+        JobName: "Photos",
+        FolderPairs:
+        [
+            new RunPreparationFolderPairDto(
+                "pair-1",
+                "Pair 1",
+                IsEnabled: true,
+                @"C:\L",
+                @"D:\R",
+                LeftEndpointId: null,
+                RightEndpointId: null,
+                "OneWayLeftToRight",
+                "Checksum")
+        ],
+        JobDefinitionName: "photos");
 
     [Fact]
     public void PlanReviewStep_Load_PopulatesActionsAndSummary()

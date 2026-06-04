@@ -5,7 +5,7 @@ public sealed class ProfileEditorViewModelTests
     [Fact]
     public void Options_ExposeFriendlyLabelsForStableValues()
     {
-        var vm = new ProfileEditorViewModel(new FakeMasterControlClient());
+        var vm = new ProfileEditorViewModel(new FakeOrchestratorControlClient());
 
         Assert.Collection(
             vm.SyncModeOptions,
@@ -22,7 +22,7 @@ public sealed class ProfileEditorViewModelTests
     public async Task PickLeftForPair_UpdatesRequestedPairOnly()
     {
         var picker = new FakeFolderPicker(@"D:\Picked");
-        var vm = new ProfileEditorViewModel(new FakeMasterControlClient(), picker);
+        var vm = new ProfileEditorViewModel(new FakeOrchestratorControlClient(), picker);
         var first = Pair("first", @"D:\First", @"H:\First");
         var second = Pair("second", @"D:\Second", @"H:\Second");
         vm.FolderPairs.Add(first);
@@ -40,7 +40,7 @@ public sealed class ProfileEditorViewModelTests
     [Fact]
     public void MovePair_ReordersFolderPairsAndSelectsMovedPair()
     {
-        var vm = new ProfileEditorViewModel(new FakeMasterControlClient());
+        var vm = new ProfileEditorViewModel(new FakeOrchestratorControlClient());
         var first = Pair("first", @"D:\First", @"H:\First");
         var second = Pair("second", @"D:\Second", @"H:\Second");
         var third = Pair("third", @"D:\Third", @"H:\Third");
@@ -60,7 +60,7 @@ public sealed class ProfileEditorViewModelTests
     [Fact]
     public void MovePair_ReturnsFalse_WhenPairIsAlreadyAtTarget()
     {
-        var vm = new ProfileEditorViewModel(new FakeMasterControlClient());
+        var vm = new ProfileEditorViewModel(new FakeOrchestratorControlClient());
         var pair = Pair("only", @"D:\Only", @"H:\Only");
         vm.FolderPairs.Add(pair);
         vm.IsDirty = false;
@@ -74,7 +74,7 @@ public sealed class ProfileEditorViewModelTests
     [Fact]
     public async Task Save_TreatsProfileFolderPairsAsEnabled()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.ProfilesByName["photos"] = new ProfileDto(
             "1",
             "profile-1",
@@ -98,7 +98,7 @@ public sealed class ProfileEditorViewModelTests
     [Fact]
     public async Task Load_EditSave_TracksDirtyState()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.ProfilesByName["photos"] = new ProfileDto(
             "1",
             "profile-1",
@@ -130,7 +130,7 @@ public sealed class ProfileEditorViewModelTests
     [Fact]
     public async Task LoadCopy_SaveCreatesNewNamedJob()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.Profiles.Add(new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos", 1));
         client.ProfilesByName["photos"] = new ProfileDto(
             "1",
@@ -158,7 +158,7 @@ public sealed class ProfileEditorViewModelTests
     [Fact]
     public async Task NewProfile_SaveUsesVisibleJobNameAsStorageKey()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var vm = new ProfileEditorViewModel(client);
         vm.NewProfile();
         vm.ProfileDisplayName = "Archive job";
@@ -178,7 +178,7 @@ public sealed class ProfileEditorViewModelTests
     [Fact]
     public void NewProfile_ExplainsWhyOkIsDisabled()
     {
-        var vm = new ProfileEditorViewModel(new FakeMasterControlClient());
+        var vm = new ProfileEditorViewModel(new FakeOrchestratorControlClient());
 
         vm.NewProfile();
 

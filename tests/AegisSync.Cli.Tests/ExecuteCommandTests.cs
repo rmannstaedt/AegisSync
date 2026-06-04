@@ -12,7 +12,6 @@ public sealed class ExecuteCommandTests
             new FakePlanReader(SuspiciousOverwritePlan()),
             jobStore,
             new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-            _ => new ThrowingStagedExecutor(),
             new ReportBuilder(new FakeClock()),
             new ThrowingMarkdownReportWriter(),
             new ThrowingJsonReportWriter(),
@@ -46,7 +45,6 @@ public sealed class ExecuteCommandTests
             new FakePlanReader(EmptyPlan("plan-candidate")),
             jobStore,
             new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-            _ => new ThrowingStagedExecutor(),
             new ReportBuilder(new FakeClock()),
             new NoOpMarkdownReportWriter(),
             new NoOpJsonReportWriter(),
@@ -84,14 +82,13 @@ public sealed class ExecuteCommandTests
         {
             var jobsRoot = Path.Combine(root, "jobs");
             var jobStore = new AegisSync.Infrastructure.FileSystemJobStore(jobsRoot, new FakeClock());
-            var command = ExecuteCommand.Build(
-                new FakePlanReader(EmptyPlan("plan-candidate")),
-                jobStore,
-                new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-                _ => new ThrowingStagedExecutor(),
-                new ReportBuilder(new FakeClock()),
-                new NoOpMarkdownReportWriter(),
-                new NoOpJsonReportWriter(),
+        var command = ExecuteCommand.Build(
+            new FakePlanReader(EmptyPlan("plan-candidate")),
+            jobStore,
+            new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
+            new ReportBuilder(new FakeClock()),
+            new NoOpMarkdownReportWriter(),
+            new NoOpJsonReportWriter(),
                 new SuspiciousBatchPlanSafetyGuard(),
                 GenerousDestinationSpaceScheduler());
 
@@ -127,46 +124,38 @@ public sealed class ExecuteCommandTests
     }
 
     [Fact]
-    public async Task Execute_SafetySkippedAction_MarksJobFailedAndReturnsTwo()
+    public async Task Execute_StagedMode_ReturnsOneAndDoesNotCreateJob()
     {
-        var root = Path.Combine(Path.GetTempPath(), "AegisSync.Cli.Tests", Guid.NewGuid().ToString("N"));
-        var endpointJobs = Path.Combine(root, "endpoint-jobs");
-        Directory.CreateDirectory(endpointJobs);
         var jobStore = new SuccessfulJobStore();
         var command = ExecuteCommand.Build(
             new FakePlanReader(SingleActionPlan("plan-candidate")),
             jobStore,
             new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-            _ => new SafetySkippedStagedExecutor(),
             new ReportBuilder(new FakeClock()),
             new NoOpMarkdownReportWriter(),
             new NoOpJsonReportWriter(),
             new SuspiciousBatchPlanSafetyGuard(),
             GenerousDestinationSpaceScheduler());
 
-        var originalOut = Console.Out;
-        using var output = new StringWriter();
+        var originalError = Console.Error;
+        using var error = new StringWriter();
         try
         {
-            Console.SetOut(output);
+            Console.SetError(error);
 
             var exitCode = await command.Parse(
                 [
                     "--plan", "plan.json",
-                    "--mode", "staged",
-                    "--endpoint-jobs", endpointJobs,
-                    "--pairing-key", "local-dev"
+                    "--mode", "staged"
                 ]).InvokeAsync();
 
-            Assert.Equal(2, exitCode);
-            Assert.Equal([JobStatus.Running, JobStatus.Failed], jobStore.StatusTransitions);
-            Assert.Contains("Skipped:   1", output.ToString());
+            Assert.Equal(1, exitCode);
+            Assert.Empty(jobStore.StatusTransitions);
+            Assert.Contains("Use 'local'", error.ToString());
         }
         finally
         {
-            Console.SetOut(originalOut);
-            if (Directory.Exists(root))
-                Directory.Delete(root, recursive: true);
+            Console.SetError(originalError);
         }
     }
 
@@ -360,33 +349,6 @@ public sealed class ExecuteCommandTests
     private sealed class FakeClock : IClock
     {
         public DateTimeOffset UtcNow => Now;
-    }
-
-    private sealed class ThrowingStagedExecutor : IStagedPlanExecutor
-    {
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-    }
-
-    private sealed class SafetySkippedStagedExecutor : IStagedPlanExecutor
-    {
-        public async Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
-        {
-            await job.EventLog.AppendAsync(new ActionEvent
-            {
-                ActionId = "act-0001",
-                Timestamp = Now,
-                FromState = ActionState.Approved,
-                ToState = ActionState.Skipped,
-                Message = "Source drifted from plan."
-            }, cancellationToken);
-        }
     }
 
     private sealed class ThrowingMarkdownReportWriter : IMarkdownReportWriter

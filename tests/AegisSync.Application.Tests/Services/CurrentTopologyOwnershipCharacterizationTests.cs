@@ -3,63 +3,49 @@ namespace AegisSync.Application.Tests.Services;
 public sealed class CurrentTopologyOwnershipCharacterizationTests
 {
     [Fact]
-    public void MasterSubmissionServiceOwnsCurrentSubmissionSafetyAndExecutionScheduling()
+    public void OrchestratorSubmissionServiceOwnsCurrentSubmissionSafetyAndExecutionScheduling()
     {
-        AssertConstructorContains<MasterPlanSubmissionService, IJobStore>();
-        AssertConstructorContains<MasterPlanSubmissionService, ISyncPlanReader>();
-        AssertConstructorContains<MasterPlanSubmissionService, IStagedPlanExecutor>();
-        AssertConstructorContains<MasterPlanSubmissionService, DestinationSpaceScheduler>();
-        AssertConstructorContains<MasterPlanSubmissionService, IPlanSafetyGuard>();
-        AssertConstructorContains<MasterPlanSubmissionService, IMarkdownReportWriter>();
-        AssertConstructorContains<MasterPlanSubmissionService, IJsonReportWriter>();
+        AssertConstructorContains<OrchestratorPlanSubmissionService, IJobStore>();
+        AssertConstructorContains<OrchestratorPlanSubmissionService, ISyncPlanReader>();
+        AssertConstructorContains<OrchestratorPlanSubmissionService, IStagedPlanExecutor>();
+        AssertConstructorContains<OrchestratorPlanSubmissionService, DestinationSpaceScheduler>();
+        AssertConstructorContains<OrchestratorPlanSubmissionService, IPlanSafetyGuard>();
+        AssertConstructorContains<OrchestratorPlanSubmissionService, IMarkdownReportWriter>();
+        AssertConstructorContains<OrchestratorPlanSubmissionService, IJsonReportWriter>();
     }
 
     [Fact]
-    public void MasterRecoveryUsesEndpointResultsAndTheStagedExecutor()
+    public void OrchestratorRecoveryUsesEndpointWorkResultsAndTheResumableExecutor()
     {
-        AssertConstructorContains<MasterJobRecoveryService, IJobStore>();
-        AssertConstructorContains<MasterJobRecoveryService, IStagedPlanExecutor>();
-        AssertConstructorContains<MasterJobRecoveryService, MasterJobReconciliationService>();
-        AssertConstructorContains<MasterJobReconciliationService, IEndpointResultReader>();
-        AssertConstructorContains<MasterJobReconciliationService, IAbandonedRecordReader>();
+        AssertConstructorContains<OrchestratorJobRecoveryService, IJobStore>();
+        AssertConstructorContains<OrchestratorJobRecoveryService, IStagedPlanExecutor>();
+        AssertConstructorContains<OrchestratorJobRecoveryService, OrchestratorJobReconciliationService>();
+        AssertConstructorContains<OrchestratorJobReconciliationService, IEndpointWorkArtifactStore>();
     }
 
     [Fact]
-    public void MasterWizardTasksOwnCurrentPreparationWorkflow()
+    public void OrchestratorWizardTasksOwnCurrentPreparationWorkflow()
     {
         AssertConstructorContains<WizardTaskService, WizardEngineService>();
         AssertConstructorContains<WizardTaskService, IWizardTaskStore>();
         AssertConstructorContains<WizardTaskService, WizardWorkspaceOptions>();
-        AssertConstructorContains<WizardEngineService, ScanService>();
+        AssertConstructorContains<WizardTaskService, RunPreparationDirector>();
+        AssertConstructorContains<RunPreparationDirector, IEndpointRunPreparationWorker>();
+        AssertConstructorContains<RunPreparationDirector, IEndpointManifestImporter>();
+        AssertConstructorContains<RunPreparationDirector, WizardEngineService>();
+        AssertConstructorContains<RunPreparationDirector, PreflightService>();
         AssertConstructorContains<WizardEngineService, PreflightService>();
         AssertConstructorContains<WizardEngineService, ISyncPlanReader>();
         AssertConstructorContains<WizardEngineService, ISyncPlanWriter>();
         AssertConstructorContains<WizardEngineService, IManifestReader>();
-        AssertConstructorContains<WizardEngineService, IManifestWriter>();
     }
 
     [Fact]
-    public void StagedTransferExecutorCurrentlyStagesAndPollsEndpointResults()
+    public void EndpointWorkServicesOwnCurrentProcessingRecoveryAndResultArtifacts()
     {
-        AssertConstructorContains<StagedTransferExecutor, MasterStagingService>();
-        AssertConstructorContains<StagedTransferExecutor, IEndpointResultReader>();
-        AssertConstructorContains<StagedTransferExecutor, IEndpointClaimEventLog>();
-    }
-
-    [Fact]
-    public void EndpointServicesOwnCurrentMarkerProcessingRecoveryAndResultArtifacts()
-    {
-        AssertConstructorContains<EndpointService, IReadyMarkerReader>();
-        AssertConstructorContains<EndpointService, IEndpointResultWriter>();
-        AssertConstructorContains<EndpointService, IEndpointClaimEventLog>();
-        AssertConstructorContains<EndpointService, IEndpointOperationRegistry>();
-        AssertConstructorContains<EndpointService, IReadyMarkerTrustService>();
-        AssertConstructorContains<EndpointRecoveryService, IReadyMarkerReader>();
-        AssertConstructorContains<EndpointRecoveryService, IEndpointResultWriter>();
-        AssertConstructorContains<EndpointRecoveryService, IEndpointClaimEventLog>();
-        AssertConstructorContains<EndpointRecoveryService, IAbandonedRecordWriter>();
-        AssertConstructorContains<EndpointRecoveryService, IEndpointOperationRegistry>();
-        AssertConstructorContains<EndpointRecoveryService, IReadyMarkerTrustService>();
+        AssertConstructorContains<EndpointWorkService, IEndpointWorkArtifactStore>();
+        AssertConstructorContains<EndpointWorkService, IEndpointWorkTrustService>();
+        AssertConstructorContains<EndpointWorkRecoveryService, IEndpointWorkArtifactStore>();
     }
 
     private static void AssertConstructorContains<TService, TDependency>()

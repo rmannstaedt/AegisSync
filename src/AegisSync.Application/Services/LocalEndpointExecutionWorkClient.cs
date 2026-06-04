@@ -127,7 +127,7 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
                 actualSize: null);
         }
 
-        var stagingRoot = MasterStagingService.ResolveStagingRoot(request.FinalDestinationPath);
+        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(request.FinalDestinationPath);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(request.StagedPayloadPath))
         {
             return CompleteDestinationFailure(

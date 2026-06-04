@@ -36,7 +36,7 @@ public sealed class ResumableStagedExecutorTests
     [Fact]
     public async Task ExecuteAsync_MidFlightAction_EmitsResumeEvent_ThenRunsInner()
     {
-        // act-0001 was mid-copy when the master died.
+        // act-0001 was mid-copy when the orchestrator died.
         var log = new FakeActionEventLog();
         await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.CopyingToStaging));
 

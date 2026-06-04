@@ -30,7 +30,6 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine($"Skipped: {report.Summary.Skipped}");
         sb.AppendLine($"Failed: {report.Summary.Failed}");
         sb.AppendLine($"Verification failed: {report.Summary.VerificationFailed}");
-        sb.AppendLine($"Abandoned: {report.Summary.Abandoned}");
         sb.AppendLine();
         sb.AppendLine("## Actions");
         sb.AppendLine();
@@ -52,22 +51,6 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
             foreach (var a in failures)
             {
                 sb.AppendLine($"- `{a.ActionId}` ({a.RelativePath}): `{a.FailedPayloadPath}`");
-            }
-        }
-
-        var abandoned = report.Actions.Where(a => a.AbandonReason is not null).ToList();
-        if (abandoned.Count > 0)
-        {
-            sb.AppendLine();
-            sb.AppendLine("## Abandoned");
-            sb.AppendLine();
-            foreach (var group in abandoned.GroupBy(a => a.AbandonReason!.Value))
-            {
-                sb.AppendLine($"### {group.Key} ({group.Count()})");
-                sb.AppendLine();
-                foreach (var a in group)
-                    sb.AppendLine($"- `{a.ActionId}` ({a.RelativePath})");
-                sb.AppendLine();
             }
         }
 

@@ -16,14 +16,13 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
-        // Composition root. The HTTP base address is configurable via --orchestrator-url
-        // or the compatibility alias --master-url; default points at 127.0.0.1:9444.
+        // Composition root. The HTTP base address is configurable via --orchestrator-url;
+        // default points at 127.0.0.1:9444.
         // ADR-014: loopback only.
         var orchestratorUrl = "http://127.0.0.1:9444";
         for (var i = 0; i < e.Args.Length - 1; i++)
         {
-            if (string.Equals(e.Args[i], "--orchestrator-url", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(e.Args[i], "--master-url", StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(e.Args[i], "--orchestrator-url", StringComparison.OrdinalIgnoreCase))
             {
                 orchestratorUrl = e.Args[i + 1];
             }
@@ -33,9 +32,8 @@ public partial class App : System.Windows.Application
         services.AddSingleton<IClock>(new SystemClock());
         services.AddSingleton<HttpOrchestratorControlClient>(_ => new HttpOrchestratorControlClient(orchestratorUrl));
         services.AddSingleton<IOrchestratorControlClient>(sp => sp.GetRequiredService<HttpOrchestratorControlClient>());
-        services.AddSingleton<IMasterControlClient>(sp => sp.GetRequiredService<HttpOrchestratorControlClient>());
         services.AddSingleton(new UiRuntimeDetails(
-            MasterUrl: orchestratorUrl,
+            OrchestratorUrl: orchestratorUrl,
             LayoutFilePath: UiLayoutStore.DefaultPath,
             CommandLine: BuildCommandLine()));
         services.AddSingleton<IProfileRepository>(new JsonProfileRepository());

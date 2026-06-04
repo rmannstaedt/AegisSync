@@ -17,7 +17,7 @@ public sealed class EndpointWorkServiceTests
 
         var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
 
-        Assert.Equal(EndpointResultStatus.Rejected, outcome?.Status);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
         Assert.Empty(hash.RequestedPaths);
         var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-unsigned"));
         Assert.Equal(EndpointOperationStatus.Rejected, result.Status);
@@ -38,7 +38,7 @@ public sealed class EndpointWorkServiceTests
 
         var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
 
-        Assert.Equal(EndpointResultStatus.Rejected, outcome?.Status);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
         Assert.Empty(hash.RequestedPaths);
         Assert.Equal(
             EndpointOperationStatus.Rejected,
@@ -107,7 +107,7 @@ public sealed class EndpointWorkServiceTests
             EndpointIdentity.Parse("firebird"),
             UnrestrictedEndpointPathPolicy.Instance);
 
-        Assert.Equal(EndpointResultStatus.Rejected, outcome?.Status);
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
         Assert.False(fs.HasFile(@"C:\Elsewhere\file.bin"));
         var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-source-bad-staging"));
         Assert.Equal(EndpointOperationStatus.Rejected, result.Status);
@@ -137,7 +137,7 @@ public sealed class EndpointWorkServiceTests
     {
         var fs = new FakeFileSystem();
         var artifacts = new FakeEndpointWorkArtifactStore();
-        var staged = MasterStagingService.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
+        var staged = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
         fs.AddFile(staged, "payload"u8.ToArray(), Now);
         Queue(artifacts, fs, Sign(DestinationRequest("op-dest-hash") with
         {
@@ -161,7 +161,7 @@ public sealed class EndpointWorkServiceTests
     {
         var fs = new FakeFileSystem();
         var artifacts = new FakeEndpointWorkArtifactStore();
-        var staged = MasterStagingService.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
+        var staged = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
         fs.AddFile(staged, "payload"u8.ToArray(), Now);
         fs.AddFile(@"H:\Right\file.bin", "existing"u8.ToArray(), Now);
         Queue(artifacts, fs, Sign(DestinationRequest("op-dest-precondition") with
@@ -188,7 +188,7 @@ public sealed class EndpointWorkServiceTests
     {
         var fs = new FakeFileSystem();
         var artifacts = new FakeEndpointWorkArtifactStore();
-        var staged = MasterStagingService.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
+        var staged = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
         fs.AddFile(staged, "payload"u8.ToArray(), Now);
         Queue(artifacts, fs, Sign(DestinationRequest("op-dest-success") with
         {
@@ -200,12 +200,123 @@ public sealed class EndpointWorkServiceTests
 
         var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
 
-        Assert.Equal(EndpointResultStatus.Succeeded, outcome?.Status);
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
         Assert.False(fs.HasFile(staged));
         Assert.Equal("payload"u8.ToArray(), fs.GetContent(@"H:\Right\file.bin"));
         Assert.Equal(
             EndpointOperationStatus.Succeeded,
             artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-dest-success")).Status);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_EnumerateAndHashWritesEndpointManifestResult()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-success")));
+        var writer = new FakeManifestWriter();
+        var scan = new ScanService(
+            new FakeFileSystemReader([
+                new FileSystemEntry(RelativeFilePath.Parse("a.txt"), @"H:\Right\a.txt", 5, Now),
+                new FileSystemEntry(RelativeFilePath.Parse("b.txt"), @"H:\Right\b.txt", 7, Now)
+            ]),
+            new FakeHashCalculator("hash"),
+            writer,
+            new FakeClock(Now));
+        var service = BuildService(fs, artifacts, scanService: scan);
+
+        var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-prep-success"));
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
+        Assert.Equal(EndpointJobLayout.CompletedEndpointWorkManifestPath(JobsRoot, "op-prep-success"), result.ManifestPath);
+        Assert.Equal(2, result.FileCount);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(12, result.TotalBytes);
+        Assert.Equal(2, writer.WrittenEntries.Count);
+        Assert.Equal("pair-1", writer.WrittenHeader?.FolderPairId);
+        Assert.True(artifacts.Progress.ContainsKey(Path.Combine(
+            JobsRoot,
+            "working",
+            EndpointJobLayout.EndpointWorkProgressFileName("op-prep-success"))));
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_ProgressWriteAccessDeniedDoesNotFailPreparation()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore
+        {
+            ThrowOnProgressWrite = true
+        };
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-progress-race")));
+        var writer = new FakeManifestWriter();
+        var scan = new ScanService(
+            new FakeFileSystemReader([
+                new FileSystemEntry(RelativeFilePath.Parse("a.txt"), @"H:\Right\a.txt", 5, Now)
+            ]),
+            new FakeHashCalculator("hash"),
+            writer,
+            new FakeClock(Now));
+        var service = BuildService(fs, artifacts, scanService: scan);
+
+        var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-prep-progress-race"));
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
+        Assert.Equal(1, result.FileCount);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Single(writer.WrittenEntries);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_PreparationMissingRootAllowedWritesEmptyManifest()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-missing") with
+        {
+            AllowMissingAsEmpty = true,
+            RootPath = @"H:\Missing"
+        }));
+        var writer = new FakeManifestWriter();
+        var service = BuildService(fs, artifacts, scanService: BuildScanService(writer: writer));
+
+        await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-prep-missing"));
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
+        Assert.Equal(0, result.FileCount);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.Equal(0, result.TotalBytes);
+        Assert.Equal(0, writer.WrittenFooter?.TotalFiles);
+        Assert.Equal(@"H:\Missing", writer.WrittenHeader?.RootPath);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_PreparationRootOutsidePolicyIsRejectedBeforeScan()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-policy")));
+        var writer = new FakeManifestWriter();
+        var service = BuildService(fs, artifacts, scanService: BuildScanService(writer: writer));
+
+        var outcome = await service.ProcessOneAsync(
+            JobsRoot,
+            _endpointId,
+            new PathAllowlist([@"H:\Allowed"]));
+
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+        Assert.Empty(writer.WrittenEntries);
+        var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-prep-policy"));
+        Assert.Equal(EndpointOperationStatus.Rejected, result.Status);
+        Assert.Contains("path policy", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -272,12 +383,23 @@ public sealed class EndpointWorkServiceTests
     private static EndpointWorkService BuildService(
         FakeFileSystem fs,
         FakeEndpointWorkArtifactStore artifacts,
-        FakeHashCalculator? hash = null) =>
+        FakeHashCalculator? hash = null,
+        ScanService? scanService = null) =>
         new(
             fs,
             hash ?? new FakeHashCalculator(),
+            scanService ?? BuildScanService(hash),
             artifacts,
             new FakeEndpointWorkTrustService(),
+            new FakeClock(Now));
+
+    private static ScanService BuildScanService(
+        FakeHashCalculator? hash = null,
+        FakeManifestWriter? writer = null) =>
+        new(
+            new FakeFileSystemReader([]),
+            hash ?? new FakeHashCalculator(),
+            writer ?? new FakeManifestWriter(),
             new FakeClock(Now));
 
     private static EndpointWorkRequest Sign(EndpointWorkRequest request) =>
@@ -306,12 +428,25 @@ public sealed class EndpointWorkServiceTests
         EndpointId = EndpointIdentity.Parse("aegis"),
         OperationKind = EndpointOperationKind.DestinationVerifyFinalize,
         DestinationPath = @"H:\Right\file.bin",
-        StagedPayloadPath = MasterStagingService.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin",
+        StagedPayloadPath = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin",
         ExpectedSizeBytes = 7,
         ExpectedChecksum = "abc",
         ExpectedChecksumAlgorithm = "SHA-256",
         RequestedAt = Now,
         FinalizationMode = FinalizationMode.CreateNew
+    };
+
+    private static EndpointWorkRequest PreparationRequest(string operationId) => new()
+    {
+        OperationId = EndpointOperationId.Parse(operationId),
+        OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+        EndpointId = EndpointIdentity.Parse("aegis"),
+        OperationKind = EndpointOperationKind.EnumerateAndHash,
+        Side = EndpointSide.Right,
+        FolderPairId = "pair-1",
+        RootPath = @"H:\Right",
+        AllowMissingAsEmpty = false,
+        RequestedAt = Now
     };
 
     private static void Queue(
@@ -328,7 +463,7 @@ public sealed class EndpointWorkServiceTests
         Path.Combine(JobsRoot, "incoming", EndpointJobLayout.EndpointWorkRequestFileName(operationId));
 
     private static string ExpectedSourceStagedPath() =>
-        Path.Combine(MasterStagingService.ResolveStagingRoot(@"H:\Right\file.bin"), "incoming", "file.bin");
+        Path.Combine(DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin"), "incoming", "file.bin");
 
     private sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     {
@@ -336,6 +471,7 @@ public sealed class EndpointWorkServiceTests
         public Dictionary<string, EndpointWorkProgress> Progress { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, EndpointWorkResult> Results { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> ThrowOnRead { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public bool ThrowOnProgressWrite { get; init; }
 
         public Task<EndpointWorkRequest> ReadRequestAsync(string path, CancellationToken cancellationToken = default)
         {
@@ -352,6 +488,8 @@ public sealed class EndpointWorkServiceTests
 
         public Task WriteProgressAsync(EndpointWorkProgress progress, string path, CancellationToken cancellationToken = default)
         {
+            if (ThrowOnProgressWrite)
+                throw new UnauthorizedAccessException("Access to the path is denied.");
             Progress[path] = progress;
             return Task.CompletedTask;
         }

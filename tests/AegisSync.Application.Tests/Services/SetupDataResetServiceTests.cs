@@ -163,7 +163,6 @@ public sealed class SetupDataResetServiceTests
         StartedAt: null,
         CompletedAt: null,
         Progress: new WizardTaskProgressDto("Testing.", 0, 0, 0, null),
-        ScanResult: null,
         PlanResult: null,
         PreflightResult: null,
         ErrorMessage: null);

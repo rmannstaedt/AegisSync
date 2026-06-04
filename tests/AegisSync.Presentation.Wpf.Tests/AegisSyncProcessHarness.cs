@@ -20,30 +20,33 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         Left = _temp.PathFor("Left");
         Right = _temp.PathFor("Right");
         Submit = _temp.PathFor("Submit");
-        EndpointJobs = _temp.PathFor("EndpointJobs");
-        MasterJobs = _temp.PathFor("MasterJobs");
+        FirebirdEndpointJobs = _temp.PathFor("FirebirdEndpointJobs");
+        AegisEndpointJobs = _temp.PathFor("AegisEndpointJobs");
+        OrchestratorJobs = _temp.PathFor("OrchestratorJobs");
         Profiles = _temp.PathFor("Profiles");
         Port = GetFreeTcpPort();
-        MasterUrl = $"http://127.0.0.1:{Port}";
+        OrchestratorUrl = $"http://127.0.0.1:{Port}";
     }
 
     public string Left { get; }
     public string Right { get; }
     public string Submit { get; }
-    public string EndpointJobs { get; }
-    public string MasterJobs { get; }
+    public string FirebirdEndpointJobs { get; }
+    public string AegisEndpointJobs { get; }
+    public string OrchestratorJobs { get; }
     public string Profiles { get; }
     public int Port { get; }
-    public string MasterUrl { get; }
+    public string OrchestratorUrl { get; }
 
     public static async Task<AegisSyncProcessHarness> StartAsync(CancellationToken cancellationToken = default)
     {
         var harness = new AegisSyncProcessHarness();
         try
         {
-            harness.StartEndpoint();
-            harness.StartMaster();
-            await harness.WaitForMasterAsync(cancellationToken);
+            harness.StartEndpoint("firebird", harness.FirebirdEndpointJobs);
+            harness.StartEndpoint("aegis", harness.AegisEndpointJobs);
+            harness.StartOrchestrator();
+            await harness.WaitForOrchestratorAsync(cancellationToken);
             return harness;
         }
         catch
@@ -72,7 +75,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
 
     public async Task WaitForJobAsync(string runId, JobStatus status, CancellationToken cancellationToken = default)
     {
-        var jobJson = Path.Combine(MasterJobs, runId, "job.json");
+        var jobJson = Path.Combine(OrchestratorJobs, runId, "job.json");
         try
         {
             await WaitUntilAsync(async () =>
@@ -104,35 +107,36 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
     public string WpfExePath => ProjectExePath("src", "AegisSync.Presentation.Wpf", "net10.0-windows",
         "AegisSync.Presentation.Wpf.exe");
 
-    private void StartEndpoint()
+    private void StartEndpoint(string endpointId, string jobsRoot)
     {
         var args = string.Join(' ',
         [
             "--role endpoint",
             "--console",
-            "--jobs", Quote(EndpointJobs),
+            "--jobs", Quote(jobsRoot),
             "--pairing-key", "ui-test-pairing-key",
-            "--master-id", "ui-test-orchestrator",
-            "--endpoint-id", "ui-test-endpoint",
+            "--orchestrator-id", "ui-test-orchestrator",
+            "--endpoint-id", endpointId,
             "--key-id", "ui-test"
         ]);
-        _processes.Add(StartProcess(ServiceExePath, args, "endpoint"));
+        _processes.Add(StartProcess(ServiceExePath, args, endpointId));
     }
 
-    private void StartMaster()
+    private void StartOrchestrator()
     {
         var args = string.Join(' ',
         [
             "--role orchestrator",
             "--console",
             "--submit-folder", Quote(Submit),
-            "--endpoint-jobs", Quote(EndpointJobs),
-            "--jobs-root", Quote(MasterJobs),
+            "--endpoint-job-root", "firebird=" + Quote(FirebirdEndpointJobs),
+            "--endpoint-job-root", "aegis=" + Quote(AegisEndpointJobs),
+            "--jobs-root", Quote(OrchestratorJobs),
             "--profiles-folder", Quote(Profiles),
             "--http-port", Port.ToString(),
             "--pairing-key", "ui-test-pairing-key",
-            "--master-id", "ui-test-orchestrator",
-            "--endpoint-id", "ui-test-endpoint",
+            "--orchestrator-id", "ui-test-orchestrator",
+            "--endpoint-id", "aegis",
             "--key-id", "ui-test"
         ]);
         _processes.Add(StartProcess(ServiceExePath, args, "orchestrator"));
@@ -163,9 +167,9 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         return captured;
     }
 
-    private async Task WaitForMasterAsync(CancellationToken cancellationToken)
+    private async Task WaitForOrchestratorAsync(CancellationToken cancellationToken)
     {
-        using var http = new HttpClient { BaseAddress = new Uri(MasterUrl) };
+        using var http = new HttpClient { BaseAddress = new Uri(OrchestratorUrl) };
         try
         {
             await WaitUntilAsync(async () =>
@@ -186,7 +190,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         catch (TimeoutException ex)
         {
             throw new TimeoutException(
-                "Master service did not become healthy within 15 seconds." +
+                "Orchestrator service did not become healthy within 15 seconds." +
                 Environment.NewLine +
                 BuildDiagnosticSnapshot(),
                 ex);

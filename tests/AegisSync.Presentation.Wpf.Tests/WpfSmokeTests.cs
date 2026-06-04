@@ -12,7 +12,7 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class WpfSmokeTests
 {
     [UiFact]
-    public async Task MainWindow_ConnectsToMasterService()
+    public async Task MainWindow_ConnectsToOrchestratorService()
     {
         await using var harness = await AegisSyncProcessHarness.StartAsync();
         var app = LaunchWpf(harness);
@@ -23,10 +23,10 @@ public sealed class WpfSmokeTests
 
             var state = WaitForElement(window, "ServiceStatus.State");
             WaitUntil(() => state.Name.Contains("Ok", StringComparison.OrdinalIgnoreCase),
-                "master service status to become Ok");
+                "orchestrator service status to become Ok");
 
             var message = WaitForElement(window, "ServiceStatus.Message");
-            Assert.Contains("master", message.Name, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("orchestrator", message.Name, StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -50,7 +50,7 @@ public sealed class WpfSmokeTests
             var window = GetMainWindow(app, automation);
             WaitUntil(() => WaitForElement(window, "ServiceStatus.State").Name.Contains("Ok",
                     StringComparison.OrdinalIgnoreCase),
-                "master service status to become Ok");
+                "orchestrator service status to become Ok");
 
             WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
             Click(window, "Jobs.Run");
@@ -68,10 +68,10 @@ public sealed class WpfSmokeTests
             var submittedRunId = "";
             WaitUntil(() =>
                 {
-                    submittedRunId = FirstClaimedRunId(harness.MasterJobs) ?? "";
+                    submittedRunId = FirstClaimedRunId(harness.OrchestratorJobs) ?? "";
                     return submittedRunId.Length > 0;
                 },
-                "master to claim submitted run");
+                "orchestrator to claim submitted run");
             await harness.WaitForJobAsync(submittedRunId, AegisSync.Domain.JobStatus.Completed);
 
             WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted run id to appear in the live run view");
@@ -132,7 +132,7 @@ public sealed class WpfSmokeTests
         var startInfo = new ProcessStartInfo
         {
             FileName = harness.WpfExePath,
-            Arguments = $"--orchestrator-url \"{harness.MasterUrl}\"",
+            Arguments = $"--orchestrator-url \"{harness.OrchestratorUrl}\"",
             UseShellExecute = false
         };
 

@@ -193,7 +193,7 @@ For each action, capture timestamps or durations for relevant stages:
 Queued
 CopyStarted
 CopyCompleted
-ReadyMarkerWritten
+EndpointWorkRequestPublished
 EndpointVerificationStarted
 EndpointVerificationCompleted
 FinalizationStarted
@@ -237,7 +237,7 @@ Do not write one action event per buffer. Do not ask the UI to repaint per buffe
 For the current staged copy path, source read, destination staging write, and source hashing happen together. The live copy rate therefore means:
 
 ```text
-bytes successfully streamed through the master copy/hash loop per second
+bytes successfully streamed through the orchestrator/endpoint copy/hash loop per second
 ```
 
 Endpoint verification is a separate phase. Until endpoint-side live hash sampling exists, verification rate can be estimated from completed endpoint verification durations and should be labelled with lower confidence.
@@ -510,7 +510,7 @@ This model can be displayed by:
 
 The model should be produced by Application/orchestrator code, not by WPF. WPF should not parse action-event messages to reconstruct progress. The service has the plan, action sizes, current states, timestamps, and live byte counters, so it is the correct owner of ETA and rate calculation.
 
-For grouped multi-folder-pair runs, the master/UI may aggregate child snapshots by summing actions and bytes while preserving per-child phase context for details. If one child is copying and another is verifying, the display should avoid pretending there is a single precise bottleneck.
+For grouped multi-folder-pair runs, the orchestrator/UI may aggregate child snapshots by summing actions and bytes while preserving per-child phase context for details. If one child is copying and another is verifying, the display should avoid pretending there is a single precise bottleneck.
 
 ## 14. Work Unit Alternative
 

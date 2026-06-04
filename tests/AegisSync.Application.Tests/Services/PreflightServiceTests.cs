@@ -108,7 +108,7 @@ public class PreflightServiceTests
     }
 
     [Fact]
-    public void Run_ProfileWithEndpoints_RequiresReachableEndpointJobsFolder()
+    public void Run_ProfileWithEndpoints_RequiresReachableEndpointJobRoots()
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(@"C:\Left");
@@ -137,7 +137,14 @@ public class PreflightServiceTests
             && r.Severity == PreflightSeverity.Error);
 
         fs.AddDirectory(@"C:\EndpointJobs");
-        var reachable = new PreflightService(fs).Run(profile, @"C:\Jobs", endpointJobsFolder: @"C:\EndpointJobs");
+        var reachable = new PreflightService(fs).Run(
+            profile,
+            @"C:\Jobs",
+            endpointJobRoots: EndpointJobRootMap.FromDictionary(
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["aegis"] = @"C:\EndpointJobs"
+                }));
         Assert.Contains(reachable, r => r.Code == "PREFLIGHT_ENDPOINT_JOBS_REACHABLE"
             && r.Severity == PreflightSeverity.Info);
     }

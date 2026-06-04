@@ -1,9 +1,9 @@
 namespace AegisSync.Domain;
 
-// SR-JOB-004: jobs carry an explicit lifecycle marker so master-host recovery can identify
+// SR-JOB-004: jobs carry an explicit lifecycle marker so orchestrator recovery can identify
 // non-terminal jobs without inferring from the event log alone. Created -> Running -> terminal.
 //   Created   — job folder exists; executor has not been invoked yet.
-//   Running   — executor is in flight, OR the master died mid-execute and the job is now a
+//   Running   — executor is in flight, OR the orchestrator died mid-execute and the job is now a
 //               recovery candidate.
 //   Completed — executor finished with only successful or user-ignored action outcomes.
 //   Failed    — executor finished, but one or more actions failed or were safety-skipped.

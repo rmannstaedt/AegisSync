@@ -6,14 +6,14 @@ public sealed class EndpointManifestImporterTests
         new(2026, 6, 4, 18, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task ImportManifestAsync_WhenManifestRootDiffersFromEndpointResult_FailsClosed()
+    public async Task ImportManifestAsync_WhenManifestRootDiffersFromEndpointManifestResult_FailsClosed()
     {
         var writer = new FakeManifestWriter();
         var importer = new EndpointManifestImporter(
             new FakeManifestReader(Document(rootPath: @"C:\wrong-root")),
             writer,
             new FakeFileSystem(),
-            new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", @"C:\EndpointJobs"),
+            new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["aegis"] = @"C:\EndpointJobs" })),
             new FakeClock(Now));
 
         var ex = await Assert.ThrowsAsync<InvalidDataException>(() =>

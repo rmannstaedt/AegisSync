@@ -2,14 +2,13 @@ namespace AegisSync.Infrastructure;
 
 /// <summary>
 /// File-based submit protocol: the CLI drops a *.submit.json in the submit folder;
-/// the master service picks it up and executes the plan.  (Phase 6)
+/// the orchestrator service picks it up and executes the plan.  (Phase 6)
 /// </summary>
 public sealed record SubmitRequest
 {
     public string SchemaVersion { get; init; } = "1";
     public required string RunId { get; init; }
     public required string PlanPath { get; init; }
-    public string EndpointJobsFolder { get; init; } = "";
     public DateTimeOffset SubmittedAt { get; init; }
     public bool SafetyOverrideApproved { get; init; }
     public string? JobDefinitionName { get; init; }
@@ -46,7 +45,7 @@ public static class SubmitProtocol
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
             submitFolder,
             SetupDataResetTargetKind.SubmitQueue,
-            "Master submit queue.",
+            "Orchestrator submit queue.",
             DateTimeOffset.UtcNow);
         Directory.CreateDirectory(submitFolder);
         var finalPath = Path.Combine(submitFolder, SubmitFileName(request.RunId));
@@ -102,8 +101,6 @@ public static class SubmitProtocol
             {
                 RunId = runId,
                 PlanPath = planPath,
-                EndpointJobsFolder = root.TryGetProperty("endpointJobsFolder", out var ejf) && ejf.ValueKind == JsonValueKind.String
-                    ? ejf.GetString() ?? "" : "",
                 SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
                     ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue,
                 SafetyOverrideApproved = root.TryGetProperty("safetyOverrideApproved", out var soa) &&
@@ -152,7 +149,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
             _submitFolder,
             SetupDataResetTargetKind.SubmitQueue,
-            "Master submit queue.",
+            "Orchestrator submit queue.",
             DateTimeOffset.UtcNow);
         Directory.CreateDirectory(_submitFolder);
         return Directory
@@ -161,7 +158,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
             .ToArray();
     }
 
-    // Phase 7: *.processing.json files left in the submit folder by a crashed master.
+    // Phase 7: *.processing.json files left in the submit folder by a crashed orchestrator.
     // Recovery compares each file with the JobStore: completed jobs can drop the claim,
     // non-terminal jobs keep it for inspection, and claims without a job are requeued.
     public IReadOnlyList<string> ListOrphanedProcessingFiles()

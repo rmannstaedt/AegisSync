@@ -51,7 +51,7 @@ public sealed class EndpointWorkRecoveryService
                 EndpointId = resultEndpointId,
                 Status = EndpointOperationStatus.Failed,
                 CompletedAt = _clock.UtcNow,
-                FailureKind = EndpointFailureKind.AbandonedRecovered,
+                FailureKind = EndpointFailureKind.ClaimedRequestRecovered,
                 Message = message
             }, EndpointJobLayout.FailedEndpointWorkFailurePath(endpointJobsFolder, operationId.Value), cancellationToken);
 

@@ -21,6 +21,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Assert.Equal("1", read.SchemaVersion);
         Assert.Equal("orchestrator", read.Authorization?.OrchestratorId);
         Assert.Equal(EndpointOperationKind.EnumerateAndHash, read.OperationKind);
+        Assert.True(read.AllowMissingAsEmpty);
         Assert.True(trust.Validate(read).IsAuthorized);
     }
 
@@ -111,6 +112,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         var signed = trust.Sign(request);
         var wrongEndpoint = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-test-secret");
         var tampered = signed with { RootPath = @"C:\OtherSource" };
+        var tamperedMissingPolicy = signed with { AllowMissingAsEmpty = false };
         var signedSourceTransfer = trust.Sign(SampleSourceTransferRequest());
         var tamperedSourceTransfer = signedSourceTransfer with
         {
@@ -125,32 +127,10 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Assert.False(trust.Validate(request).IsAuthorized);
         Assert.False(wrongEndpoint.Validate(signed).IsAuthorized);
         Assert.False(trust.Validate(tampered).IsAuthorized);
+        Assert.False(trust.Validate(tamperedMissingPolicy).IsAuthorized);
         Assert.False(trust.Validate(tamperedSourceTransfer).IsAuthorized);
         Assert.False(trust.Validate(tamperedDestinationFinalize).IsAuthorized);
         Assert.True(trust.Validate(signed).IsAuthorized);
-    }
-
-    [Fact]
-    public async Task ReadyMarkerCompatibility_CurrentProtocolStillRoundTrips()
-    {
-        var marker = new ReadyMarker
-        {
-            RunId = "run-1",
-            ActionId = "act-0001",
-            Operation = ReadyMarkerOperation.CopyNew,
-            RelativePath = RelativeFilePath.Parse("file.bin"),
-            StagedPayloadPath = @"C:\Staging\file.aegissync-part",
-            FinalDestinationPath = @"D:\Final\file.bin",
-            ExpectedSizeBytes = 12,
-            ExpectedChecksum = "abc",
-            WrittenAt = Now
-        };
-        var path = await new JsonReadyMarkerWriter().WriteAsync(marker, _dir.Root);
-        var read = await new JsonReadyMarkerReader().ReadAsync(path);
-
-        Assert.Equal(marker.RunId, read.RunId);
-        Assert.Equal(marker.ActionId, read.ActionId);
-        Assert.Equal(marker.Operation, read.Operation);
     }
 
     private static EndpointWorkRequest SampleRequest() => new()
@@ -162,6 +142,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Side = EndpointSide.Left,
         FolderPairId = "pair-1",
         RootPath = @"C:\Source",
+        AllowMissingAsEmpty = true,
         RequestedAt = Now
     };
 

@@ -5,14 +5,14 @@ namespace AegisSync.Presentation.Wpf.Tests;
 public sealed class WpfCompositionSourceTests
 {
     [Fact]
-    public void AppRegistersOrchestratorControlClientAndKeepsMasterUrlAlias()
+    public void AppRegistersOrchestratorControlClientWithoutLegacyUrlAlias()
     {
         var app = ReadRepoFile("src/AegisSync.Presentation.Wpf/App.xaml.cs");
 
         Assert.Contains("--orchestrator-url", app);
-        Assert.Contains("--master-url", app);
+        Assert.DoesNotContain("--" + "mas" + "ter-url", app);
         Assert.Contains("IOrchestratorControlClient", app);
-        Assert.Contains("IMasterControlClient", app);
+        Assert.Contains("IOrchestratorControlClient", app);
         Assert.Contains("HttpOrchestratorControlClient", app);
     }
 

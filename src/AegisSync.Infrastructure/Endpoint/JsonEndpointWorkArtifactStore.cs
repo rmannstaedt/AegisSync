@@ -30,6 +30,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             Side = ReadNullableEnum<EndpointSide>(root, "side"),
             FolderPairId = ReadNullableString(root, "folderPairId"),
             RootPath = ReadNullableString(root, "rootPath"),
+            AllowMissingAsEmpty = ReadNullableBool(root, "allowMissingAsEmpty") ?? false,
             SourcePath = ReadNullableString(root, "sourcePath"),
             DestinationPath = ReadNullableString(root, "destinationPath"),
             StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
@@ -131,7 +132,13 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 
     private static async Task<JsonDocument> ReadDocumentAsync(string path, CancellationToken cancellationToken)
     {
-        await using var stream = File.OpenRead(path);
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
         return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
     }
 
@@ -200,6 +207,11 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ? el.GetInt32()
             : null;
 
+    private static bool? ReadNullableBool(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? el.GetBoolean()
+            : null;
+
     private static DateTimeOffset? ReadNullableDateTimeOffset(JsonElement parent, string name) =>
         parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
             ? el.GetDateTimeOffset()
@@ -221,6 +233,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         side = request.Side?.ToString(),
         folderPairId = request.FolderPairId,
         rootPath = request.RootPath,
+        allowMissingAsEmpty = request.AllowMissingAsEmpty,
         sourcePath = request.SourcePath,
         destinationPath = request.DestinationPath,
         stagedPayloadPath = request.StagedPayloadPath,

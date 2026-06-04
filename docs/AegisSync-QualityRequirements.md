@@ -92,7 +92,7 @@ Core sync logic shall be testable without the WPF UI.
 
 ### QR-TEST-002 — Filesystem behaviour uses temporary-directory integration tests
 
-Filesystem scanning, hashing, staging, ready markers, finalization, and failure handling should be covered with temporary-directory integration tests where practical.
+Filesystem scanning, hashing, staging, endpoint-work artifacts, finalization, and failure handling should be covered with temporary-directory integration tests where practical.
 
 ### QR-TEST-003 — Safety rules receive test coverage
 

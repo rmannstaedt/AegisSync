@@ -5,7 +5,7 @@ public sealed class ProfilesViewModelTests
     [Fact]
     public async Task CopySelectedForNewJob_CreatesCopyAndLoadsEditor()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var original = new ProfileDto(
             "1",
             "profile-1",
@@ -37,7 +37,7 @@ public sealed class ProfilesViewModelTests
     [Fact]
     public async Task StartDeepVerification_QueuesSelectedProfileTask()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.Profiles.Add(new ProfileSummaryDto("nightly", @"C:\profiles\nightly.profile.json", "profile-1", "Nightly", 1));
         var editor = new ProfileEditorViewModel(client);
         var tasks = new WizardTasksViewModel(client);

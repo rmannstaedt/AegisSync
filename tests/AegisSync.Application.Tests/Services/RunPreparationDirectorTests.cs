@@ -110,16 +110,23 @@ public sealed class RunPreparationDirectorTests
         ISyncPlanWriter planWriter)
     {
         var fs = new FakeFileSystem();
-        foreach (var path in new[] { @"D:\Photos", @"D:\Docs", @"H:\Photos", @"H:\Docs", @"C:\Jobs", @"C:\Scratch" })
+        foreach (var path in new[]
+        {
+            @"D:\Photos",
+            @"D:\Docs",
+            @"H:\Photos",
+            @"H:\Docs",
+            @"C:\Jobs",
+            @"C:\Scratch",
+            @"C:\FirebirdEndpointJobs",
+            @"C:\AegisEndpointJobs"
+        })
             fs.AddDirectory(path);
 
         var manifestReader = new GeneratedManifestReader();
-        var manifestWriter = new FakeManifestWriter();
         var clock = new FakeClock(Now);
         var wizardEngine = new WizardEngineService(
-            new ScanService(new FakeFileSystemReader([]), new FakeHashCalculator(), manifestWriter, clock),
             manifestReader,
-            manifestWriter,
             planWriter,
             new StubProfileRepository(),
             new StubPlanReader(),
@@ -164,7 +171,14 @@ public sealed class RunPreparationDirectorTests
         JobDefinitionName: "backup");
 
     private static WizardWorkspaceOptions Workspace() =>
-        new(@"C:\Jobs", @"C:\Scratch", @"C:\EndpointJobs");
+        new(
+            @"C:\Jobs",
+            @"C:\Scratch",
+            EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["firebird"] = @"C:\FirebirdEndpointJobs",
+                ["aegis"] = @"C:\AegisEndpointJobs"
+            }));
 
     private sealed class RecordingEndpointRunPreparationWorker(DateTimeOffset now) : IEndpointRunPreparationWorker
     {

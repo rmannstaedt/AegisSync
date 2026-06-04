@@ -3,7 +3,7 @@ namespace AegisSync.Application;
 public sealed record WizardWorkspaceOptions(
     string JobsRoot,
     string ScratchFolder,
-    string EndpointJobsFolder,
+    EndpointJobRootMap EndpointJobRoots,
     string? ProfilesFolder = null,
     string? DeepVerificationRoot = null)
 {

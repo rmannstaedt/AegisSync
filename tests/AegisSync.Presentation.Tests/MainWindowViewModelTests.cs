@@ -9,7 +9,7 @@ public sealed class MainWindowViewModelTests
     [InlineData(WizardStep.Submit)]
     public async Task TryNavigateToJobsForWindowClose_FocusedRunShell_ReturnsToJobs(WizardStep step)
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var vm = CreateViewModel(client);
         vm.CurrentPage = AppPage.NewJob;
         vm.NewJob.CurrentStep = step;
@@ -23,7 +23,7 @@ public sealed class MainWindowViewModelTests
     [Fact]
     public async Task TryNavigateToJobsForWindowClose_JobsPage_DoesNotInterceptClose()
     {
-        var vm = CreateViewModel(new FakeMasterControlClient());
+        var vm = CreateViewModel(new FakeOrchestratorControlClient());
         vm.CurrentPage = AppPage.Jobs;
 
         var handled = await vm.TryNavigateToJobsForWindowCloseAsync();
@@ -35,7 +35,7 @@ public sealed class MainWindowViewModelTests
     [Fact]
     public async Task TryNavigateToJobsForWindowClose_NewJobPairsStep_DoesNotInterceptClose()
     {
-        var vm = CreateViewModel(new FakeMasterControlClient());
+        var vm = CreateViewModel(new FakeOrchestratorControlClient());
         vm.CurrentPage = AppPage.NewJob;
         vm.NewJob.CurrentStep = WizardStep.Pairs;
 
@@ -45,7 +45,7 @@ public sealed class MainWindowViewModelTests
         Assert.Equal(AppPage.NewJob, vm.CurrentPage);
     }
 
-    private static MainWindowViewModel CreateViewModel(FakeMasterControlClient client)
+    private static MainWindowViewModel CreateViewModel(FakeOrchestratorControlClient client)
     {
         var wizardTasks = new WizardTasksViewModel(client);
         var jobDetails = new JobDetailsViewModel(client);

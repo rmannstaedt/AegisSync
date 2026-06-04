@@ -53,7 +53,7 @@ public sealed class RunPreparationDirector
         var preflight = ToPreflightDto(_preflight.Run(
             profile,
             workspace.JobsRoot,
-            endpointJobsFolder: workspace.EndpointJobsFolder));
+            endpointJobRoots: workspace.EndpointJobRoots));
         if (preflight.Issues.Any(issue => string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase)))
         {
             var blocked = new RunPreparationSnapshotDto(

@@ -13,7 +13,7 @@ public sealed class WizardTaskServiceTests
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(reader, store);
 
-        var task = service.StartScan(new ScanRequestDto(@"C:\Data", Hash: false));
+        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
         await reader.EnumerationStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -33,15 +33,15 @@ public sealed class WizardTaskServiceTests
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(reader, store);
 
-        var task = service.StartScan(new ScanRequestDto(@"C:\Data", Hash: false));
+        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
 
         await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Failed");
 
         var stored = store.Read(task.TaskId);
         Assert.NotNull(stored);
         Assert.Equal("Failed", stored!.Status);
-        Assert.Contains("Scan failed.", stored.ErrorMessage);
-        Assert.Contains("Stage: Scanning...", stored.ErrorMessage);
+        Assert.Contains("DeepVerification failed.", stored.ErrorMessage);
+        Assert.Contains("Stage: Deep verifying pair-1 left side...", stored.ErrorMessage);
         Assert.Contains("Current item: done.txt", stored.ErrorMessage);
         Assert.Contains("Progress: 1 file", stored.ErrorMessage);
         Assert.Contains("UnauthorizedAccessException", stored.ErrorMessage);
@@ -49,22 +49,21 @@ public sealed class WizardTaskServiceTests
     }
 
     [Fact]
-    public async Task StartScan_CreatesRootScopedWizardTask()
+    public async Task StartDeepVerification_CreatesRootScopedWizardTask()
     {
         var reader = new RecordingFileSystemReader();
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(reader, store);
 
-        var task = service.StartScan(new ScanRequestDto(@"C:\Data", Hash: false));
+        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
 
         await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
 
         var stored = store.Read(task.TaskId);
         Assert.NotNull(stored);
-        Assert.Equal("Scan", stored!.Kind);
-        Assert.NotNull(stored.ScanResult);
-        var root = Assert.Single(reader.Roots);
-        Assert.Equal(@"C:\Data", root);
+        Assert.Equal("DeepVerification", stored!.Kind);
+        Assert.NotNull(stored.DeepVerificationResult);
+        Assert.Contains(@"C:\Data", reader.Roots);
     }
 
     private static WizardTaskService CreateService(
@@ -73,14 +72,13 @@ public sealed class WizardTaskServiceTests
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(@"C:\Data");
+        fs.AddDirectory(@"H:\Data");
         var clock = new FakeClock(Now);
-        var manifestWriter = new FakeManifestWriter();
+        var profiles = new StubProfileRepository();
         var engine = new WizardEngineService(
-            new ScanService(reader, new FakeHashCalculator(), manifestWriter, clock),
             new EmptyManifestReader(),
-            manifestWriter,
             new NoOpPlanWriter(),
-            new StubProfileRepository(),
+            profiles,
             new StubPlanReader(),
             new PreflightService(fs),
             fs,
@@ -89,10 +87,17 @@ public sealed class WizardTaskServiceTests
         return new WizardTaskService(
             engine,
             store,
-            new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", @"C:\EndpointJobs"),
+            new WizardWorkspaceOptions(
+                @"C:\Jobs",
+                @"C:\Scratch",
+                EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["aegis"] = @"C:\EndpointJobs"
+                }),
+                ProfilesFolder: @"C:\Profiles"),
             fs,
             clock,
-            new StubProfileRepository(),
+            profiles,
             new DeepVerificationService(reader, new FakeHashCalculator(), clock),
             new StubDeepMarkdownReportWriter(),
             new StubDeepJsonReportWriter(),
@@ -243,7 +248,24 @@ public sealed class WizardTaskServiceTests
     private sealed class StubProfileRepository : IProfileRepository
     {
         public Task<SyncProfile> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult(new SyncProfile
+            {
+                Id = "Data",
+                Name = "Data",
+                FolderPairs =
+                [
+                    new FolderPair
+                    {
+                        Id = "pair-1",
+                        DisplayName = "Pair 1",
+                        IsEnabled = true,
+                        LeftPath = @"C:\Data",
+                        RightPath = @"H:\Data",
+                        SyncMode = SyncMode.OneWayLeftToRight,
+                        CompareMode = CompareMode.Checksum
+                    }
+                ]
+            });
 
         public Task WriteAsync(
             SyncProfile profile,

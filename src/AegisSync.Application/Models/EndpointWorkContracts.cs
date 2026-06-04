@@ -1,27 +1,5 @@
 namespace AegisSync.Application;
 
-public sealed record EndpointPreparationRequest(
-    EndpointOperationId OperationId,
-    EndpointIdentity EndpointId,
-    EndpointSide Side,
-    string FolderPairId,
-    string RootPath,
-    bool Hash,
-    bool AllowMissingAsEmpty)
-{
-    public EndpointOperationKind OperationKind => EndpointOperationKind.EnumerateAndHash;
-
-    public EndpointPreparationRequest Validate()
-    {
-        ArgumentNullException.ThrowIfNull(OperationId);
-        ArgumentNullException.ThrowIfNull(EndpointId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(FolderPairId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
-
-        return this;
-    }
-}
-
 public sealed record EndpointPreparationRoot(
     string FolderPairId,
     string RootPath,
@@ -99,48 +77,6 @@ public sealed record EndpointOperationSubmission(
     EndpointOperationKind OperationKind,
     EndpointOperationStatus Status,
     DateTimeOffset SubmittedAt);
-
-public sealed record EndpointOperationStatusSnapshot(
-    EndpointOperationId OperationId,
-    EndpointIdentity EndpointId,
-    EndpointOperationKind OperationKind,
-    EndpointOperationStatus Status,
-    DateTimeOffset CreatedAt,
-    DateTimeOffset UpdatedAt,
-    EndpointFailureClassification? Failure = null)
-{
-    public static EndpointOperationStatusSnapshot Queued(
-        EndpointOperationId operationId,
-        EndpointIdentity endpointId,
-        EndpointOperationKind operationKind,
-        DateTimeOffset createdAt) =>
-        new(
-            operationId,
-            endpointId,
-            operationKind,
-            EndpointOperationStatus.Queued,
-            createdAt,
-            createdAt);
-
-    public EndpointOperationStatusSnapshot TransitionTo(
-        EndpointOperationStatus nextStatus,
-        DateTimeOffset updatedAt,
-        EndpointFailureClassification? failure = null)
-    {
-        if (!EndpointOperationStatusRules.CanTransition(Status, nextStatus))
-        {
-            throw new InvalidOperationException(
-                $"Endpoint operation cannot transition from '{Status}' to '{nextStatus}'.");
-        }
-
-        return this with
-        {
-            Status = nextStatus,
-            UpdatedAt = updatedAt,
-            Failure = failure
-        };
-    }
-}
 
 public sealed record EndpointManifestImportResult(
     EndpointOperationId OperationId,

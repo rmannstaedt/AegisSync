@@ -42,7 +42,7 @@ public sealed class FileSystemJobStore : IJobStore
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
             _root,
             SetupDataResetTargetKind.JobsRoot,
-            "Master durable job root.",
+            "Orchestrator durable job root.",
             _clock.UtcNow);
         Directory.CreateDirectory(jobFolder);
         Directory.CreateDirectory(Path.Combine(jobFolder, "logs"));

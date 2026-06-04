@@ -30,7 +30,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
             _jobsRoot,
             SetupDataResetTargetKind.JobsRoot,
-            "Master durable job root.",
+            "Orchestrator durable job root.",
             _clock.UtcNow);
         Directory.CreateDirectory(groupFolder);
 
@@ -103,7 +103,6 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
             {
                 RunId = c.RunId,
                 PlanPath = c.PlanPath,
-                EndpointJobsFolder = c.EndpointJobsFolder,
                 FolderPairId = c.FolderPairId,
                 DisplayName = c.DisplayName
             }).ToArray()
@@ -125,7 +124,6 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
             Children: dto.Children.Select(c => new JobGroupChildRecord(
                 RunId: c.RunId,
                 PlanPath: c.PlanPath,
-                EndpointJobsFolder: c.EndpointJobsFolder,
                 FolderPairId: c.FolderPairId,
                 DisplayName: c.DisplayName)).ToArray());
 
@@ -142,7 +140,6 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
     {
         public string RunId { get; init; } = "";
         public string PlanPath { get; init; } = "";
-        public string EndpointJobsFolder { get; init; } = "";
         public string? FolderPairId { get; init; }
         public string? DisplayName { get; init; }
     }

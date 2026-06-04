@@ -2,9 +2,7 @@ namespace AegisSync.Application;
 
 public sealed class WizardEngineService
 {
-    private readonly ScanService _scanService;
     private readonly IManifestReader _manifestReader;
-    private readonly IManifestWriter _manifestWriter;
     private readonly ISyncPlanWriter _planWriter;
     private readonly IProfileRepository _profileRepo;
     private readonly ISyncPlanReader _planReader;
@@ -13,9 +11,7 @@ public sealed class WizardEngineService
     private readonly IClock _clock;
 
     public WizardEngineService(
-        ScanService scanService,
         IManifestReader manifestReader,
-        IManifestWriter manifestWriter,
         ISyncPlanWriter planWriter,
         IProfileRepository profileRepo,
         ISyncPlanReader planReader,
@@ -23,75 +19,13 @@ public sealed class WizardEngineService
         IFileSystem fileSystem,
         IClock clock)
     {
-        _scanService = scanService;
         _manifestReader = manifestReader;
-        _manifestWriter = manifestWriter;
         _planWriter = planWriter;
         _profileRepo = profileRepo;
         _planReader = planReader;
         _preflight = preflight;
         _fileSystem = fileSystem;
         _clock = clock;
-    }
-
-    public async Task<ScanResultDto> ScanAsync(
-        ScanRequestDto request,
-        WizardWorkspaceOptions workspace,
-        CancellationToken cancellationToken = default,
-        IProgress<ScanProgress>? progress = null)
-    {
-        var scratch = workspace.ResolveScratchFolder();
-        _fileSystem.EnsureDirectory(scratch);
-
-        var ts = _clock.UtcNow.ToString("yyyyMMddTHHmmssfff");
-        var manifestPath = Path.Combine(
-            scratch,
-            $"{ts}-{MakeSafeFileSegment(request.Folder)}-{NewScratchArtifactId()}.manifest.jsonl");
-
-        if (!_fileSystem.DirectoryExists(request.Folder))
-        {
-            if (!request.AllowMissingAsEmpty)
-                throw new WizardEngineValidationException(
-                    "folder-not-found",
-                    $"Folder '{request.Folder}' was not found.",
-                    request.Folder);
-
-            await WriteEmptyManifestAsync(manifestPath, request.Folder, cancellationToken);
-            return new ScanResultDto(manifestPath, 0, 0, 0);
-        }
-
-        var summary = await _scanService.ScanAsync(
-            new ScanRequest(
-                RootPath: request.Folder,
-                OutputPath: manifestPath,
-                ComputeHash: request.Hash),
-            cancellationToken,
-            progress);
-
-        return new ScanResultDto(
-            manifestPath,
-            summary.FileCount,
-            summary.ErrorCount,
-            summary.TotalBytes);
-    }
-
-    public async Task<ScanEstimateDto> EstimateScanAsync(
-        ScanEstimateRequestDto request,
-        CancellationToken cancellationToken = default)
-    {
-        if (!_fileSystem.DirectoryExists(request.Folder))
-        {
-            if (!request.AllowMissingAsEmpty)
-                throw new WizardEngineValidationException(
-                    "folder-not-found",
-                    $"Folder '{request.Folder}' was not found.",
-                    request.Folder);
-
-            return new ScanEstimateDto(0, 0, 0);
-        }
-
-        var summary = await _scanService.EstimateWorkAsync(request.Folder, cancellationToken);
-        return new ScanEstimateDto(summary.FileCount, summary.ErrorCount, summary.TotalBytes);
     }
 
     public async Task<PlanResultDto> PlanAsync(
@@ -193,7 +127,7 @@ public sealed class WizardEngineService
             profile,
             workspace.JobsRoot,
             plan,
-            workspace.EndpointJobsFolder,
+            workspace.EndpointJobRoots,
             estimate);
         return new PreflightResultDto(results.Select(r => new PreflightIssueDto(
             r.Severity.ToString(),
@@ -257,37 +191,6 @@ public sealed class WizardEngineService
         throw new WizardEngineValidationException(
             "missing-input",
             "Provide profilePath OR both leftPath and rightPath.");
-    }
-
-    private async Task WriteEmptyManifestAsync(
-        string manifestPath,
-        string rootPath,
-        CancellationToken cancellationToken)
-    {
-        await using var session = _manifestWriter.Open(manifestPath);
-        await session.WriteHeaderAsync(new ManifestHeader
-        {
-            RunId = Guid.NewGuid().ToString("N"),
-            FolderPairId = "pair-1",
-            RootPath = rootPath,
-            ScannedAt = _clock.UtcNow
-        }, cancellationToken);
-        await session.WriteFooterAsync(new ManifestFooter
-        {
-            TotalFiles = 0,
-            TotalErrors = 0,
-            CompletedAt = _clock.UtcNow
-        }, cancellationToken);
-    }
-
-    private static string MakeSafeFileSegment(string raw)
-    {
-        var stem = Path.GetFileName(raw.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        if (string.IsNullOrWhiteSpace(stem))
-            stem = raw.Replace(':', '_').Replace('\\', '_').Replace('/', '_');
-        foreach (var ch in Path.GetInvalidFileNameChars())
-            stem = stem.Replace(ch, '_');
-        return stem.Length > 32 ? stem[..32] : stem;
     }
 
     private static string NewScratchArtifactId() => Guid.NewGuid().ToString("N")[..12];

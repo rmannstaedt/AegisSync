@@ -45,7 +45,7 @@ The normal WPF run flow is:
 selected named job -> prepare run -> combined plan review -> Run -> Jobs/run details
 ```
 
-Preparation is master-service-owned. Preflight runs before scan/compare/plan work. Blocking
+Preparation is orchestrator-service-owned. Preflight runs before scan/compare/plan work. Blocking
 preflight errors stop the run flow; warnings are visible but can allow continuation. Scan, compare,
 plan, and deep-verification preparation work runs as durable wizard tasks so the UI can poll,
 cancel, and display activity without owning the work.
@@ -158,7 +158,7 @@ The cleanup UI must:
 - refresh the preview automatically after a successful clear.
 
 The reset areas are defined by the orchestrator service and Application cleanup model. The WPF UI displays
-the preview and sends the selected area kinds back to the master; it does not decide filesystem
+the preview and sends the selected area kinds back to the orchestrator; it does not decide filesystem
 cleanup policy.
 
 ## 9. Anti-goals

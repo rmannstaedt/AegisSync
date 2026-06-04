@@ -119,7 +119,6 @@ public sealed class WizardTaskRowViewModel
     public string? ErrorMessage => Task.ErrorMessage;
     public string? ResultPath =>
         Task.DeepVerificationResult?.MarkdownReportPath ??
-        Task.ScanResult?.ManifestPath ??
         Task.PlanResult?.PlanPath;
     public int? DeepVerificationProblems => Task.DeepVerificationResult?.Problems;
     public bool CanCancel => Status is "Queued" or "Running" or "Cancelling";

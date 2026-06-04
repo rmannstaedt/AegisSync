@@ -46,6 +46,7 @@ public static class EndpointWorkTrustCanonicalizer
             request.Side?.ToString() ?? "",
             Text(request.FolderPairId),
             Text(request.RootPath),
+            request.AllowMissingAsEmpty ? "true" : "false",
             Text(request.SourcePath),
             Text(request.DestinationPath),
             Text(request.StagedPayloadPath),

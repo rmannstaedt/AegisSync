@@ -373,7 +373,7 @@
                             <TextBlock Grid.Row="1"
                                        Foreground="#57606A"
                                        Margin="0,0,0,8"
-                                       Text="AegisSync is reading source and destination file information so it can build the plan you will review next. No files are being copied or changed yet."
+                                       Text="AegisSync is preparing endpoint file information so it can build the plan you will review next. No files are being copied or changed yet."
                                        TextWrapping="Wrap">
                                 <TextBlock.Style>
                                     <Style TargetType="TextBlock">
@@ -429,9 +429,9 @@
                                 <TextBlock Foreground="#57606A"
                                            Margin="0,0,0,8"
                                            TextWrapping="Wrap">
-                                    <Run Text="These numbers are scan progress, not the final review plan." />
+                                    <Run Text="These numbers are preparation progress, not the final review plan." />
                                     <LineBreak />
-                                    <Run Text="Step 2 will show the actual copy/overwrite/verify actions after AegisSync has finished scanning and comparing." />
+                                    <Run Text="Step 2 will show the actual copy/overwrite/verify actions after AegisSync has finished preparing and comparing endpoint manifests." />
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Visibility" Value="Collapsed" />
@@ -470,13 +470,13 @@
                                 </ProgressBar>
                                 <TextBlock Foreground="#57606A"
                                            Margin="0,0,0,6"
-                                           Text="The discovered scan workload can grow while folders are still being walked."
+                                           Text="The discovered preparation workload can grow while folders are still being walked."
                                            TextWrapping="Wrap">
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Visibility" Value="Collapsed" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ShowScanWorkloadGrowthHint}" Value="True">
+                                                <DataTrigger Binding="{Binding ShowPreparationWorkloadGrowthHint}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible" />
                                                 </DataTrigger>
                                             </Style.Triggers>

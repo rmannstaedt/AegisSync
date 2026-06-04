@@ -120,7 +120,6 @@ public sealed class FileSystemWizardTaskStoreTests : IDisposable
             ? new DateTimeOffset(2026, 5, 26, 12, 1, 0, TimeSpan.Zero)
             : null,
         Progress: new WizardTaskProgressDto("Done.", 0, 0, 0, null),
-        ScanResult: null,
         PlanResult: null,
         PreflightResult: null,
         ErrorMessage: null);

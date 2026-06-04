@@ -47,13 +47,6 @@ public sealed class WizardTaskService
         _runPreparationDirector = runPreparationDirector;
     }
 
-    public WizardTaskDto StartScan(ScanRequestDto request)
-    {
-        var task = NewTask("Scan", "Queued scan.");
-        StartBackgroundTask(task.TaskId, ct => RunScanAsync(task.TaskId, request, ct));
-        return task;
-    }
-
     public WizardTaskDto StartPlan(PlanRequestDto request)
     {
         var task = NewTask("Plan", "Queued plan.");
@@ -206,7 +199,6 @@ public sealed class WizardTaskService
             StartedAt: null,
             CompletedAt: null,
             Progress: new WizardTaskProgressDto(stage, 0, 0, 0, null),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null,
@@ -302,55 +294,6 @@ public sealed class WizardTaskService
 
             running.Dispose();
         }
-    }
-
-    private async Task<WizardTaskDto> RunScanAsync(
-        string taskId,
-        ScanRequestDto request,
-        CancellationToken cancellationToken)
-    {
-        Save(RequireTask(taskId) with
-        {
-            Progress = new WizardTaskProgressDto("Scanning...", 0, 0, 0, null)
-        });
-
-        var progress = new ActionProgress<ScanProgress>(p =>
-        {
-            var current = _store.Read(taskId);
-            if (current is null)
-                return;
-
-            Save(current with
-            {
-                Progress = new WizardTaskProgressDto(
-                    string.IsNullOrWhiteSpace(p.Stage) ? "Scanning..." : p.Stage,
-                    p.FilesProcessed,
-                    p.ErrorCount,
-                    p.BytesProcessed,
-                    p.CurrentPath,
-                    p.CurrentItemBytesProcessed,
-                    p.CurrentItemTotalBytes,
-                    p.TotalBytesExpected,
-                    p.TotalFilesExpected)
-            });
-        });
-
-        var missingAsEmpty = !_fileSystem.DirectoryExists(request.Folder) && request.AllowMissingAsEmpty;
-        var result = await _engine.ScanAsync(request, _workspace, cancellationToken, progress);
-        return RequireTask(taskId) with
-        {
-            Progress = new WizardTaskProgressDto(
-                missingAsEmpty
-                    ? "Scan complete: folder missing, treated as empty."
-                    : "Scan complete.",
-                result.FileCount,
-                result.ErrorCount,
-                result.TotalBytes,
-                null,
-                TotalBytesExpected: result.TotalBytes,
-                TotalFilesExpected: result.FileCount),
-            ScanResult = result
-        };
     }
 
     private async Task<WizardTaskDto> RunPlanAsync(
@@ -623,9 +566,6 @@ public sealed class WizardTaskService
 
     private static IEnumerable<string> EnumerateTaskScratchArtifactPaths(WizardTaskDto task)
     {
-        if (!string.IsNullOrWhiteSpace(task.ScanResult?.ManifestPath))
-            yield return task.ScanResult.ManifestPath;
-
         if (!string.IsNullOrWhiteSpace(task.PlanResult?.PlanPath))
             yield return task.PlanResult.PlanPath;
     }

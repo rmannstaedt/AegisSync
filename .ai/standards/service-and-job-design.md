@@ -1,20 +1,21 @@
 # AegisSync Service and Job Design Standards
 
-Use this file for changes involving services, jobs, endpoint communication, staging, ready markers, verification, finalization,
-failed payloads, endpoint trust, optional restricted-path policy, suspicious-batch guards, or resumability.
+Use this file for changes involving services, jobs, endpoint communication, staging,
+endpoint-work artifacts, verification, finalization, failed payloads, endpoint trust, optional
+restricted-path policy, suspicious-batch guards, or resumability.
 
 ## Service roles
 
 - UI controls and observes jobs.
 - Orchestrator service owns approved job execution, durable job state, sync policy, safety gates,
-  transfer coordination, preparation coordination, progress aggregation, resume/recovery, logs, and status.
-- Endpoint services own trusted-orchestrator/master compatibility authorization, optional restricted-path
-  enforcement, local file stats, enumeration, hashing, staged payload verification, finalization,
-  failed payload handling, and result artifacts.
-- Orchestrator owns suspicious-batch detection because planning, approval, submission, and automation policy are
-  orchestrator-side responsibilities.
-- `master` remains a compatibility alias in current service, CLI, HTTP/class-name, and ready-marker
-  surfaces. New design should prefer Orchestrator terminology.
+  transfer coordination, preparation coordination, progress aggregation, resume/recovery, logs, and
+  status.
+- Endpoint services own trusted-orchestrator authorization, optional restricted-path enforcement,
+  local file stats, enumeration, hashing, staged payload verification, source proof,
+  finalization, failed payload handling, and result artifacts.
+- Orchestrator owns suspicious-batch detection because planning, approval, submission, and
+  automation policy are orchestrator-side responsibilities.
+- Public service roles are `orchestrator` and `endpoint`.
 
 ## Job model
 
@@ -28,34 +29,37 @@ failed payloads, endpoint trust, optional restricted-path policy, suspicious-bat
 - Invalid safety-affecting artifact values must fail closed rather than defaulting to permissive
   behavior.
 
-## Endpoint protocol
+## Endpoint-work protocol
 
-Initial remote communication uses file-based job/staging/result folders over SMB.
+Remote endpoint communication is file-based over endpoint-work roots. The orchestrator addresses
+each endpoint by id using a root map such as `firebird=<path>` and `aegis=<path>`.
 
-Endpoint job folders should follow:
+Endpoint-work roots follow this shape:
 
 ```text
-incoming -> working -> completed
-incoming -> working -> failed
+incoming -> working -> completed/<operationId>/result.json
+incoming -> working -> failed/<operationId>/failure.json
+working/<operationId>.endpoint-progress.json
+failed/<operationId>/payload.aegissync-failed when payload evidence is preserved
 ```
 
-Endpoint services must claim jobs before processing and write durable completed/failed results.
-Endpoint startup recovery uses the same trusted-orchestrator/master compatibility authorization, optional restricted-path
-policy, and expected staging-root checks before any marker-referenced payload or final-destination
-I/O.
+Endpoint services must claim local work before processing and write durable completed/failed
+results. Startup recovery applies the same trusted-orchestrator authorization, optional
+restricted-path policy, and expected staging-root checks before any endpoint-local source,
+payload, or final-destination I/O.
 
-File-based orchestrator submissions must not remain in `.processing.json` limbo after pre-execution
-failure. Safe/readable failures should become normal failed job artifacts; unsafe or unreadable
-claims should move to `failed-submissions/<timestamp-safe-id>/` with `failure.json`.
+File-based orchestrator submissions must not remain in `.processing.json` limbo after
+pre-execution failure. Safe/readable failures should become normal failed job artifacts; unsafe or
+unreadable claims should move to `failed-submissions/<timestamp-safe-id>/` with `failure.json`.
 
-## Staging and ready markers
+## Staging
 
-- Large payloads should stage on the same volume as final destination.
+- Large payloads should stage on the same volume as the final destination.
 - Use AegisSync-reserved staged names and suffixes such as `.aegissync-part`.
 - Do not rely on plain `.part` semantics.
-- Endpoint services process ready markers, not raw payload files.
-- Ready markers are written only after payload copy is complete and closed.
-- Ready markers should be published by temporary-file write followed by atomic rename.
+- Endpoint services process signed endpoint-work requests, not raw payload files.
+- Destination endpoint-work finalization must not begin until payload copy is complete and closed.
+- Endpoint-work request/result/progress publication should be durable and inspectable.
 
 ## Verification and finalization
 
@@ -71,8 +75,10 @@ claims should move to `failed-submissions/<timestamp-safe-id>/` with `failure.js
 Before accepting a service/job change, check:
 
 - Can the endpoint process an incomplete payload?
-- Is endpoint work authorized by the trusted-orchestrator/master compatibility pairing mechanism before local endpoint operations?
-- If optional restricted-path mode is enabled, are paths checked against that policy before local endpoint operations?
+- Is endpoint work authorized by the trusted-orchestrator pairing mechanism before local endpoint
+  operations?
+- If optional restricted-path mode is enabled, are paths checked against that policy before local
+  endpoint operations?
 - Are suspicious mass-change plans blocked or escalated before execution, including scheduled jobs?
 - Is finalization blocked when checksum verification fails?
 - Are failed payloads moved or recorded in a structured failed area?

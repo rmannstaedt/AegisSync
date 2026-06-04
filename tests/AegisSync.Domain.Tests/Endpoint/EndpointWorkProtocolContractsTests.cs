@@ -13,6 +13,7 @@ public sealed class EndpointWorkProtocolContractsTests
         Assert.Equal(EndpointOperationKind.EnumerateAndHash, request.OperationKind);
         Assert.Equal("orchestrator", request.OrchestratorId.Value);
         Assert.Equal("firebird", request.EndpointId.Value);
+        Assert.True(request.AllowMissingAsEmpty);
         Assert.Null(request.SourcePath);
     }
 
@@ -106,6 +107,7 @@ public sealed class EndpointWorkProtocolContractsTests
         Side = EndpointSide.Left,
         FolderPairId = "pair-1",
         RootPath = @"C:\Source",
+        AllowMissingAsEmpty = true,
         RequestedAt = Now
     };
 }

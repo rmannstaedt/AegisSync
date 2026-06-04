@@ -5,7 +5,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task RefreshClearAllPreview_LoadsExactPreviewRows()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
             ClearAllDataPreview = new ClearAllDataPreviewDto(
             [
@@ -40,7 +40,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task RefreshSelectedClearPreview_FiltersToSelectedTargetKinds()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
             ClearAllDataPreview = new ClearAllDataPreviewDto(
             [
@@ -77,7 +77,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task ClearSelected_ClearsOnlySelectedTargetKinds()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
             ClearAllDataPreview = new ClearAllDataPreviewDto(
             [
@@ -113,7 +113,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task ClearAll_SummarizesSkippedRejectedAndReasonedTargets()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
             ClearAllDataResult = new ClearAllDataResultDto(
             [
@@ -212,15 +212,15 @@ public sealed class SettingsViewModelTests
     public void ClearDataPreviewTarget_EndpointJobsHelpText_ExplainsApplicationEffect()
     {
         var target = new ClearDataPreviewTargetRowViewModel(new ClearDataPathPreviewDto(
-            "Endpoint jobs",
+            "Endpoint work",
             @"C:\endpoint-jobs",
             "EndpointJobsRoot",
             "OwnedArtifactsOnly",
             "WouldDelete",
             WasPresent: true,
-            [new ClearDataPreviewEntryDto(@"C:\endpoint-jobs\incoming\job.ready.json", "File")]));
+            [new ClearDataPreviewEntryDto(@"C:\endpoint-jobs\incoming\job.endpoint-work.json", "File")]));
 
-        Assert.Contains("cannot be finalized from those markers", target.HelpText);
+        Assert.Contains("will not be processed from those files", target.HelpText);
         Assert.Contains("orchestrator/UI can no longer inspect", target.HelpText);
         Assert.Contains("no longer available for troubleshooting", target.HelpText);
         Assert.Contains("Does not run endpoint commands", target.HelpText);
@@ -267,7 +267,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task ClearAll_ClearsServiceData()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.Jobs.Add(new JobSummaryDto(
             "run-1",
             DateTimeOffset.UtcNow,
@@ -290,20 +290,17 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task RefreshRuntimeDetails_LoadsHealthFields()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
-            Health = new MasterHealth(
+            Health = new OrchestratorHealth(
                 Status: "ok",
-                Role: "master",
+                Role: "orchestrator",
                 Version: "0.7",
-                ReadyMarkerSigningEnabled: true,
-                MasterId: "local-master",
+                OrchestratorId: "local-orchestrator",
                 EndpointId: "local-endpoint",
                 KeyId: "local-dev",
-                EndpointJobsFolder: @"C:\Tmp\AegisSync\EndpointJobs",
                 ServiceConfigPath: @"C:\ProgramData\AegisSync\Config\service.json",
-                ServiceCommandLine: @"AegisSync.Service --role master --pairing-key <redacted>",
-                MasterHttpUrl: "http://127.0.0.1:9444",
+                ServiceCommandLine: @"AegisSync.Service --role orchestrator --pairing-key <redacted>",
                 SubmitFolder: @"C:\Tmp\AegisSync\Submit",
                 JobsRoot: @"C:\Tmp\AegisSync\Jobs",
                 ProfilesFolder: @"C:\Tmp\AegisSync\Profiles",
@@ -314,40 +311,39 @@ public sealed class SettingsViewModelTests
                     ["firebird"] = @"C:\Tmp\AegisSync\FirebirdEndpointJobs",
                     ["aegis"] = @"C:\Tmp\AegisSync\AegisEndpointJobs"
                 },
-                ExecutionMode: "EndpointSymmetric")
+                ExecutionMode: "EndpointWork")
         };
         var vm = new SettingsViewModel(
             client,
             new UiRuntimeDetails(
                 "http://127.0.0.1:9444",
                 @"C:\Users\Ruben\AppData\Roaming\AegisSync\ui-layout.json",
-                @"AegisSync.Presentation.Wpf --master-url http://127.0.0.1:9444"));
+                @"AegisSync.Presentation.Wpf --orchestrator-url http://127.0.0.1:9444"));
 
         await vm.RefreshRuntimeDetailsAsync();
 
         Assert.Contains("ok", vm.RuntimeStatus);
-        Assert.Equal("Endpoint-symmetric", vm.RuntimeExecutionMode);
-        Assert.Equal("local-master", vm.RuntimeMasterServer);
+        Assert.Equal("Endpoint work", vm.RuntimeExecutionMode);
+        Assert.Equal("local-orchestrator", vm.RuntimeOrchestratorServer);
         Assert.Equal("local-endpoint", vm.RuntimeEndpointServer);
         Assert.Equal("local-dev", vm.RuntimePairingKey);
-        Assert.Equal(@"C:\Tmp\AegisSync\EndpointJobs", vm.RuntimeEndpointJobsFolder);
         Assert.Contains(@"firebird: C:\Tmp\AegisSync\FirebirdEndpointJobs", vm.RuntimeEndpointJobRoots);
         Assert.Contains(@"aegis: C:\Tmp\AegisSync\AegisEndpointJobs", vm.RuntimeEndpointJobRoots);
-        Assert.Equal("http://127.0.0.1:9444", vm.RuntimeUiMasterUrl);
+        Assert.Equal("http://127.0.0.1:9444", vm.RuntimeUiOrchestratorUrl);
         Assert.EndsWith(@"ui-layout.json", vm.RuntimeUiLayoutPath);
-        Assert.Contains("--master-url", vm.RuntimeUiCommandLine);
-        Assert.Equal("http://127.0.0.1:9444", vm.RuntimeMasterHttpUrl);
-        Assert.Equal(@"C:\ProgramData\AegisSync\Config\service.json", vm.RuntimeMasterConfigPath);
-        Assert.DoesNotContain("local-dev-pairing-key", vm.RuntimeMasterCommandLine);
+        Assert.Contains("--orchestrator-url", vm.RuntimeUiCommandLine);
+        Assert.Equal("http://127.0.0.1:9444", vm.RuntimeOrchestratorHttpUrl);
+        Assert.Equal(@"C:\ProgramData\AegisSync\Config\service.json", vm.RuntimeOrchestratorConfigPath);
+        Assert.DoesNotContain("local-dev-pairing-key", vm.RuntimeOrchestratorCommandLine);
         Assert.Equal(@"C:\Tmp\AegisSync\Submit", vm.RuntimeSubmitFolder);
         Assert.Equal(@"C:\Tmp\AegisSync\Jobs", vm.RuntimeJobsRoot);
         Assert.Equal(@"C:\Tmp\AegisSync\Profiles", vm.RuntimeProfilesFolder);
         Assert.Equal(@"C:\Tmp\AegisSync\Scratch", vm.RuntimeScratchFolder);
         Assert.Equal(@"C:\ProgramData\AegisSync\DeepVerification", vm.RuntimeDeepVerificationRoot);
-        Assert.Equal(@"C:\Tmp\AegisSync\EndpointJobs\incoming", vm.RuntimeEndpointIncomingFolder);
         Assert.Contains("--role endpoint", vm.RuntimeEndpointEquivalentCommandLine);
         Assert.Contains("--endpoint-id firebird", vm.RuntimeEndpointEquivalentCommandLine);
         Assert.Contains("--endpoint-id aegis", vm.RuntimeEndpointEquivalentCommandLine);
+        Assert.Contains("--orchestrator-id local-orchestrator", vm.RuntimeEndpointEquivalentCommandLine);
         Assert.Contains("--pairing-key <redacted>", vm.RuntimeEndpointEquivalentCommandLine);
         Assert.Equal(@"<destination volume>\.AegisSyncStaging", vm.RuntimeDestinationStagingRoot);
         Assert.Null(vm.RuntimeDetailsErrorMessage);
@@ -356,7 +352,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task LoadConfiguration_PopulatesEditableFields()
     {
-        var client = new FakeMasterControlClient
+        var client = new FakeOrchestratorControlClient
         {
             Configuration = new RuntimeConfigurationDto
             {
@@ -393,7 +389,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task SaveConfiguration_SendsValidatedConfiguration()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var vm = new SettingsViewModel(client)
         {
             MinimumActionCountForOverwriteWave = 30,
@@ -422,7 +418,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public async Task SaveConfiguration_AllowsZeroDisabledGuardValues()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var vm = new SettingsViewModel(client)
         {
             MinimumActionCountForOverwriteWave = 0,
@@ -452,7 +448,7 @@ public sealed class SettingsViewModelTests
     [Fact]
     public void ResetConfigurationDefaults_PopulatesDefaultsWithoutSaving()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var vm = new SettingsViewModel(client)
         {
             MinimumActionCountForNewExtensionWave = 200,

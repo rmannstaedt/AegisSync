@@ -322,7 +322,7 @@ public partial class JobDetailsViewModel : ObservableObject
         : Status is null
         ? RunId is null
             ? "Status: no job selected"
-            : "Status: waiting for master to start this run"
+            : "Status: waiting for orchestrator to start this run"
         : $"Status: {DisplayRunOutcome(Status)}";
     public string DisplayNameText => IsDeepVerification
         ? string.IsNullOrWhiteSpace(_deepVerificationDisplayName)

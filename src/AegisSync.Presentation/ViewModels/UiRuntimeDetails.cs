@@ -1,12 +1,12 @@
 namespace AegisSync.Presentation;
 
 public sealed record UiRuntimeDetails(
-    string MasterUrl,
+    string OrchestratorUrl,
     string LayoutFilePath,
     string CommandLine)
 {
     public static UiRuntimeDetails Unknown { get; } = new(
-        MasterUrl: "Unknown",
+        OrchestratorUrl: "Unknown",
         LayoutFilePath: "Unknown",
         CommandLine: "Unknown");
 }

@@ -25,7 +25,7 @@ public sealed class PreflightService
         SyncProfile profile,
         string jobRootPath,
         SyncPlan? plan = null,
-        string? endpointJobsFolder = null,
+        EndpointJobRootMap? endpointJobRoots = null,
         DestinationCapacityEstimate? destinationCapacityEstimate = null)
     {
         var results = new List<PreflightCheckResult>();
@@ -97,25 +97,43 @@ public sealed class PreflightService
 
         if (profile.Endpoints.Count > 0)
         {
-            if (string.IsNullOrWhiteSpace(endpointJobsFolder))
+            var roots = endpointJobRoots ?? EndpointJobRootMap.Empty;
+            if (roots.IsEmpty)
             {
                 results.Add(new PreflightCheckResult(
                     PreflightSeverity.Error, "PREFLIGHT_ENDPOINT_JOBS_NOT_CONFIGURED",
-                    "Profile declares endpoint(s), but no endpoint jobs folder is configured."));
-            }
-            else if (!_fileSystem.DirectoryExists(endpointJobsFolder))
-            {
-                results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Error, "PREFLIGHT_ENDPOINT_JOBS_MISSING",
-                    "Endpoint jobs folder is not reachable.",
-                    Subject: endpointJobsFolder));
+                    "Profile declares endpoint(s), but no endpoint job roots are configured."));
             }
             else
             {
-                results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Info, "PREFLIGHT_ENDPOINT_JOBS_REACHABLE",
-                    "Endpoint jobs folder is reachable.",
-                    Subject: endpointJobsFolder));
+                foreach (var endpoint in profile.Endpoints)
+                {
+                    if (!roots.RootsByEndpointId.TryGetValue(endpoint.Id, out var root) ||
+                        string.IsNullOrWhiteSpace(root))
+                    {
+                        results.Add(new PreflightCheckResult(
+                            PreflightSeverity.Error,
+                            "PREFLIGHT_ENDPOINT_JOBS_NOT_CONFIGURED",
+                            $"No endpoint job root is configured for endpoint '{endpoint.Id}'.",
+                            Subject: endpoint.Id));
+                    }
+                    else if (!_fileSystem.DirectoryExists(root))
+                    {
+                        results.Add(new PreflightCheckResult(
+                            PreflightSeverity.Error,
+                            "PREFLIGHT_ENDPOINT_JOBS_MISSING",
+                            $"Endpoint job root for endpoint '{endpoint.Id}' is not reachable.",
+                            Subject: root));
+                    }
+                    else
+                    {
+                        results.Add(new PreflightCheckResult(
+                            PreflightSeverity.Info,
+                            "PREFLIGHT_ENDPOINT_JOBS_REACHABLE",
+                            $"Endpoint job root for endpoint '{endpoint.Id}' is reachable.",
+                            Subject: root));
+                    }
+                }
             }
         }
 

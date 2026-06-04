@@ -1,0 +1,875 @@
+using AegisSync.Infrastructure;
+
+namespace AegisSync.Service.Tests;
+
+// Phase 8: contract tests exercising the orchestrator service's HTTP control channel end-to-end
+// (Kestrel + minimal-API handlers + HttpOrchestratorControlClient round-trip).
+public sealed class OrchestratorHttpContractTests
+{
+    [Fact]
+    public async Task Health_ReportsOkAndOrchestratorRole()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var health = await client.GetHealthAsync();
+
+        Assert.Equal("ok", health.Status);
+        Assert.Equal("orchestrator", health.Role);
+        Assert.Equal("orchestrator", health.TopologyRole);
+        Assert.Equal("EndpointWork", health.ExecutionMode);
+        Assert.Equal("test-orchestrator", health.OrchestratorId);
+        Assert.Equal("test-endpoint", health.EndpointId);
+        Assert.Equal("test-key", health.KeyId);
+        Assert.NotNull(health.EndpointJobRoots);
+        foreach (var root in host.EndpointJobRoots)
+            Assert.Equal(root.Value, health.EndpointJobRoots[root.Key]);
+        Assert.Equal(host.SubmitFolder, health.SubmitFolder);
+        Assert.Equal(host.JobsRoot, health.JobsRoot);
+        Assert.Equal(host.ProfilesFolder, health.ProfilesFolder);
+        Assert.Equal(host.ScratchFolder, health.ScratchFolder);
+        Assert.Equal(host.DeepVerificationRoot, health.DeepVerificationRoot);
+        Assert.Contains("--pairing-key <redacted>", health.ServiceCommandLine);
+    }
+
+    [Fact]
+    public async Task Health_CanBeReadThroughOrchestratorClientAlias()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var health = await client.GetHealthAsync();
+
+        Assert.Equal("ok", health.Status);
+        Assert.Equal("orchestrator", health.Role);
+        Assert.Equal("orchestrator", health.TopologyRole);
+    }
+
+    [Fact]
+    public async Task ListJobs_NoJobs_ReturnsEmpty()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var jobs = await client.ListJobsAsync();
+        Assert.Empty(jobs);
+    }
+
+    [Fact]
+    public async Task GetJob_UnknownRunId_ReturnsNull()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var job = await client.GetJobAsync("nope");
+        Assert.Null(job);
+    }
+
+    [Fact]
+    public async Task Submit_WritesSubmitFile()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var planPath = Path.Combine(host.JobsRoot, "plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = "run-from-plan",
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        }, planPath);
+
+        var result = await client.SubmitAsync(new SubmitDto(
+            PlanPath: planPath));
+
+        Assert.NotEqual("run-from-plan", result.RunId);
+        Assert.Matches("^[a-f0-9]{32}$", result.RunId);
+        Assert.True(File.Exists(result.SubmitFile));
+
+        var submit = await SubmitProtocol.TryReadAsync(result.SubmitFile);
+        Assert.NotNull(submit);
+        Assert.Equal(result.RunId, submit.RunId);
+    }
+
+    [Fact]
+    public async Task Submit_SuspiciousPlanWithoutOverride_ReturnsDetailedFailure()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var planPath = Path.Combine(host.JobsRoot, "suspicious.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(new SubmitDto(
+            PlanPath: planPath)));
+
+        Assert.Contains("suspicious-plan", ex.Message);
+        Assert.Contains("SUSPICIOUS_NEW_EXTENSION_WAVE", ex.Message);
+        Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder, "*.submit.json"));
+    }
+
+    [Fact]
+    public async Task Submit_SuspiciousPlanWithOverride_WritesSubmitFileAndCarriesApproval()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var planPath = Path.Combine(host.JobsRoot, "reviewed-suspicious.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
+
+        var result = await client.SubmitAsync(new SubmitDto(
+            PlanPath: planPath,
+            SafetyOverrideApproved: true));
+
+        var submit = await SubmitProtocol.TryReadAsync(result.SubmitFile);
+        Assert.NotNull(submit);
+        Assert.True(submit.SafetyOverrideApproved);
+    }
+
+    [Fact]
+    public async Task Configuration_UpdateChangesSuspiciousPlanThresholdsImmediately()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var configuration = await client.GetConfigurationAsync();
+        Assert.Equal(50, configuration.PlanSafety.MinimumActionCountForNewExtensionWave);
+
+        var updated = await client.UpdateConfigurationAsync(configuration with
+        {
+            PlanSafety = configuration.PlanSafety with
+            {
+                MinimumActionCountForNewExtensionWave = 100
+            }
+        });
+
+        Assert.Equal(100, updated.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.Contains("minimumActionCountForNewExtensionWave", File.ReadAllText(host.ServiceConfigPath));
+
+        var planPath = Path.Combine(host.JobsRoot, "new-extension-under-custom-threshold.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
+
+        var result = await client.SubmitAsync(new SubmitDto(
+            PlanPath: planPath));
+
+        Assert.True(File.Exists(result.SubmitFile));
+    }
+
+    [Fact]
+    public async Task SubmitGroup_WritesSubmitFilesAndReturnsAggregatedGroup()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var firstPlan = Path.Combine(host.JobsRoot, "pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "pair-2.plan.json");
+        await WritePlanAsync(firstPlan, "run-pair-1");
+        await WritePlanAsync(secondPlan, "run-pair-2");
+
+        var result = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
+            new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
+        ]));
+
+        Assert.StartsWith("group-", result.GroupId);
+        Assert.Equal(2, result.Children.Count);
+        Assert.All(result.Children, child => Assert.True(File.Exists(child.SubmitFile)));
+        Assert.DoesNotContain(result.Children, child => child.RunId is "run-pair-1" or "run-pair-2");
+        Assert.Equal(2, result.Children.Select(child => child.RunId).Distinct(StringComparer.Ordinal).Count());
+
+        var groups = await client.ListJobGroupsAsync();
+        var group = Assert.Single(groups);
+        Assert.Equal(result.GroupId, group.GroupId);
+        Assert.Equal(JobStatus.Created, group.Status);
+        Assert.Equal(["photos", "docs"], group.Children.Select(c => c.FolderPairId ?? "").ToArray());
+    }
+
+    [Fact]
+    public async Task SubmitGroup_BlocksWhenAggregateDestinationSpaceExceedsVolume()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var drive = new DriveInfo(Path.GetPathRoot(host.JobsRoot)!);
+        var perPlanBytes = drive.AvailableFreeSpace / 2;
+        var firstPlan = Path.Combine(host.JobsRoot, "space-pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "space-pair-2.plan.json");
+        await WriteCopyPlanAsync(firstPlan, "space-pair-1", Path.Combine(host.JobsRoot, "dest-a"), perPlanBytes);
+        await WriteCopyPlanAsync(secondPlan, "space-pair-2", Path.Combine(host.JobsRoot, "dest-b"), perPlanBytes);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SubmitGroupAsync(new SubmitGroupDto(
+            [
+                new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
+                new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
+            ])));
+
+        Assert.Contains("destination-space", ex.Message);
+        Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder));
+        Assert.Empty(await client.ListJobGroupsAsync());
+    }
+
+    [Fact]
+    public async Task GetJobGroup_KnownGroup_IncludesAggregateExecutionProgress()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        const long mib = 1024L * 1024L;
+        var firstPlan = Path.Combine(host.JobsRoot, "progress-pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "progress-pair-2.plan.json");
+        await WritePlanAsync(firstPlan, "plan-pair-1");
+        await WritePlanAsync(secondPlan, "plan-pair-2");
+        var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
+            new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
+        ]));
+
+        var firstJob = await host.JobStore.CreateJobAsync(
+            CopyPlan(submit.Children[0].RunId, "a.bin", 50 * mib),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(firstJob, JobStatus.Running);
+        await AppendFinalizedCopyAsync(firstJob, copiedAt.AddSeconds(-5), copiedAt, 50 * mib);
+
+        var secondJob = await host.JobStore.CreateJobAsync(
+            CopyPlan(submit.Children[1].RunId, "b.bin", 100 * mib),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(secondJob, JobStatus.Running);
+        await secondJob.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(-4),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Streaming source to destination-volume staging."
+        });
+        await secondJob.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(1),
+            FromState = ActionState.CopyingToStaging,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Copy progress: 25.0 MB of 100.0 MB staged.",
+            Details = new Dictionary<string, string>
+            {
+                ["bytesCopied"] = (25 * mib).ToString(),
+                ["totalBytes"] = (100 * mib).ToString()
+            }
+        });
+
+        var group = await client.GetJobGroupAsync(submit.GroupId);
+
+        Assert.NotNull(group?.ExecutionProgress);
+        Assert.Equal(150 * mib, group!.ExecutionProgress!.TotalCopyBytes);
+        Assert.Equal(75 * mib, group.ExecutionProgress.CopiedBytes);
+        Assert.Equal(75 * mib, group.ExecutionProgress.RemainingCopyBytes);
+        Assert.Equal(150 * mib, group.ExecutionProgress.TotalVerifyBytes);
+        Assert.Equal(50 * mib, group.ExecutionProgress.VerifiedBytes);
+        Assert.Equal(100 * mib, group.ExecutionProgress.RemainingVerifyBytes);
+        Assert.True(group.ExecutionProgress.CurrentMegabytesPerSecond > 0);
+        Assert.True(group.ExecutionProgress.OneMinuteAverageMegabytesPerSecond > 0);
+        Assert.True(group.ExecutionProgress.OneMinuteVerifyMegabytesPerSecond > 0);
+        Assert.True(group.ExecutionProgress.CautiousEtaSeconds > 0);
+    }
+
+    [Fact]
+    public async Task ListJobGroups_KnownGroup_OmitsExecutionProgressForFastHistoryLoad()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        const long mib = 1024L * 1024L;
+        var planPath = Path.Combine(host.JobsRoot, "list-progress-pair.plan.json");
+        await WritePlanAsync(planPath, "list-progress-pair");
+        var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(planPath, "photos", "Photos")
+        ]));
+
+        var job = await host.JobStore.CreateJobAsync(
+            CopyPlan(submit.Children[0].RunId, "a.bin", 50 * mib),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+        await AppendCopyAsync(job, copiedAt.AddSeconds(-5), copiedAt, 50 * mib);
+
+        var group = Assert.Single(await client.ListJobGroupsAsync());
+
+        Assert.Equal(submit.GroupId, group.GroupId);
+        Assert.Null(group.ExecutionProgress);
+    }
+
+    [Fact]
+    public async Task GetJobReviewPlans_KnownRunId_ReturnsDurablePlan()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var job = await host.JobStore.CreateJobAsync(
+            CopyPlan("run-review", "photo.jpg", 123),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Completed);
+
+        var review = await client.GetReviewPlansAsync("run-review");
+
+        Assert.NotNull(review);
+        Assert.Equal("run-review", review!.RunId);
+        Assert.Equal("Backup", review.DisplayName);
+        Assert.Equal("backup", review.JobDefinitionName);
+        var plan = Assert.Single(review.Plans);
+        Assert.Equal("pair-1", plan.FolderPairId);
+        Assert.Equal(Path.Combine(job.JobFolder, "plan.json"), plan.Plan.PlanPath);
+        Assert.Equal("photo.jpg", Assert.Single(plan.Plan.Actions).RelativePath);
+    }
+
+    [Fact]
+    public async Task GetJobGroupReviewPlans_ReturnsRetainedChildPlansBeforeChildrenAreClaimed()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var firstPlan = Path.Combine(host.JobsRoot, "review-pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "review-pair-2.plan.json");
+        await WriteCopyPlanAsync(firstPlan, "review-pair-1", Path.Combine(host.JobsRoot, "dest-a"), 10);
+        await WriteCopyPlanAsync(secondPlan, "review-pair-2", Path.Combine(host.JobsRoot, "dest-b"), 20);
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
+            new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
+        ]));
+
+        var review = await client.GetReviewPlansAsync(submit.GroupId);
+
+        Assert.NotNull(review);
+        Assert.Equal(submit.GroupId, review!.RunId);
+        Assert.Equal(["photos", "docs"], review.Plans.Select(p => p.FolderPairId ?? "").ToArray());
+        Assert.Equal(["Photos", "Docs"], review.Plans.Select(p => p.FolderPairDisplayName).ToArray());
+        Assert.Equal([firstPlan, secondPlan], review.Plans.Select(p => p.Plan.PlanPath).ToArray());
+        Assert.All(review.Plans, p => Assert.Single(p.Plan.Actions));
+    }
+
+    [Fact]
+    public async Task PauseResumeAndCancelGroup_TargetsClaimedAndUnclaimedChildren()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var firstPlan = Path.Combine(host.JobsRoot, "control-pair-1.plan.json");
+        var secondPlan = Path.Combine(host.JobsRoot, "control-pair-2.plan.json");
+        await WritePlanAsync(firstPlan, "control-pair-1");
+        await WritePlanAsync(secondPlan, "control-pair-2");
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
+            new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
+        ]));
+        var claimedRunId = submit.Children[0].RunId;
+        var unclaimedRunId = submit.Children[1].RunId;
+        var claimedJob = await host.JobStore.CreateJobAsync(
+            CopyPlan(claimedRunId, "photo.jpg", 10),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(claimedJob, JobStatus.Running);
+
+        var pause = await client.PauseGroupAsync(submit.GroupId);
+        Assert.True(pause.Paused);
+        Assert.True(host.PauseController.IsPaused(claimedRunId));
+        Assert.True(host.PauseController.IsPaused(unclaimedRunId));
+
+        var resume = await client.ResumeGroupAsync(submit.GroupId);
+        Assert.False(resume.Paused);
+        Assert.False(host.PauseController.IsPaused(claimedRunId));
+        Assert.False(host.PauseController.IsPaused(unclaimedRunId));
+
+        var cancel = await client.CancelGroupAsync(submit.GroupId);
+        Assert.True(cancel.CancelRequested);
+        Assert.True(host.PauseController.IsCancelRequested(claimedRunId));
+        Assert.True(host.PauseController.IsCancelRequested(unclaimedRunId));
+    }
+
+    [Fact]
+    public async Task PauseResume_KnownRunId_TogglesPauseController()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var job = await host.JobStore.CreateJobAsync(new SyncPlan
+        {
+            RunIdCandidate = "run-1",
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        });
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+
+        var pauseResult = await client.PauseAsync("run-1");
+        Assert.True(pauseResult.Paused);
+        Assert.True(host.PauseController.IsPaused("run-1"));
+
+        var resumeResult = await client.ResumeAsync("run-1");
+        Assert.False(resumeResult.Paused);
+        Assert.False(host.PauseController.IsPaused("run-1"));
+    }
+
+    [Fact]
+    public async Task Pause_UnknownRunId_Returns404()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.PauseAsync("does-not-exist"));
+    }
+
+    [Fact]
+    public async Task Cancel_UnknownRunId_Returns404()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.CancelAsync("does-not-exist"));
+    }
+
+    [Fact]
+    public async Task GetJob_KnownRunId_RoundTripsStatus()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        // Seed: create a job through the JobStore (same path the orchestrator uses).
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-roundtrip",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft
+                }
+            ]
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+
+        var status = await client.GetJobAsync("run-roundtrip");
+
+        Assert.NotNull(status);
+        Assert.Equal(JobStatus.Running, status!.Status);
+        Assert.Equal(1, status.TotalActions);
+        Assert.Equal(1, status.Approved);
+    }
+
+    [Fact]
+    public async Task GetJob_KnownRunId_ExposesFinalizingCount()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-finalizing",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft
+                }
+            ]
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = DateTimeOffset.UtcNow,
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.Finalizing,
+            Message = "Destination endpoint verified payload and finalized locally."
+        });
+
+        var status = await client.GetJobAsync("run-finalizing");
+
+        Assert.NotNull(status);
+        Assert.Equal(1, status!.Finalizing);
+        Assert.Equal(0, status.Finalized);
+    }
+
+    [Fact]
+    public async Task GetJob_KnownRunId_IncludesExecutionProgress()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        const long bytes = 100L * 1024L * 1024L;
+        var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-progress",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    ExpectedSizeBytes = bytes
+                }
+            ]
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(-10),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Streaming source to destination-volume staging."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt,
+            FromState = ActionState.CopyingToStaging,
+            ToState = ActionState.CopiedToStaging,
+            Message = $"Staged {bytes} bytes; hash=abc.",
+            Details = new Dictionary<string, string> { ["bytes"] = bytes.ToString() }
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(1),
+            FromState = ActionState.CopiedToStaging,
+            ToState = ActionState.DestinationVerifying,
+            Message = "Awaiting endpoint result."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(2),
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.Finalized,
+            Message = "Endpoint finalized."
+        });
+
+        var status = await client.GetJobAsync("run-progress");
+
+        Assert.NotNull(status?.ExecutionProgress);
+        Assert.Equal(bytes, status!.ExecutionProgress!.TotalCopyBytes);
+        Assert.Equal(bytes, status.ExecutionProgress.CopiedBytes);
+        Assert.Equal(0, status.ExecutionProgress.RemainingCopyBytes);
+        Assert.Equal(bytes, status.ExecutionProgress.TotalVerifyBytes);
+        Assert.Equal(bytes, status.ExecutionProgress.VerifiedBytes);
+        Assert.Equal(0, status.ExecutionProgress.RemainingVerifyBytes);
+        Assert.True(status.ExecutionProgress.CurrentMegabytesPerSecond > 0);
+        Assert.True(status.ExecutionProgress.OneMinuteAverageMegabytesPerSecond > 0);
+        Assert.True(status.ExecutionProgress.OneMinuteVerifyMegabytesPerSecond > 0);
+        Assert.Equal(0, status.ExecutionProgress.CautiousEtaSeconds);
+    }
+
+    [Fact]
+    public async Task GetJob_KnownRunId_IncludesDestinationFreeSpace()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-destination-space",
+            LeftRoot = @"C:\L",
+            RightRoot = host.EndpointJobRoots["aegis"],
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft
+                }
+            ]
+        };
+        await host.JobStore.CreateJobAsync(plan);
+
+        var status = await client.GetJobAsync("run-destination-space");
+
+        var freeSpace = Assert.Single(status!.DestinationFreeSpace!);
+        Assert.False(string.IsNullOrWhiteSpace(freeSpace.Volume));
+        Assert.True(freeSpace.AvailableFreeBytes > 0);
+    }
+
+    [Fact]
+    public async Task GetEvents_IncludesPlanRelativePath()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-events",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("folder/a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft
+                }
+            ]
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = DateTimeOffset.UtcNow,
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Copying."
+        });
+
+        var events = await client.GetEventsAsync("run-events");
+
+        var ev = Assert.Single(events);
+        Assert.Equal("folder/a.bin", ev.RelativePath);
+    }
+
+    [Fact]
+    public async Task GetJobDefinition_KnownRunId_ReturnsRerunnableDefinition()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-definition",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        };
+        await host.JobStore.CreateJobAsync(plan, profileId: "photos", displayName: "Photos");
+
+        var definition = await client.GetJobDefinitionAsync("run-definition");
+
+        Assert.NotNull(definition);
+        Assert.Equal("Photos", definition!.DisplayName);
+        Assert.Equal("photos", definition.JobDefinitionName);
+        var pair = Assert.Single(definition.FolderPairs);
+        Assert.Equal(@"C:\L", pair.LeftPath);
+        Assert.Equal(@"C:\R", pair.RightPath);
+    }
+
+    [Fact]
+    public async Task Cancel_KnownRunId_RequestsCancelWithoutMarkingTerminal()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-to-cancel",
+            LeftRoot = "L", RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+
+        var result = await client.CancelAsync("run-to-cancel");
+
+        Assert.True(result.CancelRequested);
+        Assert.True(host.PauseController.IsCancelRequested("run-to-cancel"));
+
+        var reloaded = await host.JobStore.LoadJobAsync("run-to-cancel");
+        Assert.Equal(JobStatus.Running, reloaded.Metadata.Status);
+    }
+
+    [Fact]
+    public async Task Cancel_TerminalRunId_Returns400_AndDoesNotSetCancelFlag()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-completed",
+            LeftRoot = "L", RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight, CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Completed);
+
+        await Assert.ThrowsAsync<HttpRequestException>(() => client.CancelAsync("run-completed"));
+
+        Assert.False(host.PauseController.IsCancelRequested("run-completed"));
+    }
+
+    private static Task WritePlanAsync(string path, string runId) =>
+        new JsonSyncPlanWriter().WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = runId,
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        }, path);
+
+    private static Task WriteCopyPlanAsync(
+        string path,
+        string runId,
+        string rightRoot,
+        long bytes) =>
+        new JsonSyncPlanWriter().WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = runId,
+            LeftRoot = @"C:\L",
+            RightRoot = rightRoot,
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("payload.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft,
+                    ExpectedSizeBytes = bytes
+                }
+            ]
+        }, path);
+
+    private static SyncPlan CopyPlan(string runId, string relativePath, long bytes) => new()
+    {
+        RunIdCandidate = runId,
+        LeftRoot = @"C:\L",
+        RightRoot = @"C:\R",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        GeneratedAt = DateTimeOffset.UtcNow,
+        Actions =
+        [
+            new SyncAction
+            {
+                ActionId = "act-0001",
+                RelativePath = RelativeFilePath.Parse(relativePath),
+                Type = SyncActionType.CopyNew,
+                Reason = ActionReason.OnlyInLeft,
+                ExpectedSizeBytes = bytes
+            }
+        ]
+    };
+
+    private static async Task AppendCopyAsync(
+        JobHandle job,
+        DateTimeOffset startedAt,
+        DateTimeOffset copiedAt,
+        long bytes)
+    {
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = startedAt,
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Streaming source to destination-volume staging."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt,
+            FromState = ActionState.CopyingToStaging,
+            ToState = ActionState.CopiedToStaging,
+            Message = $"Staged {bytes} bytes; hash=abc.",
+            Details = new Dictionary<string, string> { ["bytes"] = bytes.ToString() }
+        });
+    }
+
+    private static async Task AppendFinalizedCopyAsync(
+        JobHandle job,
+        DateTimeOffset startedAt,
+        DateTimeOffset copiedAt,
+        long bytes)
+    {
+        await AppendCopyAsync(job, startedAt, copiedAt, bytes);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(1),
+            FromState = ActionState.CopiedToStaging,
+            ToState = ActionState.DestinationVerifying,
+            Message = "Awaiting endpoint result."
+        });
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(2),
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.Finalized,
+            Message = "Endpoint finalized."
+        });
+    }
+
+    private static SyncPlan SuspiciousNewExtensionPlan() => new()
+    {
+        RunIdCandidate = "run-suspicious",
+        LeftRoot = "L",
+        RightRoot = "R",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        GeneratedAt = DateTimeOffset.UtcNow,
+        Actions = Enumerable.Range(1, 50).Select(i => new SyncAction
+        {
+            ActionId = $"act-{i:0000}",
+            RelativePath = RelativeFilePath.Parse($"photo-{i:0000}.jpg"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.OnlyInLeft,
+            ExpectedSizeBytes = 100
+        }).ToArray()
+    };
+}

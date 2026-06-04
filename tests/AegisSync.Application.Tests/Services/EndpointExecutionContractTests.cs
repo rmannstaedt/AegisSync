@@ -51,7 +51,7 @@ public sealed class EndpointExecutionContractTests
     }
 
     [Fact]
-    public void DestinationVerifyFinalizeRequest_RequiresReadyMarkerEquivalentChecksumAndFinalizationFields()
+    public void DestinationVerifyFinalizeRequest_RequiresChecksumAndFinalizationFields()
     {
         var request = DestinationRequest().Validate();
 

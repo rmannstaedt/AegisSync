@@ -6,7 +6,6 @@ public static class ExecuteCommand
         ISyncPlanReader planReader,
         IJobStore jobStore,
         LocalSyncExecutor localExecutor,
-        Func<IReadyMarkerTrustService, IStagedPlanExecutor> stagedExecutorFactory,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter mdWriter,
         IJsonReportWriter jsonWriter,
@@ -15,7 +14,6 @@ public static class ExecuteCommand
     {
         ArgumentNullException.ThrowIfNull(destinationSpaceScheduler);
 
-        var trustOptions = new ReadyMarkerTrustCommandOptions();
         var planOption = new Option<FileInfo>("--plan", [])
         {
             Description = "Plan JSON file.",
@@ -23,56 +21,23 @@ public static class ExecuteCommand
         };
         var modeOption = new Option<string>("--mode", [])
         {
-            Description = "Execution mode: local (default) | staged.",
+            Description = "Execution mode: local.",
             DefaultValueFactory = _ => "local"
-        };
-        var endpointJobsOption = new Option<string?>("--endpoint-jobs", [])
-        {
-            Description = "Endpoint AegisSyncJobs folder (required for --mode staged)."
         };
 
         var cmd = new Command("execute", "Execute an approved plan and produce a job folder.");
         cmd.Add(planOption);
         cmd.Add(modeOption);
-        cmd.Add(endpointJobsOption);
-        trustOptions.AddTo(cmd);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
             var planFile = pr.GetRequiredValue(planOption);
             var modeText = pr.GetRequiredValue(modeOption);
-            var endpointJobs = pr.GetValue(endpointJobsOption);
 
-            var staged = modeText.Equals("staged", StringComparison.OrdinalIgnoreCase);
-            if (!staged && !modeText.Equals("local", StringComparison.OrdinalIgnoreCase))
+            if (!modeText.Equals("local", StringComparison.OrdinalIgnoreCase))
             {
-                Console.Error.WriteLine($"Unknown execution mode '{modeText}'. Use 'local' or 'staged'.");
+                Console.Error.WriteLine($"Unknown execution mode '{modeText}'. Use 'local'.");
                 return 1;
-            }
-            if (staged && string.IsNullOrWhiteSpace(endpointJobs))
-            {
-                Console.Error.WriteLine("--mode staged requires --endpoint-jobs <folder>.");
-                return 1;
-            }
-            if (staged)
-            {
-                try { endpointJobs = DirectoryPathInput.Normalize(endpointJobs!); }
-                catch (ArgumentException ex)
-                {
-                    Console.Error.WriteLine(ex.Message);
-                    return 1;
-                }
-            }
-
-            IReadyMarkerTrustService? trust = null;
-            if (staged)
-            {
-                try { trust = trustOptions.CreateRequired(pr); }
-                catch (InvalidOperationException ex)
-                {
-                    Console.Error.WriteLine(ex.Message);
-                    return 1;
-                }
             }
 
             var plan = await planReader.ReadAsync(planFile.FullName, ct);
@@ -103,10 +68,7 @@ public static class ExecuteCommand
             Console.WriteLine($"Mode:       {modeText}");
             Console.WriteLine($"Executing {plan.Actions.Count} action(s) ...");
 
-            if (staged)
-                await stagedExecutorFactory(trust!).ExecuteAsync(job, endpointJobs!, ct);
-            else
-                await localExecutor.ExecuteAsync(job, ct);
+            await localExecutor.ExecuteAsync(job, ct);
 
             var states = await CurrentStateReplay.ReplayAsync(plan, job.EventLog, ct);
             await jobStore.WriteCurrentStateAsync(job, states, ct);

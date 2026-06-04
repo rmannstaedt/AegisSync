@@ -10,7 +10,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_FetchesStatusEventsAndReport_WhenTerminal()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         client.EventsByRun["run-1"] =
         [
@@ -30,7 +30,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_SkipsEvents_WhenStatusIsNotYetAvailable()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.EventsByRun["run-1"] =
         [
             new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.Finalized, "done")
@@ -49,7 +49,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Refresh_AppendsNewEvents_WithoutRefetchingOldOnes()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
         client.EventsByRun["run-1"] =
         [
@@ -75,7 +75,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Refresh_UpdatesLiveFileRowsByFileAndMovesLatestToTail()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
         client.EventsByRun["run-1"] =
         [
@@ -103,7 +103,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_UsesPlainLanguageForLiveFileRows()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         client.EventsByRun["run-1"] =
         [
@@ -130,7 +130,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_DisplaysFailedOutcomeWhenCompletedRunHasFailedActions()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Completed,
@@ -160,7 +160,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_DisplaysSucceededOutcomeForCompletedRunWithoutFailures()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Completed,
@@ -201,7 +201,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_ProjectsLiveProgressSummary()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -249,7 +249,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_TreatsFinalizingAsActiveWork()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -279,7 +279,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_FormatsStaleTransferProgressAsIdleWithUnknownEta()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -320,7 +320,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_FormatsPausedTransferProgressWithPausedEta()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -360,7 +360,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_FormatsVerificationProgressRatesAndEtaRange()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -405,7 +405,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task LoadGroup_AggregatesChildProgressAndEvents()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -416,7 +416,6 @@ public sealed class JobDetailsViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan-a.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -425,7 +424,6 @@ public sealed class JobDetailsViewModelTests
                 new JobGroupChildDto(
                     "child-2",
                     "plan-b.json",
-                    @"H:\Jobs",
                     "docs",
                     "Docs",
                     JobStatus.Running,
@@ -488,7 +486,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task LoadGroup_AggregatesFinalizingChildStatus()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -496,8 +494,8 @@ public sealed class JobDetailsViewModelTests
             JobStatus.Running,
             @"C:\Jobs\_groups\group-1",
             [
-                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Running, null, Now),
-                new JobGroupChildDto("child-2", "plan-b.json", @"H:\Jobs", "docs", "Docs", JobStatus.Completed, null, Now)
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Running, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "docs", "Docs", JobStatus.Completed, null, Now)
             ]));
         client.JobStatuses["child-1"] = new JobStatusDto(
             "child-1", JobStatus.Running, Now, Now,
@@ -522,7 +520,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task LoadGroup_TracksSameRelativePathSeparatelyPerChildRun()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -530,8 +528,8 @@ public sealed class JobDetailsViewModelTests
             JobStatus.Running,
             @"C:\Jobs\_groups\group-1",
             [
-                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Running, null, Now),
-                new JobGroupChildDto("child-2", "plan-b.json", @"H:\Jobs", "archive", "Archive", JobStatus.Running, null, Now)
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Running, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "archive", "Archive", JobStatus.Running, null, Now)
             ]));
         client.JobStatuses["child-1"] = new JobStatusDto(
             "child-1", JobStatus.Running, Now, Now,
@@ -572,7 +570,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task LoadGroup_UsesChildJobParentAsUsefulArtifactFolder()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -580,8 +578,8 @@ public sealed class JobDetailsViewModelTests
             JobStatus.Completed,
             @"C:\Jobs\_groups\group-1",
             [
-                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Completed, @"C:\Jobs\child-1", Now),
-                new JobGroupChildDto("child-2", "plan-b.json", @"H:\Jobs", "docs", "Docs", JobStatus.Completed, @"C:\Jobs\child-2", Now)
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Completed, @"C:\Jobs\child-1", Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "docs", "Docs", JobStatus.Completed, @"C:\Jobs\child-2", Now)
             ],
             DisplayName: "Backup",
             JobDefinitionName: "backup"));
@@ -609,7 +607,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task GroupPauseResumeAndCancel_CallGroupControlEndpoints()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -617,7 +615,7 @@ public sealed class JobDetailsViewModelTests
             JobStatus.Running,
             @"C:\Jobs\_groups\group-1",
             [
-                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Running, @"C:\Jobs\child-1", Now)
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Running, @"C:\Jobs\child-1", Now)
             ],
             DisplayName: "Backup",
             JobDefinitionName: "backup"));
@@ -648,7 +646,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task ReviewPlan_RaisesSelectedRunId()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         var vm = new JobDetailsViewModel(client);
         string? requestedRunId = null;
@@ -663,7 +661,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task RunDetails_RaisesSelectedRunId()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         var vm = new JobDetailsViewModel(client);
         string? requestedRunId = null;
@@ -678,7 +676,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task PauseAndResume_RoundTripThroughClient()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
@@ -691,7 +689,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Cancel_CallsClientCancel()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
@@ -702,7 +700,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public void StatusChange_NotifiesRunControlCommands()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var vm = new JobDetailsViewModel(client);
         var changedProperties = new List<string?>();
         var pauseCanExecuteChanged = 0;
@@ -730,7 +728,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task TerminalJob_CannotPauseResumeOrCancel()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
@@ -742,7 +740,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task RunAgain_RaisesSelectedRunId()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         var vm = new JobDetailsViewModel(client);
         string? requestedRunId = null;

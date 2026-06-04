@@ -7,7 +7,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task NewViewModel_StartsLoadingUntilFirstRefreshCompletes()
     {
-        var vm = new JobsListViewModel(new FakeMasterControlClient());
+        var vm = new JobsListViewModel(new FakeOrchestratorControlClient());
 
         Assert.True(vm.IsLoading);
 
@@ -19,7 +19,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_EmptyAfterInitialLoad_DoesNotBlinkLoadingOverlay()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
         Assert.Empty(vm.JobDefinitions);
@@ -40,7 +40,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PaintsDefinitionsBeforeRunHistoryCompletes()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -70,7 +70,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_ShowsNamedJobDefinitionsWithAggregatedRunState()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now.AddHours(-2), Now.AddHours(-1), JobStatus.Completed,
@@ -85,7 +85,6 @@ public sealed class JobsListViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -113,7 +112,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_ShowsNeverRunDefinitionWithEmptyStatus()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
 
         var vm = new JobsListViewModel(client);
@@ -129,7 +128,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_NeverRunDefinitionAfterInitialLoad_DoesNotBlinkRunsLoadingOverlay()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
 
@@ -156,7 +155,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_ShowsDeepVerificationTasksAsRunsForDefinition()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.WizardTasks.Add(DeepVerificationTask(
             "verify-1",
@@ -182,7 +181,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_MarksLatestCompletedRunWithFailedActionsAsFailed()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -200,7 +199,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task SelectingRun_LoadsDetailsViewModel()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -219,7 +218,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task CreateDetachedDetails_LoadsSelectedRunWithoutFollowingLaterSelection()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now.AddMinutes(2), Now.AddMinutes(2), JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -249,7 +248,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task FastSelectionChange_CancelsStaleDetailsLoad()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -279,7 +278,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PreservesSelectedDefinitionAndRun()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -309,7 +308,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PreservesSelectedDefinitionObject()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         SeedDefinition(client, "docs", "Docs backup");
         var vm = new JobsListViewModel(client);
@@ -327,7 +326,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PreservesFolderPairRows()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup",
         [
             Pair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
@@ -347,7 +346,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PreservesRunRows()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -373,7 +372,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_KeepsDefinitionSelectedDuringInFlightRefresh()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         SeedDefinition(client, "zyxel", "Zyxel");
         var vm = new JobsListViewModel(client);
@@ -397,7 +396,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_KeepsDefinitionSelectedWhenSelectionChangesAfterProfilesLoad()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         SeedDefinition(client, "zyxel", "Zyxel");
         var vm = new JobsListViewModel(client);
@@ -421,7 +420,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_ShowsGroupAndHidesGroupedChildRuns()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "child-1", Now, Now, JobStatus.Running,
@@ -439,7 +438,6 @@ public sealed class JobsListViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -462,7 +460,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task SelectingGroup_LoadsChildProgressStreams()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var group = new JobGroupSummaryDto(
             "group-1",
@@ -474,7 +472,6 @@ public sealed class JobsListViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -499,7 +496,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task TrackSubmittedRun_WaitsForRunThenSelectsIt()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "old-run", Now.AddHours(-1), Now.AddMinutes(-45), JobStatus.Completed,
@@ -529,7 +526,6 @@ public sealed class JobsListViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -549,7 +545,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Run_RaisesSelectedDefinition()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
         ProfileSummaryDto? requested = null;
@@ -564,7 +560,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Run_SavesInlineFolderPairEditsBeforeRequestingRun()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
         ProfileSummaryDto? requested = null;
@@ -583,7 +579,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Run_WithUnsavableInlineFolderPair_ShowsPersistentCurrentJobActionError()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
         ProfileSummaryDto? requested = null;
@@ -610,7 +606,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task SaveInlineDefinitionEdits_WithUnsavableInlineFolderPair_ClearsStaleSuccessStatus()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
 
@@ -631,7 +627,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task PrepareEmptyDefinitionForEditing_WithSelection_StartsWithOneBlankPair()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var editor = new ProfileEditorViewModel(client);
         var vm = new JobsListViewModel(client, definitionEditor: editor);
@@ -655,7 +651,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task PrepareSelectedDefinitionCopyForEditing_WithSelection_LoadsUnsavedCopy()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var editor = new ProfileEditorViewModel(client);
         var vm = new JobsListViewModel(client, definitionEditor: editor);
@@ -672,7 +668,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task LoadSelectedDefinitionForEditing_LoadsEditor()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var editor = new ProfileEditorViewModel(client);
         var vm = new JobsListViewModel(client, definitionEditor: editor);
@@ -688,7 +684,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_LoadsSelectedDefinitionIntoInlineEditor()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
 
@@ -703,7 +699,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task SaveInlineDefinition_SavesEditedFolderPairsAndRefreshes()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
 
@@ -724,7 +720,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task SaveInlineDefinitionEdits_SavesWithoutForcingARefresh()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
 
@@ -745,7 +741,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task AbandonInlineDefinitionChanges_AllowsSelectionToReloadDifferentJob()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         SeedDefinition(client, "docs", "Docs backup", [Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")]);
         var vm = new JobsListViewModel(client);
@@ -770,7 +766,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_DoesNotReloadInlineEditorWhileFolderPickerIsOpen()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var picker = new DelayedFolderPicker(@"D:\Picked");
         var vm = new JobsListViewModel(client, folderPicker: picker);
@@ -798,7 +794,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task ReloadInlineDefinition_RestoresSavedFolderPairs()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
 
@@ -815,7 +811,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task DeleteSelectedDefinition_DeletesProfileAndRefreshes()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         SeedDefinition(client, "docs", "Docs backup");
         var vm = new JobsListViewModel(client);
@@ -835,7 +831,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task StartDeepVerification_QueuesSelectedDefinition()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var tasks = new WizardTasksViewModel(client);
         var vm = new JobsListViewModel(client, wizardTasks: tasks);
@@ -855,7 +851,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task StartDeepVerification_SavesInlineFolderPairEditsBeforeQueuing()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
 
@@ -872,7 +868,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task RunDetailsUserRefresh_SavesInlineFolderPairEditsBeforeRefreshing()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
@@ -905,7 +901,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task SelectingDeepVerification_LoadsTaskDetails()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.WizardTasks.Add(DeepVerificationTask(
             "verify-1",
@@ -928,7 +924,7 @@ public sealed class JobsListViewModelTests
     }
 
     private static void SeedDefinition(
-        FakeMasterControlClient client,
+        FakeOrchestratorControlClient client,
         string key,
         string displayName,
         IReadOnlyList<FolderPairDto>? pairs = null)
@@ -992,7 +988,6 @@ public sealed class JobsListViewModelTests
                 ErrorCount: 1,
                 BytesProcessed: 4096,
                 CurrentPath: null),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: status == "Failed" ? "Deep verification failed." : null,

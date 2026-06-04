@@ -31,10 +31,6 @@ public sealed record RunReportSummary
     public required int Failed { get; init; }
     public required int VerificationFailed { get; init; }
     public required int Reported { get; init; }
-    // Phase 7: actions whose final outcome came from an endpoint abandonment record. These are
-    // also counted in Failed (since the action's ActionState is Failed); Abandoned is a strict
-    // subset that the report surfaces separately.
-    public int Abandoned { get; init; }
 }
 
 public sealed record ActionReportEntry
@@ -53,7 +49,4 @@ public sealed record ActionReportEntry
     // location in the action's event detail (typically when FinalState is
     // DestinationVerificationFailed).
     public string? FailedPayloadPath { get; init; }
-    // Reports v3 (Phase 7): populated when the action was reconciled from an endpoint
-    // abandoned record (master-side action ends in Failed; abandon reason surfaces here).
-    public AbandonReason? AbandonReason { get; init; }
 }

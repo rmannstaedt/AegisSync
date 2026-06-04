@@ -33,8 +33,7 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 reported = report.Summary.Reported,
                 skipped = report.Summary.Skipped,
                 failed = report.Summary.Failed,
-                verificationFailed = report.Summary.VerificationFailed,
-                abandoned = report.Summary.Abandoned
+                verificationFailed = report.Summary.VerificationFailed
             },
             actions = report.Actions.Select(a => new
             {
@@ -48,8 +47,7 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 message = a.Message,
                 expectedChecksum = a.ExpectedChecksum,
                 actualChecksum = a.ActualChecksum,
-                failedPayloadPath = a.FailedPayloadPath,
-                abandonReason = a.AbandonReason?.ToString()
+                failedPayloadPath = a.FailedPayloadPath
             }).ToArray()
         };
         return JsonSerializer.Serialize(dto, Options);

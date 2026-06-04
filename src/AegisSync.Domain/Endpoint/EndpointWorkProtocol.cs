@@ -12,6 +12,7 @@ public sealed record EndpointWorkRequest
     public EndpointSide? Side { get; init; }
     public string? FolderPairId { get; init; }
     public string? RootPath { get; init; }
+    public bool AllowMissingAsEmpty { get; init; }
     public string? SourcePath { get; init; }
     public string? DestinationPath { get; init; }
     public string? StagedPayloadPath { get; init; }

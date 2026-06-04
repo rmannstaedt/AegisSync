@@ -7,7 +7,7 @@ public sealed class ReportsListViewModelTests
     [Fact]
     public async Task Refresh_IncludesOnlyTerminalJobsThatHaveAReport()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.Jobs.Add(new JobSummaryDto("run-1", Now, Now, JobStatus.Completed, "f1"));
         client.Jobs.Add(new JobSummaryDto("run-2", Now.AddMinutes(-1), Now, JobStatus.Running, "f2"));
         client.Jobs.Add(new JobSummaryDto("run-3", Now.AddMinutes(-2), Now, JobStatus.Cancelled, "f3"));
@@ -25,7 +25,7 @@ public sealed class ReportsListViewModelTests
     [Fact]
     public async Task Refresh_ReportRowComputesOutcome()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.Jobs.Add(new JobSummaryDto("ok", Now, Now, JobStatus.Completed, "f"));
         client.Jobs.Add(new JobSummaryDto("warn", Now.AddMinutes(-1), Now, JobStatus.Completed, "f"));
         client.Jobs.Add(new JobSummaryDto("fail", Now.AddMinutes(-2), Now, JobStatus.Completed, "f"));

@@ -3,7 +3,6 @@ namespace AegisSync.Domain;
 public sealed record JobExecutionDispatchProof
 {
     public const string EndpointPreconditionedExecutorKind = "EndpointPreconditioned";
-    public const string CompatibilityExecutorKind = "Compatibility";
 
     public required string ProofId { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }

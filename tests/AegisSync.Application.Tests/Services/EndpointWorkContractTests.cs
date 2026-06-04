@@ -3,78 +3,40 @@ namespace AegisSync.Application.Tests.Services;
 public sealed class EndpointWorkContractTests
 {
     [Fact]
-    public void PreparationRequest_ValidatesRequiredIdentityRootAndFolderPair()
+    public void RunPreparationRequest_ValidatesRequiredRootCollection()
     {
-        var request = new EndpointPreparationRequest(
+        var request = new EndpointRunPreparationRequest(
             EndpointOperationId.Parse("op-1"),
             EndpointIdentity.Parse("firebird"),
             EndpointSide.Left,
-            FolderPairId: "",
-            RootPath: @"C:\Source",
-            Hash: true,
-            AllowMissingAsEmpty: false);
+            Roots: [],
+            Hash: true);
 
         var ex = Assert.Throws<ArgumentException>((Action)(() => request.Validate()));
-        Assert.Contains("FolderPairId", ex.Message);
+        Assert.Contains("At least one root is required", ex.Message);
     }
 
     [Fact]
-    public void PreparationRequest_RepresentsEndpointLocalEnumerateAndHashWork()
+    public void RunPreparationRequest_RepresentsEndpointLocalEnumerateAndHashWork()
     {
-        var request = new EndpointPreparationRequest(
+        var request = new EndpointRunPreparationRequest(
             EndpointOperationId.Parse("op-1"),
             EndpointIdentity.Parse("aegis"),
             EndpointSide.Right,
-            FolderPairId: "pair-1",
-            RootPath: @"D:\Destination",
-            Hash: true,
-            AllowMissingAsEmpty: true).Validate();
+            Roots:
+            [
+                new EndpointPreparationRoot(
+                    "pair-1",
+                    @"D:\Destination",
+                    @"D:\EndpointJobs\completed\op-1\manifest.jsonl",
+                    AllowMissingAsEmpty: true)
+            ],
+            Hash: true).Validate();
 
         Assert.Equal(EndpointOperationKind.EnumerateAndHash, request.OperationKind);
         Assert.Equal(EndpointSide.Right, request.Side);
         Assert.True(request.Hash);
-        Assert.True(request.AllowMissingAsEmpty);
-    }
-
-    [Fact]
-    public void OperationStatusSnapshot_UsesDomainTransitionRules()
-    {
-        var operationId = EndpointOperationId.Parse("op-1");
-        var endpoint = EndpointIdentity.Parse("aegis");
-        var queued = EndpointOperationStatusSnapshot.Queued(
-            operationId,
-            endpoint,
-            EndpointOperationKind.EnumerateAndHash,
-            new DateTimeOffset(2026, 6, 4, 12, 0, 0, TimeSpan.Zero));
-
-        var running = queued.TransitionTo(
-            EndpointOperationStatus.Running,
-            new DateTimeOffset(2026, 6, 4, 12, 1, 0, TimeSpan.Zero));
-        var completed = running.TransitionTo(
-            EndpointOperationStatus.Succeeded,
-            new DateTimeOffset(2026, 6, 4, 12, 2, 0, TimeSpan.Zero));
-
-        Assert.Throws<InvalidOperationException>((Action)(() => completed.TransitionTo(
-            EndpointOperationStatus.Running,
-            new DateTimeOffset(2026, 6, 4, 12, 3, 0, TimeSpan.Zero))));
-    }
-
-    [Fact]
-    public void EndpointWorkClient_ExposesOnlySafeOperationSubmissionStatusAndCancellation()
-    {
-        var methodNames = typeof(IEndpointWorkClient)
-            .GetMethods()
-            .Select(method => method.Name)
-            .Order()
-            .ToArray();
-
-        Assert.Equal(
-        [
-            "CancelOperationAsync",
-            "GetOperationStatusAsync",
-            "SubmitPreparationAsync"
-        ], methodNames);
-        Assert.DoesNotContain(methodNames, name => name.Contains("Command", StringComparison.OrdinalIgnoreCase));
+        Assert.True(Assert.Single(request.Roots).AllowMissingAsEmpty);
     }
 
     [Fact]

@@ -30,7 +30,7 @@ public partial class SettingsViewModel : ObservableObject
     private string _runtimeExecutionMode = "Unknown";
 
     [ObservableProperty]
-    private string _runtimeMasterServer = "Unknown";
+    private string _runtimeOrchestratorServer = "Unknown";
 
     [ObservableProperty]
     private string _runtimeEndpointServer = "Unknown";
@@ -39,13 +39,10 @@ public partial class SettingsViewModel : ObservableObject
     private string _runtimePairingKey = "Unknown";
 
     [ObservableProperty]
-    private string _runtimeEndpointJobsFolder = "Unknown";
-
-    [ObservableProperty]
     private string _runtimeEndpointJobRoots = "Unknown";
 
     [ObservableProperty]
-    private string _runtimeUiMasterUrl = "Unknown";
+    private string _runtimeUiOrchestratorUrl = "Unknown";
 
     [ObservableProperty]
     private string _runtimeUiLayoutPath = "Unknown";
@@ -54,13 +51,13 @@ public partial class SettingsViewModel : ObservableObject
     private string _runtimeUiCommandLine = "Unknown";
 
     [ObservableProperty]
-    private string _runtimeMasterHttpUrl = "Unknown";
+    private string _runtimeOrchestratorHttpUrl = "Unknown";
 
     [ObservableProperty]
-    private string _runtimeMasterConfigPath = "Unknown";
+    private string _runtimeOrchestratorConfigPath = "Unknown";
 
     [ObservableProperty]
-    private string _runtimeMasterCommandLine = "Unknown";
+    private string _runtimeOrchestratorCommandLine = "Unknown";
 
     [ObservableProperty]
     private string _runtimeSubmitFolder = "Unknown";
@@ -76,21 +73,6 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private string _runtimeDeepVerificationRoot = "Unknown";
-
-    [ObservableProperty]
-    private string _runtimeEndpointIncomingFolder = "Unknown";
-
-    [ObservableProperty]
-    private string _runtimeEndpointWorkingFolder = "Unknown";
-
-    [ObservableProperty]
-    private string _runtimeEndpointCompletedFolder = "Unknown";
-
-    [ObservableProperty]
-    private string _runtimeEndpointFailedFolder = "Unknown";
-
-    [ObservableProperty]
-    private string _runtimeEndpointAbandonedFolder = "Unknown";
 
     [ObservableProperty]
     private string _runtimeEndpointEquivalentCommandLine = "Unknown";
@@ -144,7 +126,8 @@ public partial class SettingsViewModel : ObservableObject
     {
         _client = client;
         _uiRuntimeDetails = uiRuntimeDetails ?? UiRuntimeDetails.Unknown;
-        RuntimeUiMasterUrl = ValueOrUnknown(_uiRuntimeDetails.MasterUrl);
+        RuntimeUiOrchestratorUrl = ValueOrUnknown(_uiRuntimeDetails.OrchestratorUrl);
+        RuntimeOrchestratorHttpUrl = ValueOrUnknown(_uiRuntimeDetails.OrchestratorUrl);
         RuntimeUiLayoutPath = ValueOrUnknown(_uiRuntimeDetails.LayoutFilePath);
         RuntimeUiCommandLine = ValueOrUnknown(_uiRuntimeDetails.CommandLine);
     }
@@ -245,24 +228,17 @@ public partial class SettingsViewModel : ObservableObject
             var health = await _client.GetHealthAsync(ct);
             RuntimeStatus = $"{ValueOrUnknown(health.Status)} ({ValueOrUnknown(health.Role)}, v{ValueOrUnknown(health.Version)})";
             RuntimeExecutionMode = FormatExecutionMode(health.ExecutionMode);
-            RuntimeMasterServer = ValueOrUnknown(health.MasterId);
+            RuntimeOrchestratorServer = ValueOrUnknown(health.OrchestratorId);
             RuntimeEndpointServer = ValueOrUnknown(health.EndpointId);
             RuntimePairingKey = ValueOrUnknown(health.KeyId);
-            RuntimeEndpointJobsFolder = ValueOrUnknown(health.EndpointJobsFolder);
             RuntimeEndpointJobRoots = FormatEndpointJobRoots(health.EndpointJobRoots);
-            RuntimeMasterHttpUrl = ValueOrUnknown(health.MasterHttpUrl);
-            RuntimeMasterConfigPath = ValueOrUnknown(health.ServiceConfigPath);
-            RuntimeMasterCommandLine = ValueOrUnknown(health.ServiceCommandLine);
+            RuntimeOrchestratorConfigPath = ValueOrUnknown(health.ServiceConfigPath);
+            RuntimeOrchestratorCommandLine = ValueOrUnknown(health.ServiceCommandLine);
             RuntimeSubmitFolder = ValueOrUnknown(health.SubmitFolder);
             RuntimeJobsRoot = ValueOrUnknown(health.JobsRoot);
             RuntimeProfilesFolder = ValueOrNotConfigured(health.ProfilesFolder);
             RuntimeScratchFolder = ValueOrUnknown(health.ScratchFolder);
             RuntimeDeepVerificationRoot = ValueOrUnknown(health.DeepVerificationRoot);
-            RuntimeEndpointIncomingFolder = CombineEndpointFolder(health.EndpointJobsFolder, "incoming");
-            RuntimeEndpointWorkingFolder = CombineEndpointFolder(health.EndpointJobsFolder, "working");
-            RuntimeEndpointCompletedFolder = CombineEndpointFolder(health.EndpointJobsFolder, "completed");
-            RuntimeEndpointFailedFolder = CombineEndpointFolder(health.EndpointJobsFolder, "failed");
-            RuntimeEndpointAbandonedFolder = CombineEndpointFolder(health.EndpointJobsFolder, "abandoned");
             RuntimeEndpointEquivalentCommandLine = BuildEndpointEquivalentCommandLine(health);
         }
         catch (OperationCanceledException) { throw; }
@@ -595,14 +571,10 @@ public partial class SettingsViewModel : ObservableObject
     private static string ValueOrNotConfigured(string? value) =>
         string.IsNullOrWhiteSpace(value) ? "Not configured" : value;
 
-    private static string CombineEndpointFolder(string? root, string child) =>
-        string.IsNullOrWhiteSpace(root) ? "Unknown" : Path.Combine(root, child);
-
     private static string FormatExecutionMode(string? executionMode) =>
         executionMode switch
         {
-            "EndpointSymmetric" => "Endpoint-symmetric",
-            "CompatibilityStaged" => "Compatibility staged",
+            "EndpointWork" => "Endpoint work",
             null or "" => "Unknown",
             _ => executionMode
         };
@@ -610,7 +582,7 @@ public partial class SettingsViewModel : ObservableObject
     private static string FormatEndpointJobRoots(IReadOnlyDictionary<string, string>? roots)
     {
         if (roots is null || roots.Count == 0)
-            return "Not reported by the master service.";
+            return "Not reported by the orchestrator service.";
 
         return string.Join(
             Environment.NewLine,
@@ -619,7 +591,7 @@ public partial class SettingsViewModel : ObservableObject
                 .Select(root => $"{root.Key}: {root.Value}"));
     }
 
-    private static string BuildEndpointEquivalentCommandLine(MasterHealth health)
+    private static string BuildEndpointEquivalentCommandLine(OrchestratorHealth health)
     {
         if (health.EndpointJobRoots is { Count: > 0 })
         {
@@ -633,25 +605,13 @@ public partial class SettingsViewModel : ObservableObject
                         "--role endpoint",
                         $"--jobs {FormatCommandLineArgument(root.Value)}",
                         "--pairing-key <redacted>",
-                        $"--master-id {FormatCommandLineArgument(health.MasterId ?? "master")}",
+                        $"--orchestrator-id {FormatCommandLineArgument(health.OrchestratorId ?? "orchestrator")}",
                         $"--endpoint-id {FormatCommandLineArgument(root.Key)}",
                         $"--key-id {FormatCommandLineArgument(health.KeyId ?? "default")}"
                     })));
         }
 
-        if (string.IsNullOrWhiteSpace(health.EndpointJobsFolder))
-            return "Not reported by the master service.";
-
-        return string.Join(" ", new[]
-        {
-            "AegisSync.Service",
-            "--role endpoint",
-            $"--jobs {FormatCommandLineArgument(health.EndpointJobsFolder)}",
-            "--pairing-key <redacted>",
-            $"--master-id {FormatCommandLineArgument(health.MasterId ?? "master")}",
-            $"--endpoint-id {FormatCommandLineArgument(health.EndpointId ?? "endpoint")}",
-            $"--key-id {FormatCommandLineArgument(health.KeyId ?? "default")}"
-        });
+        return "Not reported by the orchestrator service.";
     }
 
     private static string FormatCommandLineArgument(string value)
@@ -721,13 +681,13 @@ public sealed partial class ClearDataPreviewTargetRowViewModel : ObservableObjec
         var areaText = kind switch
         {
             "SubmitQueue" =>
-                "Submit queue\nIncludes: pending and claimed master-service submissions, plus failed-submission records.\nApplication effect:\n- Pending submissions disappear before the master service can turn them into jobs.\n- Claimed/processing submission records disappear, so interrupted submissions are not resumed from those files.\n- Failed-submission records disappear, so their failure details are no longer available for troubleshooting.\nDoes not remove: saved job definitions, completed run history, endpoint results, or source/destination folders.",
+                "Submit queue\nIncludes: pending and claimed orchestrator-service submissions, plus failed-submission records.\nApplication effect:\n- Pending submissions disappear before the orchestrator service can turn them into jobs.\n- Claimed/processing submission records disappear, so interrupted submissions are not resumed from those files.\n- Failed-submission records disappear, so their failure details are no longer available for troubleshooting.\nDoes not remove: saved job definitions, completed run history, endpoint results, or source/destination folders.",
             "JobsRoot" =>
                 "Jobs\nIncludes: orchestrator run history folders proven by job.json, and job-group folders proven by group.json.\nApplication effect:\n- Existing run history disappears from the Runs pane and job totals/latest-run summaries are recalculated from what remains.\n- Completed/cancelled/failed run details and grouped-run artifacts are no longer available from the UI.\n- Saved named jobs remain on the Jobs page because profiles are not removed by this area.\nDoes not remove: saved job definitions or source/destination folders.",
             "WizardScratch" =>
                 "Scratch\nIncludes: wizard preparation artifacts, root manifest JSONL files, root plan JSON files, and wizard task folders proven by task.json.\nApplication effect:\n- Manifest JSONL files: previous scan inventories disappear; the app must rescan before reusing that preparation work.\n- Plan JSON files: prepared review plans disappear; the app must regenerate the plan before review/submission.\n- Wizard task folders: completed/failed/cancelled task history and task result artifacts disappear from the wizard task list.\nDoes not remove: unrelated scratch files. Active wizard tasks block clearing.",
             "EndpointJobsRoot" =>
-                "Endpoint jobs\nIncludes: endpoint exchange artifacts, ready markers, and completed/failed endpoint result folders proven by result/failure marker files.\nApplication effect:\n- Ready markers disappear from the endpoint intake area, so those staged endpoint submissions cannot be finalized from those markers.\n- Completed endpoint result folders disappear, so the orchestrator/UI can no longer inspect those endpoint result artifacts.\n- Failed endpoint result folders disappear, so endpoint failure artifacts are no longer available for troubleshooting.\nDoes not run endpoint commands or remove source/destination files.",
+                "Endpoint work roots\nIncludes: endpoint-work requests, progress files, completed results, failed results, and failed payload evidence.\nApplication effect:\n- Pending endpoint-work requests disappear from the endpoint intake area, so those operations will not be processed from those files.\n- Completed endpoint-work result folders disappear, so the orchestrator/UI can no longer inspect those endpoint result artifacts.\n- Failed endpoint-work result folders disappear, so endpoint failure artifacts are no longer available for troubleshooting.\nDoes not run endpoint commands or remove source/destination files.",
             "Profiles" =>
                 "Profiles\nIncludes: saved job definition files (*.profile.json).\nApplication effect:\n- Named jobs disappear from the Jobs page and can no longer be run, edited, copied, or deep-verified from saved definitions.\n- Existing run history and reports are not deleted by this area, but they may no longer be grouped under a saved named job in the Jobs page.\nDoes not remove: source/destination folders or job execution folders.",
             "DeepVerificationReports" =>

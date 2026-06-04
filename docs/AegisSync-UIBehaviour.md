@@ -253,8 +253,8 @@ Failures, mismatches, skipped actions, and unstable files should remain availabl
 
 ### UI-STATUS-006 — Live throughput and ETA are displayed, not owned
 
-When the master exposes live progress, the UI should display copy/verification bytes, current
-throughput, last-minute average throughput, and cautious ETA from the master/Application progress
+When the orchestrator exposes live progress, the UI should display copy/verification bytes, current
+throughput, last-minute average throughput, and cautious ETA from the orchestrator/Application progress
 snapshot. The UI must not parse event-log message text or inspect files to reconstruct transfer,
 verification, or ETA policy.
 
@@ -301,7 +301,7 @@ Files that changed during scan/hash/transfer must be shown as unstable or invali
 
 When a plan triggers the ransomware propagation guard, the UI must show the concrete reason and
 affected counts before the user can change, cancel, or run the plan. A wizard-reviewed plan whose
-final `Run` command is pressed may carry that operator decision to the master as the human escalation
+final `Run` command is pressed may carry that operator decision to the orchestrator as the human escalation
 for the guard; direct/manual submissions remain blocked unless they have an explicit safety approval
 and must surface the concrete guard findings.
 

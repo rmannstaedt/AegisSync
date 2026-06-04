@@ -39,11 +39,11 @@ internal sealed record RetainedReviewLiveChild(
 
 // Run-preparation flow (UIConcept §5).
 // Phase 8.1 wires real per-step ViewModels so the UI drives the engine end-to-end
-// through the master service's HTTP control channel — no CLI fallback.
+// through the orchestrator service's HTTP control channel — no CLI fallback.
 //
 // Step transitions:
 //   Pairs       — collect or load the named job definition         → prepare all enabled folder pairs
-//   Prepare     — invoke /preflight, /scan ×2, /plan for each pair → combined review ready
+//   Prepare     — invoke orchestrator run-preparation task         → combined review ready
 //   PlanReview  — show one run-level action list                   → Run submits the reviewed combined plan
 public partial class NewJobWizardViewModel : ObservableObject
 {
@@ -57,7 +57,6 @@ public partial class NewJobWizardViewModel : ObservableObject
     private bool _backFromFirstPrepareReturnsToJobs;
     private CancellationTokenSource? _destinationSpaceCheckCts;
     private int _destinationSpaceCheckVersion;
-    private PreparationProgressScope? _preparationProgressScope;
     private RetainedReviewLiveRun? _retainedReviewLiveRun;
     private readonly Dictionary<string, int> _retainedReviewLastEventIndexes = new(StringComparer.Ordinal);
     private bool _isRefreshingRetainedReviewExecution;
@@ -80,9 +79,6 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     [ObservableProperty]
     private string? _planPath;
-
-    [ObservableProperty]
-    private string? _endpointJobsFolder;
 
     [ObservableProperty]
     private string? _submitMessage;
@@ -302,7 +298,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         JobName = CleanJobName(JobName);
 
         if ((_reviewedPlans.Count == 0 && !PlanReviewStep.HasPlan && string.IsNullOrWhiteSpace(PlanPath)) ||
-            string.IsNullOrWhiteSpace(EndpointJobsFolder) ||
             string.IsNullOrWhiteSpace(JobName)) return;
 
         IsSubmitting = true;
@@ -340,7 +335,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             {
                 var result = await _client.SubmitAsync(new SubmitDto(
                     planPaths[0],
-                    EndpointJobsFolder,
                     SafetyOverrideApproved: safetyOverrideApproved,
                     JobDefinitionName: _currentJobDefinitionName,
                     JobName: JobName), ct);
@@ -355,7 +349,6 @@ public partial class NewJobWizardViewModel : ObservableObject
                     var pair = _jobPairs.ElementAtOrDefault(reviewed.PairIndex);
                     return new SubmitGroupPlanDto(
                         PlanPath: reviewed.Plan.PlanPath,
-                        EndpointJobsFolder: EndpointJobsFolder!,
                         FolderPairId: pair?.Id,
                         DisplayName: pair?.DisplayName,
                         SafetyOverrideApproved: safetyOverrideApproved,
@@ -542,7 +535,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         && HasActionsReadyToSubmit
         && !PlanReviewStep.HasExecutionBlock
         && !PlanReviewStep.IsCheckingExecutionSafety
-        && !string.IsNullOrWhiteSpace(EndpointJobsFolder)
         && !string.IsNullOrWhiteSpace(JobName)
         && !IsSubmitting;
 
@@ -557,7 +549,6 @@ public partial class NewJobWizardViewModel : ObservableObject
     private void NormalizeSubmitPathInputs()
     {
         PlanPath = CleanPathText(PlanPath);
-        EndpointJobsFolder = CleanPathText(EndpointJobsFolder);
     }
 
     private static string? CleanPathText(string? path)
@@ -579,7 +570,6 @@ public partial class NewJobWizardViewModel : ObservableObject
     }
 
     partial void OnPlanPathChanged(string? value) => SubmitCommand.NotifyCanExecuteChanged();
-    partial void OnEndpointJobsFolderChanged(string? value) => SubmitCommand.NotifyCanExecuteChanged();
     partial void OnIsSubmittingChanged(bool value) => SubmitCommand.NotifyCanExecuteChanged();
     partial void OnJobNameChanged(string? value)
     {
@@ -643,11 +633,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         try
         {
             var health = await _client.GetHealthAsync(ct);
-            if (string.IsNullOrWhiteSpace(EndpointJobsFolder) &&
-                !string.IsNullOrWhiteSpace(health.EndpointJobsFolder))
-            {
-                EndpointJobsFolder = health.EndpointJobsFolder;
-            }
             if (health.Configuration is not null)
                 ApplyRuntimeConfiguration(health.Configuration);
         }
@@ -967,11 +952,11 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         try
         {
-            var result = await _client.PrepareRunAsync(
+            var result = await CompareStep.RunPreparationAsync(
                 new RunPreparationRequestDto(
                     JobName,
                     _jobPairs.Select(ToRunPreparationPair).ToArray(),
-                _currentJobDefinitionName),
+                    _currentJobDefinitionName),
                 ct);
             PreflightStep.LoadResult(result.Preflight.Issues);
             AppendWizardStatus(
@@ -1032,142 +1017,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             AppendWizardStatus($"Preparation failed: {ex.Message}");
             NotifyAllCanExecute();
         }
-        finally
-        {
-            _preparationProgressScope = null;
-        }
-    }
-
-    private async Task<PreparationProgressScope> CreatePreparationProgressScopeAsync(CancellationToken ct)
-    {
-        var startedAt = DateTimeOffset.UtcNow;
-        if (_jobPairs.Count == 0)
-            return new PreparationProgressScope(startedAt);
-
-        try
-        {
-            var estimates = await Task.WhenAll(_jobPairs.SelectMany(pair =>
-                new[]
-                {
-                    EstimateScanWorkAsync(pair.LeftPath, allowMissingAsEmpty: false, ct),
-                    EstimateScanWorkAsync(pair.RightPath, allowMissingAsEmpty: true, ct)
-                }));
-            var known = estimates.Where(e => e is not null).Cast<ScanEstimateDto>().ToArray();
-            if (known.Length == 0)
-                return new PreparationProgressScope(startedAt);
-
-            return new PreparationProgressScope(
-                startedAt,
-                totalFilesExpected: known.Sum(e => e.FileCount),
-                totalBytesExpected: known.Sum(e => e.TotalBytes));
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return new PreparationProgressScope(startedAt);
-        }
-    }
-
-    private async Task<ScanEstimateDto?> EstimateScanWorkAsync(
-        string folder,
-        bool allowMissingAsEmpty,
-        CancellationToken ct)
-    {
-        try
-        {
-            return await _client.EstimateScanAsync(
-                new ScanEstimateRequestDto(folder, allowMissingAsEmpty),
-                ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-    }
-
-    private async Task<bool> RunPrepareForCurrentPairAsync(
-        IReadOnlyList<PreflightIssueDto> retainedIssues,
-        CancellationToken ct)
-    {
-        var hasPreparedPair = _reviewedPlans.Count > 0;
-        if (!hasPreparedPair)
-        {
-            PreflightStep.LoadResult(retainedIssues, hasRun: retainedIssues.Count > 0);
-            CompareStep.Reset();
-        }
-
-        var pairLabel = DescribePairForStatus(CurrentPair);
-        AppendWizardStatus($"Preflight started for {pairLabel}.");
-        CurrentStep = hasPreparedPair ? WizardStep.Compare : WizardStep.Preflight;
-        NotifyAllCanExecute();
-        await PreflightStep.RunAsync(
-            CurrentPair,
-            retainedIssues,
-            preserveDisplayWhileRunning: hasPreparedPair,
-            ct);
-        AppendWizardStatus(
-            $"Preflight complete for {pairLabel}: " +
-            $"{FormatCount(PreflightStep.ErrorCount, "error", "errors")}, " +
-            $"{FormatCount(PreflightStep.WarningCount, "warning", "warnings")}, " +
-            $"{FormatCount(PreflightStep.InfoCount, "info item", "info items")}.");
-        NotifyAllCanExecute();
-        if (PreflightStep.CanAdvance)
-            return await RunCompareForCurrentPairAsync(ct);
-
-        return false;
-    }
-
-    private async Task<bool> RunCompareForCurrentPairAsync(CancellationToken ct)
-    {
-        var preserveDisplayUntilUsefulProgress = _reviewedPlans.Count > 0;
-        if (!preserveDisplayUntilUsefulProgress)
-        {
-            CompareStep.Reset();
-            CompareStep.StatusMessage = "Scanning files...";
-        }
-        var pairLabel = DescribePairForStatus(CurrentPair);
-        AppendWizardStatus($"Compare started for {pairLabel}.");
-        try
-        {
-            CurrentStep = WizardStep.Compare;
-            NotifyAllCanExecute();
-            await CompareStep.RunAsync(
-                CurrentPair,
-                _preparationProgressScope,
-                preserveDisplayUntilUsefulProgress,
-                suppressPairCompletionStatus: _jobPairs.Count > 1,
-                ct);
-        }
-        finally
-        {
-            NotifyAllCanExecute();
-        }
-
-        if (CompareStep.PlanResult is not null)
-        {
-            PlanPath = CompareStep.PlanResult.PlanPath;
-            AppendWizardStatus(
-                $"Plan ready for {pairLabel}: " +
-                $"{FormatCount(CompareStep.PlanResult.TotalActions, "action", "actions")}, " +
-                $"{FormatCount(CompareStep.PlanResult.TotalCopyBytes, "byte", "bytes")}.");
-            RememberReviewedPlan(CompareStep.PlanResult);
-            NotifyAllCanExecute();
-            return true;
-        }
-        else if (!string.IsNullOrWhiteSpace(CompareStep.ErrorMessage))
-        {
-            AppendWizardStatus($"Compare failed for {pairLabel}: {CompareStep.ErrorMessage}");
-        }
-
-        NotifyAllCanExecute();
-        return false;
     }
 
     private async Task<bool> SaveCurrentJobDefinitionAsync(CancellationToken ct)
@@ -1246,10 +1095,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             _applyingProfile = false;
         }
     }
-
-    private WizardPair CurrentPair => _jobPairs.Count > 0
-        ? _jobPairs[_currentPairIndex]
-        : PairsStep.ToPair() ?? new WizardPair();
 
     private static FolderPairDto ToDefinitionPair(WizardPair pair) =>
         new(
@@ -1337,42 +1182,6 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     private static string FormatCount(long count, string singular, string plural) =>
         $"{count:N0} {(count == 1 ? singular : plural)}";
-
-    private static string DescribePairForStatus(WizardPair pair)
-    {
-        var pathLabel = $"{pair.LeftPath} {GetDirectionArrow(pair.SyncMode)} {pair.RightPath}";
-        var displayName = pair.DisplayName?.Trim();
-        if (string.IsNullOrWhiteSpace(displayName) ||
-            IsGenericPairName(displayName, pair.Id))
-        {
-            return pathLabel;
-        }
-
-        return $"{displayName}: {pathLabel}";
-    }
-
-    private static string GetDirectionArrow(SyncMode syncMode) => syncMode switch
-    {
-        SyncMode.OneWayRightToLeft => "<-",
-        SyncMode.TwoWay => "<->",
-        _ => "->"
-    };
-
-    private static bool IsGenericPairName(string displayName, string? id)
-    {
-        if (!string.IsNullOrWhiteSpace(id) &&
-            string.Equals(displayName, id, StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        return HasNumberedPrefix(displayName, "Pair ") ||
-            HasNumberedPrefix(displayName, "Folder pair ");
-    }
-
-    private static bool HasNumberedPrefix(string value, string prefix) =>
-        value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
-        int.TryParse(value[prefix.Length..].Trim(), out _);
 
     private static string CreateJobDefinitionStorageName(string displayName)
     {

@@ -33,11 +33,11 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal">
-                    <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
+                    <TextBlock Foreground="White" FontWeight="Bold" Text="Orchestrator: " />
                     <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
-                               Foreground="White" Text="{Binding ServiceStatus.MasterState}" Margin="0,0,12,0" />
+                               Foreground="White" Text="{Binding ServiceStatus.OrchestratorState}" Margin="0,0,12,0" />
                     <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
-                               Foreground="LightGray" Text="{Binding ServiceStatus.MasterMessage}" />
+                               Foreground="LightGray" Text="{Binding ServiceStatus.OrchestratorMessage}" />
                     <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
                             Margin="20,0,0,0" Content="Refresh status"
                             Padding="10,3" Command="{Binding RefreshStatusCommand}" />

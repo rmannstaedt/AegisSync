@@ -13,7 +13,6 @@ public sealed class SubmitProtocolTests : IDisposable
         {
             RunId = "run-1",
             PlanPath = @"C:\tmp\plan.json",
-            EndpointJobsFolder = @"H:\AegisSyncJobs",
             SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
         };
 
@@ -25,7 +24,6 @@ public sealed class SubmitProtocolTests : IDisposable
         Assert.NotNull(read);
         Assert.Equal(request.RunId, read.RunId);
         Assert.Equal(request.PlanPath, read.PlanPath);
-        Assert.Equal(request.EndpointJobsFolder, read.EndpointJobsFolder);
         Assert.Equal(request.SubmittedAt, read.SubmittedAt);
         Assert.Empty(Directory.GetFiles(_dir.Root, "*.tmp"));
     }
@@ -185,7 +183,7 @@ public sealed class SubmitProtocolTests : IDisposable
         Assert.Null(claim);
         var failureDir = await queue.TryFailUnreadableClaimAsync(
             submitPath,
-            "Submit file could not be read after the master claimed it.");
+            "Submit file could not be read after the orchestrator claimed it.");
 
         Assert.NotNull(failureDir);
         Assert.True(File.Exists(Path.Combine(failureDir!, "bad.processing.json")));

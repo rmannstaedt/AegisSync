@@ -16,148 +16,6 @@ public sealed class WizardPair
     public string? ProfilePath { get; init; }   // null = ad-hoc pair, not from a saved profile
 }
 
-public sealed class PreparationProgressScope
-{
-    private readonly object _gate = new();
-    private readonly Dictionary<string, WizardTaskProgressDto> _completedScans = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, WizardTaskProgressDto> _activeScans = new(StringComparer.Ordinal);
-    private readonly long? _totalBytesExpected;
-    private readonly int? _totalFilesExpected;
-
-    public PreparationProgressScope(
-        DateTimeOffset? startedAt = null,
-        int? totalFilesExpected = null,
-        long? totalBytesExpected = null)
-    {
-        StartedAt = startedAt ?? DateTimeOffset.UtcNow;
-        _totalFilesExpected = totalFilesExpected is > 0 ? totalFilesExpected : null;
-        _totalBytesExpected = totalBytesExpected is > 0 ? totalBytesExpected : null;
-    }
-
-    public DateTimeOffset StartedAt { get; }
-
-    public void UpdateScan(WizardTaskDto task)
-    {
-        if (!IsScanTask(task))
-            return;
-
-        lock (_gate)
-        {
-            _activeScans[task.TaskId] = task.ScanResult is null
-                ? task.Progress
-                : BuildCompletedProgress(task);
-        }
-    }
-
-    public void CompleteScan(WizardTaskDto task)
-    {
-        if (!IsScanTask(task))
-            return;
-
-        lock (_gate)
-        {
-            _activeScans.Remove(task.TaskId);
-            _completedScans[task.TaskId] = BuildCompletedProgress(task);
-        }
-    }
-
-    public void ForgetScan(WizardTaskDto task)
-    {
-        if (!IsScanTask(task))
-            return;
-
-        lock (_gate)
-        {
-            _activeScans.Remove(task.TaskId);
-        }
-    }
-
-    public WizardTaskProgressDto Project(WizardTaskDto task)
-    {
-        if (!IsScanTask(task))
-            return task.Progress;
-
-        var progress = task.Progress;
-        WizardTaskProgressDto[] tracked;
-        lock (_gate)
-        {
-            tracked = _completedScans
-                .Where(item => !string.Equals(item.Key, task.TaskId, StringComparison.Ordinal))
-                .Concat(_activeScans.Where(item => !string.Equals(item.Key, task.TaskId, StringComparison.Ordinal)))
-                .Select(item => item.Value)
-                .ToArray();
-        }
-
-        var trackedBytes = tracked.Sum(p => p.BytesProcessed);
-        var trackedFiles = tracked.Sum(p => p.FilesProcessed);
-        var trackedErrors = tracked.Sum(p => p.ErrorCount);
-        var trackedTotalBytes = SumKnown(tracked.Select(p => (long?)(p.TotalBytesExpected ?? p.BytesProcessed)));
-        var trackedTotalFiles = SumKnown(tracked.Select(p => (long?)(p.TotalFilesExpected ?? p.FilesProcessed)));
-
-        var currentTotalBytes = _totalBytesExpected ?? progress.TotalBytesExpected;
-        long? currentTotalFiles = _totalFilesExpected ?? progress.TotalFilesExpected;
-
-        return progress with
-        {
-            FilesProcessed = trackedFiles + progress.FilesProcessed,
-            ErrorCount = trackedErrors + progress.ErrorCount,
-            BytesProcessed = trackedBytes + progress.BytesProcessed,
-            TotalBytesExpected = _totalBytesExpected ?? AddKnown(trackedTotalBytes, currentTotalBytes),
-            TotalFilesExpected = _totalFilesExpected ?? ToNullableInt(AddKnown(trackedTotalFiles, currentTotalFiles))
-        };
-    }
-
-    private static bool IsScanTask(WizardTaskDto task) =>
-        string.Equals(task.Kind, "Scan", StringComparison.OrdinalIgnoreCase);
-
-    private static WizardTaskProgressDto BuildCompletedProgress(WizardTaskDto task)
-    {
-        if (task.ScanResult is not { } result)
-            return task.Progress;
-
-        return task.Progress with
-        {
-            FilesProcessed = Math.Max(task.Progress.FilesProcessed, result.FileCount),
-            ErrorCount = Math.Max(task.Progress.ErrorCount, result.ErrorCount),
-            BytesProcessed = Math.Max(task.Progress.BytesProcessed, result.TotalBytes),
-            TotalBytesExpected = task.Progress.TotalBytesExpected ?? result.TotalBytes,
-            TotalFilesExpected = task.Progress.TotalFilesExpected ?? result.FileCount
-        };
-    }
-
-    private static long? SumKnown(IEnumerable<long?> values)
-    {
-        var hasValue = false;
-        var total = 0L;
-        foreach (var value in values)
-        {
-            if (value is null)
-                continue;
-
-            hasValue = true;
-            total += value.Value;
-        }
-
-        return hasValue ? total : null;
-    }
-
-    private static long? AddKnown(long? left, long? right) =>
-        (left, right) switch
-        {
-            (null, null) => null,
-            ({ } l, null) => l,
-            (null, { } r) => r,
-            ({ } l, { } r) => l + r
-        };
-
-    private static int? ToNullableInt(long? value) =>
-        value is null ? null : (int)Math.Min(int.MaxValue, value.Value);
-}
-
-internal sealed record EmptyDestinationCapacityGateResult(
-    ScanResultDto RightManifest,
-    ScanResultDto LeftManifest);
-
 public partial class FolderPairsStepViewModel : ObservableObject
 {
     private readonly IFolderPicker? _folderPicker;
@@ -473,7 +331,7 @@ public partial class PreflightStepViewModel : ObservableObject
                 return "AegisSync is checking paths and safety rules for this folder pair.";
 
             if (!string.IsNullOrWhiteSpace(ErrorMessage))
-                return "Please try again. If the problem repeats, check that the master service is running and reachable.";
+                return "Please try again. If the problem repeats, check that the orchestrator service is running and reachable.";
 
             if (!HasRun)
                 return "Checks will run automatically when you start a run.";
@@ -607,15 +465,12 @@ public partial class CompareStepViewModel : ObservableObject
     private readonly object _activeTaskGate = new();
     private readonly object _progressUpdateGate = new();
     private readonly HashSet<string> _activeTaskIds = new(StringComparer.Ordinal);
-    private readonly Queue<ScanProgressSample> _scanProgressSamples = new();
+    private readonly Queue<ProgressSample> _progressSamples = new();
     private DateTimeOffset? _lastProgressRenderAt;
     private DateTimeOffset? _lastTextRenderAt;
     private DateTimeOffset? _indeterminateProgressStartedAt;
-    private PreparationProgressScope? _preparationProgress;
-    private bool _preserveDisplayUntilUsefulProgress;
-    private bool _suppressPairCompletionStatus;
 
-    private readonly record struct ScanProgressSample(DateTimeOffset RecordedAt, long BytesProcessed);
+    private readonly record struct ProgressSample(DateTimeOffset RecordedAt, long BytesProcessed);
 
     [ObservableProperty]
     private bool _isRunning;
@@ -627,7 +482,7 @@ public partial class CompareStepViewModel : ObservableObject
     private double _liveProgressValue;
 
     [ObservableProperty]
-    private bool _showScanWorkloadGrowthHint;
+    private bool _showPreparationWorkloadGrowthHint;
 
     [ObservableProperty]
     private string? _statusMessage;
@@ -645,13 +500,10 @@ public partial class CompareStepViewModel : ObservableObject
     private string? _currentItemProgressText;
 
     [ObservableProperty]
-    private ScanResultDto? _leftManifest;
-
-    [ObservableProperty]
-    private ScanResultDto? _rightManifest;
-
-    [ObservableProperty]
     private PlanResultDto? _planResult;
+
+    [ObservableProperty]
+    private RunPreparationResultDto? _preparationResult;
 
     public CompareStepViewModel(IOrchestratorControlClient client) => _client = client;
 
@@ -660,7 +512,7 @@ public partial class CompareStepViewModel : ObservableObject
     public bool HasPlannedActions => PlanResult is not null && PlanResult.TotalActions > 0;
     public bool HasErrorMessage => !string.IsNullOrWhiteSpace(ErrorMessage);
     public string DisplayStatusText => HasErrorMessage
-        ? "Scan and build plan stopped."
+        ? "Preparation stopped."
         : StatusMessage ?? "Waiting for preflight to complete...";
     public string ErrorSummaryText => BuildErrorSummary(ErrorMessage);
     public string PlanStatusText => PlanResult is null
@@ -680,7 +532,7 @@ public partial class CompareStepViewModel : ObservableObject
     public bool ShowLiveProgressDetails =>
         ShowLiveProgress &&
         (IsLiveReadStatus(StatusMessage) ||
-         IsLiveProgressIndeterminate && IsLiveScanStageStatus(StatusMessage));
+         IsLiveProgressIndeterminate && IsLivePreparationStageStatus(StatusMessage));
     public bool HasShownLiveProgressDetails => _hasShownLiveProgressDetails;
 
     public bool CanCancel => IsRunning && ActiveTaskCount > 0;
@@ -725,86 +577,53 @@ public partial class CompareStepViewModel : ObservableObject
         CancelCommand.NotifyCanExecuteChanged();
     }
 
-    /// <summary>
-    /// Runs scan-left, scan-right, plan in sequence and stores the resulting plan.
-    /// </summary>
-    public Task RunAsync(WizardPair pair, CancellationToken ct = default) =>
-        RunAsync(pair, progressScope: null, ct: ct);
-
-    public async Task RunAsync(
-        WizardPair pair,
-        PreparationProgressScope? progressScope,
-        bool preserveDisplayUntilUsefulProgress = false,
-        bool suppressPairCompletionStatus = false,
+    public async Task<RunPreparationResultDto> RunPreparationAsync(
+        RunPreparationRequestDto request,
         CancellationToken ct = default)
     {
-        var previousProgress = _preparationProgress;
-        var previousPreserveDisplay = _preserveDisplayUntilUsefulProgress;
-        var previousSuppressPairCompletionStatus = _suppressPairCompletionStatus;
-        _preparationProgress = progressScope;
-        _preserveDisplayUntilUsefulProgress =
-            preserveDisplayUntilUsefulProgress &&
-            !string.IsNullOrWhiteSpace(StatusMessage);
-        _suppressPairCompletionStatus = suppressPairCompletionStatus;
         IsRunning = true;
         ErrorMessage = null;
         CurrentItemText = null;
         CurrentItemProgressText = null;
-        ShowScanWorkloadGrowthHint = false;
-        if (!_preserveDisplayUntilUsefulProgress)
-        {
-            ActivitySummaryText = null;
-            SetHasShownLiveProgressDetails(false);
-            ResetLiveProgress();
-        }
-        LeftManifest = null;
-        RightManifest = null;
+        ShowPreparationWorkloadGrowthHint = false;
+        ActivitySummaryText = null;
+        SetHasShownLiveProgressDetails(false);
+        ResetLiveProgress();
         PlanResult = null;
+        PreparationResult = null;
         try
         {
-            // Always hash for the wizard's first cut — checksum compare is the safe default.
-            // Tests can drive non-hash mode by setting pair.CompareMode = Fast.
-            var hash = pair.CompareMode == CompareMode.Checksum;
-            EmptyDestinationCapacityGateResult? emptyDestinationGate = null;
-
-            if (hash && pair.SyncMode == SyncMode.OneWayLeftToRight)
+            var task = await _client.StartRunPreparationTaskAsync(request, ct);
+            var completedTask = await WaitForTaskAsync(task, "Preparing run...", ct);
+            var result = completedTask.RunPreparationResult
+                ?? throw new InvalidOperationException("Run preparation task completed without a preparation result.");
+            PreparationResult = result;
+            PlanResult = result.Plans.Count == 1 ? result.Plans[0] : null;
+            StatusMessage = result.Snapshot.Status switch
             {
-                emptyDestinationGate = await TryRunEmptyDestinationCapacityGateAsync(pair, ct);
-            }
-
-            if (emptyDestinationGate is not null)
-            {
-                LeftManifest = emptyDestinationGate.LeftManifest;
-                RightManifest = emptyDestinationGate.RightManifest;
-            }
-            else
-            {
-                (LeftManifest, RightManifest) = await RunPairedScanStepsAsync(pair, hash, ct);
-            }
-
-            PlanResult = await RunPlanStepAsync(pair, LeftManifest, RightManifest, ct);
-
-            if (!_suppressPairCompletionStatus)
-                StatusMessage = $"Plan ready: {FormatCount(PlanResult.TotalActions, "action", "actions")}.";
+                "PreflightBlocked" => "Preflight blocked preparation.",
+                "Failed" => "Preparation failed.",
+                _ => "Preparation complete."
+            };
+            return result;
         }
         catch (OperationCanceledException)
         {
             StatusMessage = "Cancelled.";
             ErrorMessage = null;
+            throw;
         }
         catch (Exception ex)
         {
             ErrorMessage = ex.Message;
             StatusMessage = null;
+            throw;
         }
         finally
         {
-            _preparationProgress = previousProgress;
-            _preserveDisplayUntilUsefulProgress = previousPreserveDisplay;
-            _suppressPairCompletionStatus = previousSuppressPairCompletionStatus;
             IsRunning = false;
             IsLiveProgressIndeterminate = false;
-            ShowScanWorkloadGrowthHint = false;
+            ShowPreparationWorkloadGrowthHint = false;
             ClearActiveTasks();
             OnPropertyChanged(nameof(HasResult));
             OnPropertyChanged(nameof(HasNoActions));
@@ -829,294 +648,6 @@ public partial class CompareStepViewModel : ObservableObject
         if (bytes >= MB) return $"{bytes / (double)MB:0.##} MB";
         if (bytes >= KB) return $"{bytes / (double)KB:0.##} KB";
         return bytes == 0 ? "0 KB" : "<1 KB";
-    }
-
-    private async Task<EmptyDestinationCapacityGateResult?> TryRunEmptyDestinationCapacityGateAsync(
-        WizardPair pair,
-        CancellationToken ct)
-    {
-        ScanResultDto rightSizing;
-        try
-        {
-            rightSizing = await RunScanStepAsync(
-                "Destination capacity scan",
-                pair.RightPath,
-                hash: false,
-                allowMissingAsEmpty: true,
-                "Checking destination contents...",
-                trackPreparationProgress: false,
-                ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-
-        if (rightSizing is not { FileCount: 0, ErrorCount: 0 })
-            return null;
-
-        ScanResultDto leftSizing;
-        try
-        {
-            leftSizing = await RunScanStepAsync(
-                "Source size scan",
-                pair.LeftPath,
-                hash: false,
-                allowMissingAsEmpty: false,
-                "Checking source size...",
-                trackPreparationProgress: true,
-                ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch
-        {
-            return null;
-        }
-
-        if (leftSizing.ErrorCount > 0 || leftSizing.TotalBytes <= 0)
-            return leftSizing.ErrorCount > 0
-                ? null
-                : new EmptyDestinationCapacityGateResult(rightSizing, leftSizing);
-
-        await RunEmptyDestinationCapacityPreflightAsync(pair, leftSizing.TotalBytes, ct);
-        return new EmptyDestinationCapacityGateResult(rightSizing, leftSizing);
-    }
-
-    private async Task RunEmptyDestinationCapacityPreflightAsync(
-        WizardPair pair,
-        long sourceBytes,
-        CancellationToken ct)
-    {
-        const string operation = "Destination capacity check";
-        var subject = $"{pair.LeftPath} -> {pair.RightPath}";
-
-        try
-        {
-            if (!_suppressPairCompletionStatus && !_preserveDisplayUntilUsefulProgress)
-                StatusMessage = "Checking destination capacity...";
-            var result = await _client.PreflightAsync(new PreflightRequestDto(
-                ProfilePath: pair.ProfilePath,
-                LeftPath: pair.ProfilePath is null ? pair.LeftPath : null,
-                RightPath: pair.ProfilePath is null ? pair.RightPath : null,
-                PlanPath: null,
-                FolderPairId: pair.ProfilePath is null ? null : pair.Id,
-                EstimatedDestinationBytes: sourceBytes,
-                EstimatedDestinationReason: "the destination is empty, so the source file set"), ct);
-            var errors = result.Issues
-                .Where(i => string.Equals(i.Severity, "Error", StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-
-            if (errors.Length > 0)
-                throw new InvalidOperationException(FormatPreflightIssueFailure(operation, subject, errors));
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (InvalidOperationException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(FormatStepFailure(operation, subject, ex), ex);
-        }
-    }
-
-    private async Task<ScanResultDto> RunScanStepAsync(
-        string operation,
-        string folder,
-        bool hash,
-        bool allowMissingAsEmpty,
-        string status,
-        bool trackPreparationProgress,
-        CancellationToken ct)
-    {
-        try
-        {
-            var task = await StartScanStepAsync(operation, folder, hash, allowMissingAsEmpty, status, ct);
-            return await WaitForScanTaskAsync(task, operation, trackPreparationProgress, status, ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(FormatStepFailure(operation, folder, ex), ex);
-        }
-    }
-
-    private async Task<(ScanResultDto Left, ScanResultDto Right)> RunPairedScanStepsAsync(
-        WizardPair pair,
-        bool hash,
-        CancellationToken ct)
-    {
-        var leftStart = StartScanStepAsync(
-            "Source scan",
-            pair.LeftPath,
-            hash,
-            allowMissingAsEmpty: false,
-            "Scanning left side...",
-            ct);
-        var rightStart = StartScanStepAsync(
-            "Destination scan",
-            pair.RightPath,
-            hash,
-            allowMissingAsEmpty: true,
-            "Scanning right side...",
-            ct);
-
-        var started = await Task.WhenAll(leftStart, rightStart);
-        var leftWait = WaitForScanTaskAsync(
-            started[0],
-            "Source scan",
-            trackPreparationProgress: true,
-            "Scanning left side...",
-            ct);
-        var rightWait = WaitForScanTaskAsync(
-            started[1],
-            "Destination scan",
-            trackPreparationProgress: true,
-            "Scanning right side...",
-            ct);
-
-        try
-        {
-            var completed = await Task.WhenAll(leftWait, rightWait);
-            return (completed[0], completed[1]);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(
-                FormatStepFailure("Source/destination scan", $"{pair.LeftPath} -> {pair.RightPath}", ex),
-                ex);
-        }
-    }
-
-    private async Task<WizardTaskDto> StartScanStepAsync(
-        string operation,
-        string folder,
-        bool hash,
-        bool allowMissingAsEmpty,
-        string status,
-        CancellationToken ct)
-    {
-        try
-        {
-            if (!_preserveDisplayUntilUsefulProgress)
-                StatusMessage = NormalizeScanStageText(status);
-
-            return await _client.StartScanTaskAsync(
-                new ScanRequestDto(folder, hash, allowMissingAsEmpty),
-                ct);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(FormatStepFailure(operation, folder, ex), ex);
-        }
-    }
-
-    private async Task<ScanResultDto> WaitForScanTaskAsync(
-        WizardTaskDto task,
-        string operation,
-        bool trackPreparationProgress,
-        string status,
-        CancellationToken ct)
-    {
-        WizardTaskDto? completedTask = null;
-        try
-        {
-            completedTask = await WaitForTaskAsync(task, status, ct);
-            if (trackPreparationProgress)
-                _preparationProgress?.CompleteScan(completedTask);
-            return completedTask.ScanResult
-                ?? throw new InvalidOperationException($"{operation} completed without a result.");
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException($"{operation} failed.{Environment.NewLine}{ex.Message}", ex);
-        }
-        finally
-        {
-            if (!trackPreparationProgress)
-                _preparationProgress?.ForgetScan(completedTask ?? task);
-        }
-    }
-
-    private async Task<PlanResultDto> RunPlanStepAsync(
-        WizardPair pair,
-        ScanResultDto leftManifest,
-        ScanResultDto rightManifest,
-        CancellationToken ct)
-    {
-        const string operation = "Plan build";
-        var subject = $"{pair.LeftPath} -> {pair.RightPath}";
-
-        try
-        {
-            if (!_suppressPairCompletionStatus && !HasShownLiveProgressDetails)
-                StatusMessage = "Building plan...";
-
-            var task = await _client.StartPlanTaskAsync(new PlanRequestDto(
-                LeftManifestPath: leftManifest.ManifestPath,
-                RightManifestPath: rightManifest.ManifestPath,
-                SyncMode: pair.SyncMode.ToString(),
-                CompareMode: pair.CompareMode.ToString()), ct);
-            return (await WaitForTaskAsync(task, "Building plan...", ct)).PlanResult
-                ?? throw new InvalidOperationException("Plan task completed without a result.");
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            throw new InvalidOperationException(FormatStepFailure(operation, subject, ex), ex);
-        }
-    }
-
-    private static string FormatStepFailure(string operation, string subject, Exception ex)
-    {
-        var message = ex.Message;
-        return string.IsNullOrWhiteSpace(subject)
-            ? $"{operation} failed.{Environment.NewLine}{message}"
-            : $"{operation} failed for {subject}.{Environment.NewLine}{message}";
-    }
-
-    private static string FormatPreflightIssueFailure(
-        string operation,
-        string subject,
-        IReadOnlyList<PreflightIssueDto> issues)
-    {
-        var details = string.Join(
-            Environment.NewLine,
-            issues.Select(issue =>
-            {
-                var subjectText = string.IsNullOrWhiteSpace(issue.Subject)
-                    ? ""
-                    : $" ({issue.Subject})";
-                return $"{issue.Code}{subjectText}: {issue.Message}";
-            }));
-
-        return string.IsNullOrWhiteSpace(subject)
-            ? $"{operation} failed.{Environment.NewLine}{details}"
-            : $"{operation} failed for {subject}.{Environment.NewLine}{details}";
     }
 
     private static string BuildErrorSummary(string? errorMessage)
@@ -1222,22 +753,17 @@ public partial class CompareStepViewModel : ObservableObject
 
     private void UpdateFromTaskCore(WizardTaskDto task, string fallbackStage)
     {
-        if (_suppressPairCompletionStatus && !IsScanTask(task))
-            return;
-
         var now = DateTimeOffset.UtcNow;
-        _preparationProgress?.UpdateScan(task);
-        var progress = _preparationProgress?.Project(task) ?? task.Progress;
+        var progress = task.Progress;
         var stage = string.IsNullOrWhiteSpace(progress.Stage) ||
             string.Equals(progress.Stage, "Scanning...", StringComparison.OrdinalIgnoreCase)
                 ? fallbackStage
                 : progress.Stage;
-        stage = NormalizeScanStage(task, stage);
-        var startedAt = _preparationProgress?.StartedAt ?? task.StartedAt ?? task.CreatedAt;
+        var startedAt = task.StartedAt ?? task.CreatedAt;
         var isActiveTask = task.Status is "Queued" or "Running" or "Cancelling";
         var forceRender = !isActiveTask;
         var hasVisibleProgress = progress.FilesProcessed > 0 || progress.BytesProcessed > 0 || progress.ErrorCount > 0;
-        var rollingBytesPerSecond = RecordScanProgressSample(task, progress, startedAt, now);
+        var rollingBytesPerSecond = RecordProgressSample(progress, startedAt, now);
         if (ShouldRender(ref _lastProgressRenderAt, now, ProgressRenderInterval, forceRender))
         {
             if (hasVisibleProgress && !CanShowProgressFrame(progress))
@@ -1264,13 +790,13 @@ public partial class CompareStepViewModel : ObservableObject
         if (!ShouldRender(ref _lastTextRenderAt, now, TextRenderInterval, forceTextRender))
             return;
 
-        ShowScanWorkloadGrowthHint = isActiveTask && !HasKnownScanWorkload(progress);
+        ShowPreparationWorkloadGrowthHint = isActiveTask && !HasKnownPreparationWorkload(progress);
 
         if (progress.FilesProcessed > 0 || progress.BytesProcessed > 0 || progress.ErrorCount > 0)
         {
             if (!CanShowProgressFrame(progress))
             {
-                if (HasShownLiveProgressDetails || _preserveDisplayUntilUsefulProgress)
+                if (HasShownLiveProgressDetails)
                     return;
 
                 ResetDeterminateProgressTarget();
@@ -1282,7 +808,6 @@ public partial class CompareStepViewModel : ObservableObject
             }
 
             UpdateLiveProgress(progress, isActiveTask, rollingBytesPerSecond, now);
-            _preserveDisplayUntilUsefulProgress = false;
             ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond);
             CurrentItemText = null;
             CurrentItemProgressText = null;
@@ -1294,9 +819,6 @@ public partial class CompareStepViewModel : ObservableObject
         }
         else
         {
-            if (_preserveDisplayUntilUsefulProgress)
-                return;
-
             ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond);
             CurrentItemText = null;
             CurrentItemProgressText = null;
@@ -1315,27 +837,10 @@ public partial class CompareStepViewModel : ObservableObject
         if (bytesPerSecond is null or <= 0)
             return null;
 
-        return $"Scan speed: {FormatBytes((long)bytesPerSecond.Value)}/s recent average";
+        return $"Preparation speed: {FormatBytes((long)bytesPerSecond.Value)}/s recent average";
     }
 
-    private static string NormalizeScanStage(WizardTaskDto task, string stage)
-    {
-        if (!IsScanTask(task))
-            return stage;
-
-        return stage.Contains("left side", StringComparison.OrdinalIgnoreCase) ||
-               stage.Contains("right side", StringComparison.OrdinalIgnoreCase)
-            ? NormalizeScanStageText(stage)
-            : stage;
-    }
-
-    private static string NormalizeScanStageText(string stage) =>
-        stage.Contains("left side", StringComparison.OrdinalIgnoreCase) ||
-        stage.Contains("right side", StringComparison.OrdinalIgnoreCase)
-            ? "Scanning files..."
-            : stage;
-
-    private static bool HasKnownScanWorkload(WizardTaskProgressDto progress) =>
+    private static bool HasKnownPreparationWorkload(WizardTaskProgressDto progress) =>
         progress.TotalFilesExpected is > 0 || progress.TotalBytesExpected is > 0;
 
     private static bool CanShowProgressFrame(WizardTaskProgressDto progress) =>
@@ -1356,17 +861,17 @@ public partial class CompareStepViewModel : ObservableObject
             totalBytes <= liveBytesProcessed ||
             bytesPerSecond is null or <= 0)
         {
-            return adjustedBytes.TotalBytes is > 0 ? "ETA for discovered scan work: estimating" : null;
+            return adjustedBytes.TotalBytes is > 0 ? "ETA for discovered preparation work: estimating" : null;
         }
 
         var secondsRemaining = (totalBytes - liveBytesProcessed) / bytesPerSecond.Value;
-        return $"ETA for discovered scan work: about {FormatDuration(TimeSpan.FromSeconds(secondsRemaining))}";
+        return $"ETA for discovered preparation work: about {FormatDuration(TimeSpan.FromSeconds(secondsRemaining))}";
     }
 
     private static string BuildEtaStatusLine(string? etaText)
     {
-        const string aboutPrefix = "ETA for discovered scan work: about ";
-        const string estimatingText = "ETA for discovered scan work: estimating";
+        const string aboutPrefix = "ETA for discovered preparation work: about ";
+        const string estimatingText = "ETA for discovered preparation work: estimating";
 
         if (string.Equals(etaText, estimatingText, StringComparison.Ordinal))
             return "ETA: estimating";
@@ -1377,38 +882,37 @@ public partial class CompareStepViewModel : ObservableObject
             : $"ETA: ~{etaText[aboutPrefix.Length..]}";
     }
 
-    private double? RecordScanProgressSample(
-        WizardTaskDto task,
+    private double? RecordProgressSample(
         WizardTaskProgressDto progress,
         DateTimeOffset startedAt,
         DateTimeOffset now)
     {
-        if (!IsScanTask(task) || progress.BytesProcessed <= 0)
+        if (progress.BytesProcessed <= 0)
             return null;
 
-        if (_scanProgressSamples.Count == 0 ||
-            progress.BytesProcessed >= _scanProgressSamples.Last().BytesProcessed)
+        if (_progressSamples.Count == 0 ||
+            progress.BytesProcessed >= _progressSamples.Last().BytesProcessed)
         {
-            _scanProgressSamples.Enqueue(new ScanProgressSample(now, progress.BytesProcessed));
+            _progressSamples.Enqueue(new ProgressSample(now, progress.BytesProcessed));
         }
         else
         {
-            _scanProgressSamples.Clear();
-            _scanProgressSamples.Enqueue(new ScanProgressSample(now, progress.BytesProcessed));
+            _progressSamples.Clear();
+            _progressSamples.Enqueue(new ProgressSample(now, progress.BytesProcessed));
         }
 
-        while (_scanProgressSamples.Count > 1 &&
-               (now - _scanProgressSamples.Peek().RecordedAt).TotalSeconds > SpeedSampleRetentionSeconds)
+        while (_progressSamples.Count > 1 &&
+               (now - _progressSamples.Peek().RecordedAt).TotalSeconds > SpeedSampleRetentionSeconds)
         {
-            _scanProgressSamples.Dequeue();
+            _progressSamples.Dequeue();
         }
 
-        if (_scanProgressSamples.Count < 2)
+        if (_progressSamples.Count < 2)
             return null;
 
-        var last = _scanProgressSamples.Last();
-        ScanProgressSample? reference = null;
-        foreach (var sample in _scanProgressSamples.Reverse())
+        var last = _progressSamples.Last();
+        ProgressSample? reference = null;
+        foreach (var sample in _progressSamples.Reverse())
         {
             if ((last.RecordedAt - sample.RecordedAt).TotalSeconds >= MinimumRollingSpeedSampleSeconds)
             {
@@ -1469,7 +973,7 @@ public partial class CompareStepViewModel : ObservableObject
             value = 99;
 
         var clampedValue = Math.Clamp(value, 0, 100);
-        if (_preparationProgress is not null && HasShownLiveProgressDetails && clampedValue < LiveProgressValue)
+        if (HasShownLiveProgressDetails && clampedValue < LiveProgressValue)
             clampedValue = LiveProgressValue;
 
         LiveProgressValue = clampedValue;
@@ -1501,7 +1005,7 @@ public partial class CompareStepViewModel : ObservableObject
 
     private void ResetLiveProgress()
     {
-        _scanProgressSamples.Clear();
+        _progressSamples.Clear();
         _lastProgressRenderAt = null;
         _lastTextRenderAt = null;
         _indeterminateProgressStartedAt = null;
@@ -1534,14 +1038,13 @@ public partial class CompareStepViewModel : ObservableObject
         return false;
     }
 
-    private static bool IsScanTask(WizardTaskDto task) =>
-        string.Equals(task.Kind, "Scan", StringComparison.OrdinalIgnoreCase);
-
     private static bool IsLiveReadStatus(string? statusMessage) =>
         statusMessage?.StartsWith("Read:", StringComparison.Ordinal) == true;
 
-    private static bool IsLiveScanStageStatus(string? statusMessage) =>
-        statusMessage?.StartsWith("Scanning ", StringComparison.OrdinalIgnoreCase) == true;
+    private static bool IsLivePreparationStageStatus(string? statusMessage) =>
+        statusMessage?.Contains("prepar", StringComparison.OrdinalIgnoreCase) == true ||
+        statusMessage?.Contains("hash", StringComparison.OrdinalIgnoreCase) == true ||
+        statusMessage?.Contains("scan", StringComparison.OrdinalIgnoreCase) == true;
 
     private static (long? TotalBytes, bool IsLowerBound) CalculateAdjustedKnownTotalBytes(
         WizardTaskProgressDto progress)
@@ -1608,15 +1111,14 @@ public partial class CompareStepViewModel : ObservableObject
 
     public void Reset()
     {
-        LeftManifest = null;
-        RightManifest = null;
         PlanResult = null;
+        PreparationResult = null;
         StatusMessage = null;
         ErrorMessage = null;
         ActivitySummaryText = null;
         CurrentItemText = null;
         CurrentItemProgressText = null;
-        ShowScanWorkloadGrowthHint = false;
+        ShowPreparationWorkloadGrowthHint = false;
         SetHasShownLiveProgressDetails(false);
         OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(HasNoActions));
