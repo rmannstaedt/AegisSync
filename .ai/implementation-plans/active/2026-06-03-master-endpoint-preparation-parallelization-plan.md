@@ -125,16 +125,24 @@ workload:
 2. The master creates a run-level Preparation Director for the job.
 3. The Preparation Director starts master-local source preparation for all LEFT roots.
 4. The Preparation Director submits endpoint-local destination preparation for all RIGHT roots that belong to the configured endpoint.
-5. Master and endpoint each run three conceptual tasks:
+5. Master and endpoint each run three conceptual concurrent tasks:
    - file stats task: count files and bytes for that side's roots;
    - file-path producer task: walk roots and stream work items into a bounded queue;
    - hash consumer task: hash queued files, write manifest entries, and emit progress.
+   The file-path producer must publish work in deterministic order across that side's enabled
+   folder-pair roots, and the hash consumer must consume the queue in FIFO order unless a later
+   reviewed design adds sequence-numbered reordering. The implementation may use bounded streaming
+   instead of materializing every path in memory, but the logical work order must remain stable.
 6. The Preparation Director waits for file stats from both sides before presenting a final known total. It may present partial totals
    earlier if clearly labeled as partial.
 7. The Preparation Director aggregates progress from both machines into one UI-neutral `PreparationProgressSnapshot`.
+   The displayed system speed is effective preparation throughput measured over wall-clock time,
+   including time the hash consumer spends waiting for file-path work. Raw hash-loop speed is not
+   the system speed unless it already includes producer/queue wait time.
 8. Per-pair manifests are written or imported as durable artifacts.
-9. When both file-path producers and both hash consumers complete, and all required manifests are durable, the master builds the
-   per-pair plans and then the combined review plan.
+9. When both stats tasks have reported, both file-path producers have completed, both hash consumers
+   have drained their queues, and all required manifests are durable, the master builds the per-pair
+   plans and then the combined review plan.
 10. WPF updates the existing Step 1 screen in place and moves to plan review only after the master reports preparation complete.
 
 Conceptual topology:
@@ -171,6 +179,15 @@ Endpoint RIGHT roots:
   stats task -> director
   path producer -> bounded channel -> hash consumer -> destination manifests -> director
 ```
+
+The queue is a logical ordered queue. A bounded `Channel<T>` or equivalent FIFO structure is
+preferred for memory safety; it should not force the producer to discover the complete tree before
+the first file can be hashed.
+
+Working name: use `RunPreparationDirector` when a more specific name is helpful, or
+`PreparationDirector` if that matches existing project naming. Avoid code names that imply UI
+ownership, such as infotainment-oriented names; progress display may be projected separately by a
+`PreparationProgressAggregator` or equivalent collaborator if that keeps the director cohesive.
 
 Queued file work items should include enough context to preserve per-pair artifacts:
 
@@ -210,7 +227,8 @@ User actions:
 4. Confirm progress begins after totals are known or clearly marked as estimating.
 5. Confirm source/master and destination/endpoint preparation run concurrently.
 6. Confirm the progress bar moves smoothly and approximately forward without jumping back to a small value when pair 2 starts.
-7. Confirm throughput/ETA remain stable enough to be useful and do not update in a distracting rapid cadence.
+7. Confirm throughput/ETA remain stable enough to be useful and do not update in a distracting rapid cadence. Throughput should represent
+   effective system speed, including producer/queue wait time, rather than a raw hash-loop-only speed.
 8. Let preparation finish and open plan review.
 
 Expected successful result:
@@ -220,6 +238,7 @@ Expected successful result:
 - The UI does not show pair-specific transient screens such as `Preparing next folder pair`, `Building plan`, or `Plan ready: 0 actions`
   before final preparation completion.
 - The plan review contains the combined plan for all folder pairs.
+- The retained manifests and review rows are deterministic for the same input ordering.
 - If source and destination are identical, the plan review shows no file-copy actions except intentionally introduced test differences.
 - Master scratch contains source manifests and imported endpoint destination manifests or equivalent durable references.
 - Endpoint jobs/results contain inspectable endpoint preparation artifacts.
@@ -537,6 +556,7 @@ Introduce the Application-level request/result/progress model for a run-level Pr
 Affected files/classes:
 
 - New Application models and interfaces under `src/AegisSync.Application/Services/` or a nearby folder following existing patterns:
+  - `RunPreparationDirector` or `PreparationDirector`, following existing naming patterns
   - `PreparationRunRequest`
   - `PreparationRunResult`
   - `PreparationProgressSnapshot`
@@ -559,13 +579,16 @@ Concrete implementation steps:
    - bytes processed by master;
    - bytes processed by endpoint;
    - total bytes processed;
+   - effective system throughput over wall-clock time, including producer/queue wait time;
+   - optional side-specific effective throughput for master and endpoint;
    - error count;
    - current phase;
    - cautious ETA text or machine-readable ETA confidence;
    - whether progress is partial, estimating, determinate, cancelling, completed, or failed.
 4. Define how per-pair manifests remain distinct even though scheduling is run-level.
-5. Define cancellation semantics: cancellation is requested once at the run-level and propagated to master and endpoint work.
-6. Add tests for progress snapshot aggregation and status transitions independent of WPF.
+5. Define deterministic work ordering semantics for the local and endpoint preparation pipelines.
+6. Define cancellation semantics: cancellation is requested once at the run-level and propagated to master and endpoint work.
+7. Add tests for progress snapshot aggregation and status transitions independent of WPF.
 
 Behavior that must remain unchanged:
 
@@ -575,6 +598,8 @@ Behavior that must remain unchanged:
 Tests to add/update:
 
 - Application tests for request validation, snapshot aggregation, and completion criteria.
+- Tests should cover final-known-total gating, effective throughput including queue wait time, and
+  deterministic completion criteria independent of WPF.
 
 Verification commands or manual checks:
 
@@ -644,7 +669,7 @@ Runner may continue automatically after this stage:
 Goal:
 
 Create a reusable local preparation pipeline that can process multiple roots for one side using a stats task, a file-path producer,
-and a hash consumer with bounded streaming.
+and a hash consumer with bounded streaming while preserving deterministic FIFO work order.
 
 Affected files/classes:
 
@@ -664,30 +689,37 @@ Concrete implementation steps:
 
 1. Add an Application-level abstraction for enumerating preparation work items across many roots while preserving `folderPairId` and side.
 2. Add a stats worker that counts files/bytes/errors across all roots for one side without hashing.
-3. Add a bounded queue/channel between file producer and hash consumer.
+3. Add a bounded FIFO queue/channel between file producer and hash consumer.
 4. Add a hash consumer that writes manifest entries to the correct per-pair manifest session.
 5. Ensure hashing can begin when the first file is produced.
 6. Ensure producer completion and hash completion are separately observable.
 7. Ensure queue completion with errors records errors and does not deadlock the consumer.
 8. Keep memory bounded for large file counts.
-9. Add tests for:
+9. Ensure progress throughput is based on effective consumer progress over elapsed wall-clock time,
+   including time spent waiting for producer output.
+10. Add tests for:
    - hashing starts before enumeration completes;
+   - work items are produced and consumed in deterministic folder-pair/root/file order;
    - all roots are represented;
    - per-pair manifests remain separate;
    - errors are written to the correct manifest;
    - cancellation stops producer and consumer;
-   - progress includes wait time when hash consumer waits for producer.
+   - progress includes wait time when hash consumer waits for producer;
+   - memory remains bounded and no complete-tree materialization is required before hashing starts.
 
 Behavior that must remain unchanged:
 
 - Existing CLI/root `ScanService.ScanAsync` behavior remains compatible.
 - Existing manifest JSONL format remains compatible.
+- Manifest entries should remain deterministic for a given input ordering.
 
 Tests to add/update:
 
 - Application unit tests for producer/consumer coordination.
 - Infrastructure tests for real filesystem enumeration compatibility.
 - Existing scan service tests must remain green.
+- Ordering tests should use deterministic fixtures rather than depending on filesystem enumeration
+  order where the platform does not guarantee it.
 
 Verification commands or manual checks:
 
@@ -906,17 +938,20 @@ Concrete implementation steps:
 1. Add endpoint service polling/claiming for preparation request artifacts.
 2. Validate trusted-master signature before reading destination paths.
 3. Enforce optional restricted-path policy before reading destination paths.
-4. Run endpoint stats, file producer, and hash consumer tasks over all requested RIGHT roots.
+4. Run endpoint stats, file producer, and hash consumer tasks over all requested RIGHT roots with
+   deterministic FIFO work ordering.
 5. Write per-pair destination manifests or manifest payload references.
 6. Write progress updates at a throttled cadence.
 7. Write terminal result artifact on success, failure, or cancellation.
 8. Handle service shutdown so in-flight endpoint preparation is cancellable and recoverable.
 9. Add tests for:
    - successful endpoint-local manifest generation;
+   - deterministic endpoint work ordering across requested destination roots;
    - unauthorized request rejection;
    - restricted-path rejection;
    - malformed request rejection;
    - scan error entries;
+   - effective endpoint throughput includes producer/queue wait time;
    - cancellation;
    - shutdown/recovery classification;
    - no destination mutation during preparation.
@@ -1002,12 +1037,14 @@ Runner may continue automatically after this stage:
 
 Goal:
 
-Move prepare-run orchestration from WPF/pair loop into a master-side Preparation Director that runs all LEFT roots locally, delegates all
-RIGHT roots to endpoint preparation where supported, imports endpoint manifests, and builds the combined review plan.
+Move prepare-run orchestration from WPF/pair loop into a master-side `RunPreparationDirector` or
+equivalent Application service that runs all LEFT roots locally, delegates all RIGHT roots to
+endpoint preparation where supported, imports endpoint manifests, and builds the combined review
+plan.
 
 Affected files/classes:
 
-- New `PreparationDirector` or equivalent Application service.
+- New `RunPreparationDirector`, `PreparationDirector`, or equivalent Application service.
 - `src/AegisSync.Application/Services/WizardEngineService.cs`
 - `src/AegisSync.Application/Services/WizardTaskService.cs`
 - `src/AegisSync.Service/Http/MasterEngineEndpoints.cs`
@@ -1022,9 +1059,11 @@ Concrete implementation steps:
 2. Start the master LEFT/source side pipeline for all pairs.
 3. Submit the endpoint RIGHT/destination side preparation request for all endpoint-backed pairs.
 4. Poll/read endpoint progress and terminal results.
-5. Aggregate master and endpoint progress into `PreparationProgressSnapshot`.
+5. Aggregate master and endpoint progress into `PreparationProgressSnapshot`, including effective
+   system throughput measured over elapsed wall-clock time with producer wait included.
 6. Wait for both stats tasks before reporting final known totals.
-7. Wait for both producers and both hash consumers to complete before finalizing scan/hash work.
+7. Wait for both producers to complete and both hash consumers to drain their queues before
+   finalizing scan/hash work.
 8. Import/copy endpoint-produced destination manifests into master scratch if required by existing plan code.
 9. Build per-pair plans from matching source/destination manifests.
 10. Build/load the combined review plan exactly as current plan review expects.
@@ -1034,6 +1073,7 @@ Concrete implementation steps:
     - all pairs are scheduled at run start;
     - pair 2 does not wait for pair 1 plan generation before its scan/hash is eligible;
     - master and endpoint work overlap;
+    - effective system throughput includes producer/queue wait time rather than raw hash-loop speed;
     - progress totals include all folder pairs;
     - endpoint failure is visible;
     - cancellation propagates;
@@ -1558,11 +1598,13 @@ Expected documentation updates after implementation:
    - Suggested default: one request per endpoint per run, containing all relevant destination roots, to avoid pair 2 becoming a visible phase.
 4. Should source and destination each start with one producer and one hash consumer, or should hashing be internally parallel per side?
    - Suggested default: one producer and one hash consumer per side first. Add bounded internal parallelism only after measurement.
+     If later parallelism is added, preserve deterministic manifest/review ordering with explicit sequence numbers or an equivalent
+     reviewed ordering mechanism.
 5. Should endpoint preparation manifests be imported into master scratch or referenced from endpoint result artifacts?
    - Suggested default: import/copy endpoint-produced manifests into master scratch so existing plan code can consume local manifest paths.
 6. How should ETA combine master and endpoint throughput?
-   - Suggested default: compute aggregate system progress from total bytes processed over wall-clock time, and keep ETA cautious until both
-     stats totals are known.
+   - Suggested default: compute aggregate effective system progress from total bytes processed over wall-clock time, including time hash
+     consumers spend waiting for producers. Keep ETA cautious until both stats totals are known.
 7. Should normal progress display include current file names?
    - Suggested default: no. Concurrent preparation makes a single filename misleading. Include current path only in errors/failures.
 
@@ -1571,3 +1613,6 @@ Expected documentation updates after implementation:
 - 2026-06-03: Created initial plan after Large File Test revealed source/destination task concurrency and endpoint-local hashing gap.
 - 2026-06-03: Refined plan to target all-folder-pair run-level preparation with separate master and endpoint stats/path/hash pipelines,
   a master-side Preparation Director, endpoint-local destination preparation, and WPF as an observer only.
+- 2026-06-04: Clarified alignment with the original six-worker model: master/endpoint stats, ordered file-path producers, ordered hash
+  consumers, a service-owned preparation director, effective system speed that includes producer/queue wait time, and Stage 1 completion
+  only after stats, producers, hash consumers, and durable manifests are complete.
