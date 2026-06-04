@@ -110,9 +110,11 @@ Before implementing a stage, check whether any open question affects that stage 
 If yes:
 
 * stop;
-* clearly list the relevant questions;
-* explain why each answer matters;
-* ask the user for input;
+* clearly list the relevant questions in a dedicated **Decision Points** section;
+* for each decision, state the recommended/default answer from the plan when one exists;
+* list meaningful alternatives or say that no safe alternative is known;
+* explain why each answer matters to safety, architecture, behavior, artifacts, verification, or user experience;
+* ask the user for the exact input needed to continue;
 * do not silently choose defaults unless the answer is already present in the current session or an authoritative project document.
 
 If implementation discovers a new decision point, add it to the plan and ask the user before proceeding if it affects behavior,
@@ -175,6 +177,15 @@ If there is a blocking action, state it as a short imperative sentence, for exam
 User action required: approve or change the marker schema before Stage 2 can continue.
 ```
 
+When the blocking action is a decision or approval, do not summarize it only as "there are open questions."
+Include a **Decision Points** section with one item per required decision. Each item must include:
+
+* decision/question;
+* recommended/default answer, if the plan gives one;
+* alternatives, if any;
+* why it matters;
+* the exact answer needed from the user.
+
 If there is no blocking action, state that clearly and continue instead of waiting for a generic OK, for example:
 
 ```text
@@ -207,6 +218,7 @@ When stopping, explain:
 * what was not completed;
 * why execution stopped;
 * the exact user action required;
+* each decision point the user must answer, with recommendation, alternatives, and impact;
 * which stage should run next after approval.
 
 Do not stop merely to ask for a generic OK when verification passed, the plan is updated, no unresolved decision remains,
@@ -358,6 +370,9 @@ After each stage, report:
 11. If blocked, the exact user action required.
 12. If not blocked, whether the runner is continuing automatically and to which stage.
 13. Recommended next stage.
+
+If blocked by any decision, approval, or open question, include a clearly titled **Decision Points** section before the final
+next-stage note. Do not make the user infer the decisions from the plan file.
 
 When reporting final plan completion, also include:
 

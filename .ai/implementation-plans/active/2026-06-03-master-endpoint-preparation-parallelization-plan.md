@@ -2,7 +2,7 @@
 
 Status: Active
 Created: 2026-06-03
-Last updated: 2026-06-03
+Last updated: 2026-06-04
 Owner/context: AegisSync prepare-run topology, endpoint-local hashing, all-folder-pair Stage 1 progress, and FIREBIRD/AEGIS runtime alignment
 Plan file: `.ai/implementation-plans/active/2026-06-03-master-endpoint-preparation-parallelization-plan.md`
 
@@ -401,10 +401,10 @@ test the fully implemented result and whether that user test is mandatory after 
 
 ## Runner State
 
-Next stage: Stage 1 - Characterize Current Pair-Serial Prepare Flow
-Last runner update: 2026-06-03 / Plan refined from pair-parallel endpoint plan into all-pairs master/endpoint preparation pipeline plan.
+Next stage: Stage 2 - Define Run-Level Preparation Director Contract
+Last runner update: 2026-06-04 / Stage 1 completed: characterization tests now capture current Presentation-owned pair preparation order and root-scoped wizard scan tasks.
 
-Stage 1 status: Pending
+Stage 1 status: Completed
 Stage 2 status: Pending
 Stage 3 status: Pending
 Stage 4 status: Pending
@@ -440,7 +440,7 @@ Notes:
 ### Stage 1 - Characterize Current Pair-Serial Prepare Flow
 
 Stage type: Verification / Characterization
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -521,17 +521,33 @@ Completion criteria:
 - Current pair-serial behavior and ownership drift are captured well enough to protect the refactor.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-04
 - Files changed:
+  - `tests/AegisSync.Presentation.Tests/NewJobWizardViewModelTests.cs`
+  - `tests/AegisSync.Application.Tests/Services/WizardTaskServiceTests.cs`
+  - `.ai/implementation-plans/active/2026-06-03-master-endpoint-preparation-parallelization-plan.md`
 - Implementation summary:
+  - Added a Presentation characterization test proving the wizard currently drives all pair preparation serially from the UI path: pair preflight, left scan, right scan, plan, then the next pair.
+  - Added an Application characterization test proving `WizardTaskService.StartScan` still creates a single-root scan task, not a run-scoped preparation task.
+  - Reused existing Presentation progress tests as coverage that aggregate scan progress currently lives in `PreparationProgressScope` under Presentation.
 - Tests added or updated:
+  - `NextAsync_FromPairs_CurrentlyDrivesPairPreparationSeriallyFromPresentation`
+  - `StartScan_CreatesRootScopedWizardTask`
 - Verification run:
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false`
 - Verification result:
-- Final user test instructions updated:
+  - Passed: Presentation tests, 198 total.
+  - Passed: Application tests, 295 total.
+- Final user test instructions updated: No. Stage 1 was characterization only.
 - Deviations from plan:
+  - Added passing characterization tests rather than intentionally failing tests; they record the current behavior without breaking Stage 1 verification.
 - New risks or assumptions:
+  - Stage 2 should treat existing Presentation progress coverage as a reminder to move progress semantics to Application/master-service code, not as an enduring ownership model.
 - New open questions:
+  - Stage 2 depends on approving or adjusting the plan's default transport/fallback/manifest-import decisions before implementation proceeds.
 - Next recommended stage:
+  - Stage 2 - Define Run-Level Preparation Director Contract, after the open-question defaults are accepted or revised.
 
 ### Stage 2 - Define Run-Level Preparation Director Contract
 

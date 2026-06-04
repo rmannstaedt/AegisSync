@@ -48,6 +48,25 @@ public sealed class WizardTaskServiceTests
         Assert.Contains("Access to the path is denied.", stored.ErrorMessage);
     }
 
+    [Fact]
+    public async Task StartScan_CreatesRootScopedWizardTask()
+    {
+        var reader = new RecordingFileSystemReader();
+        var store = new InMemoryWizardTaskStore();
+        var service = CreateService(reader, store);
+
+        var task = service.StartScan(new ScanRequestDto(@"C:\Data", Hash: false));
+
+        await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
+
+        var stored = store.Read(task.TaskId);
+        Assert.NotNull(stored);
+        Assert.Equal("Scan", stored!.Kind);
+        Assert.NotNull(stored.ScanResult);
+        var root = Assert.Single(reader.Roots);
+        Assert.Equal(@"C:\Data", root);
+    }
+
     private static WizardTaskService CreateService(
         IFileSystemReader reader,
         IWizardTaskStore store)
@@ -103,6 +122,24 @@ public sealed class WizardTaskServiceTests
             }
 
             yield break;
+        }
+    }
+
+    private sealed class RecordingFileSystemReader : IFileSystemReader
+    {
+        public List<string> Roots { get; } = [];
+
+        public async IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
+            string rootPath,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            Roots.Add(rootPath);
+            await Task.Yield();
+            yield return new FileSystemEntry(
+                RelativeFilePath.Parse("one.txt"),
+                Path.Combine(rootPath, "one.txt"),
+                10,
+                DateTimeOffset.UtcNow);
         }
     }
 

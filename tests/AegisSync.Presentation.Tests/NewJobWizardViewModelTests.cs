@@ -421,6 +421,90 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task NextAsync_FromPairs_CurrentlyDrivesPairPreparationSeriallyFromPresentation()
+    {
+        var calls = new List<string>();
+        var client = new FakeMasterControlClient();
+        client.PreflightResultFactory = request =>
+        {
+            calls.Add($"preflight:{request.FolderPairId}");
+            return new PreflightResultDto([]);
+        };
+        client.StartScanTaskFactory = request =>
+        {
+            calls.Add($"scan:{request.Folder}");
+            var result = new ScanResultDto(
+                $"{request.Folder}.manifest.jsonl",
+                FileCount: 1,
+                ErrorCount: 0,
+                TotalBytes: 10);
+            return Task.FromResult(new WizardTaskDto(
+                TaskId: $"scan-{Guid.NewGuid():N}",
+                Kind: "Scan",
+                Status: "Succeeded",
+                CreatedAt: DateTimeOffset.UtcNow,
+                StartedAt: DateTimeOffset.UtcNow,
+                CompletedAt: DateTimeOffset.UtcNow,
+                Progress: new WizardTaskProgressDto(
+                    "Scan complete.",
+                    FilesProcessed: 1,
+                    ErrorCount: 0,
+                    BytesProcessed: 10,
+                    CurrentPath: null,
+                    TotalBytesExpected: 10,
+                    TotalFilesExpected: 1),
+                ScanResult: result,
+                PlanResult: null,
+                PreflightResult: null,
+                ErrorMessage: null));
+        };
+        client.PlanResultFactory = request =>
+        {
+            calls.Add($"plan:{request.LeftManifestPath}->{request.RightManifestPath}");
+            return new PlanResultDto(
+                PlanPath: $@"C:\scratch\pair-{client.PlanCalls.Count}.plan.json",
+                LeftRoot: request.LeftManifestPath,
+                RightRoot: request.RightManifestPath,
+                SyncMode: request.SyncMode,
+                CompareMode: request.CompareMode,
+                TotalActions: 0,
+                CopyNew: 0,
+                CopyOverwrite: 0,
+                Verify: 0,
+                Report: 0,
+                TotalCopyBytes: 0,
+                Actions: []);
+        };
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                FastPair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
+                FastPair("docs", "Docs", @"D:\Docs", @"H:\Docs")
+            ],
+            Endpoints: []);
+
+        var vm = new NewJobWizardViewModel(client);
+        await vm.ApplyProfileAsync(summary);
+
+        await vm.NextAsync();
+
+        Assert.Equal(
+            [
+                "preflight:photos",
+                @"scan:D:\Photos",
+                @"scan:H:\Photos",
+                @"plan:D:\Photos.manifest.jsonl->H:\Photos.manifest.jsonl",
+                "preflight:docs",
+                @"scan:D:\Docs",
+                @"scan:H:\Docs",
+                @"plan:D:\Docs.manifest.jsonl->H:\Docs.manifest.jsonl"
+            ],
+            calls);
+    }
+
+    [Fact]
     public async Task NextAsync_FromPairs_KeepsPreviousScanProgressVisibleUntilLaterPairHasUsefulProgress()
     {
         NewJobWizardViewModel? vm = null;
@@ -1365,6 +1449,14 @@ public sealed class NewJobWizardViewModelTests
             left, right,
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+            "ReportOnly", "LeaveUnresolved");
+
+    private static FolderPairDto FastPair(string id, string display, string left, string right) =>
+        new(
+            id, display, true,
+            left, right,
+            null, null,
+            "OneWayLeftToRight", "Fast", "ModifiedAndNewFilesOnly",
             "ReportOnly", "LeaveUnresolved");
 
 }
