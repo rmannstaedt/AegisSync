@@ -295,7 +295,7 @@ public sealed class SettingsViewModelTests
             Health = new OrchestratorHealth(
                 Status: "ok",
                 Role: "orchestrator",
-                Version: "0.7",
+                Version: "0.8 beta",
                 OrchestratorId: "local-orchestrator",
                 EndpointId: "local-endpoint",
                 KeyId: "local-dev",
