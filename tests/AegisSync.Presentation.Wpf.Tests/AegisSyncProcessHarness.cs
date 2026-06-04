@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using AegisSync.Domain;
 using AegisSync.Infrastructure;
@@ -111,7 +112,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--console",
             "--jobs", Quote(EndpointJobs),
             "--pairing-key", "ui-test-pairing-key",
-            "--master-id", "ui-test-master",
+            "--master-id", "ui-test-orchestrator",
             "--endpoint-id", "ui-test-endpoint",
             "--key-id", "ui-test"
         ]);
@@ -122,7 +123,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
     {
         var args = string.Join(' ',
         [
-            "--role master",
+            "--role orchestrator",
             "--console",
             "--submit-folder", Quote(Submit),
             "--endpoint-jobs", Quote(EndpointJobs),
@@ -130,11 +131,11 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--profiles-folder", Quote(Profiles),
             "--http-port", Port.ToString(),
             "--pairing-key", "ui-test-pairing-key",
-            "--master-id", "ui-test-master",
+            "--master-id", "ui-test-orchestrator",
             "--endpoint-id", "ui-test-endpoint",
             "--key-id", "ui-test"
         ]);
-        _processes.Add(StartProcess(ServiceExePath, args, "master"));
+        _processes.Add(StartProcess(ServiceExePath, args, "orchestrator"));
     }
 
     private string ServiceExePath => ProjectExePath("src", "AegisSync.Service", "net10.0",
@@ -218,6 +219,10 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         string targetFramework,
         string exeName)
     {
+        var outputPath = Path.Combine(AppContext.BaseDirectory, exeName);
+        if (File.Exists(outputPath))
+            return outputPath;
+
         var root = RepositoryRoot();
         var configuration = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
@@ -230,16 +235,13 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
 
         if (!string.IsNullOrWhiteSpace(jobJsonPath))
         {
-            builder.AppendLine("Job metadata:");
-            try
+            AppendFileSnapshot(builder, "Job metadata", jobJsonPath);
+
+            var jobFolder = Path.GetDirectoryName(jobJsonPath);
+            if (!string.IsNullOrWhiteSpace(jobFolder))
             {
-                builder.AppendLine(File.Exists(jobJsonPath)
-                    ? File.ReadAllText(jobJsonPath)
-                    : $"Missing: {jobJsonPath}");
-            }
-            catch (Exception ex)
-            {
-                builder.AppendLine($"Could not read {jobJsonPath}: {ex.Message}");
+                AppendFileSnapshot(builder, "Current state", Path.Combine(jobFolder, "current-state.json"));
+                AppendFileSnapshot(builder, "Action events", Path.Combine(jobFolder, "action-events.jsonl"));
             }
         }
 
@@ -252,14 +254,38 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         return builder.ToString();
     }
 
-    private static string RepositoryRoot()
+    private static void AppendFileSnapshot(StringBuilder builder, string title, string path)
     {
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current is not null)
+        builder.AppendLine($"{title}:");
+        try
         {
-            if (File.Exists(Path.Combine(current.FullName, "AegisSync.slnx")))
-                return current.FullName;
-            current = current.Parent;
+            builder.AppendLine(File.Exists(path)
+                ? File.ReadAllText(path)
+                : $"Missing: {path}");
+        }
+        catch (Exception ex)
+        {
+            builder.AppendLine($"Could not read {path}: {ex.Message}");
+        }
+    }
+
+    private static string RepositoryRoot([CallerFilePath] string callerFilePath = "")
+    {
+        var starts = new[]
+        {
+            Directory.GetCurrentDirectory(),
+            AppContext.BaseDirectory,
+            Path.GetDirectoryName(callerFilePath) ?? ""
+        };
+        foreach (var start in starts.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            for (var current = new DirectoryInfo(start);
+                 current is not null;
+                 current = current.Parent)
+            {
+                if (File.Exists(Path.Combine(current.FullName, "AegisSync.slnx")))
+                    return current.FullName;
+            }
         }
 
         throw new DirectoryNotFoundException("Could not locate AegisSync.slnx from test output path.");

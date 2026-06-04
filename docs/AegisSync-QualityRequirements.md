@@ -118,7 +118,7 @@ Progress should distinguish planned, approved, pending, copying, awaiting verifi
 
 ### QR-UX-004 — ETA is cautious and execution-model aware
 
-Throughput and ETA should be produced by Application/master-service code, not reconstructed in the
+Throughput and ETA should be produced by Application/orchestrator code, not reconstructed in the
 UI. ETA should separate copy and verification work, include enough action overhead to avoid
 obvious optimism for many-small-file jobs, mark low confidence when samples are thin, and reflect
 the actual execution model: sequential while execution is sequential, pipelined only after

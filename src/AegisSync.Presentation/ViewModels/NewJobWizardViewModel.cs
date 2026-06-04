@@ -47,7 +47,7 @@ internal sealed record RetainedReviewLiveChild(
 //   PlanReview  — show one run-level action list                   → Run submits the reviewed combined plan
 public partial class NewJobWizardViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private bool _applyingProfile;
     private bool _definitionSubmitted;
     private readonly List<WizardPair> _jobPairs = [];
@@ -216,7 +216,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         PlanReviewStep.HasActions;
 
     public NewJobWizardViewModel(
-        IMasterControlClient client,
+        IOrchestratorControlClient client,
         IFolderPicker? folderPicker = null)
     {
         _client = client;
@@ -954,26 +954,51 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     private async Task RunPrepareForAllPairsAsync(CancellationToken ct)
     {
-        var aggregateIssues = new List<PreflightIssueDto>();
-        _preparationProgressScope = await CreatePreparationProgressScopeAsync(ct);
         _reviewedPlans.Clear();
         PlanReviewStep.Reset();
+        PreflightStep.Reset();
+        CompareStep.Reset();
         PlanPath = null;
         SubmitMessage = null;
+        CurrentStep = WizardStep.Compare;
+        CompareStep.StatusMessage = "Preparing run...";
+        AppendWizardStatus("Preparation started.");
+        NotifyAllCanExecute();
 
         try
         {
-            for (_currentPairIndex = 0; _currentPairIndex < _jobPairs.Count; _currentPairIndex++)
+            var result = await _client.PrepareRunAsync(
+                new RunPreparationRequestDto(
+                    JobName,
+                    _jobPairs.Select(ToRunPreparationPair).ToArray(),
+                _currentJobDefinitionName),
+                ct);
+            PreflightStep.LoadResult(result.Preflight.Issues);
+            AppendWizardStatus(
+                $"Preflight complete: {FormatCount(PreflightStep.ErrorCount, "error", "errors")}, " +
+                $"{FormatCount(PreflightStep.WarningCount, "warning", "warnings")}, " +
+                $"{FormatCount(PreflightStep.InfoCount, "info item", "info items")}.");
+            if (!PreflightStep.CanAdvance)
             {
-                var retainedIssueCount = aggregateIssues.Count;
-                var prepared = await RunPrepareForCurrentPairAsync(aggregateIssues, ct);
-                aggregateIssues.AddRange(PreflightStep.Issues.Skip(retainedIssueCount));
-                if (!prepared)
-                    return;
+                CompareStep.StatusMessage = null;
+                CurrentStep = WizardStep.Preflight;
+                NotifyAllCanExecute();
+                return;
             }
 
-            PreflightStep.LoadResult(aggregateIssues);
+            _reviewedPlans.AddRange(result.Plans);
             _currentPairIndex = 0;
+            if (_reviewedPlans.Count > 0)
+            {
+                var totalActions = _reviewedPlans.Sum(plan => plan.TotalActions);
+                var totalBytes = _reviewedPlans.Sum(plan => plan.TotalCopyBytes);
+                var pairScope = _reviewedPlans.Count == 1
+                    ? ""
+                    : $" across {FormatCount(_reviewedPlans.Count, "folder pair", "folder pairs")}";
+                AppendWizardStatus(
+                    $"Plan ready: {FormatCount(totalActions, "action", "actions")}{pairScope}, " +
+                    $"{FormatCount(totalBytes, "byte", "bytes")}.");
+            }
 
             if (!HasReviewedPlansToSubmit)
             {
@@ -995,6 +1020,17 @@ public partial class NewJobWizardViewModel : ObservableObject
             CurrentStep = WizardStep.Compare;
             NotifyAllCanExecute();
             PreparationCompleted?.Invoke(this, EventArgs.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            CompareStep.ErrorMessage = ex.Message;
+            CompareStep.StatusMessage = null;
+            AppendWizardStatus($"Preparation failed: {ex.Message}");
+            NotifyAllCanExecute();
         }
         finally
         {
@@ -1222,13 +1258,25 @@ public partial class NewJobWizardViewModel : ObservableObject
             IsEnabled: true,
             pair.LeftPath,
             pair.RightPath,
-            LeftEndpointId: null,
-            RightEndpointId: null,
+            pair.LeftEndpointId,
+            pair.RightEndpointId,
             pair.SyncMode.ToString(),
             pair.CompareMode.ToString(),
             VerificationMode.ModifiedAndNewFilesOnly.ToString(),
             DeletePolicy.ReportOnly.ToString(),
             ConflictPolicy.LeaveUnresolved.ToString());
+
+    private static RunPreparationFolderPairDto ToRunPreparationPair(WizardPair pair) =>
+        new(
+            pair.Id,
+            pair.DisplayName,
+            IsEnabled: true,
+            pair.LeftPath,
+            pair.RightPath,
+            pair.LeftEndpointId,
+            pair.RightEndpointId,
+            pair.SyncMode.ToString(),
+            pair.CompareMode.ToString());
 
     private static WizardPair ToWizardPair(FolderPairDto pair) =>
         new()
@@ -1237,6 +1285,8 @@ public partial class NewJobWizardViewModel : ObservableObject
             DisplayName = string.IsNullOrWhiteSpace(pair.DisplayName) ? pair.Id : pair.DisplayName,
             LeftPath = pair.LeftPath,
             RightPath = pair.RightPath,
+            LeftEndpointId = pair.LeftEndpointId,
+            RightEndpointId = pair.RightEndpointId,
             SyncMode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var syncMode)
                 ? syncMode
                 : SyncMode.OneWayLeftToRight,
@@ -1257,6 +1307,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                 : reviewPlan.FolderPairDisplayName,
             LeftPath = reviewPlan.Plan.LeftRoot,
             RightPath = reviewPlan.Plan.RightRoot,
+            LeftEndpointId = null,
+            RightEndpointId = null,
             SyncMode = Enum.TryParse<SyncMode>(reviewPlan.Plan.SyncMode, ignoreCase: true, out var syncMode)
                 ? syncMode
                 : SyncMode.OneWayLeftToRight,
@@ -1273,6 +1325,8 @@ public partial class NewJobWizardViewModel : ObservableObject
             DisplayName = pair.DisplayName,
             LeftPath = pair.LeftPath,
             RightPath = pair.RightPath,
+            LeftEndpointId = pair.LeftEndpointId,
+            RightEndpointId = pair.RightEndpointId,
             SyncMode = pair.SyncMode,
             CompareMode = pair.CompareMode,
             ProfilePath = null

@@ -229,6 +229,31 @@ public sealed class MasterPlanSubmissionServiceTests
     }
 
     [Fact]
+    public async Task ProcessAsync_EndpointPreconditionedExecutorReceivesDispatchProofAfterSafetyGates()
+    {
+        var store = new FakeJobStore();
+        var executor = new ProofRecordingExecutor();
+        var service = BuildService(store, new FakePlanReader(Plan()), executor);
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-endpoint-proof",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        Assert.NotNull(executor.DispatchPreconditions);
+        Assert.True(executor.DispatchPreconditions.DestinationSpaceProofSatisfied);
+        Assert.True(executor.DispatchPreconditions.PlanSafetyProofSatisfied);
+        Assert.Contains("run-endpoint-proof", executor.DispatchPreconditions.ProofId);
+        Assert.False(executor.CalledWithoutProof);
+    }
+
+    [Fact]
     public async Task ProcessAsync_UnreadablePlan_FailsWithoutCreatingJobArtifact()
     {
         var store = new FakeJobStore();
@@ -448,6 +473,41 @@ public sealed class MasterPlanSubmissionServiceTests
             string endpointJobsFolder,
             CancellationToken cancellationToken = default) =>
             throw new OperationCanceledException("Cancelled via control channel.");
+    }
+
+    private sealed class ProofRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor
+    {
+        public EndpointExecutionDispatchPreconditions? DispatchPreconditions { get; private set; }
+        public bool CalledWithoutProof { get; private set; }
+
+        public Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default)
+        {
+            CalledWithoutProof = true;
+            return Task.CompletedTask;
+        }
+
+        public async Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            EndpointExecutionDispatchPreconditions dispatchPreconditions,
+            CancellationToken cancellationToken = default)
+        {
+            DispatchPreconditions = dispatchPreconditions;
+            foreach (var action in job.Plan.Actions)
+            {
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId,
+                    Timestamp = Now,
+                    FromState = ActionState.Approved,
+                    ToState = ActionState.Finalized,
+                    Message = "Endpoint proof accepted."
+                }, cancellationToken);
+            }
+        }
     }
 
     private sealed class SafetySkippedExecutor : IStagedPlanExecutor

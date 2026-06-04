@@ -5,7 +5,7 @@ namespace AegisSync.Presentation;
 // fetch each report. Phase 8.1 wires Open-file / Open-folder.
 public partial class ReportsListViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly IFileOpener? _fileOpener;
 
     public ObservableCollection<ReportRowViewModel> Reports { get; } = [];
@@ -19,7 +19,7 @@ public partial class ReportsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public ReportsListViewModel(IMasterControlClient client, IFileOpener? fileOpener = null)
+    public ReportsListViewModel(IOrchestratorControlClient client, IFileOpener? fileOpener = null)
     {
         _client = client;
         _fileOpener = fileOpener;

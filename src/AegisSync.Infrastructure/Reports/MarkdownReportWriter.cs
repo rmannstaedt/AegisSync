@@ -14,6 +14,13 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine($"- **Compare mode**: {report.CompareMode}");
         sb.AppendLine($"- **Left root**: `{report.LeftRoot}`");
         sb.AppendLine($"- **Right root**: `{report.RightRoot}`");
+        if (report.Topology is not null)
+        {
+            sb.AppendLine($"- **Coordinator**: {Escape(report.Topology.CoordinatorRole)}");
+            sb.AppendLine($"- **Execution model**: {Escape(report.Topology.ExecutionModel)}");
+            sb.AppendLine($"- **Source endpoints**: {DisplayEndpointList(report.Topology.SourceEndpointIds)}");
+            sb.AppendLine($"- **Destination endpoints**: {DisplayEndpointList(report.Topology.DestinationEndpointIds)}");
+        }
         sb.AppendLine();
         sb.AppendLine("## Summary");
         sb.AppendLine();
@@ -131,6 +138,11 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
 
     private static string DisplayHash(string? hex) =>
         string.IsNullOrWhiteSpace(hex) ? "" : $"`{Escape(hex)}`";
+
+    private static string DisplayEndpointList(IReadOnlyList<string> endpointIds) =>
+        endpointIds.Count == 0
+            ? ""
+            : string.Join(", ", endpointIds.Select(id => $"`{Escape(id)}`"));
 
     private static string DisplayState(ActionState state) =>
         state switch

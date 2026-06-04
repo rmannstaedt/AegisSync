@@ -247,6 +247,36 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_TreatsFinalizingAsActiveWork()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 0,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 1,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            Finalizing: 1);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal(1, vm.CompletedActions);
+        Assert.Equal(1, vm.ActiveActions);
+        Assert.Equal(0, vm.PendingActions);
+        Assert.Contains("Finishing=1", vm.PipelineText);
+    }
+
+    [Fact]
     public async Task Load_FormatsStaleTransferProgressAsIdleWithUnknownEta()
     {
         var client = new FakeMasterControlClient();
@@ -453,6 +483,40 @@ public sealed class JobDetailsViewModelTests
         Assert.Single(vm.LiveFileEvents);
         Assert.Equal(ActionState.Finalized, vm.LiveFileEvents[0].ToState);
         Assert.Contains("[Photos] done", vm.LatestActivityText);
+    }
+
+    [Fact]
+    public async Task LoadGroup_AggregatesFinalizingChildStatus()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Running, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", @"H:\Jobs", "docs", "Docs", JobStatus.Completed, null, Now)
+            ]));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 2, Approved: 0, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false, Finalizing: 1);
+        client.JobStatuses["child-2"] = new JobStatusDto(
+            "child-2", JobStatus.Completed, Now, Now,
+            TotalActions: 1, Approved: 0, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group-1");
+
+        Assert.Equal(1, vm.CompletedActions);
+        Assert.Equal(1, vm.ActiveActions);
+        Assert.Equal(1, vm.PendingActions);
+        Assert.Contains("Finishing=1", vm.PipelineText);
     }
 
     [Fact]

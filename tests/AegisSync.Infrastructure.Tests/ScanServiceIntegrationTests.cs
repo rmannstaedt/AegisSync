@@ -103,6 +103,43 @@ public sealed class ScanServiceIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task LocalEndpointPreparationWorker_RealDirectory_MatchesDirectScan()
+    {
+        _dir.CreateFile(@"files\alpha.txt", "hello");
+        _dir.CreateFile(@"files\sub\beta.txt", "world");
+        var directPath = _dir.ManifestPath("direct.jsonl");
+        var endpointPath = _dir.ManifestPath("endpoint.jsonl");
+        var scan = BuildService();
+        var worker = new LocalEndpointPreparationWorker(BuildService(), new SystemClock());
+
+        await scan.ScanAsync(new ScanRequest(
+            RootPath: FilesRoot,
+            OutputPath: directPath,
+            FolderPairId: "pair-1",
+            RunId: "op-prep-1",
+            ComputeHash: true));
+        var result = await worker.PrepareAsync(
+            new EndpointPreparationRequest(
+                EndpointOperationId.Parse("op-prep-1"),
+                EndpointIdentity.Parse("firebird"),
+                EndpointSide.Left,
+                FolderPairId: "pair-1",
+                RootPath: FilesRoot,
+                Hash: true,
+                AllowMissingAsEmpty: false),
+            endpointPath);
+
+        var direct = await new JsonlManifestReader().ReadAsync(directPath);
+        var endpoint = await new JsonlManifestReader().ReadAsync(endpointPath);
+
+        Assert.Equal(direct.Entries.Count, result.FileCount);
+        Assert.Equal(direct.Entries.Sum(e => e.SizeBytes), result.TotalBytes);
+        Assert.Equal(
+            direct.Entries.Select(e => (e.RelativePath.Value, e.SizeBytes, e.Checksum)).ToArray(),
+            endpoint.Entries.Select(e => (e.RelativePath.Value, e.SizeBytes, e.Checksum)).ToArray());
+    }
+
+    [Fact]
     public async Task ScanAsync_RerunsProduceSameFileEntries_ModuloHeaderTimestamp()
     {
         _dir.CreateFile(@"files\one.txt", "one");

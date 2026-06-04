@@ -15,12 +15,14 @@ focused on current and future work.
 
 Current steering update, 2026-06-04:
 
-- The active implementation plan is
-  `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`.
-- That plan is the next work to run. It refactors the current `master` role into an Orchestrator
-  plus two symmetric Endpoints: one for FIREBIRD-local roots and one for AEGIS-local roots.
-- The current code still exposes `master` and `endpoint` service roles. Treat `master` as the
-  current implementation name and `Orchestrator` as the durable steering direction.
+- The Orchestrator + two Endpoint topology refactor is implemented and completed under
+  `.ai/implementation-plans/completed/2026-06-04-orchestrator-two-endpoint-topology-plan.md`.
+- The service host now exposes `orchestrator` and `endpoint` roles. `master` remains a compatibility
+  alias for current CLI, service, HTTP/class-name, and ready-marker surfaces.
+- The refactor introduced FIREBIRD/AEGIS endpoint launch profiles, endpoint preparation contracts,
+  validated endpoint manifest import, and endpoint-symmetric execution contracts. The primary
+  service-host submit path still uses the compatibility staged executor until the next execution
+  integration slice.
 - Older active plans for master/endpoint preparation parallelization and live-progress projection
   were moved to `superseded/`; carry forward only their useful characterization/projection notes.
 
@@ -34,9 +36,9 @@ Strategy:
 1. Preserve the verified one-way synchronization core before expanding sync modes.
 2. Keep the WPF UI as a control surface; long-running work stays in the Orchestrator and Endpoint
    services.
-3. Run the Orchestrator + two Endpoint topology refactor before adding more master-specific
-   preparation, progress, or execution scheduling work.
-4. Split the current FIREBIRD master role into:
+3. Build future preparation, progress, and execution scheduling work on the Orchestrator + two
+   Endpoint topology instead of adding new master-specific behavior.
+4. Preserve the split of the former FIREBIRD master role into:
    - an Orchestrator that owns policy, approvals, durable job state, safety gates, progress
      aggregation, recovery, and reports;
    - a FIREBIRD Endpoint that owns FIREBIRD-local file stats, enumeration, hashing, and source-side
@@ -61,9 +63,8 @@ resume/recovery, explicit plan review, endpoint-local verification, and conserva
 - `AegisSync.Presentation` contains ViewModels and presentation state and has no WPF dependencies.
 - The WPF UI never performs transfer, hashing, verification, endpoint finalization, durable job
   execution, or resume logic.
-- The current `master` service role owns approved job execution, transfer, job state, resume, and
-  coordination. The active topology refactor will split that role into Orchestrator ownership plus
-  FIREBIRD Endpoint-local file work.
+- The current Orchestrator service owns approved job execution, transfer coordination, job state,
+  resume, and coordination. The `master` role name remains a compatibility alias.
 - The Orchestrator owns sync policy, approvals, durable job state, safety gates, progress
   aggregation, recovery, and reports.
 - Endpoint services do not decide sync policy and must not execute arbitrary commands.
@@ -103,8 +104,8 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 | 3 | Implemented | Profiles, preflight, durable job store/event log, local verified execution, Markdown/JSON reports. | None for this phase. |
 | 4 | Implemented | Single-file staged payloads, ready markers, endpoint processing, endpoint result artifacts; later hardening added signed markers and optional restricted-path policy. | None for this phase. |
 | 5 | Implemented | Whole-plan staged execution, endpoint drain loop, per-action events, verification/failure report fields. | None for this phase. |
-| 6 | Implemented in current topology | `AegisSync.Service` master/endpoint roles, file-based submit queue, `submit`, `status`, console-host smoke coverage. | Orchestrator role naming and symmetric endpoint topology are now the active refactor. Windows-service installation remains Phase 14. |
-| 7 | Implemented in current topology | Job-level resume, master recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Recovery/reconciliation must be migrated to Orchestrator + two Endpoints during the active topology refactor. Master-side stale staged-payload reaper is deferred until reverse-direction staging exists. |
+| 6 | Implemented | `AegisSync.Service` orchestrator/endpoint roles, `master` compatibility alias, file-based submit queue, `submit`, `status`, console-host smoke coverage. | Windows-service installation remains Phase 14. |
+| 7 | Implemented in compatibility path | Job-level resume, orchestrator/master compatibility recovery/reconciliation, endpoint recovery/abandoned records, abandoned CLI inspection. | Orchestrator-side stale staged-payload reaper is deferred until reverse-direction staging exists. |
 | 8 | Implemented | WPF shell, Presentation ViewModels, loopback HTTP control channel, jobs/reports/job-definition surfaces, pause/resume/cancel. | Production deployment polish remains Phase 14. |
 | 8.1 | Implemented | Wizard scan/plan/preflight/profile-backed definition endpoints and WPF wizard/definition editing integration. | Older synchronous endpoints remain for compatibility. |
 | 8.5 | Implemented for current product surface | Durable wizard tasks, startup cleanup, task cancellation/status, per-file approval, grouped submission, retained task inspection, required named jobs, rerun-from-previous-job loading, safe task IDs, service-lifetime task draining, and reference-aware scratch cleanup. | Long-term report retention remains Phase 14. |
@@ -113,7 +114,7 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 | 9 | Implemented | Deep verification service, CLI/WPF deep verification, durable wizard-task orchestration, Markdown/JSON deep-audit reports, focused tests, and opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains later work. |
 | 9.1 | Implemented for current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, current and one-minute throughput, cautious structured ETA, paused ETA display, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
 | 9.2 | Implemented for current copy-action safety | Application-owned destination-space proof runs in preflight, CLI `execute`, and master submit processing. It models per-volume staging peaks, the configured post-step free-space buffer (1 MB by default), ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing for destinations that do not yet exist. | Execution still preserves reviewed action order. Plans that are safe only if actions are reordered are blocked until reordered execution can be reviewed and applied. Delete/quarantine/rename space-release cases await those action phases. |
-| 9.3 | Outstanding, rescoped by active topology refactor | Current staged executor is sequential and waits for endpoint verification/finalization before starting the next copy. | Do not implement the old master-overlap model directly. Revisit bounded execution after Orchestrator + endpoint-symmetric execution contracts are in place. |
+| 9.3 | Outstanding, ready to revisit after topology refactor closure | Current staged executor is sequential and waits for endpoint verification/finalization before starting the next copy. Endpoint-symmetric execution contracts now exist. | Integrate bounded execution through Orchestrator-owned scheduling and endpoint-symmetric contracts, not the old master-overlap model. |
 | 10 | Outstanding | Preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 10.5 | Outstanding | `DeletePolicy` has forward-compatible values, but copy/update, audit/report, and mirror cleanup semantics are not cleanly separated yet. | Add Mirror left to right planning, reviewed destination-only cleanup actions, execution, reports, UI/CLI controls, and tests; align copy left-to-right so destination-only items are outside normal run work. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |
@@ -123,16 +124,14 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 
 ## 6. Current outstanding action order
 
-1. Run `.ai/implementation-plans/active/2026-06-04-orchestrator-two-endpoint-topology-plan.md`.
-   This is the current top-level architecture refactor and should be the only active plan unless
-   the user explicitly introduces another one.
+1. Start the next Phase 9.3 execution-integration plan only after explicit user approval.
 2. Keep deferred Phase 8.6 safety follow-ups queued until prerequisite surfaces exist:
    delete-wave detection and scheduled-job guard coverage.
 3. Finish remaining Phase 9.2 execution-order polish as Orchestrator-owned work: expose and apply
    a reviewable reordered schedule for plans that require approved space-releasing work before
    later copies.
-4. Revisit Phase 9.3 bounded staged execution only after the Orchestrator + endpoint-symmetric
-   execution contract is defined and tested.
+4. Revisit Phase 9.3 bounded staged execution using the Orchestrator-owned scheduler and the
+   endpoint-symmetric execution contracts introduced by the topology refactor.
 5. Implement Phase 10 quarantine and rename-incoming execution paths, CLI/WPF controls, reports,
    and tests.
 6. Implement Phase 10.5 Mirror left to right so destination-only files/folders can be explicitly

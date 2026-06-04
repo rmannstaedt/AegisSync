@@ -9,6 +9,8 @@ public sealed class WizardPair
     public string DisplayName { get; init; } = "Pair 1";
     public string LeftPath { get; init; } = "";
     public string RightPath { get; init; } = "";
+    public string? LeftEndpointId { get; init; }
+    public string? RightEndpointId { get; init; }
     public SyncMode SyncMode { get; init; } = SyncMode.OneWayLeftToRight;
     public CompareMode CompareMode { get; init; } = CompareMode.Checksum;
     public string? ProfilePath { get; init; }   // null = ad-hoc pair, not from a saved profile
@@ -383,6 +385,8 @@ public partial class FolderPairsStepViewModel : ObservableObject
             DisplayName = string.IsNullOrWhiteSpace(pair.DisplayName) ? pair.Id : pair.DisplayName,
             LeftPath = CleanPathText(pair.LeftPath) ?? "",
             RightPath = CleanPathText(pair.RightPath) ?? "",
+            LeftEndpointId = pair.LeftEndpointId,
+            RightEndpointId = pair.RightEndpointId,
             ProfilePath = summary.Path,
             SyncMode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var sm) ? sm : SyncMode.OneWayLeftToRight,
             CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var cm) ? cm : CompareMode.Checksum
@@ -408,7 +412,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
 
 public partial class PreflightStepViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
 
     public ObservableCollection<PreflightIssueDto> Issues { get; } = [];
 
@@ -421,7 +425,7 @@ public partial class PreflightStepViewModel : ObservableObject
     [ObservableProperty]
     private bool _hasRun;
 
-    public PreflightStepViewModel(IMasterControlClient client) => _client = client;
+    public PreflightStepViewModel(IOrchestratorControlClient client) => _client = client;
 
     public int ErrorCount => Issues.Count(i => string.Equals(i.Severity, "Error", StringComparison.OrdinalIgnoreCase));
     public int WarningCount => Issues.Count(i => string.Equals(i.Severity, "Warning", StringComparison.OrdinalIgnoreCase));
@@ -599,7 +603,7 @@ public partial class CompareStepViewModel : ObservableObject
     private static readonly TimeSpan TextRenderInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan MinimumIndeterminateProgressDuration = TimeSpan.FromSeconds(2);
 
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly object _activeTaskGate = new();
     private readonly object _progressUpdateGate = new();
     private readonly HashSet<string> _activeTaskIds = new(StringComparer.Ordinal);
@@ -649,7 +653,7 @@ public partial class CompareStepViewModel : ObservableObject
     [ObservableProperty]
     private PlanResultDto? _planResult;
 
-    public CompareStepViewModel(IMasterControlClient client) => _client = client;
+    public CompareStepViewModel(IOrchestratorControlClient client) => _client = client;
 
     public bool HasResult => PlanResult is not null;
     public bool HasNoActions => PlanResult is not null && PlanResult.TotalActions == 0;

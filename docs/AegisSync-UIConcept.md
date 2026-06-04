@@ -14,8 +14,8 @@ rules fit together as a user experience.
 The UI is a control surface. It controls and observes jobs, but it does not perform long-running
 transfer, hashing, verification, endpoint finalization, durable job execution, or resume logic.
 
-The FIREBIRD master service owns durable job state and approved execution. The UI may close at any
-time without cancelling service-owned work. Reopening the UI reconnects to the master service and
+The orchestrator service owns durable job state and approved execution. The UI may close at any
+time without cancelling service-owned work. Reopening the UI reconnects to the orchestrator service and
 shows current service/job state.
 
 ## 3. Primary window model
@@ -51,7 +51,7 @@ plan, and deep-verification preparation work runs as durable wizard tasks so the
 cancel, and display activity without owning the work.
 
 The plan review page is the final review surface. There is no separate user-facing Submit page in
-the primary WPF flow. Pressing `Run` submits the reviewed plan artifacts to the master service and
+the primary WPF flow. Pressing `Run` submits the reviewed plan artifacts to the orchestrator service and
 navigates back to Jobs with the new run selected.
 
 The focused run shell treats the main window title-bar close button as navigation back to Jobs
@@ -103,7 +103,7 @@ clear explanation.
 
 ## 6. Plan editing
 
-Plan editing is limited to safe choices exposed by the Application/master-service workflow:
+Plan editing is limited to safe choices exposed by the Application/orchestrator workflow:
 
 - process/approve an action;
 - ignore/skip an action;
@@ -124,7 +124,7 @@ Run details show:
 - workflow stage;
 - action counts and byte progress;
 - current and last-minute copy/verify throughput;
-- cautious ETA supplied by Application/master-service code;
+- cautious ETA supplied by Application/orchestrator code;
 - latest activity;
 - per-action rows when useful;
 - pause/resume/cancel availability;
@@ -157,7 +157,7 @@ The cleanup UI must:
 - block clearing while active wizard tasks would make cleanup unsafe;
 - refresh the preview automatically after a successful clear.
 
-The reset areas are defined by the master service and Application cleanup model. The WPF UI displays
+The reset areas are defined by the orchestrator service and Application cleanup model. The WPF UI displays
 the preview and sends the selected area kinds back to the master; it does not decide filesystem
 cleanup policy.
 

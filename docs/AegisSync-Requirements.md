@@ -17,8 +17,8 @@ Two-way synchronization is later-stage and shall require stored baseline state.
 The application shall include:
 
 - WPF GUI for normal use.
-- FIREBIRD-side master service for durable job execution and transfer control.
-- Endpoint service on AEGIS for local verification and finalization.
+- Orchestrator service for durable job execution, transfer coordination, safety gates, progress, and reports.
+- Endpoint services on FIREBIRD and AEGIS for local file preparation, hashing, verification, and finalization.
 - CLI functionality for testing, automation, and troubleshooting.
 
 ## 3. Terminology
@@ -30,9 +30,11 @@ The application shall include:
 - **Manifest**: durable file-state record produced by scanning and optionally hashing files.
 - **Sync Plan**: generated, reviewable list of proposed actions.
 - **Sync Job**: durable execution instance created from an approved sync plan.
-- **Master Service**: FIREBIRD-side service that owns job execution, file transfer, durable job state, resume behavior, and endpoint coordination.
+- **Orchestrator Service**: FIREBIRD-side service that owns sync policy, approved job execution,
+  durable job state, safety gates, progress aggregation, resume behavior, reports, and endpoint
+  coordination. The current service host still accepts `master` as a compatibility alias.
 - **Endpoint Service**: endpoint machine service that processes controlled job files from a trusted
-  master, optionally enforces restricted path roots, hashes local files, verifies staged payloads,
+  orchestrator/master compatibility authority, optionally enforces restricted path roots, hashes local files, verifies staged payloads,
   finalizes files, and writes result artifacts.
 - **Verification**: post-sync checksum calculation and comparison proving whether synchronized files match by content.
 
@@ -150,7 +152,7 @@ incrementing the integer until a free filename is found. The GUI shall not label
 
 ### FR-020 — Sync execution stage
 
-AegisSync shall execute only approved actions from the sync plan. Approved actions shall be executed by the FIREBIRD-side master service,
+AegisSync shall execute only approved actions from the sync plan. Approved actions shall be executed by the orchestrator service,
 not by the WPF UI process.
 
 ### FR-021 — Plan revalidation
@@ -231,7 +233,7 @@ and return job status. The endpoint service shall not support arbitrary command 
 
 ### FR-036 — Endpoint trust and optional path restrictions
 
-Each endpoint service shall accept work only from its configured trusted master/pairing mechanism.
+Each endpoint service shall accept work only from its configured trusted orchestrator/master compatibility pairing mechanism.
 Optional restricted-path mode may additionally constrain permitted local roots. Jobs failing endpoint
 trust or optional restricted-path policy shall fail before destination I/O.
 
@@ -249,15 +251,17 @@ AegisSync shall record errors per file/action where possible rather than abortin
 AegisSync should be able to generate a follow-up repair plan for failed or mismatched files.
 This may be implemented after the initial verified sync workflow.
 
-### FR-040 — FIREBIRD master service
+### FR-040 — Orchestrator service
 
-AegisSync shall include a master service intended to run on FIREBIRD. It shall own durable job execution, execute approved plans,
-perform file transfers, coordinate with endpoint services, support pause/resume/cancel/retry,
-and continue or resume independently of the UI process.
+AegisSync shall include an orchestrator service intended to run on FIREBIRD. It shall own durable
+job execution, execute approved plans, coordinate transfers and endpoint work, enforce safety
+gates, aggregate progress, support pause/resume/cancel/retry, and continue or resume independently
+of the UI process. The `master` role name remains a compatibility alias until older artifacts and
+APIs are retired.
 
 ### FR-041 — UI-to-service control
 
-The WPF UI shall control and monitor the FIREBIRD master service through a local control channel. It shall be able to submit approved plans,
+The WPF UI shall control and monitor the orchestrator service through a local control channel. It shall be able to submit approved plans,
 start jobs, pause/resume/cancel jobs, retry failed actions where supported, and display job status.
 
 ### FR-042 — Destination-volume staging
@@ -266,12 +270,12 @@ AegisSync shall stage large payload files on the same volume as the final destin
 
 ### FR-043 — Source hash during transfer
 
-When the master service reads a source file for transfer, it shall compute the source hash during the transfer where practical.
+When the orchestrator/master compatibility executor reads a source file for transfer, it shall compute the source hash during the transfer where practical.
 The system shall still verify the received/staged file by hashing it locally on the destination endpoint before finalization.
 
 ### FR-044 — Ready marker protocol
 
-The master service shall create a ready marker only after a staged payload has been completely written and closed.
+The orchestrator/master compatibility executor shall create a ready marker only after a staged payload has been completely written and closed.
 The endpoint service shall process staged payloads only when a valid ready marker exists.
 
 ### FR-045 — Endpoint verification and finalization
@@ -291,7 +295,7 @@ Partial-file resume is not required for initial versions.
 
 ### FR-048 — Persistent action state
 
-The master service shall persist per-action state transitions so a job can be reconstructed after service or machine restart.
+The orchestrator service shall persist per-action state transitions so a job can be reconstructed after service or machine restart.
 
 ### FR-049 — Staging-only remote write access
 
@@ -305,21 +309,21 @@ overwrite waves, delete waves, extension-change waves, or timestamp-change waves
 shall be blocked or escalated for explicit human/operator approval. Scheduled jobs shall obey the
 same guard.
 
-Implemented guard thresholds shall be user/operator-configurable through master runtime
+Implemented guard thresholds shall be user/operator-configurable through orchestrator runtime
 configuration. A value of `0` shall intentionally disable that specific suspicious-plan guard field
 or threshold. Other invalid threshold values shall be rejected rather than silently weakening the
 guard.
 
 ### FR-051 — Failed submission durability
 
-File-based master submissions that fail before execution shall leave durable, inactive artifacts.
+File-based orchestrator submissions that fail before execution shall leave durable, inactive artifacts.
 If the request and plan can be read safely, AegisSync should create a normal failed job artifact.
 If the claim cannot be read or required identifiers/paths are unsafe, AegisSync should move it to a
 failed-submissions folder with failure metadata.
 
 ### FR-052 — Live progress and ETA
 
-The master/Application execution path shall expose a UI-neutral live progress snapshot with action
+The orchestrator/Application execution path shall expose a UI-neutral live progress snapshot with action
 counts, copy bytes, verification bytes, current throughput, recent average throughput, and cautious
 ETA where calculable. The ETA shall be honest about low-confidence samples and shall match the
 current execution model.
@@ -330,7 +334,7 @@ AegisSync shall provide an explicit setup-data cleanup workflow for development,
 operational reset scenarios. Before deleting anything, the workflow shall preview the reset areas
 and exact files/folders to be removed.
 
-The cleanup model shall distinguish submit queue records, master job/run history, wizard scratch
+The cleanup model shall distinguish submit queue records, orchestrator job/run history, wizard scratch
 artifacts, endpoint job/result artifacts, saved profile/job-definition files, and deep-verification
 reports. Cleanup shall remove only AegisSync-owned artifacts or marker-proven owned-root contents; it
 shall not remove user source or destination folders. Active wizard tasks shall block cleanup when
@@ -374,14 +378,14 @@ The GUI shall allow safe editing of actions as described in FR-018.
 ### GUI-007 — Sync control
 
 The GUI shall provide clear commands to run/start, pause, resume, cancel, and retry sync jobs
-through the master service. Internal submission artifacts may exist, but the primary user-facing
+through the orchestrator service. Internal submission artifacts may exist, but the primary user-facing
 command for an approved plan should be `Run`.
 
 ### GUI-008 — Verification progress
 
 The GUI shall show verification progress after sync execution.
 
-It should display the master-provided copy/verification throughput and cautious ETA without owning
+It should display the orchestrator-provided copy/verification throughput and cautious ETA without owning
 the calculation.
 
 ### GUI-009 — Report access
@@ -395,7 +399,7 @@ replacement without quarantine, and suspicious mass-change batches.
 
 ### GUI-011 — Service status
 
-The GUI shall display FIREBIRD master service status and relevant endpoint service availability.
+The GUI shall display orchestrator service status and relevant endpoint service availability.
 
 ### GUI-012 — Clear setup
 
@@ -406,9 +410,9 @@ automatically.
 
 ### GUI-013 — Configuration
 
-The GUI shall expose a `Configuration` surface from the gear menu for master runtime safety policy,
+The GUI shall expose a `Configuration` surface from the gear menu for orchestrator runtime safety policy,
 including suspicious-plan thresholds and the destination free-space buffer. The GUI shall save these
-settings through the master service so displayed plan-review warnings and master submission blocking
+settings through the orchestrator service so displayed plan-review warnings and orchestrator submission blocking
 use the same values. Suspicious-plan guard tooltips shall state that `0 = disabled`; the
 destination-space buffer shall state that `0` removes only the extra buffer and does not disable
 space proof.
@@ -448,15 +452,15 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 - **DR-003** — Sync plans are stored durably, recommended as JSON.
 - **DR-004** — Reports are saved automatically after each run.
 - **DR-005** — Two-way synchronization stores baseline state.
-- **DR-006** — Master service stores durable job/action state using JSON and JSON Lines where practical.
+- **DR-006** — Orchestrator service stores durable job/action state using JSON and JSON Lines where practical.
 - **DR-007** — Endpoint services write completed and failed result artifacts in inspectable formats.
-- **DR-008** — Failed master submissions are preserved as failed job artifacts or
+- **DR-008** — Failed orchestrator submissions are preserved as failed job artifacts or
   `failed-submissions` records when no job artifact can be safely created.
 
 ## 9. Safety requirements
 
 - **SR-001** — Endpoint service shall not execute arbitrary files or commands supplied by another machine.
-- **SR-002** — Endpoint service shall reject work that is not authorized by the configured trusted master/pairing mechanism.
+- **SR-002** — Endpoint service shall reject work that is not authorized by the configured trusted orchestrator/master compatibility pairing mechanism.
 - **SR-003** — Files or folders shall not be deleted without explicit user configuration or user action.
 - **SR-004** — In one-way sync, the authoritative side shall not be modified.
 - **SR-005** — Conflicts shall be surfaced and not silently resolved in two-way mode.
@@ -476,8 +480,8 @@ A first useful one-way version is acceptable when it can:
 3. Compare by file size plus modified timestamp.
 4. Generate a reviewable sync plan.
 5. Allow the user to skip selected actions.
-6. Submit the approved plan to the FIREBIRD master service.
-7. Copy missing files from left to right through the master service.
+6. Submit the approved plan to the orchestrator service.
+7. Copy missing files from left to right through orchestrator-owned execution.
 8. Replace changed files on the right side through staged transfer and endpoint finalization.
 9. Leave right-only files outside the copy/update run.
 10. Verify copied/replaced files using checksums.
@@ -489,5 +493,5 @@ A first endpoint-assisted version additionally:
 1. Submits verification/finalization jobs to an endpoint job folder.
 2. Has the endpoint service calculate checksums locally.
 3. Has the endpoint service finalize verified staged files locally.
-4. Returns result artifacts to the master service.
+4. Returns result artifacts to the orchestrator service.
 5. Completes verification without reading all target file contents across the network.

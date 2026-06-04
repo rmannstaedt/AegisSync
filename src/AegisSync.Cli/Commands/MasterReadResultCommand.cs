@@ -2,7 +2,7 @@ namespace AegisSync.Cli.Commands;
 
 public static class MasterReadResultCommand
 {
-    public static Command Build()
+    public static Command Build(string roleLabel = "Master role")
     {
         var jobsOption = new Option<string>("--jobs", [])
         {
@@ -21,7 +21,7 @@ public static class MasterReadResultCommand
         };
 
         var cmd = new Command("read-result",
-            "Master role: read the endpoint's result or failure file for a given (run-id, action-id).");
+            $"{roleLabel}: read the endpoint's result or failure file for a given (run-id, action-id).");
         cmd.Add(jobsOption);
         cmd.Add(runIdOption);
         cmd.Add(actionOption);

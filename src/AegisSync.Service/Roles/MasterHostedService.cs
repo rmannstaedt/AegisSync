@@ -43,14 +43,14 @@ public sealed class MasterHostedService : BackgroundService
     private readonly MasterServiceOptions _options;
     private readonly FileSubmitQueue _submitQueue;
     private readonly MasterPlanSubmissionService _submissionService;
-    private readonly MasterJobRecoveryService _recoveryService;
+    private readonly OrchestratorJobRecoveryService _recoveryService;
     private readonly IJobStore _jobStore;
 
     public MasterHostedService(
         MasterServiceOptions options,
         FileSubmitQueue submitQueue,
         MasterPlanSubmissionService submissionService,
-        MasterJobRecoveryService recoveryService,
+        OrchestratorJobRecoveryService recoveryService,
         IJobStore jobStore)
     {
         _options = options;

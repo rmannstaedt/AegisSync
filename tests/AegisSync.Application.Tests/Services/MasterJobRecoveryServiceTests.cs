@@ -3,6 +3,7 @@ namespace AegisSync.Application.Tests;
 public sealed class MasterJobRecoveryServiceTests
 {
     private const string Jobs = @"H:\AegisSyncJobs";
+    private const string SourceEndpointJobs = @"F:\AegisSyncJobs";
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -90,6 +91,46 @@ public sealed class MasterJobRecoveryServiceTests
         var log = ((FakeActionEventLog)job.EventLog).Events;
         Assert.Contains(log, e => e.ToState == ActionState.Finalized &&
             (e.Message ?? "").Contains("Reconciled"));
+    }
+
+    [Fact]
+    public async Task RecoverAsync_ReconcilesEndpointResultFromSecondEndpointRoot()
+    {
+        var store = new InMemoryJobStore();
+        var job = await store.SeedJobAsync("run-1", JobStatus.Running, "act-0001");
+
+        var fs = new FakeFileSystem();
+        var resultWriter = new FakeEndpointResultWriter(fs);
+        await resultWriter.WriteResultAsync(new EndpointResult
+        {
+            RunId = "run-1",
+            ActionId = "act-0001",
+            Status = EndpointResultStatus.Succeeded,
+            CompletedAt = Now,
+            ExpectedChecksum = "abc",
+            ActualChecksum = "abc"
+        }, EndpointJobLayout.CompletedResultPath(SourceEndpointJobs, "run-1", "act-0001"));
+
+        var executor = new RecordingInnerExecutor();
+        var reconcile = new OrchestratorJobReconciliationService(
+            new FakeEndpointResultReader(resultWriter),
+            new FakeAbandonedRecordReader(),
+            new FakeClock(Now));
+
+        var svc = new OrchestratorJobRecoveryService(
+            store,
+            executor,
+            reconcile,
+            new ReportBuilder(new FakeClock(Now)),
+            new RecoveryFakeMarkdownReportWriter(),
+            new RecoveryFakeJsonReportWriter());
+
+        await svc.RecoverAsync(Jobs, [Jobs, SourceEndpointJobs]);
+
+        var log = ((FakeActionEventLog)job.EventLog).Events;
+        Assert.Contains(log, e =>
+            e.ToState == ActionState.Finalized &&
+            e.Details?["endpointJobsFolder"] == SourceEndpointJobs);
     }
 
     [Fact]

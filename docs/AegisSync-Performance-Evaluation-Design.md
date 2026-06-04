@@ -48,7 +48,7 @@ This design covers two levels of work.
 The first implementation covers:
 
 - lightweight live byte sampling during copy and hash loops,
-- per-run progress snapshots owned by the Application/master-service layer,
+- per-run progress snapshots owned by the Application/orchestrator layer,
 - current MB/s for the active phase,
 - rolling one-minute average MB/s,
 - ETA calculation with honest `estimating...` states,
@@ -504,11 +504,11 @@ public sealed record SyncProgressSnapshot(
 This model can be displayed by:
 
 - CLI,
-- master service status endpoint,
+- orchestrator service status endpoint,
 - WPF UI,
 - report writer.
 
-The model should be produced by Application/master-service code, not by WPF. WPF should not parse action-event messages to reconstruct progress. The service has the plan, action sizes, current states, timestamps, and live byte counters, so it is the correct owner of ETA and rate calculation.
+The model should be produced by Application/orchestrator code, not by WPF. WPF should not parse action-event messages to reconstruct progress. The service has the plan, action sizes, current states, timestamps, and live byte counters, so it is the correct owner of ETA and rate calculation.
 
 For grouped multi-folder-pair runs, the master/UI may aggregate child snapshots by summing actions and bytes while preserving per-child phase context for details. If one child is copying and another is verifying, the display should avoid pretending there is a single precise bottleneck.
 
@@ -842,7 +842,7 @@ Add `SyncProgressSnapshot` with files, bytes, phase, current rate, one-minute av
 
 Deliverable:
 
-- master service can expose useful progress during execution.
+- orchestrator service can expose useful progress during execution.
 
 ### Phase C — WPF Execution Display
 

@@ -12,13 +12,13 @@ namespace AegisSync.Application;
 //
 // Synthesis is idempotent: if the action's current replay state is already terminal it is left
 // alone (avoiding duplicate events on repeated startup recoveries).
-public sealed class MasterJobReconciliationService
+public class OrchestratorJobReconciliationService
 {
     private readonly IEndpointResultReader _resultReader;
     private readonly IAbandonedRecordReader _abandonedReader;
     private readonly IClock _clock;
 
-    public MasterJobReconciliationService(
+    public OrchestratorJobReconciliationService(
         IEndpointResultReader resultReader,
         IAbandonedRecordReader abandonedReader,
         IClock clock)
@@ -31,8 +31,19 @@ public sealed class MasterJobReconciliationService
     public async Task<ReconciliationOutcome> ReconcileAsync(
         JobHandle job,
         string endpointJobsFolder,
+        CancellationToken cancellationToken = default) =>
+        await ReconcileAsync(job, [endpointJobsFolder], cancellationToken);
+
+    public async Task<ReconciliationOutcome> ReconcileAsync(
+        JobHandle job,
+        IReadOnlyList<string> endpointJobsFolders,
         CancellationToken cancellationToken = default)
     {
+        var roots = endpointJobsFolders
+            .Where(root => !string.IsNullOrWhiteSpace(root))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
         var currentStates = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         var stateByActionId = currentStates.ToDictionary(s => s.ActionId);
 
@@ -50,56 +61,56 @@ public sealed class MasterJobReconciliationService
 
             // Abandoned wins over failed wins over completed: any abandonment record means the
             // endpoint declared the work item untrustworthy, regardless of intermediate state.
-            var abandonedPath = EndpointJobLayout.AbandonedRecordPath(endpointJobsFolder, job.RunId, action.ActionId);
-            var abandoned = await _abandonedReader.TryReadAsync(abandonedPath, cancellationToken);
+            var abandoned = await FindAbandonedAsync(roots, job.RunId, action.ActionId, cancellationToken);
             if (abandoned is not null)
             {
                 await AppendAsync(job, action.ActionId, current.State, ActionState.Failed,
-                    $"Reconciled from endpoint abandoned record ({abandoned.Reason}).",
+                    $"Reconciled from endpoint abandoned record ({abandoned.Record.Reason}).",
                     new Dictionary<string, string>
                     {
                         ["source"] = "endpoint-abandoned",
-                        ["abandonReason"] = abandoned.Reason.ToString(),
-                        ["abandonedAt"] = abandoned.ObservedAt.ToString("O")
+                        ["endpointJobsFolder"] = abandoned.EndpointJobsFolder,
+                        ["abandonReason"] = abandoned.Record.Reason.ToString(),
+                        ["abandonedAt"] = abandoned.Record.ObservedAt.ToString("O")
                     },
                     cancellationToken);
                 synthesized++;
                 continue;
             }
 
-            var failurePath = EndpointJobLayout.FailedFailurePath(endpointJobsFolder, job.RunId, action.ActionId);
-            var failure = await _resultReader.TryReadFailureAsync(failurePath, cancellationToken);
+            var failure = await FindFailureAsync(roots, job.RunId, action.ActionId, cancellationToken);
             if (failure is not null)
             {
-                var toState = string.Equals(failure.FailureStage, "EndpointHashMismatch", StringComparison.Ordinal)
+                var toState = string.Equals(failure.Record.FailureStage, "EndpointHashMismatch", StringComparison.Ordinal)
                     ? ActionState.DestinationVerificationFailed
                     : ActionState.Failed;
                 await AppendAsync(job, action.ActionId, current.State, toState,
-                    $"Reconciled from endpoint failure ({failure.FailureStage}).",
+                    $"Reconciled from endpoint failure ({failure.Record.FailureStage}).",
                     new Dictionary<string, string>
                     {
                         ["source"] = "endpoint-failed",
-                        ["failureStage"] = failure.FailureStage ?? "",
-                        ["actualHash"] = failure.ActualChecksum ?? "",
-                        ["expectedHash"] = failure.ExpectedChecksum ?? "",
-                        ["failedPayloadPath"] = EndpointJobLayout.FailedPayloadPath(endpointJobsFolder, job.RunId, action.ActionId)
+                        ["endpointJobsFolder"] = failure.EndpointJobsFolder,
+                        ["failureStage"] = failure.Record.FailureStage ?? "",
+                        ["actualHash"] = failure.Record.ActualChecksum ?? "",
+                        ["expectedHash"] = failure.Record.ExpectedChecksum ?? "",
+                        ["failedPayloadPath"] = EndpointJobLayout.FailedPayloadPath(failure.EndpointJobsFolder, job.RunId, action.ActionId)
                     },
                     cancellationToken);
                 synthesized++;
                 continue;
             }
 
-            var resultPath = EndpointJobLayout.CompletedResultPath(endpointJobsFolder, job.RunId, action.ActionId);
-            var result = await _resultReader.TryReadResultAsync(resultPath, cancellationToken);
-            if (result is not null && result.Status == EndpointResultStatus.Succeeded)
+            var result = await FindCompletedAsync(roots, job.RunId, action.ActionId, cancellationToken);
+            if (result is not null)
             {
                 await AppendAsync(job, action.ActionId, current.State, ActionState.Finalized,
                     "Reconciled from endpoint completed result.",
                     new Dictionary<string, string>
                     {
                         ["source"] = "endpoint-completed",
-                        ["actualHash"] = result.ActualChecksum ?? "",
-                        ["expectedHash"] = result.ExpectedChecksum ?? ""
+                        ["endpointJobsFolder"] = result.EndpointJobsFolder,
+                        ["actualHash"] = result.Record.ActualChecksum ?? "",
+                        ["expectedHash"] = result.Record.ExpectedChecksum ?? ""
                     },
                     cancellationToken);
                 synthesized++;
@@ -123,6 +134,72 @@ public sealed class MasterJobReconciliationService
             Message = message,
             Details = details
         }, ct);
+
+    private async Task<EndpointAbandonedArtifact?> FindAbandonedAsync(
+        IReadOnlyList<string> endpointJobsFolders,
+        string runId,
+        string actionId,
+        CancellationToken ct)
+    {
+        foreach (var root in endpointJobsFolders)
+        {
+            var path = EndpointJobLayout.AbandonedRecordPath(root, runId, actionId);
+            var record = await _abandonedReader.TryReadAsync(path, ct);
+            if (record is not null)
+                return new EndpointAbandonedArtifact(root, record);
+        }
+
+        return null;
+    }
+
+    private async Task<EndpointFailureArtifact?> FindFailureAsync(
+        IReadOnlyList<string> endpointJobsFolders,
+        string runId,
+        string actionId,
+        CancellationToken ct)
+    {
+        foreach (var root in endpointJobsFolders)
+        {
+            var path = EndpointJobLayout.FailedFailurePath(root, runId, actionId);
+            var record = await _resultReader.TryReadFailureAsync(path, ct);
+            if (record is not null)
+                return new EndpointFailureArtifact(root, record);
+        }
+
+        return null;
+    }
+
+    private async Task<EndpointCompletedArtifact?> FindCompletedAsync(
+        IReadOnlyList<string> endpointJobsFolders,
+        string runId,
+        string actionId,
+        CancellationToken ct)
+    {
+        foreach (var root in endpointJobsFolders)
+        {
+            var path = EndpointJobLayout.CompletedResultPath(root, runId, actionId);
+            var record = await _resultReader.TryReadResultAsync(path, ct);
+            if (record is not null && record.Status == EndpointResultStatus.Succeeded)
+                return new EndpointCompletedArtifact(root, record);
+        }
+
+        return null;
+    }
+
+    private sealed record EndpointAbandonedArtifact(string EndpointJobsFolder, AbandonedRecord Record);
+    private sealed record EndpointFailureArtifact(string EndpointJobsFolder, EndpointFailure Record);
+    private sealed record EndpointCompletedArtifact(string EndpointJobsFolder, EndpointResult Record);
+}
+
+public sealed class MasterJobReconciliationService : OrchestratorJobReconciliationService
+{
+    public MasterJobReconciliationService(
+        IEndpointResultReader resultReader,
+        IAbandonedRecordReader abandonedReader,
+        IClock clock)
+        : base(resultReader, abandonedReader, clock)
+    {
+    }
 }
 
 public sealed record ReconciliationOutcome(int SynthesizedEventCount);

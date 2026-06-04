@@ -1,14 +1,16 @@
 # AegisSync Resume and Recovery Design
 
-This document records the current durable recovery model for master/endpoint jobs.
+This document records the current durable recovery model for orchestrator/endpoint jobs.
+The current implementation still uses some master-named compatibility classes and artifacts; in
+this document, master compatibility recovery refers to the Orchestrator-owned durable job path.
 It replaces the historical Phase 7 AI context note and is the canonical reference for
 resume, endpoint abandonment, and no-time-based stale classification.
 
 ## 1. Scope
 
-AegisSync supports job-level resume across master-service and endpoint-service restart.
+AegisSync supports job-level resume across orchestrator-service and endpoint-service restart.
 
-- The master service can resume non-terminal jobs after restart without redoing already
+- The orchestrator service can resume non-terminal jobs after restart without redoing already
   finalized actions.
 - The endpoint service can recover its intake folders after restart without trusting
   ambiguous in-flight artifacts.
@@ -31,7 +33,7 @@ Each endpoint work item is in one of these states:
 | `Abandoned` | Endpoint cannot safely continue or trust the artifact after recovery. | `abandoned/<runId>/<actionId>/` |
 
 `Completed`, `Failed`, and `Abandoned` are terminal from the endpoint's perspective.
-The master may still read those artifacts and update durable job state.
+The orchestrator may still read those artifacts and update durable job state.
 
 ## 3. Runtime Operation Registry
 
@@ -91,29 +93,29 @@ Master startup recovery:
 
 1. Lists non-terminal jobs from the job store.
 2. Reconciles endpoint `completed/`, `failed/`, and `abandoned/` artifacts into the
-   master action event stream if not already recorded.
+   orchestrator action event stream if not already recorded.
 3. Replays durable action state.
 4. Resumes only non-terminal actions.
 5. Writes current state and reports from durable evidence.
 
-The master is the sole owner of job-level reporting. Endpoint artifacts are evidence,
+The orchestrator is the sole owner of job-level reporting. Endpoint artifacts are evidence,
 not independent user-facing reports.
 
-## 7. Master-Side Staging Reaper Status
+## 7. Orchestrator-Side Staging Reaper Status
 
-For the current FIREBIRD-to-AEGIS topology, master-side payloads are staged on
+For the current FIREBIRD-to-AEGIS topology, orchestrator-side payloads are staged on
 AEGIS-owned destination volumes. Endpoint recovery owns ambiguous staged payload handling
 for that direction.
 
 A dedicated FIREBIRD-side stale-staged-payload reaper remains deferred until the
-reverse-direction staging model gives the master its own local staging volume.
+reverse-direction staging model gives the orchestrator host its own local staging volume.
 
 ## 8. No Time-Based Stale Classification
 
 Recovery must not decide whether in-flight work is stale based on age.
 
 - Endpoint recovery does not branch on file timestamps.
-- Master recovery does not branch on file timestamps.
+- Orchestrator recovery does not branch on file timestamps.
 - Runtime ownership and durable artifact state decide recovery outcomes.
 
 Future retention policies may prune terminal diagnostics after an explicit age threshold,

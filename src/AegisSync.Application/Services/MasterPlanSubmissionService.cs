@@ -98,9 +98,14 @@ public sealed class MasterPlanSubmissionService
                     request,
                     plan,
                     DestinationSpaceScheduler.FormatBlockReason(destinationSpace),
-                    cancellationToken);
+                cancellationToken);
             }
         }
+
+        var dispatchPreconditions = new EndpointExecutionDispatchPreconditions(
+            DestinationSpaceProofSatisfied: true,
+            PlanSafetyProofSatisfied: true,
+            ProofId: $"submission-{request.RunId}");
 
         JobHandle job;
         try
@@ -126,7 +131,18 @@ public sealed class MasterPlanSubmissionService
 
         try
         {
-            await _executor.ExecuteAsync(job, endpointJobsFolder, cancellationToken);
+            if (_executor is IEndpointPreconditionedStagedPlanExecutor preconditionedExecutor)
+            {
+                await preconditionedExecutor.ExecuteAsync(
+                    job,
+                    endpointJobsFolder,
+                    dispatchPreconditions,
+                    cancellationToken);
+            }
+            else
+            {
+                await _executor.ExecuteAsync(job, endpointJobsFolder, cancellationToken);
+            }
 
             var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
             await _jobStore.UpdateStatusAsync(job, JobOutcomeClassifier.TerminalStatusFor(report), cancellationToken);

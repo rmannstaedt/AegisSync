@@ -2,16 +2,25 @@ namespace AegisSync.Domain;
 
 public sealed record RunReport
 {
-    // Phase 8.6: schemaVersion bumped to "5" to add per-action final timestamps.
-    public string SchemaVersion { get; init; } = "5";
+    // Stage 11 topology refactor: schemaVersion "6" adds report-level runtime topology metadata.
+    public string SchemaVersion { get; init; } = "6";
     public required string RunId { get; init; }
     public required DateTimeOffset GeneratedAt { get; init; }
     public required SyncMode SyncMode { get; init; }
     public required CompareMode CompareMode { get; init; }
     public required string LeftRoot { get; init; }
     public required string RightRoot { get; init; }
+    public RunReportTopology? Topology { get; init; }
     public required RunReportSummary Summary { get; init; }
     public IReadOnlyList<ActionReportEntry> Actions { get; init; } = [];
+}
+
+public sealed record RunReportTopology
+{
+    public required string CoordinatorRole { get; init; }
+    public required string ExecutionModel { get; init; }
+    public IReadOnlyList<string> SourceEndpointIds { get; init; } = [];
+    public IReadOnlyList<string> DestinationEndpointIds { get; init; } = [];
 }
 
 public sealed record RunReportSummary

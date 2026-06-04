@@ -201,6 +201,7 @@ public sealed class SettingsViewModelTests
             WasPresent: true,
             [new ClearDataPreviewEntryDto(@"C:\jobs\run-1\job.json", "File")]));
 
+        Assert.Contains("orchestrator run history folders", target.HelpText);
         Assert.Contains("run history disappears from the Runs pane", target.HelpText);
         Assert.Contains("job totals/latest-run summaries", target.HelpText);
         Assert.Contains("Saved named jobs remain on the Jobs page", target.HelpText);
@@ -220,7 +221,7 @@ public sealed class SettingsViewModelTests
             [new ClearDataPreviewEntryDto(@"C:\endpoint-jobs\incoming\job.ready.json", "File")]));
 
         Assert.Contains("cannot be finalized from those markers", target.HelpText);
-        Assert.Contains("no longer inspect those endpoint result artifacts", target.HelpText);
+        Assert.Contains("orchestrator/UI can no longer inspect", target.HelpText);
         Assert.Contains("no longer available for troubleshooting", target.HelpText);
         Assert.Contains("Does not run endpoint commands", target.HelpText);
     }

@@ -3,14 +3,15 @@ namespace AegisSync.Presentation.Tests;
 public sealed class FakeMasterControlClient : IMasterControlClient
 {
     public MasterHealth Health { get; set; } = new(
-        "ok",
-        "master",
-        "8.0.0",
-        true,
-        "master",
-        "endpoint",
-        "default",
-        @"C:\Tmp\AegisSync\EndpointJobs");
+        Status: "ok",
+        Role: "master",
+        Version: "8.0.0",
+        TopologyRole: "orchestrator",
+        ReadyMarkerSigningEnabled: true,
+        MasterId: "master",
+        EndpointId: "endpoint",
+        KeyId: "default",
+        EndpointJobsFolder: @"C:\Tmp\AegisSync\EndpointJobs");
     public bool ThrowOnHealth { get; set; }
 
     public List<JobSummaryDto> Jobs { get; } = [];
@@ -256,6 +257,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     public Dictionary<string, PlanResultDto> PlansByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<PreflightRequestDto> PreflightCalls { get; } = [];
     public Func<PreflightRequestDto, PreflightResultDto>? PreflightResultFactory { get; set; }
+    public List<RunPreparationRequestDto> RunPreparationCalls { get; } = [];
+    public Func<RunPreparationRequestDto, RunPreparationResultDto>? RunPreparationResultFactory { get; set; }
     public List<DestinationSpaceCheckRequestDto> DestinationSpaceCheckCalls { get; } = [];
     public Func<DestinationSpaceCheckRequestDto, PreflightResultDto>? DestinationSpaceCheckResultFactory { get; set; }
     public List<DeepVerificationRequestDto> DeepVerificationCalls { get; } = [];
@@ -309,6 +312,107 @@ public sealed class FakeMasterControlClient : IMasterControlClient
     {
         PreflightCalls.Add(request);
         return Task.FromResult(PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
+    }
+
+    public Task<RunPreparationResultDto> PrepareRunAsync(
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        RunPreparationCalls.Add(request);
+        if (RunPreparationResultFactory is not null)
+            return Task.FromResult(RunPreparationResultFactory(request));
+
+        var issues = new List<PreflightIssueDto>();
+        var plans = new List<PlanResultDto>();
+        foreach (var pair in request.FolderPairs.Where(p => p.IsEnabled))
+        {
+            var preflightRequest = new PreflightRequestDto(
+                ProfilePath: null,
+                LeftPath: pair.LeftPath,
+                RightPath: pair.RightPath,
+                PlanPath: null,
+                FolderPairId: pair.Id);
+            PreflightCalls.Add(preflightRequest);
+            issues.AddRange((PreflightResultFactory?.Invoke(preflightRequest) ?? new PreflightResultDto([])).Issues);
+        }
+
+        if (!issues.Any(issue => string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase)))
+        {
+            foreach (var pair in request.FolderPairs.Where(p => p.IsEnabled))
+            {
+                var leftScan = new ScanRequestDto(pair.LeftPath, Hash: true);
+                var rightScan = new ScanRequestDto(pair.RightPath, Hash: true, AllowMissingAsEmpty: true);
+                ScanCalls.Add(leftScan);
+                ScanCalls.Add(rightScan);
+                var left = ScanResultFactory?.Invoke(leftScan) ?? new ScanResultDto(
+                    $"{pair.LeftPath}.manifest.jsonl",
+                    FileCount: 0,
+                    ErrorCount: 0,
+                    TotalBytes: 0);
+                var right = ScanResultFactory?.Invoke(rightScan) ?? new ScanResultDto(
+                    $"{pair.RightPath}.manifest.jsonl",
+                    FileCount: 0,
+                    ErrorCount: 0,
+                    TotalBytes: 0);
+                var planRequest = new PlanRequestDto(
+                    left.ManifestPath,
+                    right.ManifestPath,
+                    pair.SyncMode,
+                    pair.CompareMode);
+                PlanCalls.Add(planRequest);
+                var plan = PlanResultFactory?.Invoke(planRequest) ?? new PlanResultDto(
+                    $"scratch/{Guid.NewGuid():N}.plan.json",
+                    pair.LeftPath,
+                    pair.RightPath,
+                    pair.SyncMode,
+                    pair.CompareMode,
+                    TotalActions: 0,
+                    CopyNew: 0,
+                    CopyOverwrite: 0,
+                    Verify: 0,
+                    Report: 0,
+                    TotalCopyBytes: 0,
+                    Actions: []);
+                PlansByPath[plan.PlanPath] = plan;
+                plans.Add(plan);
+            }
+        }
+
+        var snapshot = new RunPreparationSnapshotDto(
+            RunId: $"prep-{Guid.NewGuid():N}",
+            Status: issues.Any(issue => string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase))
+                ? "PreflightBlocked"
+                : "Succeeded",
+            TotalPairs: request.FolderPairs.Count(pair => pair.IsEnabled),
+            PlansPrepared: plans.Count,
+            FilesHashed: 0,
+            BytesHashed: plans.Sum(plan => plan.TotalCopyBytes),
+            Endpoints:
+            [
+                new RunPreparationEndpointSnapshotDto(
+                    "firebird",
+                    "Left",
+                    "Succeeded",
+                    request.FolderPairs.Count(pair => pair.IsEnabled),
+                    request.FolderPairs.Count(pair => pair.IsEnabled),
+                    0,
+                    0,
+                    0),
+                new RunPreparationEndpointSnapshotDto(
+                    "aegis",
+                    "Right",
+                    "Succeeded",
+                    request.FolderPairs.Count(pair => pair.IsEnabled),
+                    request.FolderPairs.Count(pair => pair.IsEnabled),
+                    0,
+                    0,
+                    0)
+            ]);
+
+        return Task.FromResult(new RunPreparationResultDto(
+            plans,
+            new PreflightResultDto(issues),
+            snapshot));
     }
 
     public Task<PreflightResultDto> CheckDestinationSpaceAsync(
@@ -399,6 +503,20 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         return Task.FromResult(task);
     }
 
+    public async Task<WizardTaskDto> StartRunPreparationTaskAsync(
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await PrepareRunAsync(request, cancellationToken);
+        var task = CompletedTask("RunPreparation", runPreparationResult: result) with
+        {
+            PreflightResult = result.Preflight,
+            PreparationSnapshot = result.Snapshot
+        };
+        WizardTasks.Insert(0, task);
+        return task;
+    }
+
     public Task<WizardTaskDto> StartDeepVerificationTaskAsync(
         DeepVerificationRequestDto request,
         CancellationToken cancellationToken = default)
@@ -473,7 +591,8 @@ public sealed class FakeMasterControlClient : IMasterControlClient
         ScanResultDto? scanResult = null,
         PlanResultDto? planResult = null,
         PreflightResultDto? preflightResult = null,
-        DeepVerificationResultDto? deepVerificationResult = null) =>
+        DeepVerificationResultDto? deepVerificationResult = null,
+        RunPreparationResultDto? runPreparationResult = null) =>
         new(
             TaskId: $"wiz-{Guid.NewGuid():N}",
             Kind: kind,
@@ -486,7 +605,9 @@ public sealed class FakeMasterControlClient : IMasterControlClient
             PlanResult: planResult,
             PreflightResult: preflightResult,
             ErrorMessage: null,
-            DeepVerificationResult: deepVerificationResult);
+            DeepVerificationResult: deepVerificationResult,
+            RunPreparationResult: runPreparationResult,
+            PreparationSnapshot: runPreparationResult?.Snapshot);
 
     public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)
     {

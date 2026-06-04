@@ -3,10 +3,9 @@ using System.Net.Http.Json;
 
 namespace AegisSync.Infrastructure;
 
-// Phase 8 (ADR-014): concrete HTTP implementation of IMasterControlClient.
-// Talks to the master service's loopback HTTP host. ViewModels and Presentation.Tests should
-// not reference this directly — they depend on IMasterControlClient.
-public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
+// Phase 8 (ADR-014): compatibility HTTP implementation of IMasterControlClient.
+// Talks to the orchestrator loopback HTTP host through the existing route surface.
+public class HttpMasterControlClient : IMasterControlClient, IDisposable
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -242,6 +241,16 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
         return task.PreflightResult ?? throw new InvalidOperationException("Preflight task completed without a preflight result.");
     }
 
+    public async Task<RunPreparationResultDto> PrepareRunAsync(
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var task = await StartRunPreparationTaskAsync(request, cancellationToken);
+        task = await WaitForTaskAsync(task.TaskId, cancellationToken);
+        return task.RunPreparationResult ??
+            throw new InvalidOperationException("Run preparation task completed without a preparation result.");
+    }
+
     public async Task<PreflightResultDto> CheckDestinationSpaceAsync(
         DestinationSpaceCheckRequestDto request,
         CancellationToken cancellationToken = default)
@@ -277,6 +286,15 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
     public async Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
     {
         var response = await _http.PostAsJsonAsync("wizard/tasks/preflight", request, JsonOptions, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto> StartRunPreparationTaskAsync(
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await _http.PostAsJsonAsync("wizard/tasks/run-preparation", request, JsonOptions, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
     }
@@ -457,4 +475,17 @@ public sealed class HttpMasterControlClient : IMasterControlClient, IDisposable
     }
 
     private sealed record ClearWizardTasksResult(int Deleted);
+}
+
+public sealed class HttpOrchestratorControlClient : HttpMasterControlClient, IOrchestratorControlClient
+{
+    public HttpOrchestratorControlClient(string baseAddress)
+        : base(baseAddress)
+    {
+    }
+
+    public HttpOrchestratorControlClient(HttpClient http)
+        : base(http)
+    {
+    }
 }

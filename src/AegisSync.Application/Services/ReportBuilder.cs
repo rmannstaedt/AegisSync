@@ -93,7 +93,37 @@ public sealed class ReportBuilder
             LeftRoot = job.Plan.LeftRoot,
             RightRoot = job.Plan.RightRoot,
             Summary = summary,
+            Topology = BuildTopology(detailsByActionId),
             Actions = entries
         };
     }
+
+    private static RunReportTopology BuildTopology(
+        IReadOnlyDictionary<string, Dictionary<string, string>> detailsByActionId)
+    {
+        var sourceEndpoints = DistinctDetailValues(detailsByActionId, "sourceEndpointId");
+        var destinationEndpoints = DistinctDetailValues(detailsByActionId, "destinationEndpointId");
+        var executionModel = sourceEndpoints.Count > 0 || destinationEndpoints.Count > 0
+            ? "EndpointCoordinated"
+            : "CompatibilityStaged";
+
+        return new RunReportTopology
+        {
+            CoordinatorRole = "Orchestrator",
+            ExecutionModel = executionModel,
+            SourceEndpointIds = sourceEndpoints,
+            DestinationEndpointIds = destinationEndpoints
+        };
+    }
+
+    private static IReadOnlyList<string> DistinctDetailValues(
+        IReadOnlyDictionary<string, Dictionary<string, string>> detailsByActionId,
+        string key) =>
+        detailsByActionId.Values
+            .Select(details => details.TryGetValue(key, out var value) ? value : null)
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => value!)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(value => value, StringComparer.Ordinal)
+            .ToArray();
 }

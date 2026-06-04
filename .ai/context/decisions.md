@@ -23,16 +23,18 @@ preflight -> compare -> plan review -> sync execution -> endpoint verification -
 
 Compare and execution are intentionally separated by a reviewable plan.
 
-## ADR-003 — Initial topology
+## ADR-003 — Initial topology, now compatibility
 
-The initial real-world topology is:
+The initial real-world topology was:
 
 ```text
-FIREBIRD: UI + master service
+FIREBIRD: UI + former master-role service
 AEGIS: endpoint service
 ```
 
-The UI controls and observes. The master service executes. The endpoint service verifies and finalizes local payloads.
+The UI controls and observes. The former master-role service executed. The endpoint service verified and finalized local payloads.
+As of ADR-029, `master` is retained as compatibility terminology and the durable architecture is
+Orchestrator + two Endpoints.
 
 ## ADR-004 — Service-owned long-running work
 
@@ -40,7 +42,7 @@ Long-running transfer, hashing, verification, finalization, durable execution, a
 not in WPF code-behind or UI ViewModels.
 
 Durable background preparation work follows the same rule: wizard scan/plan/preflight tasks are
-master-service owned, cancellable, and tied to host lifetime so shutdown can cancel and drain active
+orchestrator-owned, cancellable, and tied to host lifetime so shutdown can cancel and drain active
 work before the process exits.
 
 ## ADR-005 — Endpoint-local verification
@@ -56,7 +58,7 @@ Consequences:
 
 - Remote coordination remains inspectable.
 - Job/result artifacts are ordinary files.
-- Trusted-master authorization and ready markers are mandatory safety controls.
+- Trusted-orchestrator/master compatibility authorization and ready markers are mandatory safety controls.
 - Optional restricted-path policy remains available when a deployment needs local root scoping.
 
 ## ADR-007 — Destination-volume staging
@@ -85,27 +87,28 @@ Markdown, and HTML.
 
 Documentation filenames use hyphens, for example `PROJECT-GUIDE.md` and `AegisSync-SystemArchitecture.md`.
 
-## ADR-014 — UI↔master control channel: localhost HTTP + JSON
+## ADR-014 — UI↔orchestrator control channel: localhost HTTP + JSON
 
 Phase 8 adds a UI control surface (`AegisSync.Presentation.Wpf`) that needs to drive interactive controls
-(status polling, cancel, pause/resume, list jobs, list events, list reports) against the master service.
+(status polling, cancel, pause/resume, list jobs, list events, list reports) against the orchestrator service.
 
 The chosen transport is **localhost HTTP plus a small JSON contract** served by `Microsoft.AspNetCore` (minimal API)
-hosted inside `AegisSync.Service` when running in the master role. The Phase 6 file-based submit protocol is **retained**
+hosted inside `AegisSync.Service` when running in the orchestrator role. The Phase 6 file-based submit protocol is **retained**
 (the UI's "Submit" calls into the same `MasterPlanSubmissionService` via HTTP, which then writes the durable submit artifact).
 HTTP adds *new* surfaces on top.
 
 Rationale:
 
 - Inspectable with `curl`, easier to test than named pipes.
-- Plays well with `Microsoft.Extensions.Hosting`, which is already in the master service.
+- Plays well with `Microsoft.Extensions.Hosting`, which is already in the service host.
 - Loopback-only binding (`http://127.0.0.1:<port>`) keeps the API off the network without bringing in TLS work in Phase 8.
 - Submit stays file-based so the durable-artifact safety property of Phase 6 is preserved.
 
 Consequences:
 
-- New port `AegisSync.Application.IMasterControlClient` + concrete `Infrastructure.HttpMasterControlClient`.
-- Master service composition adds Kestrel; default bind `http://127.0.0.1:<port>` with `--http-port` flag
+- New preferred port `AegisSync.Application.IOrchestratorControlClient` + concrete
+  `Infrastructure.HttpOrchestratorControlClient`; master-named ports/clients remain compatibility wrappers.
+- Orchestrator service composition adds Kestrel; default bind `http://127.0.0.1:<port>` with `--http-port` flag
   (no default port chosen here; lands during 8a).
 - ViewModels (and `Presentation.Tests`) talk to the port, not to HTTP directly; tests use a `FakeMasterControlClient`.
 - Tests cover the HTTP contract end-to-end in `AegisSync.Service.Tests`.
@@ -134,7 +137,7 @@ Cancelling a paused job is allowed and immediately throws `OperationCanceledExce
 
 ## ADR-017 — Engine operations exposed over the same HTTP control channel
 
-Phase 8.1 extends the master service's loopback HTTP channel (ADR-014) with endpoints that drive the engine
+Phase 8.1 extends the orchestrator service's loopback HTTP channel (ADR-014) with endpoints that drive the engine
 on behalf of the WPF wizard, so the GUI can run a full job end-to-end without dropping to the CLI.
 
 New surfaces:
@@ -149,7 +152,7 @@ New surfaces:
 
 All accept and return JSON. They are still loopback-only and unauthenticated (ADR-014).
 
-Manifests, diffs, and plans produced by the wizard land in a configured **scratch folder** owned by the master service.
+Manifests, diffs, and plans produced by the wizard land in a configured **scratch folder** owned by the orchestrator service.
 The wizard refers to them by path through subsequent calls; nothing is hidden behind opaque session ids in this first cut.
 Wizard task cleanup now garbage-collects unreferenced scratch manifests/plans while protecting plans still referenced by
 pending, claimed, or failed submit records. Manual Clear setup remains the explicit full preview/clear path for setup data.
@@ -157,7 +160,7 @@ pending, claimed, or failed submit records. Manual Clear setup remains the expli
 Scope guardrails (preserved):
 
 - The UI never reads or writes files directly. Every engine call goes through HTTP (UI-ROLE-001).
-- Scan/hash work happens **inside the master service process**, not inside the WPF executable.
+- Scan/hash work happens **inside the orchestrator service process or delegated endpoint worker**, not inside the WPF executable.
   Phase 8.5 switches the WPF path to durable background wizard tasks with polling/cancel/status semantics;
   unfinished job definitions are intentionally not resumed across WPF restarts. The older synchronous endpoints remain for compatibility.
 - The endpoint role of the service is unchanged.
@@ -221,7 +224,7 @@ See `docs/AegisSync-ResumeRecoveryDesign.md` for the detailed model.
 
 Mandatory destination allowlists are not the primary safety boundary for the intended
 FIREBIRD-to-AEGIS backup topology because AEGIS may receive data across many drives. The endpoint
-must instead accept work only from its configured trusted/paired master. Optional restricted-path
+must instead accept work only from its configured trusted/paired orchestrator. Optional restricted-path
 mode remains available for deployments that want root scoping.
 
 Implementation: service-host and staged CLI flows use HMAC-SHA256 signed ready markers with a
@@ -230,7 +233,7 @@ before claiming work or touching local destination paths. Optional restricted ro
 but are not the primary trust boundary.
 
 AegisSync also needs a guard against becoming a ransomware propagation tool. It does not try to
-survive malware that already owns a machine or service account, but before execution the master must
+survive malware that already owns a machine or service account, but before execution the orchestrator must
 detect suspicious mass-change plans such as broad overwrite waves, delete waves, extension-change
 waves, or timestamp waves. Suspicious plans are blocked or escalated for explicit
 human/operator approval. Scheduled jobs obey the same guard.
@@ -239,7 +242,7 @@ Destructive operations are not forbidden. Deletes and overwrites are allowed whe
 sync/copy policy produces explicit plan actions and the user or automation policy accepts that plan.
 The current implementation blocks suspicious overwrite waves, excessive overwrite bytes, same-size
 overwrite waves, and suspicious new-extension waves. Delete-wave checks follow when plans can
-represent explicit delete actions. The implemented thresholds are master runtime policy and can be
+represent explicit delete actions. The implemented thresholds are orchestrator runtime policy and can be
 edited from WPF `Configuration`; invalid values fail closed. A configured value of `0` is the
 explicit operator-controlled disable value for that specific guard field or threshold.
 
@@ -299,7 +302,7 @@ Decisions:
   descendants.
 - The implementation should use a virtualized flattened row projection rather than relying on WPF
   `TreeView` or heavyweight grouping for large plans.
-- The master service still owns scan, preflight, plan creation, submission, execution, and reports.
+- The orchestrator service still owns scan/preparation coordination, preflight, plan creation, submission, execution, and reports.
   Presentation owns review state and WPF owns only view mechanics.
 
 Consequences:
@@ -335,14 +338,14 @@ Consequences:
 - Submit recovery can distinguish active/recoverable claims from invalid claims that need operator
   inspection.
 
-## ADR-024 — Live progress and ETA are master/Application-owned
+## ADR-024 — Live progress and ETA are Orchestrator/Application-owned
 
 Live transfer progress, throughput, verification progress, and ETA are execution observability,
 not WPF policy.
 
 Decisions:
 
-- Copy and verification byte sampling belongs in Application/master-service execution paths and is
+- Copy and verification byte sampling belongs in Application/orchestrator execution paths and is
   exposed as a UI-neutral progress snapshot.
 - WPF displays current MB/s, last-minute averages, copy/verify bytes, ETA confidence/ranges, and
   paused markers from that snapshot. It must not parse action-event messages or inspect files to
@@ -384,7 +387,7 @@ Decisions:
 
 - Destination-space policy belongs in Application, not Infrastructure, Presentation, CLI, or HTTP
   endpoints.
-- CLI `execute` and master submit processing require a `DestinationSpaceScheduler`; this is not an
+- CLI `execute` and orchestrator submit processing require a `DestinationSpaceScheduler`; this is not an
   optional safety add-on.
 - Approved copy actions are modeled per destination volume with staging peaks, the configured
   post-step free-space buffer (1 MB by default), ignored/non-copy actions excluded, shrinking
@@ -394,7 +397,7 @@ Decisions:
   would fall below the buffer, or safety requires an execution order the current executor cannot
   apply, the run is blocked.
 - The current executor preserves reviewed action order. Reordered execution for space-releasing
-  plans must be a reviewable Application/master-service scheduling feature before it is allowed.
+  plans must be a reviewable Application/orchestrator scheduling feature before it is allowed.
 
 Consequences:
 
@@ -449,3 +452,39 @@ Consequences:
   copy-left-to-right behavior.
 - Existing planner/UI seams that still treat destination-only extras as ordinary one-way report
   rows should be aligned during the Mirror left-to-right phase.
+
+## ADR-029 — Orchestrator + two Endpoint topology
+
+The durable runtime topology is Orchestrator + two Endpoints:
+
+```text
+FIREBIRD: UI + Orchestrator + FIREBIRD Endpoint
+AEGIS: AEGIS Endpoint
+```
+
+Decisions:
+
+- The Orchestrator owns sync policy, approvals, durable job state, safety gates, run-level
+  preparation coordination, endpoint manifest import, progress aggregation, recovery, and reports.
+- Endpoints own endpoint-local file stats, enumeration, hashing, staged-payload verification,
+  finalization, optional restricted-path policy, failed-payload handling, and result/progress
+  artifacts for their assigned roots.
+- The WPF UI remains a control surface. It observes the Orchestrator through loopback HTTP and does
+  not own long-running scan/hash/transfer/verification/finalization work.
+- `master` remains a compatibility alias for the Orchestrator in current CLI, service-host,
+  class-name, and ready-marker surfaces. New user-facing docs and new code should prefer
+  Orchestrator terminology.
+- Endpoint-local preparation is implemented through Application contracts and local adapter tests.
+  Fully remote file-based endpoint-preparation transport remains a follow-on integration step.
+- Endpoint-symmetric execution contracts and focused tests exist, but the default service-host
+  submit path still composes the compatibility staged executor until the next execution integration
+  slice.
+
+Consequences:
+
+- Do not add new master-specific preparation/progress/execution behavior when it can be expressed as
+  Orchestrator-owned coordination plus Endpoint-owned local work.
+- Future bounded execution work should build on endpoint-symmetric contracts rather than the old
+  "master overlaps copy while endpoint verifies" model.
+- Documentation should say "trusted orchestrator/master compatibility pairing" where current
+  artifact fields still use `masterId`.

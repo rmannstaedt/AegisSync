@@ -3,6 +3,7 @@ namespace AegisSync.Application.Tests;
 public sealed class MasterJobReconciliationServiceTests
 {
     private const string Jobs = @"H:\AegisSyncJobs";
+    private const string SourceEndpointJobs = @"F:\AegisSyncJobs";
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
@@ -49,6 +50,81 @@ public sealed class MasterJobReconciliationServiceTests
         Assert.Equal(ActionState.Finalized, ev.ToState);
         Assert.Equal(ActionState.DestinationVerifying, ev.FromState);
         Assert.Equal("endpoint-completed", ev.Details!["source"]);
+    }
+
+    [Fact]
+    public async Task Reconcile_MultipleEndpointRoots_AppendsCompletedResultFromSecondRoot()
+    {
+        var log = new FakeActionEventLog();
+        await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.DestinationVerifying));
+
+        var fs = new FakeFileSystem();
+        var resultWriter = new FakeEndpointResultWriter(fs);
+        await resultWriter.WriteResultAsync(new EndpointResult
+        {
+            RunId = "run-1",
+            ActionId = "act-0001",
+            Status = EndpointResultStatus.Succeeded,
+            CompletedAt = Now,
+            ExpectedChecksum = "abc",
+            ActualChecksum = "abc"
+        }, EndpointJobLayout.CompletedResultPath(SourceEndpointJobs, "run-1", "act-0001"));
+
+        var svc = new OrchestratorJobReconciliationService(
+            new FakeEndpointResultReader(resultWriter),
+            new FakeAbandonedRecordReader(),
+            new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(
+            Job("run-1", log, "act-0001"),
+            [Jobs, SourceEndpointJobs]);
+
+        Assert.Equal(1, outcome.SynthesizedEventCount);
+        var ev = log.Events[^1];
+        Assert.Equal(ActionState.Finalized, ev.ToState);
+        Assert.Equal("endpoint-completed", ev.Details!["source"]);
+        Assert.Equal(SourceEndpointJobs, ev.Details!["endpointJobsFolder"]);
+    }
+
+    [Fact]
+    public async Task Reconcile_MultipleEndpointRoots_AbandonedRecordWinsOverCompletedResult()
+    {
+        var log = new FakeActionEventLog();
+        await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.DestinationVerifying));
+
+        var fs = new FakeFileSystem();
+        var resultWriter = new FakeEndpointResultWriter(fs);
+        await resultWriter.WriteResultAsync(new EndpointResult
+        {
+            RunId = "run-1",
+            ActionId = "act-0001",
+            Status = EndpointResultStatus.Succeeded,
+            CompletedAt = Now,
+            ExpectedChecksum = "abc",
+            ActualChecksum = "abc"
+        }, EndpointJobLayout.CompletedResultPath(Jobs, "run-1", "act-0001"));
+
+        var abandonedReader = new FakeAbandonedRecordReader();
+        abandonedReader.Records[EndpointJobLayout.AbandonedRecordPath(SourceEndpointJobs, "run-1", "act-0001")] =
+            new AbandonedRecord
+            {
+                RunId = "run-1",
+                ActionId = "act-0001",
+                Reason = AbandonReason.EndpointRestartedWithClaimedMarker,
+                ObservedAt = Now
+            };
+
+        var svc = new OrchestratorJobReconciliationService(
+            new FakeEndpointResultReader(resultWriter),
+            abandonedReader,
+            new FakeClock(Now));
+
+        await svc.ReconcileAsync(Job("run-1", log, "act-0001"), [Jobs, SourceEndpointJobs]);
+
+        var ev = log.Events[^1];
+        Assert.Equal(ActionState.Failed, ev.ToState);
+        Assert.Equal("endpoint-abandoned", ev.Details!["source"]);
+        Assert.Equal(SourceEndpointJobs, ev.Details!["endpointJobsFolder"]);
     }
 
     [Fact]

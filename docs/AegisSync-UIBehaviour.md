@@ -176,9 +176,9 @@ they should use explicit per-action choices and clear explanation.
 
 The UI must not start execution without an approved plan.
 
-### UI-EXEC-002 — Execution is submitted to the master service
+### UI-EXEC-002 — Execution is submitted to the orchestrator service
 
-The UI submits approved jobs to the FIREBIRD master service rather than executing them directly.
+The UI submits approved jobs to the orchestrator service rather than executing them directly.
 
 ### UI-EXEC-003 — Long-running commands do not block UI
 
@@ -241,7 +241,7 @@ whether a job is moving.
 
 ### UI-STATUS-003 — Endpoint status is visible
 
-The UI should display relevant master service and endpoint service availability/status.
+The UI should display relevant orchestrator service and endpoint service availability/status.
 
 ### UI-STATUS-004 — Copy success and verification success are distinct
 
@@ -305,9 +305,9 @@ final `Run` command is pressed may carry that operator decision to the master as
 for the guard; direct/manual submissions remain blocked unless they have an explicit safety approval
 and must surface the concrete guard findings.
 
-Suspicious-batch thresholds are master runtime configuration, not hidden UI constants. The WPF
-`Configuration` surface should edit those values through the master control channel, and plan-review
-warnings should use the same values that the master will use when deciding whether to block a
+Suspicious-batch thresholds are orchestrator runtime configuration, not hidden UI constants. The WPF
+`Configuration` surface should edit those values through the orchestrator control channel, and plan-review
+warnings should use the same values that the orchestrator will use when deciding whether to block a
 submission.
 
 ## Configuration behaviour
@@ -315,7 +315,7 @@ submission.
 ### UI-CONFIG-001 — Runtime safety configuration is explicit
 
 The gear menu should expose `Configuration` for operator-editable safety policy. It should show and
-save suspicious-plan thresholds and the destination free-space buffer through the master service,
+save suspicious-plan thresholds and the destination free-space buffer through the orchestrator service,
 not through a separate UI-only settings file. Save failures and validation problems must be visible
 to the user. Each suspicious-plan guard field must explain its default and that `0 = disabled` for
 that guard; the destination free-space buffer must explain that `0` removes only the extra buffer

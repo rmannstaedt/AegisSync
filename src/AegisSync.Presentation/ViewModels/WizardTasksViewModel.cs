@@ -2,7 +2,7 @@ namespace AegisSync.Presentation;
 
 public partial class WizardTasksViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
 
     public ObservableCollection<WizardTaskRowViewModel> Tasks { get; } = [];
 
@@ -17,7 +17,7 @@ public partial class WizardTasksViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public WizardTasksViewModel(IMasterControlClient client)
+    public WizardTasksViewModel(IOrchestratorControlClient client)
     {
         _client = client;
     }

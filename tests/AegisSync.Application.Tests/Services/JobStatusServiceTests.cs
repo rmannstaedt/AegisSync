@@ -22,6 +22,13 @@ public sealed class JobStatusServiceTests
             FromState = ActionState.Approved,
             ToState = ActionState.DestinationVerifying
         });
+        await log.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0003",
+            Timestamp = Now,
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.Finalizing
+        });
 
         var store = new SingleJobStore(new JobHandle
         {
@@ -34,7 +41,8 @@ public sealed class JobStatusServiceTests
                 Actions =
                 [
                     Action("act-0001"),
-                    Action("act-0002")
+                    Action("act-0002"),
+                    Action("act-0003")
                 ]
             },
             EventLog = log
@@ -43,9 +51,10 @@ public sealed class JobStatusServiceTests
         var snapshots = await new JobStatusService(store).GetSnapshotsAsync();
 
         var snapshot = Assert.Single(snapshots);
-        Assert.Equal(2, snapshot.TotalActions);
+        Assert.Equal(3, snapshot.TotalActions);
         Assert.Equal(1, snapshot.Finalized);
         Assert.Equal(1, snapshot.DestinationVerifying);
+        Assert.Equal(1, snapshot.Finalizing);
         Assert.False(snapshot.IsComplete);
     }
 

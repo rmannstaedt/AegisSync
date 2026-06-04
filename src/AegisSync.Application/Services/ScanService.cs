@@ -171,6 +171,32 @@ public sealed class ScanService
         return new ScanSummary(fileCount, errorCount, totalBytes);
     }
 
+    public async Task<ScanSummary> WriteEmptyManifestAsync(
+        ScanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var runId = string.IsNullOrWhiteSpace(request.RunId)
+            ? Guid.NewGuid().ToString("N")
+            : request.RunId;
+
+        await using var session = _writer.Open(request.OutputPath);
+        await session.WriteHeaderAsync(new ManifestHeader
+        {
+            RunId = runId,
+            FolderPairId = request.FolderPairId,
+            RootPath = request.RootPath,
+            ScannedAt = _clock.UtcNow
+        }, cancellationToken);
+        await session.WriteFooterAsync(new ManifestFooter
+        {
+            TotalFiles = 0,
+            TotalErrors = 0,
+            CompletedAt = _clock.UtcNow
+        }, cancellationToken);
+
+        return new ScanSummary(FileCount: 0, ErrorCount: 0, TotalBytes: 0);
+    }
+
     private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);

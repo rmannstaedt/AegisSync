@@ -129,6 +129,8 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             new StreamingSha256HashCalculator(),
             manifestWriter,
             clock));
+        builder.Services.AddSingleton<IEndpointPreparationWorker, LocalEndpointPreparationWorker>();
+        builder.Services.AddSingleton<IEndpointRunPreparationWorker, LocalEndpointRunPreparationWorker>();
         var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
         builder.Services.AddSingleton(destinationSpaceScheduler);
         builder.Services.AddSingleton(runtimeConfigurationStore);
@@ -143,7 +145,10 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
         builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(new OrchestratorServiceOptions());
         builder.Services.AddSingleton(wizardWorkspace);
+        builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
+        builder.Services.AddSingleton<RunPreparationDirector>();
         var wizardTaskStore = new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot);
         var submitQueue = new FileSubmitQueue(submitFolder);
         builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);

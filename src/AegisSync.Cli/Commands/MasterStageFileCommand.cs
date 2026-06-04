@@ -2,7 +2,9 @@ namespace AegisSync.Cli.Commands;
 
 public static class MasterStageFileCommand
 {
-    public static Command Build(Func<IReadyMarkerTrustService, MasterStagingService> stagingFactory)
+    public static Command Build(
+        Func<IReadyMarkerTrustService, MasterStagingService> stagingFactory,
+        string roleLabel = "Master role")
     {
         var trustOptions = new ReadyMarkerTrustCommandOptions();
         var sourceOption = new Option<FileInfo>("--source", [])
@@ -39,7 +41,7 @@ public static class MasterStageFileCommand
         };
 
         var cmd = new Command("stage-file",
-            "Master role: stage a single source file and write its ready marker.");
+            $"{roleLabel}: stage a single source file and write its ready marker.");
         cmd.Add(sourceOption);
         cmd.Add(destOption);
         cmd.Add(jobsOption);

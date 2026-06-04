@@ -18,10 +18,11 @@ Preferred runtime topology:
 ```text
 FIREBIRD
   AegisSync UI
-  AegisSync Service - master executor
+  AegisSync Service - orchestrator
+  AegisSync Service - endpoint for FIREBIRD-local roots
 
 AEGIS
-  AegisSync Service - endpoint verifier/finalizer
+  AegisSync Service - endpoint for AEGIS-local roots
 ```
 
 The first stable target is conservative verified one-way synchronization. Two-way synchronization
@@ -74,21 +75,24 @@ operations, plan review, safe plan editing, job approval/control, status display
 The UI should not perform multi-hour transfers, own durable job execution state, perform endpoint
 finalization, or be required to remain open for jobs to finish.
 
-### 4.2 FIREBIRD master service
+### 4.2 Orchestrator service
 
-The FIREBIRD-side service is the master executor. It persists approved jobs, executes approved plans,
-copies files to destination staging, computes source hashes while transferring where practical,
-submits ready markers and endpoint jobs, reads endpoint results, maintains durable per-job/per-action
-state, resumes after restart, and produces execution data for reports.
+The FIREBIRD-side orchestrator persists approved jobs, owns sync policy and safety gates, coordinates
+endpoint-local preparation, validates and imports endpoint manifests, submits approved work, aggregates
+progress, reads endpoint results, maintains durable per-job/per-action state, resumes after restart,
+and produces execution data for reports. The current implementation still retains `master` role naming
+as a compatibility alias for older command and artifact surfaces.
 
-### 4.3 AEGIS endpoint service
+### 4.3 Endpoint services
 
-The endpoint service watches configured job/staging folders, accepts work only from its trusted
-paired master, optionally enforces restricted local roots, verifies staged payloads, finalizes
-verified payloads into destination paths, moves failed files into a structured failed area, hashes
-existing endpoint files when requested, and writes completed/failed result artifacts.
+An endpoint service watches configured job/staging folders and owns local filesystem work for its
+assigned roots. It accepts work only from its trusted paired orchestrator/master compatibility
+authority, optionally enforces restricted local roots, gathers local file stats, enumerates and
+hashes local files when requested, verifies staged payloads, finalizes verified payloads into
+destination paths, moves failed files into a structured failed area, and writes completed/failed
+result artifacts.
 
-It must not execute arbitrary commands, accept work from an untrusted master, bypass optional
+It must not execute arbitrary commands, accept work from an untrusted orchestrator, bypass optional
 restricted-path policy when enabled, pull from FIREBIRD in the initial topology, independently
 decide sync policy, or delete files unless explicitly instructed by an approved safe plan and policy.
 
@@ -191,7 +195,7 @@ including a detachable large review window and explicit left/right folder contex
 
 ### Stage 3 — Sync execution
 
-Execute the approved plan through the FIREBIRD master service. Revalidate preconditions, detect
+Execute the approved plan through the orchestrator service. Revalidate preconditions, detect
 source changes, copy to destination-volume staging, compute source hashes where practical, avoid
 direct final overwrites, and record per-action state.
 
@@ -233,7 +237,7 @@ Ready marker sequence:
 5. AEGIS processes only ready marker files.
 ```
 
-The receiving endpoint then claims the marker, verifies the trusted-master authorization, validates
+The receiving endpoint then claims the marker, verifies the trusted-orchestrator/master compatibility authorization, validates
 path syntax and optional restricted-path policy, confirms staged payload existence and size, hashes
 locally, compares hash, writes a result, and finalizes only if verification succeeds.
 
@@ -241,18 +245,18 @@ Failed payloads should be moved into a structured failed area with metadata cont
 relative path, failure stage, expected/actual hash where available, expected/actual size, and error
 message.
 
-File-based master submissions follow the same inspectable-failure principle. If a submission fails
-before execution and the request/plan can be read safely, the master writes a normal failed job
+File-based orchestrator submissions follow the same inspectable-failure principle. If a submission fails
+before execution and the request/plan can be read safely, the orchestrator writes a normal failed job
 artifact. If the claim cannot be read or contains unsafe identifiers/paths, the claim is moved to a
 durable `failed-submissions` folder with `failure.json` so it is no longer active work but remains
 available for operator inspection.
 
 ## 10. Source hash during transfer
 
-When the FIREBIRD master service reads a source file for transfer, it should compute the source hash
+When the orchestrator/master compatibility executor reads a source file for transfer, it should compute the source hash
 while streaming bytes to staging. This avoids reading the source twice.
 
-The master service captures source size/timestamp before and after streaming. If those values change,
+The executor captures source size/timestamp before and after streaming. If those values change,
 the action must not be treated as verified.
 For staged runs, the copied source bytes must also match the checksum approved in the reviewed plan;
 metadata stability alone is not sufficient proof.
@@ -272,7 +276,7 @@ AegisSyncJobs/
 The endpoint service supports a small safe operation set: scan tree, hash listed files, hash tree,
 verify staged file, finalize verified staged file, return job status, and cancel job where possible.
 
-Endpoint jobs must be authorized by the configured trusted master. Optional restricted-path mode may
+Endpoint jobs must be authorized by the configured trusted orchestrator/master compatibility authority. Optional restricted-path mode may
 constrain local roots for deployments that need that additional boundary.
 
 ## 12. Job-level resumability
@@ -286,7 +290,7 @@ On restart:
 - Actions interrupted during transfer are redone from the beginning.
 - Partial staged payloads without ready markers are treated as abandoned or overwritten during retry.
 
-The master service should store an append-only action event log and may maintain a compact
+The orchestrator service should store an append-only action event log and may maintain a compact
 current-state file.
 
 ## 13. Deletion, quarantine, and rename semantics

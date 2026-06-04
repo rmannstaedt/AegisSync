@@ -157,12 +157,12 @@ The UI controls and observes jobs. Services execute long-running work.
 
 ### BR-SERVICE-002 — Master service owns execution
 
-The FIREBIRD master service owns approved job execution, transfer, job state, resume, coordination,
+The orchestrator service owns approved job execution, transfer coordination, job state, resume, coordination,
 and execution logs.
 
 ### BR-SERVICE-003 — Endpoint service owns local endpoint work
 
-The endpoint service owns trusted-master authorization, optional restricted-path enforcement, local
+The endpoint service owns trusted-orchestrator/master compatibility authorization, optional restricted-path enforcement, local
 hashing, staged payload verification, finalization, failed payload handling, and result writing.
 
 ### BR-SERVICE-004 — Endpoint service does not decide sync policy

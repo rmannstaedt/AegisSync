@@ -45,6 +45,7 @@ public sealed class JobStatusService
             CopyingToStaging = Count(states, ActionState.CopyingToStaging)
                 + Count(states, ActionState.CopiedToStaging),
             DestinationVerifying = Count(states, ActionState.DestinationVerifying),
+            Finalizing = Count(states, ActionState.Finalizing),
             Finalized = Count(states, ActionState.Finalized),
             Skipped = Count(states, ActionState.Skipped),
             Failed = Count(states, ActionState.Failed),

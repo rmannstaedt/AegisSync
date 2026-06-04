@@ -59,6 +59,7 @@ rootCommand.Add(ExecuteCommand.Build(
     planSafetyGuard,
     destinationSpaceScheduler));
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter));
+rootCommand.Add(OrchestratorCommand.Build(trust => new MasterStagingService(fs, markerWriter, clock, trust)));
 rootCommand.Add(MasterCommand.Build(trust => new MasterStagingService(fs, markerWriter, clock, trust)));
 rootCommand.Add(EndpointCommand.Build(trust =>
 {

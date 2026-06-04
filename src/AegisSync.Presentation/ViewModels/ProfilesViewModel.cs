@@ -4,7 +4,7 @@ namespace AegisSync.Presentation;
 // Phase 8.1 adds an editor (`ProfileEditorViewModel`) for create / edit / save.
 public partial class ProfilesViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly WizardTasksViewModel? _wizardTasks;
 
     public ObservableCollection<ProfileSummaryDto> Profiles { get; } = [];
@@ -24,7 +24,7 @@ public partial class ProfilesViewModel : ObservableObject
     public ProfileEditorViewModel Editor { get; }
 
     public ProfilesViewModel(
-        IMasterControlClient client,
+        IOrchestratorControlClient client,
         ProfileEditorViewModel editor,
         WizardTasksViewModel? wizardTasks = null)
     {

@@ -19,6 +19,13 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
             compareMode = report.CompareMode.ToString(),
             leftRoot = report.LeftRoot,
             rightRoot = report.RightRoot,
+            topology = report.Topology is null ? null : new
+            {
+                coordinatorRole = report.Topology.CoordinatorRole,
+                executionModel = report.Topology.ExecutionModel,
+                sourceEndpointIds = report.Topology.SourceEndpointIds,
+                destinationEndpointIds = report.Topology.DestinationEndpointIds
+            },
             summary = new
             {
                 planned = report.Summary.Planned,

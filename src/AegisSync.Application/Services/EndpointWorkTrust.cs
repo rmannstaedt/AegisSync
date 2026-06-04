@@ -1,0 +1,60 @@
+namespace AegisSync.Application;
+
+public interface IEndpointWorkTrustService
+{
+    bool RequiresAuthorization { get; }
+    EndpointWorkRequest Sign(EndpointWorkRequest request);
+    EndpointWorkTrustValidation Validate(EndpointWorkRequest request);
+}
+
+public sealed record EndpointWorkTrustValidation(bool IsAuthorized, string? Message)
+{
+    public static EndpointWorkTrustValidation Authorized { get; } = new(true, null);
+    public static EndpointWorkTrustValidation Rejected(string message) => new(false, message);
+}
+
+public sealed class UnpairedEndpointWorkTrustService : IEndpointWorkTrustService
+{
+    public static UnpairedEndpointWorkTrustService Instance { get; } = new();
+
+    private UnpairedEndpointWorkTrustService() { }
+
+    public bool RequiresAuthorization => false;
+    public EndpointWorkRequest Sign(EndpointWorkRequest request) => request;
+    public EndpointWorkTrustValidation Validate(EndpointWorkRequest request) => EndpointWorkTrustValidation.Authorized;
+}
+
+public static class EndpointWorkTrustCanonicalizer
+{
+    public static string CanonicalizeForSignature(
+        EndpointWorkRequest request,
+        string orchestratorId,
+        string endpointId,
+        string keyId,
+        string algorithm)
+    {
+        static string Text(string? value) => value ?? "";
+        static string Number(long? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+
+        return string.Join("\n",
+            request.SchemaVersion,
+            request.OperationId.Value,
+            request.OrchestratorId.Value,
+            request.EndpointId.Value,
+            request.OperationKind.ToString(),
+            request.Side?.ToString() ?? "",
+            Text(request.FolderPairId),
+            Text(request.RootPath),
+            Text(request.SourcePath),
+            Text(request.DestinationPath),
+            Text(request.StagedPayloadPath),
+            Number(request.ExpectedSizeBytes),
+            Text(request.ExpectedChecksum),
+            Text(request.ExpectedChecksumAlgorithm),
+            request.RequestedAt.ToUniversalTime().ToString("O"),
+            Text(orchestratorId),
+            Text(endpointId),
+            Text(keyId),
+            Text(algorithm));
+    }
+}

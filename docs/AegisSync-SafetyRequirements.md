@@ -96,7 +96,7 @@ Endpoint services must not execute arbitrary commands or files supplied by anoth
 
 ### SR-ENDPOINT-002 — Trusted endpoint authorization
 
-Endpoint services must reject work that is not authorized by the configured trusted master/pairing
+Endpoint services must reject work that is not authorized by the configured trusted orchestrator/master compatibility pairing
 mechanism before any local endpoint operation, including startup recovery of marker-referenced
 payloads or final destinations.
 

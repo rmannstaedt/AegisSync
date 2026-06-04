@@ -11,19 +11,19 @@ namespace AegisSync.Application;
 //
 // Recovery is idempotent: a job that has nothing left to do after reconciliation finishes
 // immediately and is marked with a terminal outcome.
-public sealed class MasterJobRecoveryService
+public class OrchestratorJobRecoveryService
 {
     private readonly IJobStore _jobStore;
     private readonly IStagedPlanExecutor _executor;
-    private readonly MasterJobReconciliationService _reconciliation;
+    private readonly OrchestratorJobReconciliationService _reconciliation;
     private readonly ReportBuilder _reportBuilder;
     private readonly IMarkdownReportWriter _markdownReportWriter;
     private readonly IJsonReportWriter _jsonReportWriter;
 
-    public MasterJobRecoveryService(
+    public OrchestratorJobRecoveryService(
         IJobStore jobStore,
         IStagedPlanExecutor executor,
-        MasterJobReconciliationService reconciliation,
+        OrchestratorJobReconciliationService reconciliation,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter markdownReportWriter,
         IJsonReportWriter jsonReportWriter)
@@ -38,6 +38,12 @@ public sealed class MasterJobRecoveryService
 
     public async Task<MasterRecoveryReport> RecoverAsync(
         string endpointJobsFolder,
+        CancellationToken cancellationToken = default) =>
+        await RecoverAsync(endpointJobsFolder, [endpointJobsFolder], cancellationToken);
+
+    public async Task<MasterRecoveryReport> RecoverAsync(
+        string executionEndpointJobsFolder,
+        IReadOnlyList<string> reconciliationEndpointJobsFolders,
         CancellationToken cancellationToken = default)
     {
         var summaries = await _jobStore.ListNonTerminalJobsAsync(cancellationToken);
@@ -61,7 +67,7 @@ public sealed class MasterJobRecoveryService
             ReconciliationOutcome reconcile;
             try
             {
-                reconcile = await _reconciliation.ReconcileAsync(job, endpointJobsFolder, cancellationToken);
+                reconcile = await _reconciliation.ReconcileAsync(job, reconciliationEndpointJobsFolders, cancellationToken);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -72,7 +78,7 @@ public sealed class MasterJobRecoveryService
 
             try
             {
-                await _executor.ExecuteAsync(job, endpointJobsFolder, cancellationToken);
+                await _executor.ExecuteAsync(job, executionEndpointJobsFolder, cancellationToken);
 
                 var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
                 await _jobStore.UpdateStatusAsync(job, JobOutcomeClassifier.TerminalStatusFor(report), cancellationToken);
@@ -116,6 +122,20 @@ public sealed class MasterJobRecoveryService
         await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
         await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
         return report;
+    }
+}
+
+public sealed class MasterJobRecoveryService : OrchestratorJobRecoveryService
+{
+    public MasterJobRecoveryService(
+        IJobStore jobStore,
+        IStagedPlanExecutor executor,
+        MasterJobReconciliationService reconciliation,
+        ReportBuilder reportBuilder,
+        IMarkdownReportWriter markdownReportWriter,
+        IJsonReportWriter jsonReportWriter)
+        : base(jobStore, executor, reconciliation, reportBuilder, markdownReportWriter, jsonReportWriter)
+    {
     }
 }
 

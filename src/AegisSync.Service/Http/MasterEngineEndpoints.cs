@@ -40,6 +40,23 @@ public static class MasterEngineEndpoints
             return Results.Ok(tasks.StartPreflight(request));
         });
 
+        app.MapPost("/wizard/tasks/run-preparation", (
+            RunPreparationRequestDto request,
+            WizardTaskService tasks) =>
+        {
+            if (request.FolderPairs.Count == 0)
+                return Results.BadRequest(new { error = "folder-pairs-required" });
+            foreach (var pair in request.FolderPairs.Where(pair => pair.IsEnabled))
+            {
+                if (string.IsNullOrWhiteSpace(pair.LeftPath))
+                    return Results.BadRequest(new { error = "left-path-required", folderPairId = pair.Id });
+                if (string.IsNullOrWhiteSpace(pair.RightPath))
+                    return Results.BadRequest(new { error = "right-path-required", folderPairId = pair.Id });
+            }
+
+            return Results.Ok(tasks.StartRunPreparation(request));
+        });
+
         app.MapPost("/wizard/tasks/deep-verification", (
             DeepVerificationRequestDto request,
             MasterServiceOptions options,

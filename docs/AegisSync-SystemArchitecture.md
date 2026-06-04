@@ -12,15 +12,22 @@ belong in the requirements/rule catalogs.
 ```text
 FIREBIRD
   AegisSync UI
-  AegisSync Service - master role
+  AegisSync Service - orchestrator role
+  AegisSync Service - endpoint role for FIREBIRD-local roots
 
 AEGIS
   AegisSync Service - endpoint role
 ```
 
 - The UI is the control surface. It does not perform long-running transfers.
-- The FIREBIRD service is the master executor. It owns jobs, transfers files, persists state, coordinates with endpoint services, and resumes interrupted work.
-- The AEGIS service is the endpoint verifier/finalizer. It hashes local files, verifies staged payloads, finalizes verified files, and writes result artifacts.
+- The Orchestrator owns durable jobs, sync policy, safety gates, run-level preparation coordination,
+  endpoint manifest import, progress aggregation, report data, and recovery.
+- Endpoint services own local filesystem work for their assigned roots: file stats, enumeration,
+  hashing, endpoint-local verification/finalization, optional restricted-path enforcement, and
+  completed/failed result artifacts.
+- The current implementation keeps `master` role naming, `masterId` ready-marker fields, and
+  master-named HTTP/CLI compatibility aliases where older artifacts and tests depend on them. New
+  code and documentation should prefer Orchestrator terminology.
 
 ## 3. Responsibility model
 
@@ -35,19 +42,24 @@ AEGIS
 - Status display.
 - Report viewing.
 
-### FIREBIRD master service
+### Orchestrator service
 
 - Durable job execution.
-- File transfer.
-- Source hash during transfer.
+- Sync policy and approved execution coordination.
+- Safety gates, including suspicious-plan and destination-space checks.
+- Run-level preparation coordination across endpoints.
+- Endpoint manifest validation and import.
+- File transfer in the current compatibility staged-execution path.
+- Progress aggregation.
 - Endpoint coordination.
 - Job resume.
 - Report data aggregation.
 
-### AEGIS endpoint service
+### Endpoint services
 
-- Trusted-master authorization.
+- Trusted-orchestrator/master compatibility authorization.
 - Optional restricted-path enforcement.
+- Local file stats, enumeration, and hashing for assigned roots.
 - Staged payload verification.
 - Local hashing.
 - Finalization into destination path.
@@ -56,10 +68,10 @@ AEGIS
 
 ## 4. Communication paths
 
-### UI to FIREBIRD master service
+### UI to Orchestrator service
 
-The UI communicates with the local master service through a **loopback HTTP + JSON control channel**
-(Phase 8, ADR-014). When the master is started with `--http-port <port>`, it binds Kestrel on
+The UI communicates with the local orchestrator service through a **loopback HTTP + JSON control channel**
+(Phase 8, ADR-014). When the orchestrator is started with `--http-port <port>`, it binds Kestrel on
 `http://127.0.0.1:<port>` and exposes:
 
 - `GET /health`, `GET /jobs`, `GET /jobs/{runId}`, `GET /jobs/{runId}/events`, `GET /jobs/{runId}/report`.
@@ -70,30 +82,33 @@ The UI communicates with the local master service through a **loopback HTTP + JS
   and cleanup.
 
 The Phase 6 file-based submit protocol is preserved: `POST /jobs/submit` writes the same
-`*.submit.json` artifact the master watcher already claims. HTTP is added on top for interactive
+`*.submit.json` artifact the orchestrator/master compatibility watcher already claims. HTTP is added on top for interactive
 status, cancel, pause, and resume.
 
-Wizard scan/plan/preflight tasks are master-owned preparation work, not UI work. Their persisted
+Wizard scan/plan/preflight tasks are orchestrator-owned preparation work, not UI work. Their persisted
 task IDs are constrained to safe filesystem path segments, and active tasks are cancelled/drained
-through the master host lifetime during service shutdown.
+through the orchestrator host lifetime during service shutdown.
 
-### FIREBIRD master service to AEGIS endpoint service
+### Orchestrator service to Endpoint services
 
 The initial remote communication model should be file-based through SMB shares.
 
-FIREBIRD writes:
+The orchestrator writes:
 
 - staged payloads;
 - ready markers;
 - endpoint job files.
 
-AEGIS writes:
+Endpoints write:
 
 - completed result files;
 - failed result files;
 - endpoint manifests.
 
 This keeps remote communication inspectable and avoids custom network protocol work in early versions.
+As of the current topology refactor, run-level preparation uses endpoint preparation contracts and
+validated manifest import. The fully remote file-based preparation transport is not yet the default
+service-host path; the current adapter path is intentionally transitional.
 
 ## 5. Shared folder model on AEGIS
 
@@ -108,7 +123,7 @@ AEGIS should expose controlled shares for AegisSync operations, for example:
 Preferred permission model:
 
 ```text
-FIREBIRD master service:
+Orchestrator service:
   can write staged payloads
   can write ready markers and job files
   can read completed/failed result files
@@ -175,7 +190,7 @@ Endpoint services must not process staged files until they are explicitly declar
 Safe sequence:
 
 ```text
-1. FIREBIRD master service creates staged payload file.
+1. Orchestrator/master compatibility executor creates staged payload file.
 2. FIREBIRD streams source bytes into staged payload.
 3. FIREBIRD computes source hash during the stream where practical.
 4. FIREBIRD closes the staged payload.
@@ -189,7 +204,7 @@ expected source hash, finalization mode, and quarantine/replacement policy.
 
 ## 8.1 Destination-space execution gate
 
-Before CLI `execute` or master submit processing creates runnable work, the Application layer proves
+Before CLI `execute` or orchestrator submit processing creates runnable work, the Application layer proves
 destination-space safety for approved copy actions. `DestinationSpaceScheduler` models actions per
 destination volume, including staging peaks, the configured post-step free-space buffer (1 MB by
 default), ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing
@@ -206,13 +221,13 @@ failed job artifact with a failure report. Preflight exposes the same proof earl
 does not trust preflight alone; the hard gate is checked again at execution/submission time.
 
 The current staged executor still runs in reviewed action order. Reordered execution for
-space-releasing plans remains a future Application/master-service scheduling surface.
+space-releasing plans remains a future Application/orchestrator scheduling surface.
 
 ## 9. Transfer lifecycle: FIREBIRD to AEGIS
 
 ```text
 1. UI approves plan.
-2. FIREBIRD master service creates durable job.
+2. Orchestrator creates durable job.
 3. FIREBIRD records source metadata before transfer.
 4. FIREBIRD streams source to AEGIS destination-volume staging.
 5. FIREBIRD computes source hash during streaming.
@@ -224,7 +239,7 @@ space-releasing plans remains a future Application/master-service scheduling sur
 11. AEGIS compares staged hash with expected source hash.
 12. If mismatch, AEGIS moves payload to failed area and writes failure result.
 13. If match, AEGIS finalizes staged payload into final destination path.
-14. FIREBIRD reads result and updates job state.
+14. Orchestrator reads result and updates job state.
 15. UI displays updated status.
 ```
 
@@ -244,7 +259,10 @@ For reverse-direction sync where AEGIS is source and FIREBIRD is destination:
 9. If match, FIREBIRD finalizes locally.
 ```
 
-The FIREBIRD master service still performs transfers, while source hashes are calculated on the source endpoint.
+The current compatibility executor still performs transfers from the orchestrator host, while source
+hashes are calculated on the source endpoint where the endpoint-symmetric path is used.
+Endpoint-symmetric execution contracts and focused tests exist, but the service host still composes
+the compatibility staged executor for the primary submit path.
 
 ## 11. Per-action state model
 
@@ -291,13 +309,13 @@ precondition failure, endpoint verification failure, or unhandled action failure
 
 AegisSync supports job-level resume, not initial partial-file resume.
 
-Master-host startup recovery (Phase 7):
+Orchestrator/master-host startup recovery (Phase 7):
 
 1. Load non-terminal jobs (`JobStatus` is not `Completed`, `Failed`, or `Cancelled`).
 2. Rebuild current action states from `action-events.jsonl`.
 3. Reconcile against the endpoint's `completed/`, `failed/`, and `abandoned/` folders.
-   For each action whose master-side state is non-terminal but whose endpoint state is terminal,
-   synthesize an event into the master event log so the master converges to the endpoint's view.
+   For each action whose orchestrator-side state is non-terminal but whose endpoint state is terminal,
+   synthesize an event into the orchestrator event log so the durable job converges to the endpoint's view.
 4. Run the resumable executor: terminal actions are skipped; mid-flight actions get a "Resumed"
    event and restart from the beginning.
 5. Write `current-state.json` and reports; mark the job `Completed` when all remaining outcomes are
@@ -307,7 +325,8 @@ Endpoint-host startup recovery (Phase 7):
 
 1. Walk `incoming/` and `working/` artifacts.
 2. Classify each against the endpoint's durable state (operation registry + per-claim event log).
-3. Validate any marker-referenced endpoint I/O against the same trusted-master authorization,
+3. Validate any marker-referenced endpoint I/O against the same trusted-orchestrator/master
+   compatibility authorization,
    optional restricted-path policy, and destination-volume staging-root policy used by normal
    marker processing.
 4. Transition anything that does not match a freshly resumed in-process operation to
@@ -321,7 +340,7 @@ Interrupted individual file transfers are redone from the beginning. There is no
 
 ### FIREBIRD stops mid-file
 
-AEGIS may have an `.aegissync-part` payload but no ready marker. The endpoint ignores it. On resume, the master retries from the beginning.
+AEGIS may have an `.aegissync-part` payload but no ready marker. The endpoint ignores it. On resume, the orchestrator retries from the beginning.
 Old partial payloads may be removed or moved to an abandoned area by a conservative cleanup policy.
 
 ### AEGIS stops after ready marker
@@ -330,18 +349,18 @@ The ready marker exists but endpoint processing is unfinished. The endpoint resu
 
 ### AEGIS finalizes but FIREBIRD misses result
 
-A completed result exists but the master has not processed it. On resume, FIREBIRD reads the completed result and marks the action finalized.
+A completed result exists but the orchestrator has not processed it. On resume, FIREBIRD reads the completed result and marks the action finalized.
 
 ### Checksum mismatch
 
-The endpoint moves the payload to failed storage, writes failure metadata, and the master marks the action failed.
+The endpoint moves the payload to failed storage, writes failure metadata, and the orchestrator marks the action failed.
 A later repair plan may include the action.
 
 ### File-based submit validation fails before execution
 
-If a claimed submit request can be read safely and the referenced plan can be loaded, the master
+If a claimed submit request can be read safely and the referenced plan can be loaded, the orchestrator
 creates a normal job folder, writes a human-readable `reports/failure.md`, and marks `job.json`
-as `Failed`. If the claim cannot be read or required identifiers/paths are unsafe, the master moves
+as `Failed`. If the claim cannot be read or required identifiers/paths are unsafe, the orchestrator moves
 the `.processing.json` claim into `failed-submissions/<timestamp-safe-id>/` with a `failure.json`
 record and removes it from the active queue.
 
@@ -360,13 +379,13 @@ actual size if available, and error message.
 
 ## 15. Endpoint trust and optional path restrictions
 
-Endpoint services must accept work only from the configured trusted/paired master. For broad
+Endpoint services must accept work only from the configured trusted/paired orchestrator. For broad
 FIREBIRD-to-AEGIS backup scenarios, destination path allowlists are not mandatory because AEGIS may
 receive data across many drives. Optional restricted-mode path policies may be configured for
 deployments that need local root scoping, and those deployments must fail out-of-policy paths before
 destination I/O.
 
-In the current service-host implementation, the master signs each ready marker with HMAC-SHA256
+In the current service-host implementation, the orchestrator/master compatibility path signs each ready marker with HMAC-SHA256
 using the configured pairing key and identifiers (`masterId`, `endpointId`, `keyId`). The endpoint
 validates that signature before it claims the marker, hashes a staged payload, or touches the final
 destination, including during endpoint startup recovery. Missing or invalid authorization is
@@ -388,20 +407,20 @@ Optional restricted-path example:
 ## 15.1 Generated endpoint setup packages
 
 The intended deployment model is not to compile or ship a universal secret in the generic product
-installer. The endpoint installer executable itself can be static. The Master/UI installation flow
+installer. The endpoint installer executable itself can be static. The Orchestrator/UI installation flow
 should generate endpoint-specific bootstrap material for the named endpoint machine, typically as a
 small sidecar pairing bundle placed next to the static endpoint installer. That generated bundle may
 contain its own one-time bootstrap secret; because it is generated per deployment, this is not a
 shared product secret. The bundle contains bootstrap metadata, not normal job authority:
 
-- expected master identity and endpoint identity;
+- expected orchestrator identity and endpoint identity;
 - a generated one-time bootstrap token or equivalent proof;
 - pairing endpoint location and expiration/usage metadata;
 - enough configuration defaults to install the endpoint service.
 
 The static endpoint setup wizard is inert until pairing completes. Before pairing, it must not
 process ready markers, hash staged payloads, finalize files, or accept sync jobs. Its only bootstrap
-behavior is to read/import the generated pairing bundle and complete pairing with the master that
+behavior is to read/import the generated pairing bundle and complete pairing with the orchestrator that
 can prove the generated bootstrap material. After pairing, it writes local service configuration
 with the real pairing key and tight file permissions, disables bootstrap mode, and starts the normal
 endpoint service.
@@ -413,14 +432,14 @@ explicit Windows administration tooling.
 
 ## 16. Setup-data cleanup model
 
-The master service exposes a setup-data cleanup model for development, testing, and explicit
+The orchestrator service exposes a setup-data cleanup model for development, testing, and explicit
 operator reset scenarios. Cleanup is Application-owned policy with Infrastructure filesystem
 implementation. Presentation only displays the preview and requests selected reset-area kinds.
 
 The reset areas are:
 
-- **Submit queue**: pending/claimed master submit requests and failed-submission records.
-- **Jobs**: master run-history and grouped-run folders proven by AegisSync job/group markers.
+- **Submit queue**: pending/claimed orchestrator submit requests and failed-submission records.
+- **Jobs**: orchestrator run-history and grouped-run folders proven by AegisSync job/group markers.
 - **Scratch**: wizard preparation artifacts, root manifest JSONL files, root plan JSON files, and
   wizard task folders proven by `task.json`.
 - **Endpoint jobs**: endpoint exchange artifacts, ready markers, completed result folders, and
@@ -448,7 +467,7 @@ work and diagnostics are not broken.
 ## 17. Security principles
 
 - Do not execute arbitrary remote commands.
-- Do not accept endpoint work from untrusted/unpaired masters.
+- Do not accept endpoint work from untrusted/unpaired orchestrators.
 - Do not let an unpaired endpoint process jobs; bootstrap mode is pairing-only.
 - If optional restricted-mode roots are configured, do not allow endpoint jobs outside those roots.
 - Do not finalize staged files without checksum match.
@@ -465,7 +484,7 @@ AegisSync cannot reliably distinguish every malicious file change from a legitim
 it does not try to survive a machine that is already fully compromised. It should, however, avoid
 helping ransomware spread from one machine or backup set to another.
 
-The master service owns this guard because it owns planning, approval, submission, and automation
+The orchestrator owns this guard because it owns planning, approval, submission, and automation
 policy. Before execution, it should evaluate the approved plan for suspicious patterns:
 
 - unusually high modified-file percentage for a folder pair;
@@ -474,14 +493,14 @@ policy. Before execution, it should evaluate the approved plan for suspicious pa
 - many files changing extension in one run;
 - broad timestamp waves across otherwise unrelated files.
 
-When triggered, the master blocks or escalates the run before transfer begins. The endpoint still
+When triggered, the orchestrator blocks or escalates the run before transfer begins. The endpoint still
 verifies trust, hashes, and finalizes; it is not responsible for deciding whether a plan looks like
 ransomware. Scheduled jobs obey the same guard as interactive jobs.
 
 The current guard blocks suspicious overwrite waves, excessive overwrite bytes, same-size overwrite
 waves, and suspicious new-extension waves in the current non-delete plan model. Delete-wave
 detection follows when explicit delete actions are introduced. The implemented thresholds are
-runtime policy values stored in the master service configuration and editable from the WPF
+runtime policy values stored in the orchestrator service configuration and editable from the WPF
 `Configuration` dialog; invalid policy values are rejected rather than defaulting to permissive
 behaviour. A configured `0` is the deliberate operator-controlled disable value for one
 suspicious-plan guard field or threshold, not an implicit fallback.

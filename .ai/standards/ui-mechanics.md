@@ -37,7 +37,7 @@ verification, endpoint finalization, durable job execution, or resume logic.
 ## Execution and progress behaviour
 
 - Execution starts only from an approved plan.
-- Execution is submitted to the master service.
+- Execution is submitted to the orchestrator service.
 - UI remains responsive during long-running work.
 - Status distinguishes copy, verification, finalization, skip, fail, pending, mismatch, cancellation, and completion.
 - Copy success and verification success are distinct.

@@ -132,7 +132,7 @@ public sealed class WpfSmokeTests
         var startInfo = new ProcessStartInfo
         {
             FileName = harness.WpfExePath,
-            Arguments = $"--master-url \"{harness.MasterUrl}\"",
+            Arguments = $"--orchestrator-url \"{harness.MasterUrl}\"",
             UseShellExecute = false
         };
 

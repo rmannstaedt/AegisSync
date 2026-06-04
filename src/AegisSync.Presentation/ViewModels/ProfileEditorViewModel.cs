@@ -1,11 +1,11 @@
 namespace AegisSync.Presentation;
 
 // Phase 8.1: minimal but functional profile editor.
-// Talks to the master service through IMasterControlClient (/profiles surface). The actual
+// Talks to the orchestrator through IOrchestratorControlClient (/profiles surface). The actual
 // JsonProfileRepository implementation is on the server; this VM only manipulates DTOs.
 public partial class ProfileEditorViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly IFolderPicker? _folderPicker;
     private bool _generateIdentityOnSave;
     private bool _suppressDirtyTracking;
@@ -49,7 +49,7 @@ public partial class ProfileEditorViewModel : ObservableObject
         new(nameof(CompareMode.Checksum), "Checksum")
     ];
 
-    public ProfileEditorViewModel(IMasterControlClient client, IFolderPicker? folderPicker = null)
+    public ProfileEditorViewModel(IOrchestratorControlClient client, IFolderPicker? folderPicker = null)
     {
         _client = client;
         _folderPicker = folderPicker;

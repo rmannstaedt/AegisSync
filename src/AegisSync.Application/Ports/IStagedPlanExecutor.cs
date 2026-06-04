@@ -7,3 +7,12 @@ public interface IStagedPlanExecutor
         string endpointJobsFolder,
         CancellationToken cancellationToken = default);
 }
+
+public interface IEndpointPreconditionedStagedPlanExecutor : IStagedPlanExecutor
+{
+    Task ExecuteAsync(
+        JobHandle job,
+        string endpointJobsFolder,
+        EndpointExecutionDispatchPreconditions dispatchPreconditions,
+        CancellationToken cancellationToken = default);
+}

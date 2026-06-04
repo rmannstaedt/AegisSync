@@ -5,8 +5,10 @@ as they exist today (post-Phase 9 deep verification, with trusted endpoint pairi
 optional restricted-path policy).
 Every command, every option, every exit code, every artifact it produces — with examples.
 
-Implementation note: all staged master/endpoint paths require a shared pairing key. `--allowlist`
-is optional restricted-path mode; it is not the primary trust boundary.
+Implementation note: all staged orchestrator/endpoint paths require a shared pairing key.
+`--allowlist` is optional restricted-path mode; it is not the primary trust boundary. The CLI still
+accepts the older `master` namespace and service role as compatibility aliases; new examples use
+`orchestrator`.
 
 The CLI binary is `aegissync.exe` (Windows apphost) or `aegissync.dll` (run via `dotnet aegissync.dll`).
 Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identically.
@@ -27,8 +29,8 @@ Both are built into `src\AegisSync.Cli\bin\Debug\net10.0\` and behave identicall
    - 3.7 [`verify`](#37-verify)
    - 3.8 [`execute`](#38-execute)
    - 3.9 [`report`](#39-report)
-   - 3.10 [`master stage-file`](#310-master-stage-file)
-   - 3.11 [`master read-result`](#311-master-read-result)
+   - 3.10 [`orchestrator stage-file`](#310-orchestrator-stage-file)
+   - 3.11 [`orchestrator read-result`](#311-orchestrator-read-result)
    - 3.12 [`endpoint process-once`](#312-endpoint-process-once)
    - 3.13 [`endpoint run`](#313-endpoint-run)
    - 3.14 [`submit`](#314-submit)
@@ -88,8 +90,8 @@ PowerShell exposes the exit code as `$LASTEXITCODE` after the command returns.
 - **Drive-relative paths** like `D:foo` (a drive letter followed by content with no separator)
   are rejected with an error. Use the rooted form `D:\foo` instead.
 - This normalisation applies to every directory argument: `scan <folder>`,
-  `profile new --left/--right`, `execute --endpoint-jobs`, `master stage-file --endpoint-jobs`
-  / `--source-root`, `master read-result --jobs`, `endpoint process-once|run --jobs`,
+  `profile new --left/--right`, `execute --endpoint-jobs`, `orchestrator stage-file --endpoint-jobs`
+  / `--source-root`, `orchestrator read-result --jobs`, `endpoint process-once|run --jobs`,
   `submit --submit-folder/--master-folder`, `submit --endpoint-jobs`, `status --jobs-root`,
   `AegisSync.Service --submit-folder/--endpoint-jobs/--jobs-root/--jobs`, and every entry in
   `--allowlist`.
@@ -142,7 +144,7 @@ verify → deep-verification.md/.json
                               report ──────┘
 ```
 
-For the staged-transfer mode (`execute --mode staged`), the master also writes to the endpoint
+For the staged-transfer mode (`execute --mode staged`), the orchestrator/master compatibility executor also writes to the endpoint
 jobs folder and the destination-volume staging area; the endpoint reads from those.
 
 ---
@@ -501,7 +503,7 @@ This is the part that often surprises people coming from other sync tools:
 
 - **You do not `execute` a profile from the CLI.** The execution input is a **`plan.json`**, not
   a profile. The WPF Jobs page can start a Run flow from a named job definition/profile, scan/plan
-  selected pairs, review them, and submit the resulting plans through the master service.
+  selected pairs, review them, and submit the resulting plans through the orchestrator service.
 - **There is no `aegissync sync --profile X.json`** that loops over the profile's pairs, scans
   each side, generates a plan, and submits. That bridge command doesn't exist.
 - **A profile is decoupled from the runtime artifacts.** Manifests carry their own `rootPath`
@@ -535,7 +537,7 @@ The `Jobs` page lists profile-backed named jobs, shows their run history, opens 
 editor, and can queue a Phase 9 deep-verification audit for the selected named job. Its `Run`
 action starts from the named job's pair list and walks the user through scan → compare → plan
 review → submit for the selected pairs. Long-running scan, plan, preflight, and deep-verification
-work is owned by the master service as durable wizard tasks.
+work is owned by the orchestrator service as durable wizard tasks.
 
 #### TL;DR
 
@@ -659,7 +661,7 @@ aegissync preflight --profile <p.json> [--plan <plan.json>]
 
 Free-space numbers are reported with binary prefixes: GiB / MiB / KiB / B.
 
-CLI `execute` and master submit processing run the same destination-space proof again before
+CLI `execute` and orchestrator submit processing run the same destination-space proof again before
 creating runnable work. Preflight is a user-visible early warning, not the only safety gate.
 
 #### Exit codes
@@ -765,7 +767,7 @@ aegissync execute --plan <plan.json> [--mode <local|staged>] [--endpoint-jobs <f
 | Option            | Required    | Type   | Default | Description                                                                                                      |
 |-------------------|-------------|--------|---------|------------------------------------------------------------------------------------------------------------------|
 | `--plan`          | yes         | file   | —       | Plan JSON to execute.                                                                                            |
-| `--mode`          | no          | enum   | `local` | `local` = in-process executor; `staged` = master/endpoint protocol.                                              |
+| `--mode`          | no          | enum   | `local` | `local` = in-process executor; `staged` = orchestrator/endpoint protocol.                                        |
 | `--endpoint-jobs` | conditional | folder | —       | Required when `--mode staged`. Path to the endpoint AegisSyncJobs folder (typically on AEGIS, accessed via SMB). |
 | `--pairing-key`   | conditional | string | —       | Required when `--mode staged`. Shared key used to sign ready markers. Prefix with `base64:` for base64 input.    |
 | `--master-id`     | no          | string | master  | Trusted master id written into marker authorization.                                                             |
@@ -900,19 +902,20 @@ aegissync report --job f2c3a5e7… --format json
 
 ---
 
-### 3.10 `master stage-file`
+### 3.10 `orchestrator stage-file`
 
-Master role. Stage a single source file to the destination volume and write its ready marker.
+Orchestrator role. Stage a single source file to the destination volume and write its ready marker.
 Use this to drive the staged protocol manually (one file at a time).
+`master stage-file` is accepted as a compatibility alias.
 
 #### Synopsis
 
 ```
-aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folder>
-                            --pairing-key <key>
-                            [--source-root <path>] [--overwrite]
-                            [--run-id <id>] [--action-id <id>]
-                            [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
+aegissync orchestrator stage-file --source <path> --dest <path> --endpoint-jobs <folder>
+                                  --pairing-key <key>
+                                  [--source-root <path>] [--overwrite]
+                                  [--run-id <id>] [--action-id <id>]
+                                  [--master-id <id>] [--endpoint-id <id>] [--key-id <id>]
 ```
 
 #### Options
@@ -927,7 +930,7 @@ aegissync master stage-file --source <path> --dest <path> --endpoint-jobs <folde
 | `--run-id`        | no       | string | new GUID   | Stable run id for this stage operation.                                                                                                                |
 | `--action-id`     | no       | string | `act-0001` | Stable action id.                                                                                                                                      |
 | `--pairing-key`   | yes      | string | —          | Shared key used to sign the ready marker. Prefix with `base64:` for base64 input.                                                                      |
-| `--master-id`     | no       | string | master     | Trusted master id written into marker authorization.                                                                                                   |
+| `--master-id`     | no       | string | master     | Trusted orchestrator/master compatibility id written into marker authorization.                                                                         |
 | `--endpoint-id`   | no       | string | endpoint   | Endpoint id written into marker authorization.                                                                                                         |
 | `--key-id`        | no       | string | default    | Pairing key id written into marker authorization.                                                                                                      |
 |-------------------|----------|--------|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -953,14 +956,14 @@ The endpoint will not see the marker until the rename completes (SR-STAGE-006).
 
 ```powershell
 # Phase 4 style: single file, no relative path preserved.
-aegissync master stage-file `
+aegissync orchestrator stage-file `
   --source "D:\Source\film.mov" `
   --dest   "H:\Backup\film.mov" `
   --endpoint-jobs "H:\AegisSyncJobs" `
   --pairing-key "<shared-secret>"
 
 # With --source-root: preserves "videos/2025/film.mov" as the marker's relativePath.
-aegissync master stage-file `
+aegissync orchestrator stage-file `
   --source      "D:\Source\videos\2025\film.mov" `
   --source-root "D:\Source" `
   --dest        "H:\Backup\videos\2025\film.mov" `
@@ -984,14 +987,15 @@ SHA-256:     a1b2c3d4…
 
 ---
 
-### 3.11 `master read-result`
+### 3.11 `orchestrator read-result`
 
-Master role. Look up the endpoint's outcome for a specific (run-id, action-id).
+Orchestrator role. Look up the endpoint's outcome for a specific (run-id, action-id).
+`master read-result` is accepted as a compatibility alias.
 
 #### Synopsis
 
 ```
-aegissync master read-result --jobs <folder> --run-id <id> --action <id>
+aegissync orchestrator read-result --jobs <folder> --run-id <id> --action <id>
 ```
 
 #### Options
@@ -1021,8 +1025,8 @@ aegissync master read-result --jobs <folder> --run-id <id> --action <id>
 #### Examples
 
 ```powershell
-aegissync master read-result --jobs "H:\AegisSyncJobs" `
-                             --run-id "run-2026-05-18" --action "act-0001"
+aegissync orchestrator read-result --jobs "H:\AegisSyncJobs" `
+                                   --run-id "run-2026-05-18" --action "act-0001"
 ```
 
 #### Output
@@ -1063,7 +1067,7 @@ aegissync endpoint process-once --jobs <folder> --pairing-key <key>
 |---------------|----------|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--jobs`      | yes      | folder            | The endpoint AegisSyncJobs folder to drain from.                                                                                                             |
 | `--pairing-key` | yes    | string            | Shared key used to verify ready-marker authorization. Prefix with `base64:` for base64 input.                                                               |
-| `--master-id` | no       | string            | Trusted master id. Defaults to `master`.                                                                                                                     |
+| `--master-id` | no       | string            | Trusted orchestrator/master compatibility id. Defaults to `master`.                                                                                           |
 | `--endpoint-id` | no     | string            | This endpoint id. Defaults to `endpoint`.                                                                                                                    |
 | `--key-id`    | no       | string            | Trusted pairing key id. Defaults to `default`.                                                                                                               |
 | `--allowlist` | no       | one or more paths | Optional restricted-mode destination roots. When omitted, safe absolute destination paths are allowed. When supplied, `finalDestinationPath` must lie under one of these roots. |
@@ -1072,7 +1076,7 @@ aegissync endpoint process-once --jobs <folder> --pairing-key <key>
 #### Behaviour
 
 1. Scan `<jobs>\incoming\` for the first `*.ready.json`. Exit with "no markers to process" if none.
-2. Read the marker and verify trusted-master authorization.
+2. Read the marker and verify trusted-orchestrator/master compatibility authorization.
 3. Move authorized markers to `<jobs>\working\`.
 4. Check the marker's `finalDestinationPath` against endpoint path policy. Reject (writes failure.json under `failed/`) if unsafe or outside configured restricted roots.
 5. Confirm the staged payload exists on disk.
@@ -1170,7 +1174,7 @@ Press Ctrl+C to stop.
 
 ### 3.14 `submit`
 
-Submit an approved plan to a running Phase 6 master service through the file-based submit folder.
+Submit an approved plan to a running orchestrator service through the file-based submit folder.
 
 #### Synopsis
 
@@ -1185,7 +1189,7 @@ aegissync submit --plan <plan.json> [--submit-folder <folder>] [--endpoint-jobs 
 | Option            | Required | Type   | Description                                                                 |
 |-------------------|----------|--------|-----------------------------------------------------------------------------|
 | `--plan`          | yes      | file   | Approved plan JSON to submit.                                               |
-| `--submit-folder` | no       | folder | Master submit folder. Defaults to `%ProgramData%\AegisSync\Submit`.         |
+| `--submit-folder` | no       | folder | Orchestrator submit folder. Defaults to `%ProgramData%\AegisSync\Submit`.   |
 | `--endpoint-jobs` | no       | folder | Endpoint jobs folder to include in the submit request.                      |
 |-------------------|----------|--------|-----------------------------------------------------------------------------|
 
@@ -1197,9 +1201,9 @@ aegissync submit --plan <plan.json> [--submit-folder <folder>] [--endpoint-jobs 
 3. Write a unique temporary file in the submit folder.
 4. Atomically rename it to `<runId>.submit.json`; the write fails if a pending or processing
    submit artifact already exists for that run id.
-5. The master service claims it by renaming it to `<runId>.processing.json`.
+5. The orchestrator service claims it by renaming it to `<runId>.processing.json`.
 
-If the master can read the claim and plan safely but rejects the work before execution, including
+If the orchestrator can read the claim and plan safely but rejects the work before execution, including
 because suspicious-batch or destination-space safety blocks the run, it creates a normal failed job
 artifact. If the claim or required identifiers/paths are unsafe or unreadable, the claim is moved
 to `failed-submissions/<timestamp-safe-id>/` with a `failure.json` record and is removed from the
@@ -1225,7 +1229,7 @@ aegissync submit --plan "C:\tmp\plan.json" `
 
 ### 3.15 `status`
 
-Print a structured snapshot of master job folders.
+Print a structured snapshot of orchestrator job folders.
 
 #### Synopsis
 
@@ -1237,7 +1241,7 @@ aegissync status [--jobs-root <folder>] [--job <runId>] [--format <text|json>]
 
 | Option        | Required | Type   | Description                                                        |
 |---------------|----------|--------|--------------------------------------------------------------------|
-| `--jobs-root` | no       | folder | Master job root. Defaults to `%ProgramData%\AegisSync\Jobs`.       |
+| `--jobs-root` | no       | folder | Orchestrator job root. Defaults to `%ProgramData%\AegisSync\Jobs`. |
 | `--job`       | no       | string | Optional run id. Without it, all jobs are listed newest first.     |
 | `--format`    | no       | enum   | `text` (default) or `json`.                                        |
 |---------------|----------|--------|--------------------------------------------------------------------|
@@ -1248,8 +1252,8 @@ aegissync status [--jobs-root <folder>] [--job <runId>] [--format <text|json>]
 2. Replay the event log into per-action current state.
 3. Print counts for approved, copying, verifying, finalized, skipped, failed, and verification-failed actions.
 
-`status` reads the durable master job folder directly. In Phase 6 this is the file-based equivalent
-of querying the master process; a richer control channel is deferred to the WPF/control-channel phases.
+`status` reads the durable orchestrator job folder directly. In Phase 6 this was the file-based
+equivalent of querying the service process; the WPF/control-channel phases now use loopback HTTP.
 
 #### Exit codes
 
@@ -1329,15 +1333,15 @@ Prints the raw `abandoned.json` content for one record.
 
 ## 4. Service host
 
-`AegisSync.Service` is a console-runnable host for the Phase 6 master and endpoint roles. It is
+`AegisSync.Service` is a console-runnable host for the preferred orchestrator role and endpoint roles. It is
 composition-only: the hosted roles reuse the same Application and Infrastructure services exercised by
 the CLI. In the service-host topology, both roles require the same pairing configuration so the
-master can sign ready markers and the endpoint can verify them before local I/O.
+orchestrator/master compatibility executor can sign ready markers and the endpoint can verify them before local I/O.
 
-### Master role
+### Orchestrator role
 
 ```
-AegisSync.Service --role master --console `
+AegisSync.Service --role orchestrator --console `
                   [--config <file>] `
                   --pairing-key <key> `
                   [--submit-folder <folder>] `
@@ -1351,11 +1355,13 @@ AegisSync.Service --role master --console `
                   [--scratch-folder <folder>]
 ```
 
-The master watches the submit folder for `*.submit.json`, claims each request by renaming it to
+`--role master` is accepted as a compatibility alias for `--role orchestrator`.
+
+The orchestrator watches the submit folder for `*.submit.json`, claims each request by renaming it to
 `*.processing.json`, executes the submitted plan over the staged path, writes the standard job folder
 and reports, and deletes the processing file after successful completion, terminal failed-job
 creation, or operator-cancelled processing. Unsafe or unreadable claims are moved to
-`failed-submissions/<timestamp-safe-id>/` with `failure.json`. If the master restarts with a claimed
+`failed-submissions/<timestamp-safe-id>/` with `failure.json`. If the orchestrator restarts with a claimed
 `.processing.json` file but no corresponding job folder or failed-submission record, the claim is
 requeued as `*.submit.json` instead of being discarded.
 HTTP cancel is a non-terminal request: it sets the in-process cancel flag, the current service run
@@ -1368,7 +1374,7 @@ configuration property names; JSON property casing is not significant:
 
 ```json
 {
-  "role": "master",
+  "role": "orchestrator",
   "submitFolder": "C:\\ProgramData\\AegisSync\\Submit",
   "endpointJobs": "H:\\AegisSyncJobs",
   "jobsRoot": "C:\\ProgramData\\AegisSync\\Jobs",
@@ -1394,8 +1400,8 @@ configuration property names; JSON property casing is not significant:
 }
 ```
 
-The `planSafety` and `destinationSpace` sections are master runtime policy. They can also be edited
-from WPF `Configuration`; successful updates are applied immediately to master submission blocking
+The `planSafety` and `destinationSpace` sections are orchestrator runtime policy. They can also be edited
+from WPF `Configuration`; successful updates are applied immediately to orchestrator submission blocking
 and reflected in WPF plan-review warnings. Invalid values fail closed: action-count thresholds must
 be zero or greater, ratios must be between 0 and 1, and byte thresholds/buffers must not be
 negative. For suspicious-plan guard fields, `0` intentionally disables that specific guard or
@@ -1404,20 +1410,20 @@ itself still runs.
 
 #### Phase 8 HTTP control channel (`--http-port`)
 
-When `--http-port <port>` is provided, the master also binds a loopback HTTP server on
+When `--http-port <port>` is provided, the orchestrator also binds a loopback HTTP server on
 `http://127.0.0.1:<port>` exposing a JSON control surface used by the WPF UI
 (`AegisSync.Presentation.Wpf`). The HTTP server is loopback-only; it is not accessible from the network.
 
 | Method | Path                          | Purpose                                                       |
 |--------|-------------------------------|---------------------------------------------------------------|
-| GET    | `/health`                     | Master alive, version, ready-marker signing status, configured endpoint jobs folder, and runtime configuration snapshot. |
+| GET    | `/health`                     | Orchestrator alive, topology role, version, ready-marker signing status, configured endpoint jobs folder, and runtime configuration snapshot. |
 | GET    | `/configuration`              | Returns runtime safety policy (`planSafety`, `destinationSpace`). |
 | PUT    | `/configuration`              | Updates runtime safety policy and persists it into the service configuration file. |
 | GET    | `/jobs`                       | All jobs newest-first.                                        |
 | GET    | `/jobs/{runId}`               | One job's status + per-state action counts + pause flags.     |
 | GET    | `/jobs/{runId}/events`        | Replays the action-event log; `?since=<idx>` for incremental polling. |
 | GET    | `/jobs/{runId}/report`        | Returns Reports v4 JSON when written, else 404.               |
-| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` → validates the plan, mints a fresh execution run id, and writes a `*.submit.json` file the master watcher then claims. |
+| POST   | `/jobs/submit`                | `{ "planPath", "endpointJobsFolder" }` -> validates the plan, mints a fresh execution run id, and writes a `*.submit.json` file the orchestrator watcher then claims. |
 | GET    | `/job-groups`                 | Lists grouped multi-pair submissions with aggregated parent status and child run streams. |
 | GET    | `/job-groups/{groupId}`       | Returns one grouped multi-pair submission.                    |
 | POST   | `/job-groups/submit`          | `{ plans: [...] }` → writes one durable group artifact plus one fresh `*.submit.json` child run per reviewed folder pair. |
@@ -1425,11 +1431,11 @@ When `--http-port <port>` is provided, the master also binds a loopback HTTP ser
 | POST   | `/jobs/{runId}/pause`         | Soft pause (executor stops between actions).                  |
 | POST   | `/jobs/{runId}/resume`        | Release the pause gate.                                       |
 
-If `--http-port` is omitted, the master runs as before (file-based submit only, no HTTP).
+If `--http-port` is omitted, the orchestrator runs as before (file-based submit only, no HTTP).
 
 #### Phase 8.1 engine endpoints (ADR-017)
 
-When `--http-port` is set, the master also exposes the engine operations the WPF wizard needs
+When `--http-port` is set, the orchestrator also exposes the engine operations the WPF wizard needs
 so the GUI runs scan / compare / plan / preflight without dropping to the CLI.
 
 | Method | Path                       | Purpose                                                                                          |
@@ -1446,7 +1452,7 @@ so the GUI runs scan / compare / plan / preflight without dropping to the CLI.
 
 The synchronous `/scan`, `/plan`, and `/preflight` endpoints remain available for compatibility.
 The WPF client now prefers durable wizard tasks so long-running pre-execution and verification work is owned by the
-master service and can be observed/cancelled while the UI is running. WPF does not resume unfinished
+orchestrator service and can be observed/cancelled while the UI is running. WPF does not resume unfinished
 job definitions across application restarts; startup cleanup clears existing preparation task records.
 
 | Method | Path                              | Purpose                                                                 |
@@ -1466,7 +1472,7 @@ job definitions across application restarts; startup cleanup clears existing pre
 The wizard's scratch folder (`--scratch-folder`, defaults to `<jobs-root>/WizardScratch`) holds the
 manifests + plan files produced by `/scan` and `/plan`, plus task records under `Tasks/<taskId>/`.
 Task IDs are treated as filesystem-safe path segments before records are loaded, cancelled, or
-deleted. Running task work is linked to the master-service lifetime so shutdown cancels and drains
+deleted. Running task work is linked to the orchestrator-service lifetime so shutdown cancels and drains
 active scan/plan/preflight operations before the host exits. Terminal-task cleanup also removes
 scratch manifests and plans that are no longer referenced by remaining wizard tasks or submit-queue
 records. Plans still referenced by pending, claimed, or failed submit records are retained so queued
@@ -1557,12 +1563,12 @@ This is required to be on the same volume so the endpoint can finalize via a ren
 
 For real FIREBIRD↔AEGIS use, this is typically a share on AEGIS like `\\AEGIS\AegisSyncJobs`.
 
-### Master submit folder
+### Orchestrator submit folder
 
 ```
 %ProgramData%\AegisSync\Submit\
 ├── <runId>.submit.json       # written atomically by aegissync submit
-├── <runId>.processing.json   # claimed by AegisSync.Service --role master
+├── <runId>.processing.json   # claimed by AegisSync.Service --role orchestrator
 └── failed-submissions\
     └── <timestamp-safe-id>\
         ├── <runId>.processing.json
@@ -1677,7 +1683,7 @@ Indented JSON written via temp + atomic rename.
 
 ### Submit request (`<runId>.submit.json`)
 
-Written by `aegissync submit` and claimed by the master service through an atomic rename to
+Written by `aegissync submit` and claimed by the orchestrator service through an atomic rename to
 `<runId>.processing.json`.
 
 ```json
@@ -1792,7 +1798,7 @@ $key = aegissync pairing generate-key
 aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --pairing-key $key
 ```
 
-Window B (master, simulating FIREBIRD):
+Window B (orchestrator/master compatibility executor, simulating FIREBIRD):
 
 ```powershell
 $src = "C:\Source"
@@ -1807,7 +1813,7 @@ aegissync execute --plan "$env:TEMP\plan.json" --mode staged `
 
 Ctrl+C window A when done.
 
-### 7.3 Service-host staged transfer in three PowerShell windows
+### 7.3 Service-host staged transfer in three or four PowerShell windows
 
 Window A (endpoint host):
 
@@ -1818,10 +1824,10 @@ AegisSync.Service --role endpoint --console `
                   --pairing-key $key
 ```
 
-Window B (master host):
+Window B (orchestrator host):
 
 ```powershell
-AegisSync.Service --role master --console `
+AegisSync.Service --role orchestrator --console `
                   --submit-folder "D:\AegisDemo\Submit" `
                   --endpoint-jobs "D:\AegisDemo\Jobs" `
                   --pairing-key $key
@@ -1857,10 +1863,10 @@ aegissync plan --left "C:\tmp\left.jsonl" --right "C:\tmp\right.jsonl" `
                --mode oneway-lr --compare checksum --out "C:\tmp\plan.json"
 ```
 
-In a FIREBIRD master-service window:
+In a FIREBIRD orchestrator-service window:
 
 ```powershell
-AegisSync.Service --role master --console `
+AegisSync.Service --role orchestrator --console `
                   --submit-folder "C:\ProgramData\AegisSync\Submit" `
                   --endpoint-jobs "\\AEGIS\AegisSyncJobs" `
                   --pairing-key "<shared-secret>"
@@ -1879,10 +1885,10 @@ Local hashing happens on AEGIS, which is the whole point — large destination f
 
 ```powershell
 # Stage one file.
-aegissync master stage-file --source "D:\Source\big.mov" `
-                            --dest   "H:\Backup\big.mov" `
-                            --endpoint-jobs "H:\AegisSyncJobs" `
-                            --pairing-key "<shared-secret>"
+aegissync orchestrator stage-file --source "D:\Source\big.mov" `
+                                  --dest   "H:\Backup\big.mov" `
+                                  --endpoint-jobs "H:\AegisSyncJobs" `
+                                  --pairing-key "<shared-secret>"
 # (note the printed run-id and action-id)
 
 # Run the endpoint once.
@@ -1890,8 +1896,8 @@ aegissync endpoint process-once --jobs "H:\AegisSyncJobs" `
                                 --pairing-key "<shared-secret>"
 
 # Read back the result.
-aegissync master read-result --jobs "H:\AegisSyncJobs" `
-                             --run-id <run-id> --action act-0001
+aegissync orchestrator read-result --jobs "H:\AegisSyncJobs" `
+                                   --run-id <run-id> --action act-0001
 ```
 
 ### 7.6 Inspect or re-print a job's report

@@ -19,8 +19,9 @@ public class RunReportTests
                 Failed = 0, VerificationFailed = 0, Reported = 0
             }
         };
-        // Reports v4 (Phase 8.5): adds per-action plan approval.
-        Assert.Equal("5", report.SchemaVersion);
+        // Reports v6: adds runtime topology metadata.
+        Assert.Equal("6", report.SchemaVersion);
+        Assert.Null(report.Topology);
         Assert.Empty(report.Actions);
     }
 }

@@ -3,12 +3,12 @@
 ## Current state
 
 AegisSync is implemented through Phase 9.2 hard destination-space safety for the current copy-plan
-surface. The local verified
-one-way engine, staged master/endpoint protocol, job-level resume, HTTP control channel, WPF
-control surface, durable wizard tasks, combined multi-pair plan review, deep verification, and live
-progress/ETA are all present. The CLI, console-runnable `AegisSync.Service`,
-`AegisSync.Service.Endpoint` Visual Studio endpoint launch helper, `AegisSync.Presentation`
-ViewModels, and WPF executable remain active surfaces.
+surface, plus the Orchestrator + two Endpoint topology refactor. The local verified one-way engine,
+staged orchestrator/endpoint protocol, job-level resume, HTTP control channel, WPF control surface,
+durable wizard tasks, combined multi-pair plan review, deep verification, and live progress/ETA are
+all present. The CLI, console-runnable `AegisSync.Service`, `AegisSync.Service.Endpoint` Visual
+Studio endpoint launch helper, `AegisSync.Presentation` ViewModels, and WPF executable remain active
+surfaces.
 
 Recent code-review hardening is also in the current tree:
 
@@ -21,7 +21,7 @@ Recent code-review hardening is also in the current tree:
   `ActionReason.NameConflict`, visible in plan review with the grey skip marker.
 - Preflight checks destination free space through the nearest existing parent/root even when the
   destination folder does not exist.
-- Destination-space proof is a hard Application-owned gate before CLI `execute` or master submit
+- Destination-space proof is a hard Application-owned gate before CLI `execute` or orchestrator submit
   processing creates runnable copy work. It models staging peaks, the configured post-step buffer
   (1 MB by default),
   ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing. Missing
@@ -48,7 +48,12 @@ Recent code-review hardening is also in the current tree:
   remains the Presentation state/command orchestrator, while filtering, reason options, tree
   construction, row-selection keys, display formatting, and safety-warning text projection live as
   internal helpers under `src/AegisSync.Presentation/ViewModels/PlanReview/`. These helpers are
-  display/projection-only and do not own Application/master sync policy.
+  display/projection-only and do not own Application/orchestrator sync policy.
+- The Orchestrator + two Endpoint topology refactor introduced the preferred `--role orchestrator`
+  service role, `--orchestrator-url` WPF option, `aegissync orchestrator stage-file/read-result`
+  command namespace, FIREBIRD and AEGIS endpoint launch profiles, endpoint preparation contracts,
+  validated endpoint manifest import, and endpoint-symmetric execution contracts. `master` remains
+  a compatibility alias for service, CLI, HTTP/class-name, and ready-marker surfaces.
 
 The repository was clean at the start of the 2026-06-03 documentation refresh.
 
@@ -59,9 +64,9 @@ The repository was clean at the start of the 2026-06-03 documentation refresh.
   Markdown/JSON reports.
 - **Phase 4-5** — Staged payloads, ready markers, endpoint processing, whole-plan staged
   execution, endpoint result/failure artifacts, and endpoint drain loop.
-- **Phase 6** — Console-runnable master/endpoint service host, file-based submit queue, CLI
+- **Phase 6** — Console-runnable orchestrator/endpoint service host, file-based submit queue, CLI
   `submit`, and CLI `status`.
-- **Phase 7** — Job-level resume, master recovery/reconciliation, endpoint recovery, abandoned
+- **Phase 7** — Job-level resume, orchestrator/master compatibility recovery/reconciliation, endpoint recovery, abandoned
   records, and `abandoned list/show`.
 - **Phase 8/8.1/8.5** — WPF control surface, loopback HTTP control channel, profile/job editing,
   durable wizard scan/preflight/plan tasks, per-file approval, grouped multi-pair submission, and
@@ -74,13 +79,13 @@ The repository was clean at the start of the 2026-06-03 documentation refresh.
   internal helpers under `ViewModels/PlanReview/` while the view model keeps WPF-facing state,
   observable collections, and commands.
 - **Phase 9** — Deep verification from CLI and WPF, writing Markdown/JSON audit reports through a
-  durable master-owned wizard task.
-- **Phase 9.1** — Application/master-service-owned live copy and verification progress snapshots,
+  durable orchestrator-owned wizard task.
+- **Phase 9.1** — Application/orchestrator-owned live copy and verification progress snapshots,
   current and last-minute MB/s, cautious sequential ETA with confidence/ranges, paused ETA display,
   and WPF formatting/display.
 - **Phase 9.2** — Application-owned destination-space proof before preflight/execution for current
   copy plans, including staging peaks, the configured post-step buffer (1 MB by default), ignored/non-copy actions,
-  shrinking overwrites, nearest-existing-parent probing, and hard CLI/master execution blocking
+  shrinking overwrites, nearest-existing-parent probing, and hard CLI/orchestrator execution blocking
   when proof fails or would require reordered execution.
 
 ## Current UI Surface
@@ -105,9 +110,9 @@ The repository was clean at the start of the 2026-06-03 documentation refresh.
 - Runtime details exposes `Clear setup` for explicit previewed cleanup of submit queue records,
   job/run history, scratch artifacts, endpoint job/result artifacts, saved profiles, and
   deep-verification reports, including marker-proven empty owned-root removal.
-- The gear menu exposes `Configuration` for master runtime safety policy. It edits suspicious-plan
-  thresholds and the destination free-space buffer through the master HTTP control channel, so WPF
-  plan-review warnings and master submission blocking use the same values. Suspicious-plan guard
+- The gear menu exposes `Configuration` for orchestrator runtime safety policy. It edits suspicious-plan
+  thresholds and the destination free-space buffer through the orchestrator HTTP control channel, so WPF
+  plan-review warnings and orchestrator submission blocking use the same values. Suspicious-plan guard
   fields use `0` as the explicit disable value for that guard/threshold; the destination buffer uses
   `0` for no extra buffer while space proof still runs.
 
@@ -120,7 +125,7 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`.
 - `profile new|show|validate`, `preflight`
 - `verify --mode deep-all`
 - `execute --mode local|staged`, `report`
-- `master stage-file`, `master read-result`
+- `orchestrator stage-file`, `orchestrator read-result` (`master ...` aliases remain compatible)
 - `endpoint process-once`, `endpoint run`
 - `submit`, `status`
 - `abandoned list`, `abandoned show`
@@ -134,17 +139,19 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`.
 - **Phase 9.3 bounded concurrent staged execution** — current staged execution is sequential and
   waits for endpoint verification/finalization before starting the next copy. Pipelined copy/verify
   concurrency and pipelined ETA remain planned.
-- **Endpoint-local preparation scan/hash** — current WPF prepare-run scan tasks are master HTTP
-  wizard tasks. Source and destination prepare scans can run concurrently in that task model, but
-  destination tree hashing for plan preparation is not yet delegated to the AEGIS endpoint service.
-  Endpoint-owned destination scan/hash needs a separate Application/service design slice so the
-  master can request trusted endpoint-local manifests without reading destination contents over SMB.
+- **Fully remote endpoint-preparation transport** — run-level preparation now uses endpoint
+  preparation contracts, validates endpoint manifest results, and can represent allowed missing
+  right roots as empty manifests. The current service-host path still uses the accepted local
+  adapter shape; durable file-based endpoint-preparation work transport remains a follow-on slice.
+- **Default endpoint-symmetric execution integration** — endpoint-symmetric execution contracts and
+  focused tests exist, but the service host still composes the compatibility staged executor for the
+  primary submit path.
 - **Advanced plan-review polish** — click-to-drill folder summaries, column customization,
   pinned/richer hover cards, and future action categories as later phases add quarantine,
   right-to-left, and two-way conflict choices.
 - **Remaining hardening phases** — quarantine/rename-incoming, right-to-left, baseline/two-way, and
   operational hardening.
-- **Master-side stale-payload reaper** — deferred until Phase 11 reverse-direction staging because
+- **Orchestrator-side stale-payload reaper** — deferred until Phase 11 reverse-direction staging because
   the current FIREBIRD-to-AEGIS direction stages on the endpoint side.
 
 ## Recommended Next Focus
@@ -166,8 +173,8 @@ guidance, not as a replacement for the full roadmap.
 
 Current active runner plans:
 
-- `2026-05-31-live-progress-projection-plan.md`
-- `2026-06-03-master-endpoint-preparation-parallelization-plan.md`
+- None. The Orchestrator + two Endpoint topology plan completed on 2026-06-04 and was moved to
+  `.ai/implementation-plans/completed/2026-06-04-orchestrator-two-endpoint-topology-plan.md`.
 
 ## Solution Layout
 

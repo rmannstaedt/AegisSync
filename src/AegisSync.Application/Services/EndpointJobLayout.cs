@@ -26,6 +26,15 @@ public static class EndpointJobLayout
     public static string ClaimEventLogFileName(string runId, string actionId) =>
         $"{EnsureSafeSegment(runId)}.{EnsureSafeSegment(actionId)}.endpoint-events.jsonl";
 
+    public static string EndpointWorkRequestFileName(string operationId) =>
+        $"{EnsureSafeSegment(operationId)}.endpoint-work.json";
+
+    public static string EndpointWorkRequestTempFileName(string operationId) =>
+        EndpointWorkRequestFileName(operationId) + ".tmp";
+
+    public static string EndpointWorkProgressFileName(string operationId) =>
+        $"{EnsureSafeSegment(operationId)}.endpoint-progress.json";
+
     // Parses (runId, actionId) out of either filename form, returning null on mismatch.
     public static (string RunId, string ActionId)? TryParseClaimIds(string fileName)
     {
@@ -51,6 +60,15 @@ public static class EndpointJobLayout
 
     public static string AbandonedRecordPath(string jobsRoot, string runId, string actionId) =>
         Path.Combine(Abandoned(jobsRoot, runId, actionId), "abandoned.json");
+
+    public static string CompletedEndpointWorkResultPath(string jobsRoot, string operationId) =>
+        Path.Combine(jobsRoot, CompletedDir, EnsureSafeSegment(operationId), "result.json");
+
+    public static string FailedEndpointWorkFailurePath(string jobsRoot, string operationId) =>
+        Path.Combine(jobsRoot, FailedDir, EnsureSafeSegment(operationId), "failure.json");
+
+    public static string AbandonedEndpointWorkRecordPath(string jobsRoot, string operationId) =>
+        Path.Combine(jobsRoot, AbandonedDir, EnsureSafeSegment(operationId), "abandoned.json");
 
     public static bool IsSafeSegment(string value)
     {

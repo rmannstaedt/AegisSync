@@ -10,6 +10,13 @@ public class ReportWriterTests
         CompareMode = CompareMode.Checksum,
         LeftRoot = @"C:\Left",
         RightRoot = @"C:\Right",
+        Topology = new RunReportTopology
+        {
+            CoordinatorRole = "Orchestrator",
+            ExecutionModel = "EndpointCoordinated",
+            SourceEndpointIds = ["firebird"],
+            DestinationEndpointIds = ["aegis"]
+        },
         Summary = new RunReportSummary
         {
             Planned = 3, Finalized = 2, Reported = 1, Skipped = 0,
@@ -40,6 +47,10 @@ public class ReportWriterTests
         Assert.Contains("`r1`", md);
         Assert.Contains("Planned: 3", md);
         Assert.Contains("Finalized: 2", md);
+        Assert.Contains("Coordinator", md);
+        Assert.Contains("EndpointCoordinated", md);
+        Assert.Contains("`firebird`", md);
+        Assert.Contains("`aegis`", md);
         Assert.Contains("| Time | File | State | Message | Expected hash | Actual hash | Action |", md);
         Assert.Contains("`a.txt`", md);
         Assert.Contains("Done", md);
@@ -52,7 +63,11 @@ public class ReportWriterTests
     public void Json_IncludesSchemaVersionAndSummary()
     {
         var json = new JsonReportWriter().Render(SampleReport());
-        Assert.Contains("\"schemaVersion\": \"5\"", json);
+        Assert.Contains("\"schemaVersion\": \"6\"", json);
+        Assert.Contains("\"coordinatorRole\": \"Orchestrator\"", json);
+        Assert.Contains("\"executionModel\": \"EndpointCoordinated\"", json);
+        Assert.Contains("\"firebird\"", json);
+        Assert.Contains("\"aegis\"", json);
         Assert.Contains("\"planned\": 3", json);
         Assert.Contains("\"finalized\": 2", json);
         Assert.Contains("\"abandoned\": 0", json);

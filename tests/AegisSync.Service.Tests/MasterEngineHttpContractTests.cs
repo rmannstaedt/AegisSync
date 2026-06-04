@@ -108,6 +108,46 @@ public sealed class MasterEngineHttpContractTests
     }
 
     [Fact]
+    public async Task WizardTask_RunPreparation_PreparesBothEndpointsAndReturnsPlan()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var left = Path.Combine(host.JobsRoot, "..", "PrepareLeft");
+        var right = Path.Combine(host.JobsRoot, "..", "PrepareRight");
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        await File.WriteAllTextAsync(Path.Combine(left, "new.txt"), "new file");
+
+        var result = await client.PrepareRunAsync(new RunPreparationRequestDto(
+            JobName: "Prepare",
+            FolderPairs:
+            [
+                new RunPreparationFolderPairDto(
+                    "pair-1",
+                    "Pair 1",
+                    IsEnabled: true,
+                    left,
+                    right,
+                    LeftEndpointId: null,
+                    RightEndpointId: null,
+                    "OneWayLeftToRight",
+                    "Checksum")
+            ],
+            JobDefinitionName: "prepare"));
+
+        var plan = Assert.Single(result.Plans);
+        Assert.True(File.Exists(plan.PlanPath));
+        Assert.Equal(left, plan.LeftRoot);
+        Assert.Equal(right, plan.RightRoot);
+        Assert.Equal(1, plan.CopyNew);
+        Assert.Equal("Succeeded", result.Snapshot.Status);
+        Assert.Contains(result.Snapshot.Endpoints, e => e.EndpointId == "firebird" && e.Side == "Left");
+        Assert.Contains(result.Snapshot.Endpoints, e => e.EndpointId == "aegis" && e.Side == "Right");
+        Assert.NotEmpty(Directory.EnumerateFiles(host.ScratchFolder, "*.imported.manifest.jsonl"));
+    }
+
+    [Fact]
     public async Task WizardTask_DeepVerification_WritesReportsAndResultPaths()
     {
         await using var host = await MasterHttpHostFixture.StartAsync();

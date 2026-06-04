@@ -6,11 +6,15 @@ failed payloads, endpoint trust, optional restricted-path policy, suspicious-bat
 ## Service roles
 
 - UI controls and observes jobs.
-- FIREBIRD master service owns approved job execution, durable job state, transfer, coordination, resume, logs, and status.
-- AEGIS endpoint service owns trusted-master authorization, optional restricted-path enforcement, local hashing, staged payload
-  verification, finalization, failed payload handling, and result artifacts.
-- FIREBIRD master service owns suspicious-batch detection because planning, approval, submission, and automation policy are
-  master-side responsibilities.
+- Orchestrator service owns approved job execution, durable job state, sync policy, safety gates,
+  transfer coordination, preparation coordination, progress aggregation, resume/recovery, logs, and status.
+- Endpoint services own trusted-orchestrator/master compatibility authorization, optional restricted-path
+  enforcement, local file stats, enumeration, hashing, staged payload verification, finalization,
+  failed payload handling, and result artifacts.
+- Orchestrator owns suspicious-batch detection because planning, approval, submission, and automation policy are
+  orchestrator-side responsibilities.
+- `master` remains a compatibility alias in current service, CLI, HTTP/class-name, and ready-marker
+  surfaces. New design should prefer Orchestrator terminology.
 
 ## Job model
 
@@ -36,11 +40,11 @@ incoming -> working -> failed
 ```
 
 Endpoint services must claim jobs before processing and write durable completed/failed results.
-Endpoint startup recovery uses the same trusted-master authorization, optional restricted-path
+Endpoint startup recovery uses the same trusted-orchestrator/master compatibility authorization, optional restricted-path
 policy, and expected staging-root checks before any marker-referenced payload or final-destination
 I/O.
 
-File-based master submissions must not remain in `.processing.json` limbo after pre-execution
+File-based orchestrator submissions must not remain in `.processing.json` limbo after pre-execution
 failure. Safe/readable failures should become normal failed job artifacts; unsafe or unreadable
 claims should move to `failed-submissions/<timestamp-safe-id>/` with `failure.json`.
 
@@ -67,7 +71,7 @@ claims should move to `failed-submissions/<timestamp-safe-id>/` with `failure.js
 Before accepting a service/job change, check:
 
 - Can the endpoint process an incomplete payload?
-- Is endpoint work authorized by the trusted-master/pairing mechanism before local endpoint operations?
+- Is endpoint work authorized by the trusted-orchestrator/master compatibility pairing mechanism before local endpoint operations?
 - If optional restricted-path mode is enabled, are paths checked against that policy before local endpoint operations?
 - Are suspicious mass-change plans blocked or escalated before execution, including scheduled jobs?
 - Is finalization blocked when checksum verification fails?

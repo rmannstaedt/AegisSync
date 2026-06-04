@@ -1,9 +1,9 @@
 namespace AegisSync.Application;
 
-// Phase 8 (ADR-014) + Phase 8.1 (ADR-017): UI-side abstraction over the master service's HTTP
+// Phase 8 (ADR-014) + Phase 8.1 (ADR-017): UI-side abstraction over the orchestrator HTTP
 // control channel. ViewModels and Presentation.Tests talk to this; the concrete HTTP client
 // lives in Infrastructure. Test fakes implement this directly.
-public interface IMasterControlClient
+public interface IOrchestratorControlClient
 {
     // Job lifecycle (Phase 8).
     Task<MasterHealth> GetHealthAsync(CancellationToken cancellationToken = default);
@@ -47,6 +47,8 @@ public interface IMasterControlClient
     Task<WizardTaskDto> StartScanTaskAsync(ScanRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
+    Task<WizardTaskDto> StartRunPreparationTaskAsync(RunPreparationRequestDto request, CancellationToken cancellationToken = default);
+    Task<RunPreparationResultDto> PrepareRunAsync(RunPreparationRequestDto request, CancellationToken cancellationToken = default);
     Task<WizardTaskDto> StartDeepVerificationTaskAsync(DeepVerificationRequestDto request, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default);
     Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default);
@@ -61,10 +63,16 @@ public interface IMasterControlClient
     Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default);
 }
 
+// Compatibility alias retained while callers and public wording migrate away from master terminology.
+public interface IMasterControlClient : IOrchestratorControlClient
+{
+}
+
 public sealed record MasterHealth(
     string Status,
     string Role,
     string Version,
+    string? TopologyRole = null,
     bool ReadyMarkerSigningEnabled = false,
     string? MasterId = null,
     string? EndpointId = null,
@@ -128,7 +136,8 @@ public sealed record JobStatusDto(
     string? DisplayName = null,
     string? JobDefinitionName = null,
     JobExecutionProgressDto? ExecutionProgress = null,
-    IReadOnlyList<DestinationVolumeFreeSpaceDto>? DestinationFreeSpace = null);
+    IReadOnlyList<DestinationVolumeFreeSpaceDto>? DestinationFreeSpace = null,
+    int Finalizing = 0);
 
 public sealed record DestinationVolumeFreeSpaceDto(
     string Volume,
@@ -259,7 +268,9 @@ public sealed record WizardTaskDto(
     PreflightResultDto? PreflightResult,
     string? ErrorMessage,
     DeepVerificationResultDto? DeepVerificationResult = null,
-    string? JobDefinitionName = null);
+    string? JobDefinitionName = null,
+    RunPreparationResultDto? RunPreparationResult = null,
+    RunPreparationSnapshotDto? PreparationSnapshot = null);
 
 public sealed record WizardTaskProgressDto(
     string? Stage,

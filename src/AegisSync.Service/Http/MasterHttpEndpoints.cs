@@ -231,7 +231,8 @@ public static class MasterHttpEndpoints
                     DisplayName: job.Metadata.DisplayName,
                     JobDefinitionName: job.Metadata.ProfileId,
                     ExecutionProgress: progress,
-                    DestinationFreeSpace: GetDestinationFreeSpace(job.Plan, fileSystem)));
+                    DestinationFreeSpace: GetDestinationFreeSpace(job.Plan, fileSystem),
+                    Finalizing: states.Count(s => s.State == ActionState.Finalizing)));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -573,11 +574,13 @@ public static class MasterHttpEndpoints
 
     private static IResult GetHealth(
         MasterServiceOptions options,
+        OrchestratorServiceOptions orchestratorOptions,
         WizardWorkspaceOptions workspace,
         RuntimeConfigurationStore configuration) => Results.Ok(new MasterHealth(
         Status: "ok",
-        Role: "master",
+        Role: orchestratorOptions.CompatibilityRole,
         Version: DisplayVersion,
+        TopologyRole: orchestratorOptions.DurableRole,
         ReadyMarkerSigningEnabled: options.ReadyMarkerSigningEnabled,
         MasterId: options.MasterId,
         EndpointId: options.EndpointId,

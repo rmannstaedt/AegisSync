@@ -4,7 +4,7 @@ namespace AegisSync.Presentation;
 // shown as history for the selected definition.
 public partial class JobsListViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly IFileOpener? _fileOpener;
     private int _selectionLoadVersion;
     private int _selectionChangeVersion;
@@ -51,7 +51,7 @@ public partial class JobsListViewModel : ObservableObject
     public event EventHandler<string>? RunDetailsRequested;
 
     public JobsListViewModel(
-        IMasterControlClient client,
+        IOrchestratorControlClient client,
         JobDetailsViewModel? details = null,
         WizardTasksViewModel? wizardTasks = null,
         ProfileEditorViewModel? definitionEditor = null,

@@ -5,7 +5,7 @@ namespace AegisSync.Presentation;
 // model by the WPF view; for Phase 8 first cut we keep everything flat on this single VM.
 public partial class JobDetailsViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly IFileOpener? _fileOpener;
     private readonly Dictionary<string, int> _groupLastEventIndexes = new(StringComparer.Ordinal);
     private bool _observedLiveRunInCurrentLoad;
@@ -55,7 +55,7 @@ public partial class JobDetailsViewModel : ObservableObject
     [ObservableProperty]
     private bool _playCompletionSounds = true;
 
-    public JobDetailsViewModel(IMasterControlClient client, IFileOpener? fileOpener = null)
+    public JobDetailsViewModel(IOrchestratorControlClient client, IFileOpener? fileOpener = null)
     {
         _client = client;
         _fileOpener = fileOpener;
@@ -306,7 +306,7 @@ public partial class JobDetailsViewModel : ObservableObject
         ? IsRunning ? 1 : 0
         : Status is null
         ? 0
-        : Status.CopyingToStaging + Status.DestinationVerifying;
+        : Status.CopyingToStaging + Status.DestinationVerifying + Status.Finalizing;
     public int PendingActions => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" } ? 1 : 0
         : Status is null
@@ -359,9 +359,9 @@ public partial class JobDetailsViewModel : ObservableObject
         ? ""
         : IsGroup
             ? HasGroupActionProgress
-                ? $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}"
-                : $"Running={Status.CopyingToStaging:N0}  Complete={Status.Finalized:N0}"
-            : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
+                ? $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finishing={Status.Finalizing:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}"
+                : $"Running={Status.CopyingToStaging + Status.Finalizing:N0}  Complete={Status.Finalized:N0}"
+            : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finishing={Status.Finalizing:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
     public string TransferProgressText => Status?.ExecutionProgress is not { TotalCopyBytes: > 0 } progress
         ? ""
         : FormatTransferProgress(progress, Status.IsPaused);
@@ -684,7 +684,8 @@ public partial class JobDetailsViewModel : ObservableObject
             IsCancelRequested: false,
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
-            ExecutionProgress: group.ExecutionProgress);
+            ExecutionProgress: group.ExecutionProgress,
+            Finalizing: 0);
 
     private async Task<IReadOnlyList<JobStatusDto>> RefreshGroupChildrenAsync(
         JobGroupSummaryDto group,
@@ -755,7 +756,8 @@ public partial class JobDetailsViewModel : ObservableObject
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
             ExecutionProgress: group.ExecutionProgress,
-            DestinationFreeSpace: CombineDestinationFreeSpace(childStatuses));
+            DestinationFreeSpace: CombineDestinationFreeSpace(childStatuses),
+            Finalizing: childStatuses.Sum(s => s.Finalizing));
     }
 
     private static string PrefixGroupEventMessage(JobGroupChildDto child, string? message)

@@ -1,12 +1,13 @@
-// AegisSync Service Host — master or endpoint role.
+// AegisSync Service Host — orchestrator or endpoint role.
 //
 // Usage:
-//   AegisSync.Service [--config <path>] --role master   --pairing-key <key> [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
-//   AegisSync.Service [--config <path>] --role endpoint --pairing-key <key> --jobs <folder> [--allowlist <root> ...]
+//   AegisSync.Service [--config <path>] --role orchestrator --pairing-key <key> [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
+//   AegisSync.Service [--config <path>] --role master       --pairing-key <key> [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
+//   AegisSync.Service [--config <path>] --role endpoint     --pairing-key <key> --jobs <folder> [--allowlist <root> ...]
 
 var roleOption = new Option<string>("--role", [])
 {
-    Description = "Service role: 'master' or 'endpoint'.",
+    Description = "Service role: 'orchestrator', 'master', or 'endpoint'.",
     Required = false
 };
 
@@ -17,18 +18,18 @@ var configOption = new Option<string?>("--config", [])
 
 var submitFolderOption = new Option<string?>("--submit-folder", [])
 {
-    Description = $"Folder to watch for *.submit.json files (master role). " +
+    Description = $"Folder to watch for *.submit.json files (orchestrator/master role). " +
                   $"Defaults to {SubmitProtocol.DefaultSubmitFolder}."
 };
 
 var endpointJobsOption = new Option<string?>("--endpoint-jobs", [])
 {
-    Description = "Endpoint AegisSyncJobs folder (master role, used when submit request omits it)."
+    Description = "Endpoint AegisSyncJobs folder (orchestrator/master role, used when submit request omits it)."
 };
 
 var jobsRootOption = new Option<string?>("--jobs-root", [])
 {
-    Description = $"Master job root (master role). Defaults to {FileSystemJobStore.DefaultRoot}."
+    Description = $"Orchestrator job root (master compatibility role). Defaults to {FileSystemJobStore.DefaultRoot}."
 };
 
 var jobsFolderOption = new Option<string?>("--jobs", [])
@@ -70,17 +71,17 @@ var consoleOption = new Option<bool>("--console", [])
 
 var httpPortOption = new Option<int?>("--http-port", [])
 {
-    Description = "Phase 8: master role only. Bind the loopback HTTP control channel to this port. If omitted, no HTTP server is started."
+    Description = "Phase 8: orchestrator/master role only. Bind the loopback HTTP control channel to this port. If omitted, no HTTP server is started."
 };
 
 var profilesFolderOption = new Option<string?>("--profiles-folder", [])
 {
-    Description = "Phase 8.1: master role only. Folder containing *.profile.json files the UI can list / read / write via /profiles. Empty disables the /profiles endpoints."
+    Description = "Phase 8.1: orchestrator/master role only. Folder containing *.profile.json files the UI can list / read / write via /profiles. Empty disables the /profiles endpoints."
 };
 
 var scratchFolderOption = new Option<string?>("--scratch-folder", [])
 {
-    Description = "Phase 8.1: master role only. Folder where /scan and /plan write manifests and plan files. Defaults to <jobs-root>/WizardScratch."
+    Description = "Phase 8.1: orchestrator/master role only. Folder where /scan and /plan write manifests and plan files. Defaults to <jobs-root>/WizardScratch."
 };
 
 var rootCommand = new RootCommand("AegisSync Service Host");
@@ -125,7 +126,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 
     return role switch
     {
-        "master" => await RunMasterAsync(
+        "orchestrator" or "master" => await RunMasterAsync(
             submitFolder: pr.GetValue(submitFolderOption) ?? config?.SubmitFolder ?? SubmitProtocol.DefaultSubmitFolder,
             defaultEndpointJobs: pr.GetValue(endpointJobsOption) ?? config?.EndpointJobs ?? "",
             jobsRoot: pr.GetValue(jobsRootOption) ?? config?.JobsRoot ?? FileSystemJobStore.DefaultRoot,
@@ -160,7 +161,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 
 return await rootCommand.Parse(args).InvokeAsync();
 
-// ── master host ──────────────────────────────────────────────────────────────
+// ── orchestrator/master host ─────────────────────────────────────────────────
 
 static async Task<int> RunMasterAsync(
     string submitFolder,
@@ -196,7 +197,7 @@ static async Task<int> RunMasterAsync(
     }
     if (string.IsNullOrWhiteSpace(pairingKey))
     {
-        Console.Error.WriteLine("--pairing-key is required for the master role so ready markers can be signed.");
+        Console.Error.WriteLine("--pairing-key is required for the orchestrator/master role so ready markers can be signed.");
         return 1;
     }
 
@@ -252,8 +253,8 @@ static async Task<int> RunMasterAsync(
     var processor = new MasterPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
         destinationSpaceScheduler, planSafetyGuard);
-    var reconciliation = new MasterJobReconciliationService(endpointResultReader, abandonedReader, clock);
-    var recoveryService = new MasterJobRecoveryService(
+    var reconciliation = new OrchestratorJobReconciliationService(endpointResultReader, abandonedReader, clock);
+    var recoveryService = new OrchestratorJobRecoveryService(
         jobStore, executor, reconciliation, reportBuilder, mdWriter, jsonWriter);
 
     var options = new MasterServiceOptions
@@ -319,6 +320,8 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton<IProfileRepository>(profileRepo);
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
     builder.Services.AddSingleton(scanService);
+    builder.Services.AddSingleton<IEndpointPreparationWorker, LocalEndpointPreparationWorker>();
+    builder.Services.AddSingleton<IEndpointRunPreparationWorker, LocalEndpointRunPreparationWorker>();
     builder.Services.AddSingleton(preflightService);
     builder.Services.AddSingleton(deepVerificationService);
     builder.Services.AddSingleton<IDeepVerificationMarkdownReportWriter>(mdWriter);
@@ -329,7 +332,10 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton(runtimeConfigurationStore);
     builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
     builder.Services.AddSingleton(options);
+    builder.Services.AddSingleton(new OrchestratorServiceOptions());
     builder.Services.AddSingleton(wizardWorkspace);
+    builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
+    builder.Services.AddSingleton<RunPreparationDirector>();
     builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
     builder.Services.AddSingleton<WizardEngineService>();
     builder.Services.AddSingleton<WizardTaskService>();
@@ -338,7 +344,8 @@ static async Task<int> RunMasterAsync(
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(recoveryService);
-    builder.Services.AddHostedService<MasterHostedService>();
+    builder.Services.AddSingleton<MasterHostedService>();
+    builder.Services.AddHostedService<OrchestratorHostedService>();
     builder.Services.AddHostedService<WizardTaskHostedService>();
 
     var app = builder.Build();
@@ -437,7 +444,7 @@ static async Task<int> RunEndpointAsync(
 
 static int ReportUnknownRole(string role)
 {
-    Console.Error.WriteLine($"Unknown role '{role}'. Supported roles: master, endpoint.");
+    Console.Error.WriteLine($"Unknown role '{role}'. Supported roles: orchestrator, master, endpoint.");
     return 1;
 }
 

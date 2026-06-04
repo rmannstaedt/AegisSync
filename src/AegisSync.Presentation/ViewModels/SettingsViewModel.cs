@@ -2,7 +2,7 @@ namespace AegisSync.Presentation;
 
 public partial class SettingsViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly UiRuntimeDetails _uiRuntimeDetails;
 
     public ObservableCollection<ClearDataPreviewTargetRowViewModel> ClearAllPreviewTargets { get; } = [];
@@ -134,7 +134,7 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private bool _playCompletionSounds = true;
 
-    public SettingsViewModel(IMasterControlClient client, UiRuntimeDetails? uiRuntimeDetails = null)
+    public SettingsViewModel(IOrchestratorControlClient client, UiRuntimeDetails? uiRuntimeDetails = null)
     {
         _client = client;
         _uiRuntimeDetails = uiRuntimeDetails ?? UiRuntimeDetails.Unknown;
@@ -676,11 +676,11 @@ public sealed partial class ClearDataPreviewTargetRowViewModel : ObservableObjec
             "SubmitQueue" =>
                 "Submit queue\nIncludes: pending and claimed master-service submissions, plus failed-submission records.\nApplication effect:\n- Pending submissions disappear before the master service can turn them into jobs.\n- Claimed/processing submission records disappear, so interrupted submissions are not resumed from those files.\n- Failed-submission records disappear, so their failure details are no longer available for troubleshooting.\nDoes not remove: saved job definitions, completed run history, endpoint results, or source/destination folders.",
             "JobsRoot" =>
-                "Jobs\nIncludes: master run history folders proven by job.json, and job-group folders proven by group.json.\nApplication effect:\n- Existing run history disappears from the Runs pane and job totals/latest-run summaries are recalculated from what remains.\n- Completed/cancelled/failed run details and grouped-run artifacts are no longer available from the UI.\n- Saved named jobs remain on the Jobs page because profiles are not removed by this area.\nDoes not remove: saved job definitions or source/destination folders.",
+                "Jobs\nIncludes: orchestrator run history folders proven by job.json, and job-group folders proven by group.json.\nApplication effect:\n- Existing run history disappears from the Runs pane and job totals/latest-run summaries are recalculated from what remains.\n- Completed/cancelled/failed run details and grouped-run artifacts are no longer available from the UI.\n- Saved named jobs remain on the Jobs page because profiles are not removed by this area.\nDoes not remove: saved job definitions or source/destination folders.",
             "WizardScratch" =>
                 "Scratch\nIncludes: wizard preparation artifacts, root manifest JSONL files, root plan JSON files, and wizard task folders proven by task.json.\nApplication effect:\n- Manifest JSONL files: previous scan inventories disappear; the app must rescan before reusing that preparation work.\n- Plan JSON files: prepared review plans disappear; the app must regenerate the plan before review/submission.\n- Wizard task folders: completed/failed/cancelled task history and task result artifacts disappear from the wizard task list.\nDoes not remove: unrelated scratch files. Active wizard tasks block clearing.",
             "EndpointJobsRoot" =>
-                "Endpoint jobs\nIncludes: endpoint exchange artifacts, ready markers, and completed/failed endpoint result folders proven by result/failure marker files.\nApplication effect:\n- Ready markers disappear from the endpoint intake area, so those staged endpoint submissions cannot be finalized from those markers.\n- Completed endpoint result folders disappear, so the master/UI can no longer inspect those endpoint result artifacts.\n- Failed endpoint result folders disappear, so endpoint failure artifacts are no longer available for troubleshooting.\nDoes not run endpoint commands or remove source/destination files.",
+                "Endpoint jobs\nIncludes: endpoint exchange artifacts, ready markers, and completed/failed endpoint result folders proven by result/failure marker files.\nApplication effect:\n- Ready markers disappear from the endpoint intake area, so those staged endpoint submissions cannot be finalized from those markers.\n- Completed endpoint result folders disappear, so the orchestrator/UI can no longer inspect those endpoint result artifacts.\n- Failed endpoint result folders disappear, so endpoint failure artifacts are no longer available for troubleshooting.\nDoes not run endpoint commands or remove source/destination files.",
             "Profiles" =>
                 "Profiles\nIncludes: saved job definition files (*.profile.json).\nApplication effect:\n- Named jobs disappear from the Jobs page and can no longer be run, edited, copied, or deep-verified from saved definitions.\n- Existing run history and reports are not deleted by this area, but they may no longer be grouped under a saved named job in the Jobs page.\nDoes not remove: source/destination folders or job execution folders.",
             "DeepVerificationReports" =>

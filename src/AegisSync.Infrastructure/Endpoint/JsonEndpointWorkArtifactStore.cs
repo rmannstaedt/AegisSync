@@ -1,0 +1,274 @@
+namespace AegisSync.Infrastructure;
+
+public sealed class JsonEndpointWorkArtifactStore
+{
+    private static readonly JsonSerializerOptions Options = new()
+    {
+        WriteIndented = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+
+    public async Task WriteRequestAsync(
+        EndpointWorkRequest request,
+        string path,
+        CancellationToken cancellationToken = default) =>
+        await WriteJsonAtomicAsync(path, RequestDto(request.Validate()), cancellationToken);
+
+    public async Task<EndpointWorkRequest> ReadRequestAsync(string path, CancellationToken cancellationToken = default)
+    {
+        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        var root = doc.RootElement;
+        EnsureSchema(root, "Endpoint work request");
+
+        var request = new EndpointWorkRequest
+        {
+            SchemaVersion = ReadSchema(root),
+            OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
+            OrchestratorId = OrchestratorIdentity.Parse(root.GetProperty("orchestratorId").GetString()!),
+            EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
+            OperationKind = Enum.Parse<EndpointOperationKind>(root.GetProperty("operationKind").GetString()!, ignoreCase: true),
+            Side = ReadNullableEnum<EndpointSide>(root, "side"),
+            FolderPairId = ReadNullableString(root, "folderPairId"),
+            RootPath = ReadNullableString(root, "rootPath"),
+            SourcePath = ReadNullableString(root, "sourcePath"),
+            DestinationPath = ReadNullableString(root, "destinationPath"),
+            StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
+            ExpectedSizeBytes = ReadNullableLong(root, "expectedSizeBytes"),
+            ExpectedChecksum = ReadNullableString(root, "expectedChecksum"),
+            ExpectedChecksumAlgorithm = ReadNullableString(root, "expectedChecksumAlgorithm") ?? "SHA-256",
+            RequestedAt = root.GetProperty("requestedAt").GetDateTimeOffset(),
+            Authorization = ReadAuthorization(root)
+        };
+
+        return request.Validate();
+    }
+
+    public async Task WriteProgressAsync(
+        EndpointWorkProgress progress,
+        string path,
+        CancellationToken cancellationToken = default) =>
+        await WriteJsonAtomicAsync(path, ProgressDto(progress.Validate()), cancellationToken);
+
+    public async Task<EndpointWorkProgress> ReadProgressAsync(string path, CancellationToken cancellationToken = default)
+    {
+        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        var root = doc.RootElement;
+        EnsureSchema(root, "Endpoint work progress");
+
+        return new EndpointWorkProgress
+        {
+            SchemaVersion = ReadSchema(root),
+            OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
+            EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
+            Status = Enum.Parse<EndpointOperationStatus>(root.GetProperty("status").GetString()!, ignoreCase: true),
+            SequenceNumber = root.GetProperty("sequenceNumber").GetInt64(),
+            FilesDiscovered = ReadNullableLong(root, "filesDiscovered") ?? 0,
+            FilesProcessed = ReadNullableLong(root, "filesProcessed") ?? 0,
+            BytesProcessed = ReadNullableLong(root, "bytesProcessed") ?? 0,
+            Message = ReadNullableString(root, "message"),
+            UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset()
+        }.Validate();
+    }
+
+    public async Task WriteResultAsync(
+        EndpointWorkResult result,
+        string path,
+        CancellationToken cancellationToken = default) =>
+        await WriteJsonAtomicAsync(path, ResultDto(result.Validate()), cancellationToken);
+
+    public async Task<EndpointWorkResult> ReadResultAsync(string path, CancellationToken cancellationToken = default)
+    {
+        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        var root = doc.RootElement;
+        EnsureSchema(root, "Endpoint work result");
+
+        return new EndpointWorkResult
+        {
+            SchemaVersion = ReadSchema(root),
+            OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
+            EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
+            Status = Enum.Parse<EndpointOperationStatus>(root.GetProperty("status").GetString()!, ignoreCase: true),
+            CompletedAt = root.GetProperty("completedAt").GetDateTimeOffset(),
+            FailureKind = ReadNullableEnum<EndpointFailureKind>(root, "failureKind"),
+            Message = ReadNullableString(root, "message"),
+            ManifestPath = ReadNullableString(root, "manifestPath"),
+            FileCount = ReadNullableInt(root, "fileCount"),
+            ErrorCount = ReadNullableInt(root, "errorCount"),
+            TotalBytes = ReadNullableLong(root, "totalBytes"),
+            ExpectedChecksum = ReadNullableString(root, "expectedChecksum"),
+            ActualChecksum = ReadNullableString(root, "actualChecksum"),
+            FinalSizeBytes = ReadNullableLong(root, "finalSizeBytes")
+        }.Validate();
+    }
+
+    public async Task WriteOwnershipMarkerAsync(
+        EndpointWorkOwnershipMarker marker,
+        string path,
+        CancellationToken cancellationToken = default) =>
+        await WriteJsonAtomicAsync(path, OwnershipDto(marker.Validate()), cancellationToken);
+
+    public async Task<EndpointWorkOwnershipMarker> ReadOwnershipMarkerAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        var root = doc.RootElement;
+        EnsureSchema(root, "Endpoint work ownership marker");
+
+        return new EndpointWorkOwnershipMarker
+        {
+            SchemaVersion = ReadSchema(root),
+            Owner = Enum.Parse<EndpointWorkArtifactOwner>(root.GetProperty("owner").GetString()!, ignoreCase: true),
+            OwnerId = root.GetProperty("ownerId").GetString()!,
+            Purpose = root.GetProperty("purpose").GetString()!,
+            CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset()
+        }.Validate();
+    }
+
+    private static async Task<JsonDocument> ReadDocumentAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = File.OpenRead(path);
+        return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
+    }
+
+    private static async Task WriteJsonAtomicAsync(string path, object dto, CancellationToken cancellationToken)
+    {
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrWhiteSpace(directory))
+            Directory.CreateDirectory(directory);
+
+        var tempPath = path + ".tmp";
+        await using (var stream = new FileStream(
+            tempPath,
+            FileMode.Create,
+            FileAccess.Write,
+            FileShare.None,
+            bufferSize: 4096,
+            useAsync: true))
+        {
+            await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
+            await stream.FlushAsync(cancellationToken);
+        }
+
+        File.Move(tempPath, path, overwrite: true);
+    }
+
+    private static void EnsureSchema(JsonElement root, string artifactKind)
+    {
+        var schemaVersion = ReadSchema(root);
+        if (!string.Equals(schemaVersion, EndpointWorkRequest.CurrentSchemaVersion, StringComparison.Ordinal))
+            throw new NotSupportedException($"{artifactKind} schemaVersion '{schemaVersion}' not supported.");
+    }
+
+    private static string ReadSchema(JsonElement root) =>
+        root.TryGetProperty("schemaVersion", out var sv) ? sv.GetString() ?? "1" : "1";
+
+    private static EndpointWorkAuthorization? ReadAuthorization(JsonElement root)
+    {
+        if (!root.TryGetProperty("authorization", out var auth) ||
+            auth.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        return new EndpointWorkAuthorization
+        {
+            OrchestratorId = auth.GetProperty("orchestratorId").GetString()!,
+            EndpointId = auth.GetProperty("endpointId").GetString()!,
+            KeyId = auth.GetProperty("keyId").GetString()!,
+            Algorithm = ReadNullableString(auth, "algorithm") ?? HmacEndpointWorkTrustService.DefaultAlgorithm,
+            Signature = auth.GetProperty("signature").GetString()!
+        };
+    }
+
+    private static string? ReadNullableString(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? el.GetString()
+            : null;
+
+    private static long? ReadNullableLong(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? el.GetInt64()
+            : null;
+
+    private static int? ReadNullableInt(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? el.GetInt32()
+            : null;
+
+    private static T? ReadNullableEnum<T>(JsonElement parent, string name)
+        where T : struct, Enum =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? Enum.Parse<T>(el.GetString()!, ignoreCase: true)
+            : null;
+
+    private static object RequestDto(EndpointWorkRequest request) => new
+    {
+        schemaVersion = request.SchemaVersion,
+        operationId = request.OperationId.Value,
+        orchestratorId = request.OrchestratorId.Value,
+        endpointId = request.EndpointId.Value,
+        operationKind = request.OperationKind.ToString(),
+        side = request.Side?.ToString(),
+        folderPairId = request.FolderPairId,
+        rootPath = request.RootPath,
+        sourcePath = request.SourcePath,
+        destinationPath = request.DestinationPath,
+        stagedPayloadPath = request.StagedPayloadPath,
+        expectedSizeBytes = request.ExpectedSizeBytes,
+        expectedChecksum = request.ExpectedChecksum,
+        expectedChecksumAlgorithm = request.ExpectedChecksumAlgorithm,
+        requestedAt = request.RequestedAt,
+        authorization = request.Authorization is null
+            ? null
+            : new
+            {
+                orchestratorId = request.Authorization.OrchestratorId,
+                endpointId = request.Authorization.EndpointId,
+                keyId = request.Authorization.KeyId,
+                algorithm = request.Authorization.Algorithm,
+                signature = request.Authorization.Signature
+            }
+    };
+
+    private static object ProgressDto(EndpointWorkProgress progress) => new
+    {
+        schemaVersion = progress.SchemaVersion,
+        operationId = progress.OperationId.Value,
+        endpointId = progress.EndpointId.Value,
+        status = progress.Status.ToString(),
+        sequenceNumber = progress.SequenceNumber,
+        filesDiscovered = progress.FilesDiscovered,
+        filesProcessed = progress.FilesProcessed,
+        bytesProcessed = progress.BytesProcessed,
+        message = progress.Message,
+        updatedAt = progress.UpdatedAt
+    };
+
+    private static object ResultDto(EndpointWorkResult result) => new
+    {
+        schemaVersion = result.SchemaVersion,
+        operationId = result.OperationId.Value,
+        endpointId = result.EndpointId.Value,
+        status = result.Status.ToString(),
+        completedAt = result.CompletedAt,
+        failureKind = result.FailureKind?.ToString(),
+        message = result.Message,
+        manifestPath = result.ManifestPath,
+        fileCount = result.FileCount,
+        errorCount = result.ErrorCount,
+        totalBytes = result.TotalBytes,
+        expectedChecksum = result.ExpectedChecksum,
+        actualChecksum = result.ActualChecksum,
+        finalSizeBytes = result.FinalSizeBytes
+    };
+
+    private static object OwnershipDto(EndpointWorkOwnershipMarker marker) => new
+    {
+        schemaVersion = marker.SchemaVersion,
+        owner = marker.Owner.ToString(),
+        ownerId = marker.OwnerId,
+        purpose = marker.Purpose,
+        createdAt = marker.CreatedAt
+    };
+}

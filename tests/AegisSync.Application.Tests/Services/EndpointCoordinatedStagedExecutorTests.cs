@@ -1,0 +1,386 @@
+namespace AegisSync.Application.Tests.Services;
+
+public sealed class EndpointCoordinatedStagedExecutorTests
+{
+    private const string LeftRoot = @"C:\Left";
+    private const string RightRoot = @"H:\Right";
+    private const string EndpointJobs = @"H:\AegisSyncJobs";
+    private static readonly DateTimeOffset Now = new(2026, 6, 4, 20, 0, 0, TimeSpan.Zero);
+    private static readonly DateTimeOffset PlannedAt = new(2026, 6, 4, 19, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task ExecuteAsync_WithDispatchPreconditions_RunsCopyThroughEndpointWorkAndFinalizes()
+    {
+        var bytes = "endpoint-coordinated"u8.ToArray();
+        var fs = BuildFileSystem("file.bin", bytes);
+        var client = new LocalEndpointExecutionWorkClient(
+            fs,
+            new FakeHashCalculator(path => HashFromContent(fs, path)),
+            new FakeClock(Now),
+            UnrestrictedEndpointPathPolicy.Instance);
+        var executor = BuildExecutor(client);
+        var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        var destinationPath = Path.Combine(RightRoot, "file.bin");
+        Assert.True(fs.HasFile(destinationPath));
+        Assert.Equal(bytes, fs.GetContent(destinationPath));
+
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
+        Assert.Equal(ActionState.Finalized, Assert.Single(states).State);
+        var events = Events(job);
+        Assert.Contains(events, e => e.ToState == ActionState.Finalizing);
+        Assert.Contains(events, e =>
+            e.ToState == ActionState.CopiedToStaging &&
+            e.Details?["sourceEndpointId"] == "firebird" &&
+            e.Details?["destinationEndpointId"] == "aegis");
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WithoutDispatchPreconditions_FailsClosedBeforeEndpointDispatch()
+    {
+        var bytes = "blocked"u8.ToArray();
+        var client = new RecordingEndpointExecutionWorkClient();
+        var executor = BuildExecutor(client);
+        var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
+
+        await executor.ExecuteAsync(job, EndpointJobs);
+
+        Assert.Empty(client.SourceRequests);
+        Assert.Empty(client.DestinationRequests);
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
+        Assert.Equal(ActionState.Failed, Assert.Single(states).State);
+        Assert.Contains(Events(job), e =>
+            e.ToState == ActionState.Failed &&
+            (e.Message ?? "").Contains("Destination-space proof", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_SourceChecksumMismatch_FailsBeforeDestinationWork()
+    {
+        var approvedBytes = "approved"u8.ToArray();
+        var actualBytes = "changed!"u8.ToArray();
+        var fs = BuildFileSystem("file.bin", actualBytes);
+        var client = new LocalEndpointExecutionWorkClient(
+            fs,
+            new FakeHashCalculator(path => HashFromContent(fs, path)),
+            new FakeClock(Now),
+            UnrestrictedEndpointPathPolicy.Instance);
+        var executor = BuildExecutor(client);
+        var job = JobWith(CopyAction("act-0001", "file.bin", approvedBytes));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
+        Assert.Equal(ActionState.Failed, Assert.Single(states).State);
+        Assert.False(fs.HasFile(Path.Combine(RightRoot, "file.bin")));
+        Assert.Contains(Events(job), e =>
+            e.ToState == ActionState.Failed &&
+            (e.Message ?? "").Contains("source endpoint", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DestinationVerificationMismatch_RecordsVerificationFailure()
+    {
+        var bytes = "payload"u8.ToArray();
+        var checksum = Sha256Hex(bytes);
+        var client = new RecordingEndpointExecutionWorkClient
+        {
+            SourceStatusFactory = request => SuccessfulSourceStatus(request, checksum),
+            DestinationStatusFactory = request => new EndpointExecutionStatusSnapshot(
+                request.OperationId,
+                EndpointIdentity.Parse("firebird"),
+                request.DestinationEndpointId,
+                request.RunId,
+                request.ActionId,
+                EndpointExecutionStatus.DestinationVerificationFailed,
+                Now,
+                Now,
+                new EndpointFailureClassification(
+                    EndpointFailureKind.EndpointReturnedError,
+                    "Endpoint-local hash did not match expected."),
+                StagedPayloadPath: request.StagedPayloadPath,
+                FinalDestinationPath: request.FinalDestinationPath,
+                ExpectedChecksum: request.ExpectedChecksum,
+                ActualChecksum: "different",
+                ChecksumAlgorithm: request.ExpectedChecksumAlgorithm)
+        };
+        var executor = BuildExecutor(client);
+        var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        Assert.Single(client.SourceRequests);
+        Assert.Single(client.DestinationRequests);
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
+        Assert.Equal(ActionState.DestinationVerificationFailed, Assert.Single(states).State);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_WhenCancelledDuringEndpointWait_CancelsEndpointOperationAndLogsDurableEvent()
+    {
+        var bytes = "cancel-me"u8.ToArray();
+        var client = new BlockingEndpointExecutionWorkClient();
+        var executor = BuildExecutor(client);
+        var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
+        using var cts = new CancellationTokenSource();
+
+        var execute = ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof(),
+            cts.Token);
+
+        await client.FirstStatusPoll.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        cts.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => execute);
+
+        var cancelled = Assert.Single(client.CancelledOperations);
+        Assert.EndsWith("-source", cancelled.Value, StringComparison.Ordinal);
+        Assert.Contains(Events(job), e =>
+            e.ToState == e.FromState &&
+            (e.Message ?? "").Contains("Cancellation requested", StringComparison.OrdinalIgnoreCase) &&
+            e.Details?["endpointOperationId"] == cancelled.Value);
+    }
+
+    private static EndpointCoordinatedStagedExecutor BuildExecutor(IEndpointExecutionWorkClient client) =>
+        new(
+            client,
+            new FakeClock(Now),
+            new EndpointCoordinatedStagedExecutorOptions
+            {
+                PollInterval = TimeSpan.FromMilliseconds(1),
+                PerActionTimeout = TimeSpan.FromSeconds(5)
+            });
+
+    private static FakeFileSystem BuildFileSystem(string relativePath, byte[] sourceBytes)
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(LeftRoot);
+        fs.AddDirectory(RightRoot);
+        fs.AddDirectory(EndpointJobs);
+        fs.AddFile(Path.Combine(LeftRoot, relativePath), sourceBytes, PlannedAt);
+        return fs;
+    }
+
+    private static JobHandle JobWith(params SyncAction[] actions)
+    {
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-endpoint-exec",
+            LeftRoot = LeftRoot,
+            RightRoot = RightRoot,
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = Now,
+            Actions = actions
+        };
+
+        return new JobHandle
+        {
+            RunId = plan.RunIdCandidate,
+            JobFolder = @"C:\Jobs\run-endpoint-exec",
+            Metadata = new JobMetadata { RunId = plan.RunIdCandidate, CreatedAt = Now },
+            Plan = plan,
+            EventLog = new FakeActionEventLog()
+        };
+    }
+
+    private static IReadOnlyList<ActionEvent> Events(JobHandle job) =>
+        ((FakeActionEventLog)job.EventLog).Events;
+
+    private static SyncAction CopyAction(string actionId, string relativePath, byte[] bytes) => new()
+    {
+        ActionId = actionId,
+        RelativePath = RelativeFilePath.Parse(relativePath),
+        Type = SyncActionType.CopyNew,
+        Reason = ActionReason.OnlyInLeft,
+        ExpectedSizeBytes = bytes.LongLength,
+        ExpectedLastModifiedUtc = PlannedAt,
+        ExpectedChecksum = Sha256Hex(bytes),
+        ExpectedChecksumAlgorithm = "SHA-256"
+    };
+
+    private static EndpointExecutionDispatchPreconditions DispatchProof() =>
+        new(
+            DestinationSpaceProofSatisfied: true,
+            PlanSafetyProofSatisfied: true,
+            ProofId: "submission-run-endpoint-exec");
+
+    private static HashOutcome HashFromContent(FakeFileSystem fs, string path)
+    {
+        if (!fs.HasFile(path))
+            return new HashOutcome("SHA-256", null, FileStatus.Error);
+
+        return new HashOutcome("SHA-256", Sha256Hex(fs.GetContent(path)), FileStatus.Ok);
+    }
+
+    private static string Sha256Hex(byte[] bytes) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+
+    private static EndpointExecutionStatusSnapshot SuccessfulSourceStatus(
+        EndpointSourcePushRequest request,
+        string checksum) =>
+        new(
+            request.OperationId,
+            request.SourceEndpointId,
+            request.DestinationEndpointId,
+            request.RunId,
+            request.ActionId,
+            EndpointExecutionStatus.Succeeded,
+            Now,
+            Now,
+            StagedPayloadPath: request.DestinationStagedPayloadPath,
+            FinalDestinationPath: request.FinalDestinationPath,
+            ExpectedChecksum: request.PlanProof.ExpectedChecksum,
+            ActualChecksum: checksum,
+            ChecksumAlgorithm: request.PlanProof.ExpectedChecksumAlgorithm,
+            FinalSizeBytes: request.PlanProof.ExpectedSizeBytes);
+
+    private sealed class RecordingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+    {
+        private readonly Dictionary<EndpointOperationId, EndpointExecutionStatusSnapshot> _statuses = [];
+
+        public List<EndpointSourcePushRequest> SourceRequests { get; } = [];
+        public List<EndpointDestinationVerifyFinalizeRequest> DestinationRequests { get; } = [];
+
+        public Func<EndpointSourcePushRequest, EndpointExecutionStatusSnapshot>? SourceStatusFactory { get; init; }
+        public Func<EndpointDestinationVerifyFinalizeRequest, EndpointExecutionStatusSnapshot>? DestinationStatusFactory { get; init; }
+
+        public Task<EndpointOperationSubmission> SubmitSourcePushAsync(
+            EndpointSourcePushRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            SourceRequests.Add(request);
+            _statuses[request.OperationId] = SourceStatusFactory?.Invoke(request) ??
+                SuccessfulSourceStatus(request, request.PlanProof.ExpectedChecksum ?? "source-hash");
+            return Task.FromResult(new EndpointOperationSubmission(
+                request.OperationId,
+                request.SourceEndpointId,
+                request.OperationKind,
+                EndpointOperationStatus.Running,
+                Now));
+        }
+
+        public Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeAsync(
+            EndpointDestinationVerifyFinalizeRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            DestinationRequests.Add(request);
+            _statuses[request.OperationId] = DestinationStatusFactory?.Invoke(request) ??
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    EndpointIdentity.Parse("firebird"),
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.ActionId,
+                    EndpointExecutionStatus.Succeeded,
+                    Now,
+                    Now,
+                    StagedPayloadPath: request.StagedPayloadPath,
+                    FinalDestinationPath: request.FinalDestinationPath,
+                    ExpectedChecksum: request.ExpectedChecksum,
+                    ActualChecksum: request.ExpectedChecksum,
+                    ChecksumAlgorithm: request.ExpectedChecksumAlgorithm,
+                    FinalSizeBytes: request.ExpectedSizeBytes);
+            return Task.FromResult(new EndpointOperationSubmission(
+                request.OperationId,
+                request.DestinationEndpointId,
+                request.OperationKind,
+                EndpointOperationStatus.Running,
+                Now));
+        }
+
+        public Task<EndpointExecutionStatusSnapshot?> GetExecutionStatusAsync(
+            EndpointOperationId operationId,
+            CancellationToken cancellationToken = default)
+        {
+            _statuses.TryGetValue(operationId, out var status);
+            return Task.FromResult<EndpointExecutionStatusSnapshot?>(status);
+        }
+
+        public Task<EndpointExecutionStatusSnapshot> CancelExecutionAsync(
+            EndpointOperationId operationId,
+            CancellationToken cancellationToken = default)
+        {
+            var status = _statuses[operationId].TransitionTo(EndpointExecutionStatus.Cancelled, Now);
+            _statuses[operationId] = status;
+            return Task.FromResult(status);
+        }
+    }
+
+    private sealed class BlockingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+    {
+        private EndpointExecutionStatusSnapshot? _status;
+
+        public TaskCompletionSource FirstStatusPoll { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public List<EndpointOperationId> CancelledOperations { get; } = [];
+
+        public Task<EndpointOperationSubmission> SubmitSourcePushAsync(
+            EndpointSourcePushRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            _status = EndpointExecutionStatusSnapshot.Queued(
+                    request.OperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.ActionId,
+                    Now)
+                .TransitionTo(EndpointExecutionStatus.SourceProving, Now);
+            return Task.FromResult(new EndpointOperationSubmission(
+                request.OperationId,
+                request.SourceEndpointId,
+                request.OperationKind,
+                EndpointOperationStatus.Running,
+                Now));
+        }
+
+        public Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeAsync(
+            EndpointDestinationVerifyFinalizeRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public async Task<EndpointExecutionStatusSnapshot?> GetExecutionStatusAsync(
+            EndpointOperationId operationId,
+            CancellationToken cancellationToken = default)
+        {
+            FirstStatusPoll.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return _status;
+        }
+
+        public Task<EndpointExecutionStatusSnapshot> CancelExecutionAsync(
+            EndpointOperationId operationId,
+            CancellationToken cancellationToken = default)
+        {
+            CancelledOperations.Add(operationId);
+            _status = (_status ?? new EndpointExecutionStatusSnapshot(
+                    operationId,
+                    EndpointIdentity.Parse("firebird"),
+                    EndpointIdentity.Parse("aegis"),
+                    "run-endpoint-exec",
+                    "act-0001",
+                    EndpointExecutionStatus.Queued,
+                    Now,
+                    Now))
+                .TransitionTo(
+                    EndpointExecutionStatus.Cancelled,
+                    Now,
+                    new EndpointFailureClassification(EndpointFailureKind.Cancelled, "Cancelled by orchestrator."));
+            return Task.FromResult(_status);
+        }
+    }
+}

@@ -5,12 +5,17 @@
       {
         "Path": "src\\AegisSync.Service\\AegisSync.Service.csproj",
         "Action": "Start",
-        "DebugTarget": "AegisSync.Master"
+        "DebugTarget": "AegisSync.Orchestrator"
       },
       {
         "Path": "src\\AegisSync.Service.Endpoint\\AegisSync.Service.Endpoint.csproj",
         "Action": "Start",
-        "DebugTarget": "AegisSync.Endpoint"
+        "DebugTarget": "AegisSync.Endpoint.Firebird"
+      },
+      {
+        "Path": "src\\AegisSync.Service.Endpoint\\AegisSync.Service.Endpoint.csproj",
+        "Action": "Start",
+        "DebugTarget": "AegisSync.Endpoint.Aegis"
       },
       {
         "Path": "src\\AegisSync.Presentation.Wpf\\AegisSync.Presentation.Wpf.csproj",

@@ -45,22 +45,25 @@ long-running operations should live in services rather than the UI, and file-sys
 ```text
 FIREBIRD
   AegisSync UI
-  AegisSync Service - master role
+  AegisSync Service - orchestrator role
+  AegisSync Service - endpoint role for FIREBIRD-local roots
 
 AEGIS
   AegisSync Service - endpoint role
 ```
 
 - **UI**: control surface for named jobs, folder pairs, compare runs, plan review, job approval, progress, and reports.
-- **FIREBIRD master service**: durable approved jobs, file transfer, source hash during transfer where practical, coordination, resume, logs, and status.
-- **AEGIS endpoint service**: trusted-pair endpoint authorization, optional restricted-path policy, local hashing, staged payload verification, receiver-side finalization, failed payload handling, and endpoint results.
+- **Orchestrator service**: durable approved jobs, sync policy, safety gates, run-level preparation coordination, endpoint manifest import, progress aggregation, resume/recovery, reports, logs, and status.
+- **Endpoint services**: local file stats, enumeration, hashing, endpoint-local verification/finalization, trusted-pair authorization, optional restricted-path policy, failed payload handling, and endpoint results.
 
 The UI controls and observes jobs. It must not perform long-running transfer, hashing, verification, endpoint finalization, durable job execution, or resume logic.
+The service host still accepts `master` terminology as a compatibility alias; new design and implementation work should use Orchestrator terminology.
 
 ## Current user-facing capabilities
 
 The current implemented solution is a Phase 9.1 command-line, console-service, and WPF
-control-surface system. Job-level resume is wired for master and endpoint restart recovery.
+control-surface system with the Orchestrator + two Endpoint topology refactor in place. Job-level
+resume is wired for the orchestrator/master compatibility path and endpoint restart recovery.
 
 You can currently:
 
@@ -70,15 +73,16 @@ You can currently:
 - Generate immutable, reviewable sync plans.
 - Create, show, validate, and preflight JSON sync profiles.
 - Execute a plan locally from the CLI.
-- Execute a plan through the staged master/endpoint protocol from the CLI.
+- Execute a plan through the staged orchestrator/endpoint protocol from the CLI.
 - Run an endpoint marker-drain loop from the CLI.
-- Run separate console service-host processes for the master and endpoint roles.
-- Submit an approved plan to the master host through an inspectable file-based submit folder.
+- Run separate console service-host processes for the orchestrator and endpoint roles.
+- Submit an approved plan to the orchestrator host through an inspectable file-based submit folder.
 - Reuse plan artifacts safely: new CLI, HTTP, and grouped submissions mint fresh execution run IDs;
   existing run IDs are reserved for job recovery and resume paths.
-- Use the WPF Run flow to drive scan, preflight, plan creation, combined plan review, and approved execution through the master HTTP channel for a selected named job.
-- Run wizard scan/plan/preflight work as master-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
-- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with master-service shutdown, unreferenced scratch manifests/plans are garbage-collected during wizard-task cleanup while submit-referenced plans are retained, saved jobs always prepare a fresh reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
+- Use the WPF Run flow to drive scan, preflight, plan creation, combined plan review, and approved execution through the orchestrator HTTP channel for a selected named job.
+- Run wizard scan/plan/preflight work as orchestrator-owned durable tasks with persisted status/progress records, an in-wizard activity log, and task cancellation.
+- Prepare run-level manifests through endpoint preparation contracts. The current implementation validates endpoint-returned folder-pair IDs, root paths, file counts, and byte counts before importing endpoint manifests; missing allowed right-side roots can produce explicit empty manifests. The fully remote file-based endpoint-preparation transport remains a later integration step.
+- Treat wizard tasks as temporary job-definition preparation records: unfinished definitions are cleared when WPF starts, task IDs are constrained to safe filesystem path segments, running task work is cancelled/drained with orchestrator shutdown, unreferenced scratch manifests/plans are garbage-collected during wizard-task cleanup while submit-referenced plans are retained, saved jobs always prepare a fresh reviewed run, and submitted jobs can expose retained preparation task details from the Jobs details pane.
 - Create a WPF job with a required human-readable name; that name becomes the saved reusable job definition. Saved definitions can start a Run flow, prepare all enabled folder pairs, review one combined folder-structured action list, switch between Grouped by Folder and Folder tree review modes, filter the per-file action list by path/action/reason/approval, detach the review into a large resizable window, inspect selected folder/file decision details, use keyboard navigation to move and expand/collapse folder rows, view action statistics and run-summary text, and persist per-file `Process` / `Ignore` choices into the correct plan artifact before execution.
 - Pick an existing parent folder for a new right-side destination folder instead of manually creating the destination folder before planning.
 - Block preflight and execution when destination-space safety for approved copy actions cannot be
@@ -93,7 +97,7 @@ You can currently:
   hash compare only when the destination scan proves there are no destination files that could
   release space through overwrite or future delete actions. If destination files exist, continue to
   full compare/plan generation before deciding whether destination space is sufficient.
-- Start reviewed multi-pair work with one user-facing `Run` command. Internally, the master still writes grouped parent job artifacts with child run IDs and per-folder-pair status streams on the Jobs page.
+- Start reviewed multi-pair work with one user-facing `Run` command. Internally, the orchestrator still writes grouped parent job artifacts with child run IDs and per-folder-pair status streams on the Jobs page.
 - Treat the wizard's final `Run` command from the reviewed plan surface as the operator escalation
   for suspicious-batch findings, while leaving direct/manual submissions blocked unless they have an
   explicit safety approval.
@@ -113,7 +117,7 @@ You can currently:
 - Use the focused WPF run shell without accidentally exiting the app: closing the main window from
   Stage 1/Prepare, Stage 2/Plan review, Stage 3/Run details, or a retained submitted-run view
   returns to the Jobs page. Closing from the Jobs page still closes the application.
-- Inspect durable job status from the master job folder.
+- Inspect durable job status from the orchestrator job folder.
 - Generate and print Markdown/JSON reports.
 - Run a deep verification audit from CLI or the WPF Jobs page; it hashes all files in enabled
   saved-definition folder pairs, appears in job-context task/run details, and writes Markdown/JSON
@@ -131,10 +135,10 @@ You can currently:
   can prove ownership with `.aegissync-owned-root.json`; only a valid matching marker allows an
   empty root folder itself to be removed. If unrecognized entries keep a marked root in place, the
   marker is preserved so future cleanup can still prove ownership.
-- Use WPF `Configuration` from the gear menu to view and update master-service runtime safety
+- Use WPF `Configuration` from the gear menu to view and update orchestrator runtime safety
   policy: suspicious overwrite/new-extension/same-size overwrite thresholds, large-overwrite byte
-  threshold, and the destination free-space buffer. The UI writes these settings through the master
-  HTTP control channel so the same values drive WPF plan-review warnings and master submission
+  threshold, and the destination free-space buffer. The UI writes these settings through the orchestrator
+  HTTP control channel so the same values drive WPF plan-review warnings and orchestrator submission
   blocking. For suspicious-plan guard fields, `0` intentionally disables that specific guard or
   threshold; the destination-space buffer uses `0` to mean no extra buffer while space proof still
   runs.
@@ -150,6 +154,8 @@ Still not implemented:
   reordered execution schedule exists.
 - Phase 9.3 bounded concurrent staged execution: the current staged executor is still sequential and
   waits for endpoint verification/finalization before starting the next copy.
+- Full default use of the endpoint-symmetric execution coordinator: contracts and focused tests exist,
+  but the service host still composes the compatibility staged executor for the primary submit path.
 - Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
 - Two-way sync, right-to-left execution, and quarantine/rename-incoming workflows.
@@ -161,8 +167,8 @@ Suggested projects:
 - `AegisSync.Domain`: domain entities, value objects, enums, and state models only.
 - `AegisSync.Application`: use-case services, orchestration, abstractions, validation, plan generation, workflow coordination, and application DTOs.
 - `AegisSync.Infrastructure`: file-system scanning/copying, hashing, JSON/JSONL persistence, report writing, service/job-folder implementations, OS abstractions, and external implementation details.
-- `AegisSync.Service`: Windows service host for master and endpoint roles; also runnable as a console host during development.
-- `AegisSync.Service.Endpoint`: Visual Studio launch helper used by `AegisSync.slnLaunch` to start a second service process with endpoint arguments while `AegisSync.Service` starts the master role. It links the shared service-host sources and is not a separate production endpoint architecture.
+- `AegisSync.Service`: Windows service host for orchestrator and endpoint roles; also runnable as a console host during development. `master` remains a compatibility alias for `orchestrator`.
+- `AegisSync.Service.Endpoint`: Visual Studio launch helper used by `AegisSync.slnLaunch` to start endpoint service processes with FIREBIRD/AEGIS arguments while `AegisSync.Service` starts the orchestrator role. It links the shared service-host sources and is not a separate production endpoint architecture.
 - `AegisSync.Cli`: command-line access for development, diagnostics, automation, and isolated engine workflows.
 - `AegisSync.Presentation`: WPF view models, commands, UI state, job-definition editing, plan review, progress display, and UI abstractions. Targets `net10.0` with no WPF dependency. Plan-review projection helpers may live under `ViewModels/PlanReview/`; they organize filters, rows, display text, and warning projection from Application facts, but they do not own sync or safety policy.
 - `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.
@@ -232,12 +238,13 @@ Copy completion alone is not proof of success.
 
 ## Transfer and staging rules
 
-- The FIREBIRD master service performs approved transfers.
-- The FIREBIRD master service evaluates plans for suspicious mass-change patterns before execution,
+- The orchestrator performs approved transfer coordination and currently retains the compatibility
+  staged executor for default service submissions.
+- The orchestrator evaluates plans for suspicious mass-change patterns before execution,
   including scheduled jobs. Reviewed WPF wizard submissions may include an explicit safety approval
   so legitimate first-sync or repair batches can proceed after the user has inspected the plan; direct
   submissions without that approval remain blocked with concrete findings.
-- The FIREBIRD master service and CLI `execute` also prove destination-space safety before creating
+- The orchestrator and CLI `execute` also prove destination-space safety before creating
   runnable work for copy actions. Unknown source sizes, unreadable destination free space,
   insufficient projected free space, or a safe schedule that would require currently unsupported
   action reordering block execution.
@@ -301,7 +308,7 @@ dotnet test AegisSync.slnx -nodeReuse:false
 ```
 
 WPF UI automation tests live in `tests/AegisSync.Presentation.Wpf.Tests`. They launch the
-real WPF executable plus master/endpoint service-host processes, so they are opt-in and skipped
+real WPF executable plus orchestrator/endpoint service-host processes, so they are opt-in and skipped
 by the normal solution test run unless explicitly enabled:
 
 ```powershell
@@ -404,7 +411,7 @@ $key = aegissync pairing generate-key
 aegissync endpoint run --jobs "D:\AegisDemo\Jobs" --pairing-key $key
 ```
 
-Window B, master-side execution:
+Window B, orchestrator/master compatibility execution:
 
 ```powershell
 aegissync execute --plan "C:\Tmp\AegisDemo\plan.json" `
@@ -413,38 +420,51 @@ aegissync execute --plan "C:\Tmp\AegisDemo\plan.json" `
                   --pairing-key $key
 ```
 
-The master stages payloads on the destination volume, writes ready markers, waits for endpoint result artifacts, updates the job event log, and writes reports.
+The orchestrator/master compatibility executor stages payloads on the destination volume, writes ready markers, waits for endpoint result artifacts, updates the job event log, and writes reports.
 
-### Phase 6 service-host workflow
+### Service-host workflow
 
-Use this when you want the current target topology: a master host and endpoint host running as separate console processes. For smoke testing, both can run on one machine.
+Use this when you want the current target topology: an orchestrator host and endpoint hosts running as separate console processes. For smoke testing, all roles can run on one machine.
 Both service roles also support `--config <file>`; when omitted, the host reads
 `%ProgramData%\AegisSync\Config\service.json` if present, and command-line options override the
 configuration file.
-The master also persists operator-editable runtime safety policy in the same file under
+The orchestrator also persists operator-editable runtime safety policy in the same file under
 `planSafety` and `destinationSpace`; invalid policy values are rejected instead of being made more
 permissive.
 
-Window A, endpoint service host:
+Window A, FIREBIRD endpoint service host:
 
 ```powershell
 $key = aegissync pairing generate-key
 AegisSync.Service --role endpoint --console `
-                  --jobs "D:\AegisDemo\Jobs" `
+                  --jobs "C:\Tmp\AegisDemo\FirebirdEndpointJobs" `
+                  --endpoint-id firebird `
                   --pairing-key $key
 ```
 
-Window B, master service host:
+Window B, AEGIS endpoint service host:
 
 ```powershell
-AegisSync.Service --role master --console `
-                  --submit-folder "C:\Tmp\AegisDemo\Submit" `
-                  --endpoint-jobs "D:\AegisDemo\Jobs" `
-                  --jobs-root "C:\Tmp\AegisDemo\MasterJobs" `
+AegisSync.Service --role endpoint --console `
+                  --jobs "D:\AegisDemo\AegisEndpointJobs" `
+                  --endpoint-id aegis `
                   --pairing-key $key
 ```
 
-Window C, create and submit work:
+Window C, orchestrator service host:
+
+```powershell
+AegisSync.Service --role orchestrator --console `
+                  --submit-folder "C:\Tmp\AegisDemo\Submit" `
+                  --endpoint-jobs "D:\AegisDemo\AegisEndpointJobs" `
+                  --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs" `
+                  --profiles-folder "C:\Tmp\AegisDemo\Profiles" `
+                  --master-id local-orchestrator `
+                  --endpoint-id aegis `
+                  --pairing-key $key
+```
+
+Window D, create and submit work:
 
 ```powershell
 aegissync scan "C:\Tmp\AegisDemo\Left" --hash --out "C:\Tmp\AegisDemo\left.manifest.jsonl"
@@ -459,16 +479,16 @@ aegissync plan --left "C:\Tmp\AegisDemo\left.manifest.jsonl" `
 aegissync submit --plan "C:\Tmp\AegisDemo\plan.json" `
                  --submit-folder "C:\Tmp\AegisDemo\Submit"
 
-aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
+aegissync status --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs"
 ```
 
 The submit command mints a fresh execution run id for each submission, then writes
-`<runId>.submit.json` through a temporary file and atomic rename. The master host claims it as
+`<runId>.submit.json` through a temporary file and atomic rename. The orchestrator host claims it as
 `<runId>.processing.json`, executes the plan, writes the normal job/report artifacts, and removes
 the processing file after successful completion, terminal failed-job creation, or after an operator
 cancel request has stopped the current service run. If the claim is unsafe or unreadable before a
 job can be created, it is moved to `failed-submissions/<timestamp-safe-id>/` with `failure.json`.
-If the plan can be read safely but fails validation before execution, the master creates a normal
+If the plan can be read safely but fails validation before execution, the orchestrator creates a normal
 failed job artifact with `job.json` status `Failed` and `reports/failure.md`. A restart requeues
 claimed submissions that never created a job and were not moved to a durable failed-submission
 folder. Reusing an existing run id is reserved for recovery/resume paths, not new submissions of a
@@ -488,7 +508,7 @@ The main inspectable artifacts are:
     <runId>.processing.json
     failure.json
 
-%ProgramData%\AegisSync\Jobs\<runId>\      # or the master --jobs-root folder
+%ProgramData%\AegisSync\Jobs\<runId>\      # or the orchestrator --jobs-root folder
   job.json
   plan.json
   action-events.jsonl
@@ -530,7 +550,7 @@ For the full command-by-command reference, see `docs/AegisSync-CliReference.md`.
 - Do not put sync-policy decisions in Infrastructure.
 - Do not put file-system implementation details in Domain.
 - Do not allow endpoint services to execute arbitrary commands.
-- Do not accept endpoint work from an untrusted or unpaired master.
+- Do not accept endpoint work from an untrusted or unpaired orchestrator.
 - Do not let an unpaired endpoint perform sync work. Deployment bootstrap mode is pairing-only.
 - Do not bypass optional restricted-path policy when restricted mode is enabled.
 - Do not perform silent destructive operations.

@@ -16,6 +16,7 @@ public sealed class MasterHttpContractTests
 
         Assert.Equal("ok", health.Status);
         Assert.Equal("master", health.Role);
+        Assert.Equal("orchestrator", health.TopologyRole);
         Assert.True(health.ReadyMarkerSigningEnabled);
         Assert.Equal("test-master", health.MasterId);
         Assert.Equal("test-endpoint", health.EndpointId);
@@ -27,6 +28,19 @@ public sealed class MasterHttpContractTests
         Assert.Equal(host.ScratchFolder, health.ScratchFolder);
         Assert.Equal(host.DeepVerificationRoot, health.DeepVerificationRoot);
         Assert.Contains("--pairing-key <redacted>", health.ServiceCommandLine);
+    }
+
+    [Fact]
+    public async Task Health_CanBeReadThroughOrchestratorClientAlias()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var health = await client.GetHealthAsync();
+
+        Assert.Equal("ok", health.Status);
+        Assert.Equal("master", health.Role);
+        Assert.Equal("orchestrator", health.TopologyRole);
     }
 
     [Fact]
@@ -459,6 +473,49 @@ public sealed class MasterHttpContractTests
         Assert.Equal(JobStatus.Running, status!.Status);
         Assert.Equal(1, status.TotalActions);
         Assert.Equal(1, status.Approved);
+    }
+
+    [Fact]
+    public async Task GetJob_KnownRunId_ExposesFinalizingCount()
+    {
+        await using var host = await MasterHttpHostFixture.StartAsync();
+        using var client = new HttpMasterControlClient(host.BaseAddress);
+
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "run-finalizing",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-0001",
+                    RelativePath = RelativeFilePath.Parse("a.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.OnlyInLeft
+                }
+            ]
+        };
+        var job = await host.JobStore.CreateJobAsync(plan);
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = DateTimeOffset.UtcNow,
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.Finalizing,
+            Message = "Destination endpoint verified payload and finalized locally."
+        });
+
+        var status = await client.GetJobAsync("run-finalizing");
+
+        Assert.NotNull(status);
+        Assert.Equal(1, status!.Finalizing);
+        Assert.Equal(0, status.Finalized);
     }
 
     [Fact]

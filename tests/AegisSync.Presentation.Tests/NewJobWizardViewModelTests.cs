@@ -107,40 +107,18 @@ public sealed class NewJobWizardViewModelTests
     public async Task NextAsync_FirstCompareStartup_KeepsBuildReviewPanelVisibleWhileProgressDetailsWait()
     {
         NewJobWizardViewModel? vm = null;
-        var scanStartObserved = false;
+        var preparationStartObserved = false;
         var client = new FakeMasterControlClient
         {
             PreflightResultFactory = _ => new PreflightResultDto([]),
-            StartScanTaskFactory = request =>
+            RunPreparationResultFactory = request =>
             {
                 Assert.NotNull(vm);
                 Assert.Equal(WizardStep.Compare, vm.CurrentStep);
                 Assert.True(vm.ShowBuildReviewPlanPanel);
                 Assert.False(vm.CompareStep.ShowLiveProgressDetails);
-                scanStartObserved = true;
-                return Task.FromResult(new WizardTaskDto(
-                    TaskId: $"scan-{Guid.NewGuid():N}",
-                    Kind: "Scan",
-                    Status: "Succeeded",
-                    CreatedAt: DateTimeOffset.UtcNow,
-                    StartedAt: DateTimeOffset.UtcNow,
-                    CompletedAt: DateTimeOffset.UtcNow,
-                    Progress: new WizardTaskProgressDto(
-                        "Scan complete.",
-                        FilesProcessed: 1,
-                        ErrorCount: 0,
-                        BytesProcessed: 1,
-                        CurrentPath: null,
-                        TotalBytesExpected: 1,
-                        TotalFilesExpected: 1),
-                    ScanResult: new ScanResultDto(
-                        $"{request.Folder}.manifest.jsonl",
-                        FileCount: 1,
-                        ErrorCount: 0,
-                        TotalBytes: 1),
-                    PlanResult: null,
-                    PreflightResult: null,
-                    ErrorMessage: null));
+                preparationStartObserved = true;
+                return PreparationResult(request);
             }
         };
         vm = new NewJobWizardViewModel(client)
@@ -155,7 +133,7 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync();
 
-        Assert.True(scanStartObserved);
+        Assert.True(preparationStartObserved);
     }
 
     [Fact]
@@ -327,20 +305,7 @@ public sealed class NewJobWizardViewModelTests
     {
         NewJobWizardViewModel? vm = null;
         var client = new FakeMasterControlClient();
-        client.PreflightResultFactory = _ =>
-        {
-            if (client.PreflightCalls.Count == 2)
-            {
-                Assert.NotNull(vm);
-                Assert.True(vm.ShowBuildReviewPlanPanel);
-                Assert.True(vm.ShowPreflightChecksPanel);
-                Assert.True(vm.ShowPrepareWizardStatusPanel);
-                Assert.Equal("Preflight passed.", vm.PreflightStep.PreflightStatusText);
-                Assert.StartsWith("Plan ready:", vm.CompareStep.DisplayStatusText);
-            }
-
-            return new PreflightResultDto([]);
-        };
+        client.PreflightResultFactory = _ => new PreflightResultDto([]);
         client.PlanResultFactory = _ =>
         {
             var index = client.PlanCalls.Count;
@@ -380,29 +345,10 @@ public sealed class NewJobWizardViewModelTests
         Assert.True(vm.ShowNextButton);
         Assert.False(vm.ShowRunButton);
         Assert.Equal("Review plan", vm.NextButtonText);
+        var preparation = Assert.Single(client.RunPreparationCalls);
+        Assert.Equal(["photos", "docs"], preparation.FolderPairs.Select(pair => pair.Id).ToArray());
         Assert.Equal(2, client.PreflightCalls.Count);
-        Assert.Collection(
-            client.ScanEstimateCalls,
-            call =>
-            {
-                Assert.Equal(@"D:\Photos", call.Folder);
-                Assert.False(call.AllowMissingAsEmpty);
-            },
-            call =>
-            {
-                Assert.Equal(@"H:\Photos", call.Folder);
-                Assert.True(call.AllowMissingAsEmpty);
-            },
-            call =>
-            {
-                Assert.Equal(@"D:\Docs", call.Folder);
-                Assert.False(call.AllowMissingAsEmpty);
-            },
-            call =>
-            {
-                Assert.Equal(@"H:\Docs", call.Folder);
-                Assert.True(call.AllowMissingAsEmpty);
-            });
+        Assert.Empty(client.ScanEstimateCalls);
         Assert.Equal(4, client.ScanCalls.Count);
         Assert.Equal(2, client.PlanCalls.Count);
         Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
@@ -421,59 +367,14 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task NextAsync_FromPairs_CurrentlyDrivesPairPreparationSeriallyFromPresentation()
+    public async Task NextAsync_FromPairs_RequestsRunLevelPreparationFromPresentation()
     {
         var calls = new List<string>();
         var client = new FakeMasterControlClient();
-        client.PreflightResultFactory = request =>
+        client.RunPreparationResultFactory = request =>
         {
-            calls.Add($"preflight:{request.FolderPairId}");
-            return new PreflightResultDto([]);
-        };
-        client.StartScanTaskFactory = request =>
-        {
-            calls.Add($"scan:{request.Folder}");
-            var result = new ScanResultDto(
-                $"{request.Folder}.manifest.jsonl",
-                FileCount: 1,
-                ErrorCount: 0,
-                TotalBytes: 10);
-            return Task.FromResult(new WizardTaskDto(
-                TaskId: $"scan-{Guid.NewGuid():N}",
-                Kind: "Scan",
-                Status: "Succeeded",
-                CreatedAt: DateTimeOffset.UtcNow,
-                StartedAt: DateTimeOffset.UtcNow,
-                CompletedAt: DateTimeOffset.UtcNow,
-                Progress: new WizardTaskProgressDto(
-                    "Scan complete.",
-                    FilesProcessed: 1,
-                    ErrorCount: 0,
-                    BytesProcessed: 10,
-                    CurrentPath: null,
-                    TotalBytesExpected: 10,
-                    TotalFilesExpected: 1),
-                ScanResult: result,
-                PlanResult: null,
-                PreflightResult: null,
-                ErrorMessage: null));
-        };
-        client.PlanResultFactory = request =>
-        {
-            calls.Add($"plan:{request.LeftManifestPath}->{request.RightManifestPath}");
-            return new PlanResultDto(
-                PlanPath: $@"C:\scratch\pair-{client.PlanCalls.Count}.plan.json",
-                LeftRoot: request.LeftManifestPath,
-                RightRoot: request.RightManifestPath,
-                SyncMode: request.SyncMode,
-                CompareMode: request.CompareMode,
-                TotalActions: 0,
-                CopyNew: 0,
-                CopyOverwrite: 0,
-                Verify: 0,
-                Report: 0,
-                TotalCopyBytes: 0,
-                Actions: []);
+            calls.Add($"prepare:{string.Join(",", request.FolderPairs.Select(pair => pair.Id))}");
+            return PreparationResult(request);
         };
         var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
         client.ProfilesByName["backup"] = new ProfileDto(
@@ -490,18 +391,9 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync();
 
-        Assert.Equal(
-            [
-                "preflight:photos",
-                @"scan:D:\Photos",
-                @"scan:H:\Photos",
-                @"plan:D:\Photos.manifest.jsonl->H:\Photos.manifest.jsonl",
-                "preflight:docs",
-                @"scan:D:\Docs",
-                @"scan:H:\Docs",
-                @"plan:D:\Docs.manifest.jsonl->H:\Docs.manifest.jsonl"
-            ],
-            calls);
+        Assert.Equal(["prepare:photos,docs"], calls);
+        var prepare = Assert.Single(client.RunPreparationCalls);
+        Assert.Equal(["photos", "docs"], prepare.FolderPairs.Select(pair => pair.Id).ToArray());
     }
 
     [Fact]
@@ -612,22 +504,15 @@ public sealed class NewJobWizardViewModelTests
     [Fact]
     public async Task NextAsync_FromPairs_KeepsEarlierWarningsVisibleWhilePreparingLaterPairs()
     {
-        NewJobWizardViewModel? vm = null;
-        var client = new FakeMasterControlClient();
-        client.PreflightResultFactory = _ =>
+        var client = new FakeMasterControlClient
         {
-            if (client.PreflightCalls.Count == 2)
-            {
-                Assert.NotNull(vm);
-                Assert.Contains(vm.PreflightStep.Issues, i => i.Message == "first warning");
-                Assert.True(vm.ShowBuildReviewPlanPanel);
-            }
-
-            var message = client.PreflightCalls.Count == 1
-                ? "first warning"
-                : "second warning";
-            return new PreflightResultDto(
-                [new PreflightIssueDto("Warning", "PREFLIGHT_RIGHT_MISSING", message, null)]);
+            RunPreparationResultFactory = request => PreparationResult(
+                request,
+                issues:
+                [
+                    new PreflightIssueDto("Warning", "PREFLIGHT_RIGHT_MISSING", "first warning", null),
+                    new PreflightIssueDto("Warning", "PREFLIGHT_RIGHT_MISSING", "second warning", null)
+                ])
         };
         client.PlanResultFactory = request => new PlanResultDto(
             PlanPath: $@"C:\scratch\{client.PlanCalls.Count}.plan.json",
@@ -654,7 +539,7 @@ public sealed class NewJobWizardViewModelTests
             ],
             Endpoints: []);
 
-        vm = new NewJobWizardViewModel(client);
+        var vm = new NewJobWizardViewModel(client);
         await vm.ApplyProfileAsync(summary);
 
         await vm.NextAsync();
@@ -1450,6 +1335,27 @@ public sealed class NewJobWizardViewModelTests
             null, null,
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
             "ReportOnly", "LeaveUnresolved");
+
+    private static RunPreparationResultDto PreparationResult(
+        RunPreparationRequestDto request,
+        IReadOnlyList<PlanResultDto>? plans = null,
+        IReadOnlyList<PreflightIssueDto>? issues = null)
+    {
+        var enabledPairCount = request.FolderPairs.Count(pair => pair.IsEnabled);
+        return new RunPreparationResultDto(
+            plans ?? [],
+            new PreflightResultDto(issues ?? []),
+            new RunPreparationSnapshotDto(
+                $"prep-{Guid.NewGuid():N}",
+                issues?.Any(issue => string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase)) == true
+                    ? "PreflightBlocked"
+                    : "Succeeded",
+                enabledPairCount,
+                plans?.Count ?? 0,
+                FilesHashed: 0,
+                BytesHashed: plans?.Sum(plan => plan.TotalCopyBytes) ?? 0,
+                Endpoints: []));
+    }
 
     private static FolderPairDto FastPair(string id, string display, string left, string right) =>
         new(

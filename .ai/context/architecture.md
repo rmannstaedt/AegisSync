@@ -16,17 +16,22 @@ Sync plans are first-class artifacts. Do not collapse compare and execution into
 ```text
 FIREBIRD
   AegisSync UI
-  AegisSync Service - master role
+  AegisSync Service - orchestrator role
+  AegisSync Service - endpoint role for FIREBIRD-local roots
 
 AEGIS
   AegisSync Service - endpoint role
 ```
 
 - UI controls and observes jobs.
-- FIREBIRD master service owns durable approved job execution, durable wizard preparation tasks, transfer, resume, coordination, logs,
-  and status.
-- AEGIS endpoint service owns trusted-master authorization, optional restricted-path enforcement, local hashing, staged payload
-  verification, finalization, failed payload handling, and endpoint result artifacts.
+- Orchestrator service owns durable approved job execution, sync policy, safety gates, durable
+  wizard/run preparation tasks, endpoint manifest import, resume/recovery, progress aggregation,
+  reports, logs, and status.
+- Endpoint services own local file stats, enumeration, hashing, endpoint-local verification/finalization,
+  trusted-orchestrator/master compatibility authorization, optional restricted-path enforcement,
+  failed payload handling, and endpoint result artifacts for their assigned roots.
+- `master` remains a compatibility alias in the current service host, CLI namespace, HTTP class names,
+  and ready-marker authorization fields. New architecture work should prefer Orchestrator terminology.
 
 ## Layers
 
@@ -49,11 +54,11 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
   for external concerns.
 - `AegisSync.Infrastructure`: filesystem scanning/copying, hashing, JSON/JSONL persistence, ready markers, endpoint job folders,
   report writing, OS abstractions.
-- `AegisSync.Service`: master and endpoint service host, preferably also runnable as a console process.
+- `AegisSync.Service`: orchestrator and endpoint service host, preferably also runnable as a console process. `master` is a compatibility alias.
 - `AegisSync.Cli`: diagnostics, automation, isolated engine workflows.
 - `AegisSync.Presentation`: WPF ViewModels, commands, profile/folder-pair editing state, plan review, filtering, progress,
   reports. Targets `net10.0` with no WPF dependency. Plan-review helpers under `ViewModels/PlanReview/` are
-  Presentation-owned projection/formatting helpers; they preserve MVVM bindings and display Application/master facts
+  Presentation-owned projection/formatting helpers; they preserve MVVM bindings and display Application/orchestrator facts
   without owning sync policy or safety decisions.
 - `AegisSync.Presentation.Wpf`: WPF executable and composition root. Targets `net10.0-windows`.
 - `AegisSync.Domain.Tests`, `AegisSync.Application.Tests`, `AegisSync.Infrastructure.Tests`: xUnit test projects,
@@ -85,10 +90,21 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Destination-space safety is proved in Application before execution creates runnable copy work.
   Unknown action sizes, unreadable destination free space, insufficient projected space, or
   reorder-required safety block execution.
-- Endpoint jobs require trusted-master authorization. Optional restricted-path policy may further constrain local roots when enabled.
+- Endpoint jobs require trusted-orchestrator/master compatibility authorization. Optional restricted-path policy may further constrain local roots when enabled.
 - Endpoint services do not execute arbitrary remote commands.
-- Live progress/ETA belongs to Application/master-service code. WPF displays the UI-neutral snapshot
+- Live progress/ETA belongs to Application/orchestrator code. WPF displays the UI-neutral snapshot
   and must not infer throughput or ETA by parsing event messages or inspecting files.
+
+## Current topology implementation notes
+
+- `AegisSync.Service --role orchestrator` is the preferred durable role. `--role master` remains a compatibility alias.
+- `AegisSync.Presentation.Wpf --orchestrator-url` is preferred. `--master-url` remains a compatibility alias.
+- The CLI exposes `aegissync orchestrator stage-file/read-result`; `aegissync master ...` remains compatible.
+- Run-level preparation uses endpoint preparation contracts and validates returned folder pair IDs,
+  root paths, file counts, and byte counts before manifest import. Missing allowed right-side roots
+  can produce explicit empty manifests.
+- Endpoint-symmetric execution contracts and tests exist, but the service host still composes the
+  compatibility staged executor for the primary submit path until the next integration slice.
 
 ## Current source of truth
 

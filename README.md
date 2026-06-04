@@ -28,7 +28,8 @@ checksums locally where possible so large destination files do not need to be re
 ```text
 FIREBIRD
   AegisSync UI
-  AegisSync Service - master role
+  AegisSync Service - orchestrator role
+  AegisSync Service - endpoint role for FIREBIRD-local roots
 
 AEGIS
   AegisSync Service - endpoint role
@@ -36,10 +37,13 @@ AEGIS
 
 - **AegisSync UI** manages profiles, folder pairs, compare runs, plan review, job approval, progress, and reports.
   It does not perform long-running file transfers.
-- **FIREBIRD master service** owns durable approved jobs, transfer, source-side hash calculation where practical,
-  coordination with endpoint services, job-level resume, logs, and status.
-- **AEGIS endpoint service** owns trusted-master authorization, optional restricted-path enforcement, local checksum
-  calculation, staged payload verification, receiver-side finalization, failed payload handling, and result artifacts.
+- **AegisSync Orchestrator** owns durable approved jobs, sync policy, safety gates, run-level preparation
+  coordination, endpoint manifest import, job-level resume/recovery, progress aggregation, reports, logs, and status.
+- **Endpoint services** own local file stats, enumeration, hashing, endpoint-local verification/finalization,
+  optional restricted-path enforcement, failed payload handling, and result artifacts for their assigned roots.
+- The current service host still accepts `--role master`, `--master-url`, and master-named ready-marker fields as
+  compatibility aliases. New work should prefer Orchestrator terminology and `--role orchestrator` /
+  `--orchestrator-url`.
 
 ## Key safety principles
 
@@ -70,7 +74,7 @@ src/
   AegisSync.Application/
   AegisSync.Infrastructure/
   AegisSync.Cli/
-  AegisSync.Service/             (console-runnable master/endpoint host)
+  AegisSync.Service/             (console-runnable orchestrator/endpoint host; master alias retained)
   AegisSync.Service.Endpoint/    (Visual Studio endpoint launch helper)
   AegisSync.Presentation/        (ViewModels, no WPF dependency)
   AegisSync.Presentation.Wpf/    (WPF executable and composition root)
@@ -129,12 +133,15 @@ operating-system abstractions, and endpoint job stores. Infrastructure implement
 
 ### `AegisSync.Service`
 
-Windows service host for master and endpoint roles. During development it should also be runnable as a console process.
+Windows service host for orchestrator and endpoint roles. During development it should also be runnable as a console process.
+The older `master` role name remains a compatibility alias for the orchestrator role.
 
 ### `AegisSync.Service.Endpoint`
 
 Visual Studio launch helper used by `AegisSync.slnLaunch` to start a second service process with endpoint arguments while
-`AegisSync.Service` starts the master role. It links the shared service-host sources and is not a separate production endpoint architecture.
+`AegisSync.Service` starts the orchestrator role. Current launch profiles include FIREBIRD and AEGIS endpoint
+instances so the preferred topology can be smoke-tested from Visual Studio. It links the shared service-host sources
+and is not a separate production endpoint architecture.
 
 ### `AegisSync.Cli`
 
@@ -170,7 +177,7 @@ dotnet test AegisSync.slnx -nodeReuse:false
 ```
 
 WPF UI automation tests live in `tests\AegisSync.Presentation.Wpf.Tests`. They launch the real WPF executable plus
-master/endpoint service-host processes, so they are opt-in and skipped by the normal solution test run unless explicitly enabled:
+orchestrator/endpoint service-host processes, so they are opt-in and skipped by the normal solution test run unless explicitly enabled:
 
 ```powershell
 $env:AEGISSYNC_RUN_UI_TESTS = "1"
@@ -187,11 +194,11 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
 ## Use the current solution
 
 The current runnable surface is the CLI, the console-runnable service host, and the WPF control
-surface. The WPF app observes the master service through loopback HTTP, drives durable
+surface. The WPF app observes the orchestrator through loopback HTTP, drives durable
 scan/preflight/plan wizard tasks, supports named-job editing and combined multi-pair plan review,
-starts approved runs through the master service, and shows job status, events, reports, and
+starts approved runs through the orchestrator, and shows job status, events, reports, and
 pause/resume/cancel controls. Live execution progress and cautious ETA are produced by
-Application/master-service code and displayed by the UI; WPF does not own transfer, hashing,
+Application/orchestrator code and displayed by the UI; WPF does not own transfer, hashing,
 verification, or ETA policy.
 
 For a local development run, generate manifests, a plan, execute it, and inspect the report:
@@ -209,15 +216,20 @@ aegissync report --job <runId>
 aegissync verify --profile "C:\Tmp\profile.json" --mode deep-all --out "C:\Tmp\AegisVerify"
 ```
 
-For the current service-host topology, run endpoint and master hosts in separate consoles, then submit a plan:
+For the current service-host topology, run endpoint and orchestrator hosts in separate consoles, then submit a plan.
+The AEGIS endpoint below is the default staged-execution endpoint. A FIREBIRD endpoint host is also available for
+the preferred two-endpoint topology and for endpoint-local preparation smoke tests:
 
 ```powershell
-AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\Jobs" --pairing-key "local-dev-pairing-key"
-AegisSync.Service --role master --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\Jobs" --jobs-root "C:\Tmp\AegisDemo\MasterJobs" --profiles-folder "C:\Tmp\AegisDemo\Profiles" --http-port 9444 --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role endpoint --console --jobs "C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-id firebird --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\AegisEndpointJobs" --endpoint-id aegis --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role orchestrator --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\AegisEndpointJobs" --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs" --profiles-folder "C:\Tmp\AegisDemo\Profiles" --http-port 9444 --master-id local-orchestrator --endpoint-id aegis --pairing-key "local-dev-pairing-key"
 aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
-aegissync status --jobs-root "C:\Tmp\AegisDemo\MasterJobs"
-AegisSync.Presentation.Wpf --master-url "http://127.0.0.1:9444"
+aegissync status --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs"
+AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
 ```
+
+`--role master` and `--master-url` continue to work as compatibility aliases.
 
 See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-CliReference.md` for the full command reference.
 
@@ -225,8 +237,8 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 
 1. **Core engine**: scan two local folders, create manifests, compare by size plus modified timestamp, generate a
    copy left-to-right plan, execute missing/changed copies safely, verify copied files with checksums, and produce a report.
-2. **Service-based execution**: introduce the FIREBIRD master service, durable approved jobs, job-level resume, and service-owned execution.
-3. **Endpoint verification**: introduce the AEGIS endpoint service, staged payloads, ready markers, local hashing, verified finalization,
+2. **Service-based execution**: introduce the orchestrator service, durable approved jobs, job-level resume, and service-owned execution.
+3. **Endpoint verification**: introduce endpoint services, staged payloads, ready markers, local hashing, verified finalization,
    and failure artifacts.
 4. **WPF control surface**: manage profiles, folder pairs, compare, plan review, job approval, monitoring, reports, and explicit setup-data cleanup.
 5. **Deep verification, progress, and hardening**: deep checksums, live copy/verify throughput,
@@ -236,18 +248,23 @@ See `docs/PROJECT-GUIDE.md` for the practical user guide and `docs/AegisSync-Cli
 Two-way synchronization should come later, after baseline state and conflict handling are designed and tested.
 
 Current status: the core engine, staged transfer protocol, endpoint verification,
-console-runnable master/endpoint service host, job-level resume, HTTP control channel, WPF control
+console-runnable orchestrator/endpoint service host, job-level resume, HTTP control channel, WPF control
 surface, durable wizard tasks, combined folder-structured multi-pair plan review, endpoint trust
 hardening, suspicious-plan guards, deep verification from CLI/WPF, and Phase 9.1 live execution
 progress/ETA are implemented for the current product surface. Recent safety hardening also added
 strict plan/profile enum parsing, terminal `Failed` job status, source-checksum proof before staged
 execution, case-only name-conflict report actions, durable failed-submission artifacts, streaming
 directory enumeration, reference-aware scratch cleanup, explicit previewed `Clear setup` with
-owned-root marker proof, hard destination-space proof before CLI/master execution, and CLI `execute`
+owned-root marker proof, hard destination-space proof before CLI/orchestrator execution, and CLI `execute`
 job-status persistence. The primary GUI review surface now prepares all enabled folder
 pairs, presents one combined run-level review, and starts execution with a final `Run` command after
-approval. The next planned product slices are remaining Phase 9.2 execution-order polish for
-space-releasing plans and Phase 9.3 bounded concurrent staged execution.
+approval. The Orchestrator + two Endpoint topology refactor has introduced the preferred
+orchestrator role, FIREBIRD/AEGIS endpoint launch profiles, endpoint preparation contracts,
+validated endpoint manifest import, and endpoint-symmetric execution contracts. The default staged
+execution path still retains some master-named compatibility classes and ready-marker fields while
+the endpoint-symmetric executor is integrated into the primary run path. The next planned product
+slices are remaining Phase 9.2 execution-order polish for space-releasing plans and Phase 9.3
+bounded concurrent staged execution.
 Active implementation plans, when present, live under `.ai/implementation-plans/active/`.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
 

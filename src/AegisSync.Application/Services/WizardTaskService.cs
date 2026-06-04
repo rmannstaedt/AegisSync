@@ -13,6 +13,7 @@ public sealed class WizardTaskService
     private readonly IDeepVerificationJsonReportWriter _deepJsonWriter;
     private readonly IDeepVerificationReportStore _deepReportStore;
     private readonly ISubmitPlanReferenceReader _submitPlanReferences;
+    private readonly RunPreparationDirector? _runPreparationDirector;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _serviceStopping = new();
     private readonly Dictionary<string, RunningWizardTask> _running = new(StringComparer.OrdinalIgnoreCase);
@@ -29,7 +30,8 @@ public sealed class WizardTaskService
         IDeepVerificationMarkdownReportWriter deepMarkdownWriter,
         IDeepVerificationJsonReportWriter deepJsonWriter,
         IDeepVerificationReportStore deepReportStore,
-        ISubmitPlanReferenceReader? submitPlanReferences = null)
+        ISubmitPlanReferenceReader? submitPlanReferences = null,
+        RunPreparationDirector? runPreparationDirector = null)
     {
         _engine = engine;
         _store = store;
@@ -42,6 +44,7 @@ public sealed class WizardTaskService
         _deepJsonWriter = deepJsonWriter;
         _deepReportStore = deepReportStore;
         _submitPlanReferences = submitPlanReferences ?? EmptySubmitPlanReferenceReader.Instance;
+        _runPreparationDirector = runPreparationDirector;
     }
 
     public WizardTaskDto StartScan(ScanRequestDto request)
@@ -62,6 +65,16 @@ public sealed class WizardTaskService
     {
         var task = NewTask("Preflight", "Queued preflight.");
         StartBackgroundTask(task.TaskId, ct => RunPreflightAsync(task.TaskId, request, ct));
+        return task;
+    }
+
+    public WizardTaskDto StartRunPreparation(RunPreparationRequestDto request)
+    {
+        var task = NewTask(
+            "RunPreparation",
+            "Queued preparation.",
+            jobDefinitionName: request.JobDefinitionName);
+        StartBackgroundTask(task.TaskId, ct => RunRunPreparationAsync(task.TaskId, request, ct));
         return task;
     }
 
@@ -380,6 +393,49 @@ public sealed class WizardTaskService
         };
     }
 
+    private async Task<WizardTaskDto> RunRunPreparationAsync(
+        string taskId,
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken)
+    {
+        if (_runPreparationDirector is null)
+        {
+            throw new InvalidOperationException(
+                "Run-level preparation is not configured in this orchestrator.");
+        }
+
+        Save(RequireTask(taskId) with
+        {
+            Progress = new WizardTaskProgressDto("Preparing run...", 0, 0, 0, null)
+        });
+
+        var progress = new ActionProgress<RunPreparationSnapshotDto>(snapshot =>
+        {
+            var current = _store.Read(taskId);
+            if (current is null)
+                return;
+
+            Save(current with
+            {
+                Progress = BuildRunPreparationProgress(snapshot),
+                PreparationSnapshot = snapshot
+            });
+        });
+
+        var result = await _runPreparationDirector.PrepareAsync(
+            request,
+            _workspace,
+            cancellationToken,
+            progress);
+        return RequireTask(taskId) with
+        {
+            Progress = BuildRunPreparationProgress(result.Snapshot),
+            PreflightResult = result.Preflight,
+            RunPreparationResult = result,
+            PreparationSnapshot = result.Snapshot
+        };
+    }
+
     private async Task<WizardTaskDto> RunDeepVerificationAsync(
         string taskId,
         DeepVerificationRequestDto request,
@@ -646,6 +702,23 @@ public sealed class WizardTaskService
 
     private static string FormatCount(long count, string singular, string plural) =>
         $"{count:N0} {(count == 1 ? singular : plural)}";
+
+    private static WizardTaskProgressDto BuildRunPreparationProgress(RunPreparationSnapshotDto snapshot) =>
+        new(
+            snapshot.Status switch
+            {
+                "Succeeded" => "Preparation complete.",
+                "Failed" => "Preparation failed.",
+                "PreflightBlocked" => "Preflight blocked preparation.",
+                "Planning" => "Building review plan...",
+                _ => "Preparing run..."
+            },
+            (int)Math.Min(int.MaxValue, snapshot.FilesHashed),
+            snapshot.Endpoints.Count(endpoint =>
+                string.Equals(endpoint.Status, EndpointOperationStatus.Failed.ToString(), StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(endpoint.Status, EndpointOperationStatus.Rejected.ToString(), StringComparison.OrdinalIgnoreCase)),
+            snapshot.BytesHashed,
+            null);
 
     private static DeepVerificationResultDto ToDeepVerificationResult(
         DeepVerificationReport report,

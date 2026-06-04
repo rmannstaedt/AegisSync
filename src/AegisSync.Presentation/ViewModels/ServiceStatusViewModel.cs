@@ -1,11 +1,11 @@
 namespace AegisSync.Presentation;
 
 // Backs the always-visible service status banner (UI-STATUS-003).
-// Polls IMasterControlClient.GetHealthAsync. For Phase 8 we only check master reachability;
+// Polls IOrchestratorControlClient.GetHealthAsync. For Phase 8 we only check orchestrator reachability;
 // endpoint reachability is reported via job activity (we don't yet have an HTTP endpoint role).
 public partial class ServiceStatusViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
 
     [ObservableProperty]
     private MasterConnectionState _masterState = MasterConnectionState.Unknown;
@@ -16,7 +16,7 @@ public partial class ServiceStatusViewModel : ObservableObject
     [ObservableProperty]
     private DateTimeOffset? _lastSuccessAt;
 
-    public ServiceStatusViewModel(IMasterControlClient client) => _client = client;
+    public ServiceStatusViewModel(IOrchestratorControlClient client) => _client = client;
 
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
