@@ -63,7 +63,8 @@ The service host still accepts `master` terminology as a compatibility alias; ne
 
 The current implemented solution is a Phase 9.1 command-line, console-service, and WPF
 control-surface system with the Orchestrator + two Endpoint topology refactor in place. Job-level
-resume is wired for the orchestrator/master compatibility path and endpoint restart recovery.
+resume is wired for service-host execution, with endpoint-symmetric dispatch proof for the primary
+path and compatibility ready-marker recovery preserved for the older staged path.
 
 You can currently:
 
@@ -75,7 +76,10 @@ You can currently:
 - Execute a plan locally from the CLI.
 - Execute a plan through the staged orchestrator/endpoint protocol from the CLI.
 - Run an endpoint marker-drain loop from the CLI.
-- Run separate console service-host processes for the orchestrator and endpoint roles.
+- Run separate console service-host processes for the orchestrator and endpoint roles. When both
+  `firebird` and `aegis` endpoint job roots are configured, the orchestrator service uses the
+  endpoint-symmetric file-based endpoint-work path as primary execution; with only the singular
+  `--endpoint-jobs` root, it uses compatibility ready-marker staged execution.
 - Submit an approved plan to the orchestrator host through an inspectable file-based submit folder.
 - Reuse plan artifacts safely: new CLI, HTTP, and grouped submissions mint fresh execution run IDs;
   existing run IDs are reserved for job recovery and resume paths.
@@ -152,10 +156,8 @@ Still not implemented:
   are implemented for current copy plans, but the executor still preserves reviewed action order.
   Plans that are safe only if actions are reordered are blocked until an approved/reviewable
   reordered execution schedule exists.
-- Phase 9.3 bounded concurrent staged execution: the current staged executor is still sequential and
+- Phase 9.3 bounded concurrent staged execution: current execution is still sequential and
   waits for endpoint verification/finalization before starting the next copy.
-- Full default use of the endpoint-symmetric execution coordinator: contracts and focused tests exist,
-  but the service host still composes the compatibility staged executor for the primary submit path.
 - Retry control channel.
 - Windows service installation and production ACL/service-account hardening.
 - Two-way sync, right-to-left execution, and quarantine/rename-incoming workflows.
@@ -238,8 +240,9 @@ Copy completion alone is not proof of success.
 
 ## Transfer and staging rules
 
-- The orchestrator performs approved transfer coordination and currently retains the compatibility
-  staged executor for default service submissions.
+- The orchestrator performs approved transfer coordination and uses endpoint-symmetric execution for
+  service submissions when both FIREBIRD and AEGIS endpoint job roots are configured. The ready-marker
+  staged executor remains available as a compatibility path.
 - The orchestrator evaluates plans for suspicious mass-change patterns before execution,
   including scheduled jobs. Reviewed WPF wizard submissions may include an explicit safety approval
   so legitimate first-sync or repair batches can proceed after the user has inspected the plan; direct
@@ -251,8 +254,10 @@ Copy completion alone is not proof of success.
 - Payloads should be staged on the same destination volume as the final destination file.
 - FIREBIRD should not require direct write access to final AEGIS backup folders when receiver-side finalization is available.
 - Staged payloads use AegisSync-specific names and suffixes, not final user filenames.
-- Do not rely on `.part` as the only state indicator; prefer `.aegissync-part` and JSON ready markers.
-- Endpoint services process ready markers only after payload copy has completed and the marker has been atomically written/renamed into place.
+- Do not rely on `.part` as the only state indicator; compatibility staged payloads use `.aegissync-part`
+  names plus JSON ready markers, while endpoint-symmetric work uses signed endpoint-work artifacts.
+- Endpoint services process compatibility ready markers only after payload copy has completed and the marker has been atomically written/renamed into place.
+  Endpoint-work requests require signed authorization before endpoint-local I/O.
 - Receiver-side finalization occurs only after destination-local hash verification succeeds.
 - Same-volume moves/renames are cheap but can still fail; record finalization failures explicitly.
 - Deletes and overwrites are valid when the selected sync/copy policy planned them, but they must be
@@ -266,7 +271,7 @@ Services must persist enough state to resume safely:
 - Interrupted individual file transfers may be redone from the beginning.
 - Completed and verified actions should not be repeated unnecessarily.
 - Copied but unverified staged payloads must be verified or abandoned according to clear rules.
-- A staged payload without a ready marker is not trusted.
+- A compatibility staged payload without a ready marker is not trusted; endpoint-symmetric work requires signed endpoint-work request/result evidence.
 - Completed/failed endpoint result files must survive service restarts.
 
 ## Coding conventions
@@ -457,6 +462,8 @@ Window C, orchestrator service host:
 AegisSync.Service --role orchestrator --console `
                   --submit-folder "C:\Tmp\AegisDemo\Submit" `
                   --endpoint-jobs "D:\AegisDemo\AegisEndpointJobs" `
+                  --endpoint-job-root firebird="C:\Tmp\AegisDemo\FirebirdEndpointJobs" `
+                  --endpoint-job-root aegis="D:\AegisDemo\AegisEndpointJobs" `
                   --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs" `
                   --profiles-folder "C:\Tmp\AegisDemo\Profiles" `
                   --master-id local-orchestrator `
@@ -481,6 +488,12 @@ aegissync submit --plan "C:\Tmp\AegisDemo\plan.json" `
 
 aegissync status --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs"
 ```
+
+With both endpoint job roots configured, the service host publishes signed endpoint-work requests
+into the endpoint-specific job roots. The source endpoint proves source metadata/checksum while
+staging the payload, and the destination endpoint verifies/finalizes locally before writing result
+artifacts. The singular `--endpoint-jobs` value remains a compatibility/default surface for older
+submit artifacts and ready-marker staged execution.
 
 The submit command mints a fresh execution run id for each submission, then writes
 `<runId>.submit.json` through a temporary file and atomic rename. The orchestrator host claims it as
@@ -556,7 +569,8 @@ For the full command-by-command reference, see `docs/AegisSync-CliReference.md`.
 - Do not perform silent destructive operations.
 - Do not let scheduled jobs bypass suspicious-batch safety checks.
 - Do not treat copy completion as verification success.
-- Do not process staged payloads without ready markers.
+- Do not process compatibility staged payloads without ready markers; do not process endpoint-work
+  requests without signed endpoint-work authorization.
 - Do not rely solely on `.part` as a state suffix.
 - Do not stage large payloads on a different volume from the final destination unless explicitly intended.
 - Do not update two-way baseline state for files that were not successfully verified.

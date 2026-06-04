@@ -27,6 +27,9 @@ public partial class SettingsViewModel : ObservableObject
     private string _runtimeStatus = "Not loaded.";
 
     [ObservableProperty]
+    private string _runtimeExecutionMode = "Unknown";
+
+    [ObservableProperty]
     private string _runtimeMasterServer = "Unknown";
 
     [ObservableProperty]
@@ -37,6 +40,9 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private string _runtimeEndpointJobsFolder = "Unknown";
+
+    [ObservableProperty]
+    private string _runtimeEndpointJobRoots = "Unknown";
 
     [ObservableProperty]
     private string _runtimeUiMasterUrl = "Unknown";
@@ -238,10 +244,12 @@ public partial class SettingsViewModel : ObservableObject
         {
             var health = await _client.GetHealthAsync(ct);
             RuntimeStatus = $"{ValueOrUnknown(health.Status)} ({ValueOrUnknown(health.Role)}, v{ValueOrUnknown(health.Version)})";
+            RuntimeExecutionMode = FormatExecutionMode(health.ExecutionMode);
             RuntimeMasterServer = ValueOrUnknown(health.MasterId);
             RuntimeEndpointServer = ValueOrUnknown(health.EndpointId);
             RuntimePairingKey = ValueOrUnknown(health.KeyId);
             RuntimeEndpointJobsFolder = ValueOrUnknown(health.EndpointJobsFolder);
+            RuntimeEndpointJobRoots = FormatEndpointJobRoots(health.EndpointJobRoots);
             RuntimeMasterHttpUrl = ValueOrUnknown(health.MasterHttpUrl);
             RuntimeMasterConfigPath = ValueOrUnknown(health.ServiceConfigPath);
             RuntimeMasterCommandLine = ValueOrUnknown(health.ServiceCommandLine);
@@ -590,8 +598,47 @@ public partial class SettingsViewModel : ObservableObject
     private static string CombineEndpointFolder(string? root, string child) =>
         string.IsNullOrWhiteSpace(root) ? "Unknown" : Path.Combine(root, child);
 
+    private static string FormatExecutionMode(string? executionMode) =>
+        executionMode switch
+        {
+            "EndpointSymmetric" => "Endpoint-symmetric",
+            "CompatibilityStaged" => "Compatibility staged",
+            null or "" => "Unknown",
+            _ => executionMode
+        };
+
+    private static string FormatEndpointJobRoots(IReadOnlyDictionary<string, string>? roots)
+    {
+        if (roots is null || roots.Count == 0)
+            return "Not reported by the master service.";
+
+        return string.Join(
+            Environment.NewLine,
+            roots
+                .OrderBy(root => root.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(root => $"{root.Key}: {root.Value}"));
+    }
+
     private static string BuildEndpointEquivalentCommandLine(MasterHealth health)
     {
+        if (health.EndpointJobRoots is { Count: > 0 })
+        {
+            return string.Join(
+                Environment.NewLine,
+                health.EndpointJobRoots
+                    .OrderBy(root => root.Key, StringComparer.OrdinalIgnoreCase)
+                    .Select(root => string.Join(" ", new[]
+                    {
+                        "AegisSync.Service",
+                        "--role endpoint",
+                        $"--jobs {FormatCommandLineArgument(root.Value)}",
+                        "--pairing-key <redacted>",
+                        $"--master-id {FormatCommandLineArgument(health.MasterId ?? "master")}",
+                        $"--endpoint-id {FormatCommandLineArgument(root.Key)}",
+                        $"--key-id {FormatCommandLineArgument(health.KeyId ?? "default")}"
+                    })));
+        }
+
         if (string.IsNullOrWhiteSpace(health.EndpointJobsFolder))
             return "Not reported by the master service.";
 

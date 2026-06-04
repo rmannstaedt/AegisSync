@@ -4,6 +4,7 @@ public sealed class MasterServiceOptions
 {
     public required string SubmitFolder { get; init; }
     public required string JobsRoot { get; init; }
+    public bool EndpointSymmetricExecutionActive { get; init; }
     public string ServiceConfigPath { get; init; } = "";
     public string ServiceCommandLine { get; init; } = "";
     public string MasterHttpUrl { get; init; } = "";
@@ -13,6 +14,7 @@ public sealed class MasterServiceOptions
     /// May be empty if the master expects every submit request to supply its own endpoint-jobs path.
     /// </summary>
     public string EndpointJobsFolder { get; init; } = "";
+    public EndpointJobRootMap EndpointJobRoots { get; init; } = EndpointJobRootMap.Empty;
 
     /// <summary>
     /// Phase 8.1: folder containing *.profile.json files the UI can list / read / write.
@@ -65,8 +67,13 @@ public sealed class MasterHostedService : BackgroundService
         Console.WriteLine($"Master service started.");
         Console.WriteLine($"Submit folder: {_options.SubmitFolder}");
         Console.WriteLine($"Jobs root:     {_options.JobsRoot}");
+        Console.WriteLine(_options.EndpointSymmetricExecutionActive
+            ? "Execution mode: endpoint-symmetric primary execution active."
+            : "Execution mode: compatibility staged execution active.");
         if (!string.IsNullOrWhiteSpace(_options.EndpointJobsFolder))
             Console.WriteLine($"Endpoint jobs: {_options.EndpointJobsFolder}");
+        foreach (var root in _options.EndpointJobRoots.RootsByEndpointId.OrderBy(r => r.Key, StringComparer.OrdinalIgnoreCase))
+            Console.WriteLine($"Endpoint jobs ({root.Key}): {root.Value}");
 
         await RunStartupRecoveryAsync(stoppingToken);
 
@@ -94,7 +101,9 @@ public sealed class MasterHostedService : BackgroundService
 
     private async Task RunStartupRecoveryAsync(CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(_options.EndpointJobsFolder))
+        var reconciliationRoots = ReconciliationEndpointJobsFolders();
+        if (string.IsNullOrWhiteSpace(_options.EndpointJobsFolder) &&
+            reconciliationRoots.Count == 0)
         {
             Console.WriteLine("[master] Recovery skipped: no endpoint-jobs folder configured.");
         }
@@ -104,7 +113,10 @@ public sealed class MasterHostedService : BackgroundService
             MasterRecoveryReport? report = null;
             try
             {
-                report = await _recoveryService.RecoverAsync(_options.EndpointJobsFolder, ct);
+                report = await _recoveryService.RecoverAsync(
+                    _options.EndpointJobsFolder,
+                    reconciliationRoots,
+                    ct);
             }
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
@@ -174,6 +186,18 @@ public sealed class MasterHostedService : BackgroundService
                 Console.Error.WriteLine($"[master] Could not reconcile submit claim {orphan}: {ex.Message}");
             }
         }
+    }
+
+    private IReadOnlyList<string> ReconciliationEndpointJobsFolders()
+    {
+        var roots = new List<string>();
+        if (!string.IsNullOrWhiteSpace(_options.EndpointJobsFolder))
+            roots.Add(_options.EndpointJobsFolder);
+        roots.AddRange(_options.EndpointJobRoots.RootsByEndpointId.Values);
+        return roots
+            .Where(root => !string.IsNullOrWhiteSpace(root))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     private async Task ProcessSubmitFileAsync(string submitFilePath, CancellationToken ct)

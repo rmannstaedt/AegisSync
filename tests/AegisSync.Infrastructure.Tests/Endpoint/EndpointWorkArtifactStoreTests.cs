@@ -111,10 +111,22 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         var signed = trust.Sign(request);
         var wrongEndpoint = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-test-secret");
         var tampered = signed with { RootPath = @"C:\OtherSource" };
+        var signedSourceTransfer = trust.Sign(SampleSourceTransferRequest());
+        var tamperedSourceTransfer = signedSourceTransfer with
+        {
+            ExpectedLastModifiedUtc = signedSourceTransfer.ExpectedLastModifiedUtc?.AddSeconds(1)
+        };
+        var signedDestinationFinalize = trust.Sign(SampleDestinationVerifyFinalizeRequest());
+        var tamperedDestinationFinalize = signedDestinationFinalize with
+        {
+            ExpectedDestinationSizeBytes = 100
+        };
 
         Assert.False(trust.Validate(request).IsAuthorized);
         Assert.False(wrongEndpoint.Validate(signed).IsAuthorized);
         Assert.False(trust.Validate(tampered).IsAuthorized);
+        Assert.False(trust.Validate(tamperedSourceTransfer).IsAuthorized);
+        Assert.False(trust.Validate(tamperedDestinationFinalize).IsAuthorized);
         Assert.True(trust.Validate(signed).IsAuthorized);
     }
 
@@ -150,6 +162,36 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Side = EndpointSide.Left,
         FolderPairId = "pair-1",
         RootPath = @"C:\Source",
+        RequestedAt = Now
+    };
+
+    private static EndpointWorkRequest SampleSourceTransferRequest() => new()
+    {
+        OperationId = EndpointOperationId.Parse("op-source-1"),
+        OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+        EndpointId = EndpointIdentity.Parse("firebird"),
+        OperationKind = EndpointOperationKind.SourceTransfer,
+        SourcePath = @"C:\Source\file.bin",
+        StagedPayloadPath = @"D:\.aegissync-staging\file.bin",
+        ExpectedSizeBytes = 12,
+        ExpectedLastModifiedUtc = Now,
+        ExpectedChecksum = "abc",
+        RequestedAt = Now
+    };
+
+    private static EndpointWorkRequest SampleDestinationVerifyFinalizeRequest() => new()
+    {
+        OperationId = EndpointOperationId.Parse("op-destination-1"),
+        OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+        EndpointId = EndpointIdentity.Parse("firebird"),
+        OperationKind = EndpointOperationKind.DestinationVerifyFinalize,
+        DestinationPath = @"D:\Target\file.bin",
+        StagedPayloadPath = @"D:\.aegissync-staging\file.bin",
+        ExpectedSizeBytes = 12,
+        ExpectedChecksum = "abc",
+        FinalizationMode = FinalizationMode.Overwrite,
+        ExpectedDestinationSizeBytes = 11,
+        ExpectedDestinationLastModifiedUtc = Now.AddMinutes(-1),
         RequestedAt = Now
     };
 }

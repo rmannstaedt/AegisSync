@@ -44,14 +44,13 @@
     <File Path=".ai/implementation-plans/template.md" />
   </Folder>
 
-  <Folder Name="/.ai/implementation-plans/active/">
-    <File Path=".ai/implementation-plans/active/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md" />
-  </Folder>
+  <Folder Name="/.ai/implementation-plans/active/" />
 
   <Folder Name="/.ai/implementation-plans/completed/">
     <File Path=".ai/implementation-plans/completed/2026-05-31-plan-review-presentation-decomposition-plan.md" />
     <File Path=".ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md" />
     <File Path=".ai/implementation-plans/completed/2026-05-31-staged-execution-scheduling-boundaries-plan.md" />
+    <File Path=".ai/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md" />
     <File Path=".ai/implementation-plans/completed/2026-06-04-orchestrator-two-endpoint-topology-plan.md" />
   </Folder>
 

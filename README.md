@@ -54,7 +54,8 @@ AEGIS
 - Fast compare means file size plus modified timestamp; there is no filesize-only compare mode.
 - Default verification is checksum verification of modified and new files.
 - Deep verification can checksum all files when needed.
-- Staged payloads are not trusted until a ready marker exists.
+- Compatibility staged payloads are not trusted until a ready marker exists; endpoint-symmetric
+  work requires a signed endpoint-work request and terminal endpoint-work result evidence.
 - Receiver-side finalization requires successful destination-local checksum verification.
 - Destination-space safety is proved before execution for copy actions; execution is blocked when
   required source sizes, destination free space, or the current approved order cannot be proved safe.
@@ -223,7 +224,7 @@ the preferred two-endpoint topology and for endpoint-local preparation smoke tes
 ```powershell
 AegisSync.Service --role endpoint --console --jobs "C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-id firebird --pairing-key "local-dev-pairing-key"
 AegisSync.Service --role endpoint --console --jobs "D:\AegisDemo\AegisEndpointJobs" --endpoint-id aegis --pairing-key "local-dev-pairing-key"
-AegisSync.Service --role orchestrator --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\AegisEndpointJobs" --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs" --profiles-folder "C:\Tmp\AegisDemo\Profiles" --http-port 9444 --master-id local-orchestrator --endpoint-id aegis --pairing-key "local-dev-pairing-key"
+AegisSync.Service --role orchestrator --console --submit-folder "C:\Tmp\AegisDemo\Submit" --endpoint-jobs "D:\AegisDemo\AegisEndpointJobs" --endpoint-job-root firebird="C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-job-root aegis="D:\AegisDemo\AegisEndpointJobs" --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs" --profiles-folder "C:\Tmp\AegisDemo\Profiles" --http-port 9444 --master-id local-orchestrator --endpoint-id aegis --pairing-key "local-dev-pairing-key"
 aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
 aegissync status --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs"
 AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
@@ -260,9 +261,10 @@ job-status persistence. The primary GUI review surface now prepares all enabled 
 pairs, presents one combined run-level review, and starts execution with a final `Run` command after
 approval. The Orchestrator + two Endpoint topology refactor has introduced the preferred
 orchestrator role, FIREBIRD/AEGIS endpoint launch profiles, endpoint preparation contracts,
-validated endpoint manifest import, and endpoint-symmetric execution contracts. The default staged
-execution path still retains some master-named compatibility classes and ready-marker fields while
-the endpoint-symmetric executor is integrated into the primary run path. The next planned product
+validated endpoint manifest import, and endpoint-symmetric execution contracts. The service-host
+execution path is now endpoint-symmetric when both FIREBIRD and AEGIS endpoint job roots are configured.
+The ready-marker staged executor remains available as a compatibility path and still retains some
+master-named compatibility classes and ready-marker fields. The next planned product
 slices are remaining Phase 9.2 execution-order polish for space-releasing plans and Phase 9.3
 bounded concurrent staged execution.
 Active implementation plans, when present, live under `.ai/implementation-plans/active/`.

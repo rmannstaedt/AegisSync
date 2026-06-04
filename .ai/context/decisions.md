@@ -58,7 +58,9 @@ Consequences:
 
 - Remote coordination remains inspectable.
 - Job/result artifacts are ordinary files.
-- Trusted-orchestrator/master compatibility authorization and ready markers are mandatory safety controls.
+- Trusted-orchestrator/master compatibility authorization and ready markers are mandatory safety
+  controls for compatibility staged work; signed endpoint-work requests are the corresponding
+  safety control for endpoint-symmetric service-host work.
 - Optional restricted-path policy remains available when a deployment needs local root scoping.
 
 ## ADR-007 — Destination-volume staging
@@ -67,7 +69,9 @@ Large payloads should be staged on the same volume as their final destination to
 
 ## ADR-008 — Ready markers declare payload completeness
 
-Endpoint services process ready markers, not raw payload files. A ready marker is written only after payload copy is complete and closed.
+Compatibility endpoint services process ready markers, not raw payload files. A ready marker is
+written only after payload copy is complete and closed. The endpoint-symmetric service-host path uses
+signed endpoint-work requests instead of ready markers.
 
 ## ADR-009 — Job-level resume, not partial-file resume initially
 
@@ -227,10 +231,11 @@ FIREBIRD-to-AEGIS backup topology because AEGIS may receive data across many dri
 must instead accept work only from its configured trusted/paired orchestrator. Optional restricted-path
 mode remains available for deployments that want root scoping.
 
-Implementation: service-host and staged CLI flows use HMAC-SHA256 signed ready markers with a
-shared pairing key plus `masterId`, `endpointId`, and `keyId`. The endpoint verifies the signature
-before claiming work or touching local destination paths. Optional restricted roots are available
-but are not the primary trust boundary.
+Implementation: compatibility service-host and staged CLI flows use HMAC-SHA256 signed ready
+markers with a shared pairing key plus `masterId`, `endpointId`, and `keyId`. The endpoint-symmetric
+service-host path uses HMAC-SHA256 signed endpoint-work requests with the same trusted pairing
+model. The endpoint verifies the signature before claiming work or touching local paths. Optional
+restricted roots are available but are not the primary trust boundary.
 
 AegisSync also needs a guard against becoming a ransomware propagation tool. It does not try to
 survive malware that already owns a machine or service account, but before execution the orchestrator must
@@ -476,9 +481,10 @@ Decisions:
   Orchestrator terminology.
 - Endpoint-local preparation is implemented through Application contracts and local adapter tests.
   Fully remote file-based endpoint-preparation transport remains a follow-on integration step.
-- Endpoint-symmetric execution contracts and focused tests exist, but the default service-host
-  submit path still composes the compatibility staged executor until the next execution integration
-  slice.
+- Endpoint-symmetric execution is the default service-host submit path when both `firebird` and
+  `aegis` endpoint job roots are configured. Compatibility ready-marker staged execution remains
+  available when only the singular `--endpoint-jobs` root is configured or older staged CLI flows
+  are used.
 
 Consequences:
 

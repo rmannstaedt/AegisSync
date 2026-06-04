@@ -10,5 +10,6 @@ public sealed record JobMetadata
     public string? DisplayName { get; init; }
     public JobStatus Status { get; init; } = JobStatus.Created;
     public DateTimeOffset? LastUpdatedAt { get; init; }
+    public JobExecutionDispatchProof? ExecutionDispatchProof { get; init; }
     public string SchemaVersion { get; init; } = "2";
 }

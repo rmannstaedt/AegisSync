@@ -21,6 +21,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
     public string JobsRoot { get; }
     public string ServiceConfigPath { get; }
     public string EndpointJobsFolder { get; }
+    public IReadOnlyDictionary<string, string> EndpointJobRoots { get; }
     public string ProfilesFolder { get; }
     public string ScratchFolder { get; }
     public string DeepVerificationRoot { get; }
@@ -36,6 +37,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         string jobsRoot,
         string serviceConfigPath,
         string endpointJobsFolder,
+        IReadOnlyDictionary<string, string> endpointJobRoots,
         string profilesFolder,
         string scratchFolder,
         string deepVerificationRoot,
@@ -50,6 +52,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         JobsRoot = jobsRoot;
         ServiceConfigPath = serviceConfigPath;
         EndpointJobsFolder = endpointJobsFolder;
+        EndpointJobRoots = endpointJobRoots;
         ProfilesFolder = profilesFolder;
         ScratchFolder = scratchFolder;
         DeepVerificationRoot = deepVerificationRoot;
@@ -64,12 +67,14 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var submitFolder = Path.Combine(tmp.Root, "submit");
         var jobsRoot = Path.Combine(tmp.Root, "jobs");
         var endpointJobs = Path.Combine(tmp.Root, "endpoint-jobs");
+        var firebirdEndpointJobs = Path.Combine(tmp.Root, "firebird-endpoint-jobs");
         var profilesFolder = Path.Combine(tmp.Root, "profiles");
         var scratchFolder = Path.Combine(tmp.Root, "scratch");
         var deepVerificationRoot = Path.Combine(tmp.Root, "deep-verification");
         Directory.CreateDirectory(submitFolder);
         Directory.CreateDirectory(jobsRoot);
         Directory.CreateDirectory(endpointJobs);
+        Directory.CreateDirectory(firebirdEndpointJobs);
         Directory.CreateDirectory(profilesFolder);
         Directory.CreateDirectory(scratchFolder);
         Directory.CreateDirectory(deepVerificationRoot);
@@ -80,6 +85,12 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
         var pauseController = new InMemoryJobPauseController();
         var fs = new SystemFileSystem();
         var manifestWriter = new JsonlManifestWriter();
+        var endpointJobRoots = EndpointJobRootMap.FromDictionary(
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["firebird"] = firebirdEndpointJobs,
+                ["aegis"] = endpointJobs
+            });
         var options = new MasterServiceOptions
         {
             SubmitFolder = submitFolder,
@@ -88,6 +99,8 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
             ServiceCommandLine = "AegisSync.Service --role master --pairing-key <redacted>",
             MasterHttpUrl = "http://127.0.0.1:0",
             EndpointJobsFolder = endpointJobs,
+            EndpointJobRoots = endpointJobRoots,
+            EndpointSymmetricExecutionActive = true,
             ProfilesFolder = profilesFolder,
             ScratchFolder = scratchFolder,
             ReadyMarkerSigningEnabled = true,
@@ -172,6 +185,7 @@ internal sealed class MasterHttpHostFixture : IAsyncDisposable
 
         return new MasterHttpHostFixture(
             app, tmp, address, submitFolder, jobsRoot, options.ServiceConfigPath, endpointJobs,
+            endpointJobRoots.RootsByEndpointId,
             profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore, wizardTaskStore);
     }
 

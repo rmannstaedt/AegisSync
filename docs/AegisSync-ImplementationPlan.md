@@ -20,9 +20,9 @@ Current steering update, 2026-06-04:
 - The service host now exposes `orchestrator` and `endpoint` roles. `master` remains a compatibility
   alias for current CLI, service, HTTP/class-name, and ready-marker surfaces.
 - The refactor introduced FIREBIRD/AEGIS endpoint launch profiles, endpoint preparation contracts,
-  validated endpoint manifest import, and endpoint-symmetric execution contracts. The primary
-  service-host submit path still uses the compatibility staged executor until the next execution
-  integration slice.
+  validated endpoint manifest import, endpoint-symmetric execution contracts, and endpoint-symmetric
+  service-host execution when both endpoint job roots are configured. Compatibility ready-marker
+  staged execution remains available when only `--endpoint-jobs` is configured.
 - Older active plans for master/endpoint preparation parallelization and live-progress projection
   were moved to `superseded/`; carry forward only their useful characterization/projection notes.
 
@@ -114,7 +114,7 @@ current worktree and `.ai/context/HANDOFF.md` may contain more recent local hand
 | 9 | Implemented | Deep verification service, CLI/WPF deep verification, durable wizard-task orchestration, Markdown/JSON deep-audit reports, focused tests, and opt-in large-sample performance-posture test. | No automatic remediation; repair planning remains later work. |
 | 9.1 | Implemented for current product surface | Live copy and endpoint-verification byte sampling, UI-neutral progress snapshots, current and one-minute throughput, cautious structured ETA, paused ETA display, WPF execution display, and focused tests. | Historical performance storage, size buckets, anomaly detection, benchmark commands, and deeper report-level performance summaries remain later refinements. |
 | 9.2 | Implemented for current copy-action safety | Application-owned destination-space proof runs in preflight, CLI `execute`, and master submit processing. It models per-volume staging peaks, the configured post-step free-space buffer (1 MB by default), ignored/non-copy actions, shrinking overwrites, and nearest-existing-parent probing for destinations that do not yet exist. | Execution still preserves reviewed action order. Plans that are safe only if actions are reordered are blocked until reordered execution can be reviewed and applied. Delete/quarantine/rename space-release cases await those action phases. |
-| 9.3 | Outstanding, ready to revisit after topology refactor closure | Current staged executor is sequential and waits for endpoint verification/finalization before starting the next copy. Endpoint-symmetric execution contracts now exist. | Integrate bounded execution through Orchestrator-owned scheduling and endpoint-symmetric contracts, not the old master-overlap model. |
+| 9.3 | Outstanding, ready to revisit after topology refactor closure | Current execution is sequential and waits for endpoint verification/finalization before starting the next copy. Endpoint-symmetric service-host execution is now the primary path when both endpoint roots are configured. | Integrate bounded execution through Orchestrator-owned scheduling and endpoint-symmetric contracts, not the old master-overlap model. |
 | 10 | Outstanding | Preparatory policy enums exist. | Quarantine execution, rename-incoming execution, CLI/WPF controls, reports, and tests. |
 | 10.5 | Outstanding | `DeletePolicy` has forward-compatible values, but copy/update, audit/report, and mirror cleanup semantics are not cleanly separated yet. | Add Mirror left to right planning, reviewed destination-only cleanup actions, execution, reports, UI/CLI controls, and tests; align copy left-to-right so destination-only items are outside normal run work. |
 | 11 | Outstanding | `SyncMode.OneWayRightToLeft` exists as a schema value and unsupported modes are rejected. | Right-to-left planner/executors, CLI/WPF option, reverse-direction staged support, and tests. |

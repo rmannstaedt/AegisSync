@@ -52,8 +52,10 @@ Recent code-review hardening is also in the current tree:
 - The Orchestrator + two Endpoint topology refactor introduced the preferred `--role orchestrator`
   service role, `--orchestrator-url` WPF option, `aegissync orchestrator stage-file/read-result`
   command namespace, FIREBIRD and AEGIS endpoint launch profiles, endpoint preparation contracts,
-  validated endpoint manifest import, and endpoint-symmetric execution contracts. `master` remains
-  a compatibility alias for service, CLI, HTTP/class-name, and ready-marker surfaces.
+  validated endpoint manifest import, and endpoint-symmetric execution contracts. The service host
+  now uses endpoint-symmetric execution as primary when both `firebird` and `aegis` endpoint roots
+  are configured. `master` remains a compatibility alias for service, CLI, HTTP/class-name, and
+  ready-marker surfaces.
 
 The repository was clean at the start of the 2026-06-03 documentation refresh.
 
@@ -87,6 +89,10 @@ The repository was clean at the start of the 2026-06-03 documentation refresh.
   copy plans, including staging peaks, the configured post-step buffer (1 MB by default), ignored/non-copy actions,
   shrinking overwrites, nearest-existing-parent probing, and hard CLI/orchestrator execution blocking
   when proof fails or would require reordered execution.
+- **Endpoint-symmetric primary execution** — the service host composes the file-based endpoint-work
+  client plus endpoint-coordinated executor as primary when both `firebird` and `aegis` endpoint job
+  roots are configured. Compatibility ready-marker staged execution remains available when only the
+  singular `--endpoint-jobs` root is configured.
 
 ## Current UI Surface
 
@@ -143,9 +149,6 @@ User-facing CLI reference: `docs/AegisSync-CliReference.md`.
   preparation contracts, validates endpoint manifest results, and can represent allowed missing
   right roots as empty manifests. The current service-host path still uses the accepted local
   adapter shape; durable file-based endpoint-preparation work transport remains a follow-on slice.
-- **Default endpoint-symmetric execution integration** — endpoint-symmetric execution contracts and
-  focused tests exist, but the service host still composes the compatibility staged executor for the
-  primary submit path.
 - **Advanced plan-review polish** — click-to-drill folder summaries, column customization,
   pinned/richer hover cards, and future action categories as later phases add quarantine,
   right-to-left, and two-way conflict choices.
@@ -173,7 +176,10 @@ guidance, not as a replacement for the full roadmap.
 
 Current active runner plans:
 
-- None. The Orchestrator + two Endpoint topology plan completed on 2026-06-04 and was moved to
+- None at this handoff.
+- The endpoint-symmetric primary-path plan completed on 2026-06-04 and was moved to
+  `.ai/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md`.
+- The Orchestrator + two Endpoint topology plan completed on 2026-06-04 and was moved to
   `.ai/implementation-plans/completed/2026-06-04-orchestrator-two-endpoint-topology-plan.md`.
 
 ## Solution Layout

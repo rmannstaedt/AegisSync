@@ -139,7 +139,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
     }
 
     private string ServiceExePath => ProjectExePath("src", "AegisSync.Service", "net10.0",
-        "AegisSync.Service.exe");
+        "AegisSync.Service.exe", preferOutputDirectory: false);
 
     private static CapturedProcess StartProcess(string exePath, string arguments, string label)
     {
@@ -217,10 +217,11 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         string topFolder,
         string projectName,
         string targetFramework,
-        string exeName)
+        string exeName,
+        bool preferOutputDirectory = true)
     {
         var outputPath = Path.Combine(AppContext.BaseDirectory, exeName);
-        if (File.Exists(outputPath))
+        if (preferOutputDirectory && File.Exists(outputPath))
             return outputPath;
 
         var root = RepositoryRoot();

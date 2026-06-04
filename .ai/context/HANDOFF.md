@@ -53,14 +53,15 @@ Current implementation state:
   so the user can inspect which files/folders were selected. Technical artifact commands are now
   grouped behind a `More` menu as `Open artifact folder(s)`, `Open report` / `Open report folder`,
   and `Preparation tasks`.
-- In the focused named-job run shell, closing the main window from Stage 1/Prepare, Stage 2/Plan
-  review, Stage 3/Run details, or a retained submitted-run view navigates back to Jobs instead of
 - The Orchestrator + two Endpoint topology refactor completed on 2026-06-04. It introduced the
   preferred `--role orchestrator` service role, `--orchestrator-url` WPF option, `aegissync
   orchestrator stage-file/read-result` command namespace, FIREBIRD and AEGIS endpoint launch
   profiles, endpoint preparation contracts, validated endpoint manifest import, and endpoint-symmetric
-  execution contracts. `master` remains a compatibility alias for current service, CLI, HTTP/class-name,
-  and ready-marker surfaces.
+  execution contracts.
+- Endpoint-symmetric execution is now the primary service-host submit path when both `firebird` and
+  `aegis` endpoint job roots are configured. The compatibility ready-marker staged path remains
+  available when only the singular `--endpoint-jobs` root is configured. `master` remains a
+  compatibility alias for current service, CLI, HTTP/class-name, and ready-marker surfaces.
 - In the focused named-job run shell, closing the main window from Stage 1/Prepare, Stage 2/Plan
   review, Stage 3/Run details, or a retained submitted-run view navigates back to Jobs instead of
   exiting the UI. Closing from Jobs still closes the app normally.
@@ -112,7 +113,10 @@ Recent planning/context work now in the tree:
 - `.ai/skills/plan-runner.md` exists and should be used for staged active plans.
 - `AGENTS.md`, `docs/PROJECT-GUIDE.md`, and related `.ai` context now point agents toward active
   implementation plans and the runner process.
-- No active implementation plans are currently queued.
+- The endpoint-symmetric primary-path plan completed on 2026-06-04 and was moved to
+  `.ai/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md`.
+  It made endpoint-symmetric execution the primary service-host path when both endpoint job roots
+  are configured and kept ready-marker staged execution as compatibility.
 - Completed implementation plans exist under `.ai/implementation-plans/completed/`:
   - `2026-05-31-setup-data-reset-ownership-plan.updated-v2.md`
   - `2026-05-31-staged-execution-scheduling-boundaries-plan.md`

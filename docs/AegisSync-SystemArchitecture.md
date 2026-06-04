@@ -233,14 +233,15 @@ space-releasing plans remains a future Application/orchestrator scheduling surfa
 5. FIREBIRD computes source hash during streaming.
 6. FIREBIRD records source metadata after transfer.
 7. If source changed, action fails or is retried later.
-8. FIREBIRD writes ready marker.
-9. AEGIS endpoint service claims ready marker.
-10. AEGIS hashes staged payload locally.
-11. AEGIS compares staged hash with expected source hash.
-12. If mismatch, AEGIS moves payload to failed area and writes failure result.
-13. If match, AEGIS finalizes staged payload into final destination path.
-14. Orchestrator reads result and updates job state.
-15. UI displays updated status.
+8. FIREBIRD writes a signed endpoint-work result for the source operation.
+9. Orchestrator dispatches destination verify/finalize endpoint work to AEGIS.
+10. AEGIS endpoint service validates trusted endpoint-work authorization and local path policy.
+11. AEGIS hashes staged payload locally.
+12. AEGIS compares staged hash with expected source hash.
+13. If mismatch, AEGIS moves payload to failed area and writes failure result.
+14. If match, AEGIS finalizes staged payload into final destination path.
+15. Orchestrator reads endpoint-work result artifacts and updates job state.
+16. UI displays updated status.
 ```
 
 ## 10. Transfer lifecycle: AEGIS to FIREBIRD
@@ -259,10 +260,10 @@ For reverse-direction sync where AEGIS is source and FIREBIRD is destination:
 9. If match, FIREBIRD finalizes locally.
 ```
 
-The current compatibility executor still performs transfers from the orchestrator host, while source
-hashes are calculated on the source endpoint where the endpoint-symmetric path is used.
-Endpoint-symmetric execution contracts and focused tests exist, but the service host still composes
-the compatibility staged executor for the primary submit path.
+The service host now uses endpoint-symmetric execution as the primary path when both `firebird` and
+`aegis` endpoint job roots are configured. The compatibility staged executor still performs
+transfers from the orchestrator host and uses ready markers when only the singular `--endpoint-jobs`
+root is configured or when older CLI staged commands are used.
 
 ## 11. Per-action state model
 
@@ -385,11 +386,15 @@ receive data across many drives. Optional restricted-mode path policies may be c
 deployments that need local root scoping, and those deployments must fail out-of-policy paths before
 destination I/O.
 
-In the current service-host implementation, the orchestrator/master compatibility path signs each ready marker with HMAC-SHA256
-using the configured pairing key and identifiers (`masterId`, `endpointId`, `keyId`). The endpoint
-validates that signature before it claims the marker, hashes a staged payload, or touches the final
-destination, including during endpoint startup recovery. Missing or invalid authorization is
-recorded as `EndpointAuthorizationFailed`.
+The compatibility ready-marker path signs each ready marker with HMAC-SHA256 using the configured
+pairing key and identifiers (`masterId`, `endpointId`, `keyId`). The endpoint validates that
+signature before it claims the marker, hashes a staged payload, or touches the final destination,
+including during endpoint startup recovery. The endpoint-symmetric path signs each endpoint-work
+request with the same trust material and the request target endpoint id; the endpoint validates that
+signature before source transfer, destination verification/finalization, cancellation handling, or
+claimed endpoint-work recovery. Missing or invalid ready-marker authorization is recorded as
+`EndpointAuthorizationFailed`; endpoint-work authorization failures are written as durable failed
+endpoint-work results.
 
 Optional restricted-path example:
 
@@ -471,7 +476,8 @@ work and diagnostics are not broken.
 - Do not let an unpaired endpoint process jobs; bootstrap mode is pairing-only.
 - If optional restricted-mode roots are configured, do not allow endpoint jobs outside those roots.
 - Do not finalize staged files without checksum match.
-- Do not process staged payloads without ready markers.
+- Do not process compatibility staged payloads without ready markers; do not process endpoint-work
+  requests without signed endpoint-work authorization.
 - Do not create runnable copy work unless destination-space safety can be proved for the current
   approved execution order.
 - Do not require FIREBIRD to have direct write access to final AEGIS backup folders where staging/finalization can avoid it.

@@ -16,6 +16,7 @@ public class OrchestratorJobRecoveryService
     private readonly IJobStore _jobStore;
     private readonly IStagedPlanExecutor _executor;
     private readonly OrchestratorJobReconciliationService _reconciliation;
+    private readonly IClock _clock;
     private readonly ReportBuilder _reportBuilder;
     private readonly IMarkdownReportWriter _markdownReportWriter;
     private readonly IJsonReportWriter _jsonReportWriter;
@@ -24,6 +25,7 @@ public class OrchestratorJobRecoveryService
         IJobStore jobStore,
         IStagedPlanExecutor executor,
         OrchestratorJobReconciliationService reconciliation,
+        IClock clock,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter markdownReportWriter,
         IJsonReportWriter jsonReportWriter)
@@ -31,6 +33,7 @@ public class OrchestratorJobRecoveryService
         _jobStore = jobStore;
         _executor = executor;
         _reconciliation = reconciliation;
+        _clock = clock;
         _reportBuilder = reportBuilder;
         _markdownReportWriter = markdownReportWriter;
         _jsonReportWriter = jsonReportWriter;
@@ -78,7 +81,28 @@ public class OrchestratorJobRecoveryService
 
             try
             {
-                await _executor.ExecuteAsync(job, executionEndpointJobsFolder, cancellationToken);
+                if (_executor is IEndpointPreconditionedStagedPlanExecutor preconditionedExecutor)
+                {
+                    if (!TryCreateRecoveryDispatchPreconditions(
+                        job.Metadata.ExecutionDispatchProof,
+                        out var dispatchPreconditions,
+                        out var dispatchProofError))
+                    {
+                        await FailRecoveredJobForMissingDispatchProofAsync(job, dispatchProofError, cancellationToken);
+                        recovered.Add(new RecoveredJob(summary.RunId, RecoveryOutcome.ExecuteFailed, dispatchProofError));
+                        continue;
+                    }
+
+                    await preconditionedExecutor.ExecuteAsync(
+                        job,
+                        executionEndpointJobsFolder,
+                        dispatchPreconditions!,
+                        cancellationToken);
+                }
+                else
+                {
+                    await _executor.ExecuteAsync(job, executionEndpointJobsFolder, cancellationToken);
+                }
 
                 var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
                 await _jobStore.UpdateStatusAsync(job, JobOutcomeClassifier.TerminalStatusFor(report), cancellationToken);
@@ -123,6 +147,69 @@ public class OrchestratorJobRecoveryService
         await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
         return report;
     }
+
+    private static bool TryCreateRecoveryDispatchPreconditions(
+        JobExecutionDispatchProof? proof,
+        out EndpointExecutionDispatchPreconditions? dispatchPreconditions,
+        out string error)
+    {
+        dispatchPreconditions = null;
+        if (proof is null)
+        {
+            error = "Endpoint dispatch proof is missing from durable job metadata; recovery will not dispatch endpoint work.";
+            return false;
+        }
+
+        try
+        {
+            proof.Validate();
+            dispatchPreconditions = new EndpointExecutionDispatchPreconditions(
+                proof.DestinationSpaceProofSatisfied,
+                proof.PlanSafetyProofSatisfied,
+                proof.ProofId).Validate();
+            error = "";
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = $"Endpoint dispatch proof is invalid in durable job metadata; recovery will not dispatch endpoint work: {ex.Message}";
+            return false;
+        }
+    }
+
+    private async Task FailRecoveredJobForMissingDispatchProofAsync(
+        JobHandle job,
+        string message,
+        CancellationToken cancellationToken)
+    {
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
+        var stateByActionId = states.ToDictionary(s => s.ActionId);
+
+        foreach (var action in job.Plan.Actions)
+        {
+            var fromState = stateByActionId.TryGetValue(action.ActionId, out var current)
+                ? current.State
+                : ActionState.Approved;
+            if (ActionStates.IsTerminal(fromState))
+                continue;
+
+            await job.EventLog.AppendAsync(new ActionEvent
+            {
+                ActionId = action.ActionId,
+                Timestamp = _clock.UtcNow,
+                FromState = fromState,
+                ToState = ActionState.Failed,
+                Message = message,
+                Details = new Dictionary<string, string>
+                {
+                    ["failureKind"] = "MissingExecutionDispatchProof"
+                }
+            }, cancellationToken);
+        }
+
+        await WriteCurrentStateAndReportsAsync(job, cancellationToken);
+        await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, cancellationToken);
+    }
 }
 
 public sealed class MasterJobRecoveryService : OrchestratorJobRecoveryService
@@ -131,10 +218,11 @@ public sealed class MasterJobRecoveryService : OrchestratorJobRecoveryService
         IJobStore jobStore,
         IStagedPlanExecutor executor,
         MasterJobReconciliationService reconciliation,
+        IClock clock,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter markdownReportWriter,
         IJsonReportWriter jsonReportWriter)
-        : base(jobStore, executor, reconciliation, reportBuilder, markdownReportWriter, jsonReportWriter)
+        : base(jobStore, executor, reconciliation, clock, reportBuilder, markdownReportWriter, jsonReportWriter)
     {
     }
 }

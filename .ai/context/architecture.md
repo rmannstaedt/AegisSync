@@ -28,8 +28,9 @@ AEGIS
   wizard/run preparation tasks, endpoint manifest import, resume/recovery, progress aggregation,
   reports, logs, and status.
 - Endpoint services own local file stats, enumeration, hashing, endpoint-local verification/finalization,
-  trusted-orchestrator/master compatibility authorization, optional restricted-path enforcement,
-  failed payload handling, and endpoint result artifacts for their assigned roots.
+  trusted-orchestrator/master compatibility authorization for ready markers, signed endpoint-work
+  authorization, optional restricted-path enforcement, failed payload handling, and endpoint result
+  artifacts for their assigned roots.
 - `master` remains a compatibility alias in the current service host, CLI namespace, HTTP class names,
   and ready-marker authorization fields. New architecture work should prefer Orchestrator terminology.
 
@@ -84,13 +85,17 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Wizard task IDs must be filesystem-safe before task-record lookup, cancellation, cleanup, or deletion.
 - One-way sync does not modify the authoritative side.
 - Two-way sync requires baseline state.
-- Staged payloads are not trusted without ready markers.
-- Ready markers are written only after payload copy is complete and closed.
+- Compatibility staged payloads are not trusted without ready markers.
+- Ready markers are written only after compatibility payload copy is complete and closed.
+- Primary endpoint-symmetric work is authorized by signed endpoint-work requests and terminal
+  endpoint-work result artifacts, not by ready markers.
 - Receiver-side finalization requires destination-local checksum match.
 - Destination-space safety is proved in Application before execution creates runnable copy work.
   Unknown action sizes, unreadable destination free space, insufficient projected space, or
   reorder-required safety block execution.
-- Endpoint jobs require trusted-orchestrator/master compatibility authorization. Optional restricted-path policy may further constrain local roots when enabled.
+- Endpoint jobs require trusted-orchestrator/master compatibility authorization for ready markers
+  and signed endpoint-work authorization for endpoint-work requests. Optional restricted-path policy
+  may further constrain local roots when enabled.
 - Endpoint services do not execute arbitrary remote commands.
 - Live progress/ETA belongs to Application/orchestrator code. WPF displays the UI-neutral snapshot
   and must not infer throughput or ETA by parsing event messages or inspecting files.
@@ -103,8 +108,10 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Run-level preparation uses endpoint preparation contracts and validates returned folder pair IDs,
   root paths, file counts, and byte counts before manifest import. Missing allowed right-side roots
   can produce explicit empty manifests.
-- Endpoint-symmetric execution contracts and tests exist, but the service host still composes the
-  compatibility staged executor for the primary submit path until the next integration slice.
+- Endpoint-symmetric execution is the primary service-host submit path when both `firebird` and
+  `aegis` endpoint job roots are configured. Compatibility ready-marker staged execution remains
+  available when only the singular `--endpoint-jobs` root is configured and for older staged CLI
+  flows.
 
 ## Current source of truth
 

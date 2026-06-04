@@ -3,7 +3,7 @@
     "AegisSync.Orchestrator": {
       "commandName": "Project",
       "launchBrowser": false,
-      "commandLineArgs": "--role orchestrator --console --http-port 9444 --submit-folder C:\\Tmp\\AegisSync\\Submit --jobs-root C:\\Tmp\\AegisSync\\Jobs --endpoint-jobs C:\\Tmp\\AegisSync\\AegisEndpointJobs --profiles-folder C:\\Tmp\\AegisSync\\Profiles --scratch-folder C:\\Tmp\\AegisSync\\Scratch --pairing-key local-dev-pairing-key --master-id local-orchestrator --endpoint-id aegis --key-id local-dev",
+      "commandLineArgs": "--role orchestrator --console --http-port 9444 --submit-folder C:\\Tmp\\AegisSync\\Submit --jobs-root C:\\Tmp\\AegisSync\\Jobs --endpoint-jobs C:\\Tmp\\AegisSync\\AegisEndpointJobs --endpoint-job-root firebird=C:\\Tmp\\AegisSync\\FirebirdEndpointJobs --endpoint-job-root aegis=C:\\Tmp\\AegisSync\\AegisEndpointJobs --profiles-folder C:\\Tmp\\AegisSync\\Profiles --scratch-folder C:\\Tmp\\AegisSync\\Scratch --pairing-key local-dev-pairing-key --master-id local-orchestrator --endpoint-id aegis --key-id local-dev",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       }

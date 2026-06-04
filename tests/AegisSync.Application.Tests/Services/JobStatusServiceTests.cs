@@ -91,6 +91,12 @@ public sealed class JobStatusServiceTests
         public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
 
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,

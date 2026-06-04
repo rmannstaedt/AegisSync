@@ -249,6 +249,12 @@ public sealed class ExecuteCommandTests
         public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
         public Task WriteCurrentStateAsync(
             JobHandle job,
             IReadOnlyList<ActionCurrentState> states,
@@ -308,6 +314,12 @@ public sealed class ExecuteCommandTests
             StatusTransitions.Add(status);
             return Task.CompletedTask;
         }
+
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
 
         public Task WriteCurrentStateAsync(
             JobHandle job,

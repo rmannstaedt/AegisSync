@@ -35,6 +35,7 @@ public static class EndpointWorkTrustCanonicalizer
     {
         static string Text(string? value) => value ?? "";
         static string Number(long? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+        static string Instant(DateTimeOffset? value) => value?.ToUniversalTime().ToString("O") ?? "";
 
         return string.Join("\n",
             request.SchemaVersion,
@@ -49,8 +50,12 @@ public static class EndpointWorkTrustCanonicalizer
             Text(request.DestinationPath),
             Text(request.StagedPayloadPath),
             Number(request.ExpectedSizeBytes),
+            Instant(request.ExpectedLastModifiedUtc),
             Text(request.ExpectedChecksum),
             Text(request.ExpectedChecksumAlgorithm),
+            request.FinalizationMode?.ToString() ?? "",
+            Number(request.ExpectedDestinationSizeBytes),
+            Instant(request.ExpectedDestinationLastModifiedUtc),
             request.RequestedAt.ToUniversalTime().ToString("O"),
             Text(orchestratorId),
             Text(endpointId),

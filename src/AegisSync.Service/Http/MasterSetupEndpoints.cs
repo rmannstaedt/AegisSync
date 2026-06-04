@@ -80,6 +80,16 @@ public static class MasterSetupEndpoints
                 ProgramDataAegisSyncRoot("WizardScratch"))
         };
 
+        foreach (var root in options.EndpointJobRoots.RootsByEndpointId
+            .OrderBy(r => r.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            targets.Add(Target(
+                $"Endpoint jobs ({root.Key})",
+                root.Value,
+                SetupDataResetTargetKind.EndpointJobsRoot,
+                ProgramDataAegisSyncRoot("EndpointJobs")));
+        }
+
         if (!string.IsNullOrWhiteSpace(options.EndpointJobsFolder))
         {
             targets.Add(Target(

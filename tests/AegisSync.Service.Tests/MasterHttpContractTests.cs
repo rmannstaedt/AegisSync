@@ -17,11 +17,15 @@ public sealed class MasterHttpContractTests
         Assert.Equal("ok", health.Status);
         Assert.Equal("master", health.Role);
         Assert.Equal("orchestrator", health.TopologyRole);
+        Assert.Equal("EndpointSymmetric", health.ExecutionMode);
         Assert.True(health.ReadyMarkerSigningEnabled);
         Assert.Equal("test-master", health.MasterId);
         Assert.Equal("test-endpoint", health.EndpointId);
         Assert.Equal("test-key", health.KeyId);
         Assert.Equal(host.EndpointJobsFolder, health.EndpointJobsFolder);
+        Assert.NotNull(health.EndpointJobRoots);
+        foreach (var root in host.EndpointJobRoots)
+            Assert.Equal(root.Value, health.EndpointJobRoots[root.Key]);
         Assert.Equal(host.SubmitFolder, health.SubmitFolder);
         Assert.Equal(host.JobsRoot, health.JobsRoot);
         Assert.Equal(host.ProfilesFolder, health.ProfilesFolder);

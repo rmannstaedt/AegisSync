@@ -16,8 +16,12 @@ public sealed record EndpointWorkRequest
     public string? DestinationPath { get; init; }
     public string? StagedPayloadPath { get; init; }
     public long? ExpectedSizeBytes { get; init; }
+    public DateTimeOffset? ExpectedLastModifiedUtc { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string ExpectedChecksumAlgorithm { get; init; } = "SHA-256";
+    public FinalizationMode? FinalizationMode { get; init; }
+    public long? ExpectedDestinationSizeBytes { get; init; }
+    public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
     public required DateTimeOffset RequestedAt { get; init; }
     public EndpointWorkAuthorization? Authorization { get; init; }
 
@@ -41,7 +45,12 @@ public sealed record EndpointWorkRequest
                 break;
             case EndpointOperationKind.SourceTransfer:
                 ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
+                ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
+                if (ExpectedSizeBytes is null or < 0)
+                    throw new ArgumentException("ExpectedSizeBytes is required for source transfer.", nameof(ExpectedSizeBytes));
+                if (ExpectedLastModifiedUtc is null)
+                    throw new ArgumentException("ExpectedLastModifiedUtc is required for source transfer.", nameof(ExpectedLastModifiedUtc));
                 break;
             case EndpointOperationKind.DestinationVerifyFinalize:
                 ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
@@ -49,6 +58,9 @@ public sealed record EndpointWorkRequest
                 ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksum);
                 if (ExpectedSizeBytes is null or < 0)
                     throw new ArgumentException("ExpectedSizeBytes is required for destination verification.", nameof(ExpectedSizeBytes));
+                if (FinalizationMode is null)
+                    throw new ArgumentException("FinalizationMode is required for destination verification.", nameof(FinalizationMode));
+                ValidateEnum(FinalizationMode.Value, nameof(FinalizationMode));
                 break;
             case EndpointOperationKind.CancelOperation:
                 break;

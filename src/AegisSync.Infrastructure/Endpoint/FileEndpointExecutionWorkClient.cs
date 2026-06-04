@@ -1,0 +1,319 @@
+namespace AegisSync.Infrastructure;
+
+public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+{
+    private readonly EndpointJobRootMap _endpointJobRoots;
+    private readonly JsonEndpointWorkArtifactStore _artifactStore;
+    private readonly IEndpointWorkTrustService _trustService;
+    private readonly IClock _clock;
+    private readonly OrchestratorIdentity _orchestratorId;
+    private readonly Dictionary<EndpointOperationId, OperationRecord> _operations = [];
+
+    public FileEndpointExecutionWorkClient(
+        EndpointJobRootMap endpointJobRoots,
+        JsonEndpointWorkArtifactStore artifactStore,
+        IEndpointWorkTrustService trustService,
+        IClock clock,
+        OrchestratorIdentity orchestratorId)
+    {
+        _endpointJobRoots = endpointJobRoots ?? throw new ArgumentNullException(nameof(endpointJobRoots));
+        _artifactStore = artifactStore ?? throw new ArgumentNullException(nameof(artifactStore));
+        _trustService = trustService ?? throw new ArgumentNullException(nameof(trustService));
+        _clock = clock ?? throw new ArgumentNullException(nameof(clock));
+        _orchestratorId = orchestratorId ?? throw new ArgumentNullException(nameof(orchestratorId));
+    }
+
+    public async Task<EndpointOperationSubmission> SubmitSourcePushAsync(
+        EndpointSourcePushRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        request = request.Validate();
+        var submittedAt = _clock.UtcNow;
+        var work = new EndpointWorkRequest
+        {
+            OperationId = request.OperationId,
+            OrchestratorId = _orchestratorId,
+            EndpointId = request.SourceEndpointId,
+            OperationKind = EndpointOperationKind.SourceTransfer,
+            SourcePath = request.SourcePath,
+            DestinationPath = request.FinalDestinationPath,
+            StagedPayloadPath = request.DestinationStagedPayloadPath,
+            ExpectedSizeBytes = request.PlanProof.ExpectedSizeBytes,
+            ExpectedLastModifiedUtc = request.PlanProof.ExpectedLastModifiedUtc,
+            ExpectedChecksum = request.PlanProof.ExpectedChecksum,
+            ExpectedChecksumAlgorithm = request.PlanProof.ExpectedChecksumAlgorithm ?? "SHA-256",
+            RequestedAt = submittedAt
+        };
+
+        await PublishAsync(work, cancellationToken);
+        _operations[request.OperationId] = new OperationRecord(
+            request.OperationId,
+            request.SourceEndpointId,
+            request.DestinationEndpointId,
+            request.SourceEndpointId,
+            request.RunId,
+            request.ActionId,
+            EndpointOperationKind.SourceTransfer,
+            request.DestinationStagedPayloadPath,
+            request.FinalDestinationPath,
+            request.PlanProof.ExpectedChecksum,
+            request.PlanProof.ExpectedChecksumAlgorithm,
+            request.PlanProof.ExpectedSizeBytes,
+            submittedAt);
+
+        return new EndpointOperationSubmission(
+            request.OperationId,
+            request.SourceEndpointId,
+            EndpointOperationKind.SourceTransfer,
+            EndpointOperationStatus.Queued,
+            submittedAt);
+    }
+
+    public async Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeAsync(
+        EndpointDestinationVerifyFinalizeRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        request = request.Validate();
+        var submittedAt = _clock.UtcNow;
+        var work = new EndpointWorkRequest
+        {
+            OperationId = request.OperationId,
+            OrchestratorId = _orchestratorId,
+            EndpointId = request.DestinationEndpointId,
+            OperationKind = EndpointOperationKind.DestinationVerifyFinalize,
+            DestinationPath = request.FinalDestinationPath,
+            StagedPayloadPath = request.StagedPayloadPath,
+            ExpectedSizeBytes = request.ExpectedSizeBytes,
+            ExpectedChecksum = request.ExpectedChecksum,
+            ExpectedChecksumAlgorithm = request.ExpectedChecksumAlgorithm,
+            FinalizationMode = request.FinalizationMode,
+            ExpectedDestinationSizeBytes = request.ExpectedDestinationSizeBytes,
+            ExpectedDestinationLastModifiedUtc = request.ExpectedDestinationLastModifiedUtc,
+            RequestedAt = submittedAt
+        };
+
+        await PublishAsync(work, cancellationToken);
+        _operations[request.OperationId] = new OperationRecord(
+            request.OperationId,
+            EndpointIdentity.Parse("source"),
+            request.DestinationEndpointId,
+            request.DestinationEndpointId,
+            request.RunId,
+            request.ActionId,
+            EndpointOperationKind.DestinationVerifyFinalize,
+            request.StagedPayloadPath,
+            request.FinalDestinationPath,
+            request.ExpectedChecksum,
+            request.ExpectedChecksumAlgorithm,
+            request.ExpectedSizeBytes,
+            submittedAt);
+
+        return new EndpointOperationSubmission(
+            request.OperationId,
+            request.DestinationEndpointId,
+            EndpointOperationKind.DestinationVerifyFinalize,
+            EndpointOperationStatus.Queued,
+            submittedAt);
+    }
+
+    public async Task<EndpointExecutionStatusSnapshot?> GetExecutionStatusAsync(
+        EndpointOperationId operationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_operations.TryGetValue(operationId, out var operation))
+            return null;
+
+        var root = _endpointJobRoots.GetRequired(operation.TargetEndpointId);
+        var completedPath = EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value);
+        if (File.Exists(completedPath))
+        {
+            var result = await _artifactStore.ReadResultAsync(completedPath, cancellationToken);
+            return MapResult(operation, result);
+        }
+
+        var failedPath = EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value);
+        if (File.Exists(failedPath))
+        {
+            var result = await _artifactStore.ReadResultAsync(failedPath, cancellationToken);
+            return MapResult(operation, result);
+        }
+
+        var progressPath = Path.Combine(
+            EndpointJobLayout.Working(root),
+            EndpointJobLayout.EndpointWorkProgressFileName(operationId.Value));
+        if (File.Exists(progressPath))
+        {
+            var progress = await _artifactStore.ReadProgressAsync(progressPath, cancellationToken);
+            return MapProgress(operation, progress);
+        }
+
+        return Queued(operation);
+    }
+
+    public async Task<EndpointExecutionStatusSnapshot> CancelExecutionAsync(
+        EndpointOperationId operationId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!_operations.TryGetValue(operationId, out var operation))
+            throw new InvalidOperationException(
+                $"Cannot cancel endpoint operation '{operationId.Value}' because no local submission evidence exists.");
+
+        var now = _clock.UtcNow;
+        var cancelOperationId = EndpointOperationId.Parse(operationId.Value + "-cancel");
+        var cancelRequest = new EndpointWorkRequest
+        {
+            OperationId = cancelOperationId,
+            OrchestratorId = _orchestratorId,
+            EndpointId = operation.TargetEndpointId,
+            OperationKind = EndpointOperationKind.CancelOperation,
+            RequestedAt = now
+        };
+
+        await PublishAsync(cancelRequest, cancellationToken);
+
+        return new EndpointExecutionStatusSnapshot(
+            operation.OperationId,
+            operation.SourceEndpointId,
+            operation.DestinationEndpointId,
+            operation.RunId,
+            operation.ActionId,
+            EndpointExecutionStatus.Cancelled,
+            operation.CreatedAt,
+            now,
+            new EndpointFailureClassification(
+                EndpointFailureKind.Cancelled,
+                "Endpoint cancellation requested through durable endpoint work."));
+    }
+
+    private async Task PublishAsync(EndpointWorkRequest request, CancellationToken cancellationToken)
+    {
+        var root = _endpointJobRoots.GetRequired(request.EndpointId);
+        var incoming = EndpointJobLayout.Incoming(root);
+        var path = Path.Combine(
+            incoming,
+            EndpointJobLayout.EndpointWorkRequestFileName(request.OperationId.Value));
+        if (EndpointWorkArtifactExists(root, request.OperationId))
+            return;
+
+        Directory.CreateDirectory(incoming);
+        await _artifactStore.WriteRequestAsync(_trustService.Sign(request.Validate()), path, cancellationToken);
+    }
+
+    private static bool EndpointWorkArtifactExists(string root, EndpointOperationId operationId)
+    {
+        var requestFileName = EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value);
+        return File.Exists(EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)) ||
+               File.Exists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value)) ||
+               File.Exists(Path.Combine(EndpointJobLayout.Working(root), requestFileName)) ||
+               File.Exists(Path.Combine(EndpointJobLayout.Incoming(root), requestFileName));
+    }
+
+    private static EndpointExecutionStatusSnapshot Queued(OperationRecord operation) =>
+        new(
+            operation.OperationId,
+            operation.SourceEndpointId,
+            operation.DestinationEndpointId,
+            operation.RunId,
+            operation.ActionId,
+            EndpointExecutionStatus.Queued,
+            operation.CreatedAt,
+            operation.CreatedAt,
+            StagedPayloadPath: operation.StagedPayloadPath,
+            FinalDestinationPath: operation.FinalDestinationPath,
+            ExpectedChecksum: operation.ExpectedChecksum,
+            ChecksumAlgorithm: operation.ExpectedChecksumAlgorithm,
+            FinalSizeBytes: operation.ExpectedSizeBytes);
+
+    private static EndpointExecutionStatusSnapshot MapProgress(
+        OperationRecord operation,
+        EndpointWorkProgress progress)
+    {
+        var status = progress.Status switch
+        {
+            EndpointOperationStatus.Queued => EndpointExecutionStatus.Queued,
+            EndpointOperationStatus.Running => operation.OperationKind == EndpointOperationKind.SourceTransfer
+                ? EndpointExecutionStatus.SourceProving
+                : EndpointExecutionStatus.DestinationVerifying,
+            EndpointOperationStatus.Succeeded => EndpointExecutionStatus.Succeeded,
+            EndpointOperationStatus.Failed => EndpointExecutionStatus.Failed,
+            EndpointOperationStatus.Cancelled => EndpointExecutionStatus.Cancelled,
+            EndpointOperationStatus.Rejected => EndpointExecutionStatus.Rejected,
+            _ => EndpointExecutionStatus.Failed
+        };
+
+        return new EndpointExecutionStatusSnapshot(
+            operation.OperationId,
+            operation.SourceEndpointId,
+            operation.DestinationEndpointId,
+            operation.RunId,
+            operation.ActionId,
+            status,
+            operation.CreatedAt,
+            progress.UpdatedAt,
+            StagedPayloadPath: operation.StagedPayloadPath,
+            FinalDestinationPath: operation.FinalDestinationPath,
+            ExpectedChecksum: operation.ExpectedChecksum,
+            ChecksumAlgorithm: operation.ExpectedChecksumAlgorithm,
+            FinalSizeBytes: operation.ExpectedSizeBytes);
+    }
+
+    private static EndpointExecutionStatusSnapshot MapResult(
+        OperationRecord operation,
+        EndpointWorkResult result)
+    {
+        var status = result.Status switch
+        {
+            EndpointOperationStatus.Succeeded => EndpointExecutionStatus.Succeeded,
+            EndpointOperationStatus.Cancelled => EndpointExecutionStatus.Cancelled,
+            EndpointOperationStatus.Rejected => EndpointExecutionStatus.Rejected,
+            EndpointOperationStatus.Failed when IsDestinationVerificationFailure(operation, result) =>
+                EndpointExecutionStatus.DestinationVerificationFailed,
+            EndpointOperationStatus.Failed => EndpointExecutionStatus.Failed,
+            _ => EndpointExecutionStatus.Failed
+        };
+
+        var failure = status == EndpointExecutionStatus.Succeeded
+            ? null
+            : new EndpointFailureClassification(
+                result.FailureKind ?? EndpointFailureKind.EndpointReturnedError,
+                result.Message ?? status.ToString());
+
+        return new EndpointExecutionStatusSnapshot(
+            operation.OperationId,
+            operation.SourceEndpointId,
+            operation.DestinationEndpointId,
+            operation.RunId,
+            operation.ActionId,
+            status,
+            operation.CreatedAt,
+            result.CompletedAt,
+            failure,
+            operation.StagedPayloadPath,
+            operation.FinalDestinationPath,
+            result.ExpectedChecksum ?? operation.ExpectedChecksum,
+            result.ActualChecksum,
+            operation.ExpectedChecksumAlgorithm,
+            result.FinalSizeBytes ?? operation.ExpectedSizeBytes);
+    }
+
+    private static bool IsDestinationVerificationFailure(OperationRecord operation, EndpointWorkResult result) =>
+        operation.OperationKind == EndpointOperationKind.DestinationVerifyFinalize &&
+        !string.IsNullOrWhiteSpace(result.ExpectedChecksum) &&
+        !string.IsNullOrWhiteSpace(result.ActualChecksum) &&
+        !string.Equals(result.ExpectedChecksum, result.ActualChecksum, StringComparison.OrdinalIgnoreCase);
+
+    private sealed record OperationRecord(
+        EndpointOperationId OperationId,
+        EndpointIdentity SourceEndpointId,
+        EndpointIdentity DestinationEndpointId,
+        EndpointIdentity TargetEndpointId,
+        string RunId,
+        string ActionId,
+        EndpointOperationKind OperationKind,
+        string? StagedPayloadPath,
+        string? FinalDestinationPath,
+        string? ExpectedChecksum,
+        string? ExpectedChecksumAlgorithm,
+        long? ExpectedSizeBytes,
+        DateTimeOffset CreatedAt);
+}

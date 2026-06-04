@@ -1,6 +1,6 @@
 namespace AegisSync.Infrastructure;
 
-public sealed class JsonEndpointWorkArtifactStore
+public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 {
     private static readonly JsonSerializerOptions Options = new()
     {
@@ -34,8 +34,12 @@ public sealed class JsonEndpointWorkArtifactStore
             DestinationPath = ReadNullableString(root, "destinationPath"),
             StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
             ExpectedSizeBytes = ReadNullableLong(root, "expectedSizeBytes"),
+            ExpectedLastModifiedUtc = ReadNullableDateTimeOffset(root, "expectedLastModifiedUtc"),
             ExpectedChecksum = ReadNullableString(root, "expectedChecksum"),
             ExpectedChecksumAlgorithm = ReadNullableString(root, "expectedChecksumAlgorithm") ?? "SHA-256",
+            FinalizationMode = ReadNullableEnum<FinalizationMode>(root, "finalizationMode"),
+            ExpectedDestinationSizeBytes = ReadNullableLong(root, "expectedDestinationSizeBytes"),
+            ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(root, "expectedDestinationLastModifiedUtc"),
             RequestedAt = root.GetProperty("requestedAt").GetDateTimeOffset(),
             Authorization = ReadAuthorization(root)
         };
@@ -196,6 +200,11 @@ public sealed class JsonEndpointWorkArtifactStore
             ? el.GetInt32()
             : null;
 
+    private static DateTimeOffset? ReadNullableDateTimeOffset(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? el.GetDateTimeOffset()
+            : null;
+
     private static T? ReadNullableEnum<T>(JsonElement parent, string name)
         where T : struct, Enum =>
         parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
@@ -216,8 +225,12 @@ public sealed class JsonEndpointWorkArtifactStore
         destinationPath = request.DestinationPath,
         stagedPayloadPath = request.StagedPayloadPath,
         expectedSizeBytes = request.ExpectedSizeBytes,
+        expectedLastModifiedUtc = request.ExpectedLastModifiedUtc,
         expectedChecksum = request.ExpectedChecksum,
         expectedChecksumAlgorithm = request.ExpectedChecksumAlgorithm,
+        finalizationMode = request.FinalizationMode?.ToString(),
+        expectedDestinationSizeBytes = request.ExpectedDestinationSizeBytes,
+        expectedDestinationLastModifiedUtc = request.ExpectedDestinationLastModifiedUtc,
         requestedAt = request.RequestedAt,
         authorization = request.Authorization is null
             ? null

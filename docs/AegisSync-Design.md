@@ -87,10 +87,10 @@ as a compatibility alias for older command and artifact surfaces.
 
 An endpoint service watches configured job/staging folders and owns local filesystem work for its
 assigned roots. It accepts work only from its trusted paired orchestrator/master compatibility
-authority, optionally enforces restricted local roots, gathers local file stats, enumerates and
-hashes local files when requested, verifies staged payloads, finalizes verified payloads into
-destination paths, moves failed files into a structured failed area, and writes completed/failed
-result artifacts.
+authority through signed ready markers or signed endpoint-work requests, optionally enforces
+restricted local roots, gathers local file stats, enumerates and hashes local files when requested,
+verifies staged payloads, finalizes verified payloads into destination paths, moves failed files into
+a structured failed area, and writes completed/failed result artifacts.
 
 It must not execute arbitrary commands, accept work from an untrusted orchestrator, bypass optional
 restricted-path policy when enabled, pull from FIREBIRD in the initial topology, independently
@@ -241,6 +241,11 @@ The receiving endpoint then claims the marker, verifies the trusted-orchestrator
 path syntax and optional restricted-path policy, confirms staged payload existence and size, hashes
 locally, compares hash, writes a result, and finalizes only if verification succeeds.
 
+In the endpoint-symmetric service-host path, the orchestrator sends signed endpoint-work requests
+to endpoint-specific job roots instead of ready markers. The source endpoint validates source
+metadata/checksum proof while staging the payload, and the destination endpoint validates trust,
+path policy, staging root, checksum, and destination preconditions before finalization.
+
 Failed payloads should be moved into a structured failed area with metadata containing action ID,
 relative path, failure stage, expected/actual hash where available, expected/actual size, and error
 message.
@@ -360,7 +365,7 @@ Large staged payloads should be stored on destination volumes, not in `%ProgramD
 7. Hash source data while transferring when practical.
 8. Verify staged destination data locally before finalization.
 9. Stage payloads on the destination volume.
-10. Use ready markers to avoid processing incomplete files.
+10. Use ready markers or signed endpoint-work requests to avoid processing incomplete or unauthorized work.
 11. Local hashing beats network verification reads.
 12. Every decision should have a reason.
 13. Every run should leave an audit trail.

@@ -20,12 +20,26 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         var path = Path.Combine(Path.GetTempPath(), $"aegissync-service-config-{Guid.NewGuid():N}.json");
         try
         {
-            File.WriteAllText(path, """{ "role": "orchestrator" }""");
+            File.WriteAllText(path, """
+            {
+              "role": "orchestrator",
+              "endpointJobRoots": {
+                "firebird": "C:\\Tmp\\AegisSync\\FirebirdEndpointJobs",
+                "aegis": "C:\\Tmp\\AegisSync\\AegisEndpointJobs"
+              }
+            }
+            """);
 
             var config = global::ServiceHostConfig.LoadIfExists(path);
 
             Assert.NotNull(config);
             Assert.Equal("orchestrator", config.Role);
+            Assert.Equal(
+                @"C:\Tmp\AegisSync\FirebirdEndpointJobs",
+                config.EndpointJobRoots?["firebird"]);
+            Assert.Equal(
+                @"C:\Tmp\AegisSync\AegisEndpointJobs",
+                config.EndpointJobRoots?["aegis"]);
         }
         finally
         {
@@ -40,11 +54,18 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         var serviceLaunch = ReadRepoFile("src/AegisSync.Service/Properties/launchSettings.json");
         var endpointLaunch = ReadRepoFile("src/AegisSync.Service.Endpoint/Properties/launchSettings.json");
         var solutionLaunch = ReadRepoFile("AegisSync.slnLaunch");
+        var program = ReadRepoFile("src/AegisSync.Service/Program.cs");
 
+        Assert.Contains("--endpoint-job-root", program);
+        Assert.Contains("--endpoint-jobs", program);
         Assert.Contains("\"AegisSync.Orchestrator\"", serviceLaunch);
         Assert.Contains("--role orchestrator", serviceLaunch);
+        Assert.Contains(@"--endpoint-job-root firebird=C:\\Tmp\\AegisSync\\FirebirdEndpointJobs", serviceLaunch);
+        Assert.Contains(@"--endpoint-job-root aegis=C:\\Tmp\\AegisSync\\AegisEndpointJobs", serviceLaunch);
+        Assert.Contains(@"--endpoint-jobs C:\\Tmp\\AegisSync\\AegisEndpointJobs", serviceLaunch);
         Assert.Contains("\"AegisSync.Master\"", serviceLaunch);
         Assert.Contains("--role master", serviceLaunch);
+        Assert.Contains(@"--endpoint-jobs C:\\Tmp\\AegisSync\\EndpointJobs", serviceLaunch);
 
         Assert.Contains("\"AegisSync.Endpoint.Firebird\"", endpointLaunch);
         Assert.Contains("--endpoint-id firebird", endpointLaunch);
@@ -70,10 +91,17 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Contains("new DestinationSpaceScheduler(", program);
         Assert.Contains("new SuspiciousBatchPlanSafetyGuard(", program);
         Assert.Contains("new StagedTransferExecutor(", program);
+        Assert.Contains("new FileEndpointExecutionWorkClient(", program);
+        Assert.Contains("new EndpointCoordinatedStagedExecutor(", program);
+        Assert.Contains("endpointSymmetricExecutionActive", program);
+        Assert.Contains("compatibility staged execution", hostedService);
+        Assert.Contains("endpoint-symmetric primary execution", hostedService);
         Assert.Contains("new ResumableStagedExecutor(", program);
         Assert.Contains("new OrchestratorJobReconciliationService(", program);
         Assert.Contains("new OrchestratorJobRecoveryService(", program);
         Assert.Contains("OrchestratorJobRecoveryService recoveryService", hostedService);
+        Assert.Contains("ReconciliationEndpointJobsFolders()", hostedService);
+        Assert.Contains("reconciliationRoots", hostedService);
         Assert.Contains("builder.Services.AddSingleton<MasterHostedService>()", program);
         Assert.Contains("builder.Services.AddHostedService<OrchestratorHostedService>()", program);
         Assert.Contains("builder.Services.AddSingleton<IEndpointPreparationWorker, LocalEndpointPreparationWorker>()", program);
@@ -88,9 +116,13 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         var endpointRecovery = ReadRepoFile("src/AegisSync.Application/Services/EndpointRecoveryService.cs");
 
         Assert.Contains("new EndpointService(", program);
+        Assert.Contains("new EndpointWorkService(", program);
         Assert.Contains("new EndpointRecoveryService(", program);
+        Assert.Contains("new EndpointWorkRecoveryService(", program);
         Assert.Contains("new EndpointRunner(", program);
+        Assert.Contains("new EndpointWorkRunner(", program);
         Assert.Contains("builder.Services.AddHostedService<EndpointHostedService>()", program);
+        Assert.Contains("EndpointWorkRunner workRunner", ReadRepoFile("src/AegisSync.Service/Roles/EndpointHostedService.cs"));
         Assert.Contains("UseConfiguredAllowlist", program);
         Assert.Contains("_trustService.Validate(marker)", endpointService);
         Assert.Contains("allowlist.IsAllowed(marker.FinalDestinationPath)", endpointService);

@@ -86,7 +86,9 @@ public sealed record MasterHealth(
     string? ProfilesFolder = null,
     string? ScratchFolder = null,
     string? DeepVerificationRoot = null,
-    RuntimeConfigurationDto? Configuration = null);
+    IReadOnlyDictionary<string, string>? EndpointJobRoots = null,
+    RuntimeConfigurationDto? Configuration = null,
+    string? ExecutionMode = null);
 
 public sealed record RuntimeConfigurationDto
 {

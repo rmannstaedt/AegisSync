@@ -1,7 +1,7 @@
 // AegisSync Service Host — orchestrator or endpoint role.
 //
 // Usage:
-//   AegisSync.Service [--config <path>] --role orchestrator --pairing-key <key> [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
+//   AegisSync.Service [--config <path>] --role orchestrator --pairing-key <key> [--submit-folder <path>] [--endpoint-jobs <path>] [--endpoint-job-root <endpointId=path> ...] [--http-port <port>]
 //   AegisSync.Service [--config <path>] --role master       --pairing-key <key> [--submit-folder <path>] [--endpoint-jobs <path>] [--http-port <port>]
 //   AegisSync.Service [--config <path>] --role endpoint     --pairing-key <key> --jobs <folder> [--allowlist <root> ...]
 
@@ -25,6 +25,13 @@ var submitFolderOption = new Option<string?>("--submit-folder", [])
 var endpointJobsOption = new Option<string?>("--endpoint-jobs", [])
 {
     Description = "Endpoint AegisSyncJobs folder (orchestrator/master role, used when submit request omits it)."
+};
+
+var endpointJobRootOption = new Option<string[]?>("--endpoint-job-root", [])
+{
+    Description = "Endpoint job-root mapping (orchestrator/master role). Repeat as endpointId=path.",
+    Arity = ArgumentArity.ZeroOrMore,
+    AllowMultipleArgumentsPerToken = false
 };
 
 var jobsRootOption = new Option<string?>("--jobs-root", [])
@@ -89,6 +96,7 @@ rootCommand.Add(roleOption);
 rootCommand.Add(configOption);
 rootCommand.Add(submitFolderOption);
 rootCommand.Add(endpointJobsOption);
+rootCommand.Add(endpointJobRootOption);
 rootCommand.Add(jobsRootOption);
 rootCommand.Add(jobsFolderOption);
 rootCommand.Add(allowlistOption);
@@ -129,6 +137,8 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
         "orchestrator" or "master" => await RunMasterAsync(
             submitFolder: pr.GetValue(submitFolderOption) ?? config?.SubmitFolder ?? SubmitProtocol.DefaultSubmitFolder,
             defaultEndpointJobs: pr.GetValue(endpointJobsOption) ?? config?.EndpointJobs ?? "",
+            endpointJobRootAssignments: pr.GetValue(endpointJobRootOption),
+            configuredEndpointJobRoots: config?.EndpointJobRoots,
             jobsRoot: pr.GetValue(jobsRootOption) ?? config?.JobsRoot ?? FileSystemJobStore.DefaultRoot,
             httpPort: pr.GetValue(httpPortOption) ?? config?.HttpPort,
             profilesFolder: pr.GetValue(profilesFolderOption) ?? config?.ProfilesFolder ?? "",
@@ -166,6 +176,8 @@ return await rootCommand.Parse(args).InvokeAsync();
 static async Task<int> RunMasterAsync(
     string submitFolder,
     string defaultEndpointJobs,
+    string[]? endpointJobRootAssignments,
+    IReadOnlyDictionary<string, string>? configuredEndpointJobRoots,
     string jobsRoot,
     int? httpPort,
     string profilesFolder,
@@ -179,12 +191,15 @@ static async Task<int> RunMasterAsync(
     string serviceCommandLine,
     CancellationToken ct)
 {
+    EndpointJobRootMap endpointJobRoots;
     try
     {
         submitFolder = DirectoryPathInput.Normalize(submitFolder);
         jobsRoot = DirectoryPathInput.Normalize(jobsRoot);
         if (!string.IsNullOrWhiteSpace(defaultEndpointJobs))
             defaultEndpointJobs = DirectoryPathInput.Normalize(defaultEndpointJobs);
+        endpointJobRoots = SelectEndpointJobRootMap(endpointJobRootAssignments, configuredEndpointJobRoots)
+            .NormalizePaths(DirectoryPathInput.Normalize);
         if (!string.IsNullOrWhiteSpace(profilesFolder))
             profilesFolder = DirectoryPathInput.Normalize(profilesFolder);
         if (!string.IsNullOrWhiteSpace(scratchFolder))
@@ -199,6 +214,27 @@ static async Task<int> RunMasterAsync(
     {
         Console.Error.WriteLine("--pairing-key is required for the orchestrator/master role so ready markers can be signed.");
         return 1;
+    }
+
+    var endpointExecutorOptions = new EndpointCoordinatedStagedExecutorOptions();
+    var endpointSymmetricExecutionActive =
+        HasEndpointJobRoot(endpointJobRoots, endpointExecutorOptions.SourceEndpointId) &&
+        HasEndpointJobRoot(endpointJobRoots, endpointExecutorOptions.DestinationEndpointId);
+    if (!endpointSymmetricExecutionActive && string.IsNullOrWhiteSpace(defaultEndpointJobs))
+    {
+        Console.Error.WriteLine(
+            "Endpoint execution is not configured. Provide --endpoint-job-root firebird=<path> " +
+            "and --endpoint-job-root aegis=<path> for endpoint-symmetric execution, or provide " +
+            "--endpoint-jobs <path> for compatibility staged execution.");
+        return 1;
+    }
+
+    if (endpointSymmetricExecutionActive && string.IsNullOrWhiteSpace(defaultEndpointJobs))
+    {
+        // Legacy submission/recovery APIs still accept one endpoint-jobs folder. The
+        // endpoint-coordinated executor routes through EndpointJobRoots and ignores this
+        // value, so use the destination root as a stable compatibility placeholder.
+        defaultEndpointJobs = endpointJobRoots.GetRequired(endpointExecutorOptions.DestinationEndpointId);
     }
 
     RuntimeConfigurationStore runtimeConfigurationStore;
@@ -236,13 +272,35 @@ static async Task<int> RunMasterAsync(
     var endpointResultReader = new JsonEndpointResultReader();
     var claimEventLog = new JsonlEndpointClaimEventLog();
     var abandonedReader = new JsonAbandonedRecordReader();
-    var stagingService = new MasterStagingService(fs, markerWriter, clock, markerTrust);
     var pauseController = new InMemoryJobPauseController();
-    var innerExecutor = new StagedTransferExecutor(
-        fs, stagingService, endpointResultReader, clock,
-        new StagedTransferExecutorOptions { PerActionTimeout = TimeSpan.FromHours(2) },
-        pauseController,
-        claimEventLog);
+    IStagedPlanExecutor innerExecutor;
+    if (endpointSymmetricExecutionActive)
+    {
+        var endpointWorkClient = new FileEndpointExecutionWorkClient(
+            endpointJobRoots,
+            new JsonEndpointWorkArtifactStore(),
+            new HmacEndpointWorkTrustService(
+                masterId,
+                endpointExecutorOptions.SourceEndpointId.Value,
+                keyId,
+                pairingKey),
+            clock,
+            OrchestratorIdentity.Parse(masterId));
+        innerExecutor = new EndpointCoordinatedStagedExecutor(
+            endpointWorkClient,
+            clock,
+            endpointExecutorOptions,
+            pauseController);
+    }
+    else
+    {
+        var stagingService = new MasterStagingService(fs, markerWriter, clock, markerTrust);
+        innerExecutor = new StagedTransferExecutor(
+            fs, stagingService, endpointResultReader, clock,
+            new StagedTransferExecutorOptions { PerActionTimeout = TimeSpan.FromHours(2) },
+            pauseController,
+            claimEventLog);
+    }
     var executor = new ResumableStagedExecutor(innerExecutor, clock);
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();
@@ -255,12 +313,14 @@ static async Task<int> RunMasterAsync(
         destinationSpaceScheduler, planSafetyGuard);
     var reconciliation = new OrchestratorJobReconciliationService(endpointResultReader, abandonedReader, clock);
     var recoveryService = new OrchestratorJobRecoveryService(
-        jobStore, executor, reconciliation, reportBuilder, mdWriter, jsonWriter);
+        jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter);
 
     var options = new MasterServiceOptions
     {
         SubmitFolder = submitFolder,
         EndpointJobsFolder = defaultEndpointJobs,
+        EndpointJobRoots = endpointJobRoots,
+        EndpointSymmetricExecutionActive = endpointSymmetricExecutionActive,
         JobsRoot = jobsRoot,
         ServiceConfigPath = serviceConfigPath,
         ServiceCommandLine = serviceCommandLine,
@@ -290,6 +350,16 @@ static async Task<int> RunMasterAsync(
     {
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
             defaultEndpointJobs,
+            SetupDataResetTargetKind.EndpointJobsRoot,
+            "Endpoint job exchange root.",
+            clock.UtcNow);
+    }
+    foreach (var root in endpointJobRoots.RootsByEndpointId.Values
+        .Where(r => !string.IsNullOrWhiteSpace(r))
+        .Distinct(StringComparer.OrdinalIgnoreCase))
+    {
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            root,
             SetupDataResetTargetKind.EndpointJobsRoot,
             "Endpoint job exchange root.",
             clock.UtcNow);
@@ -412,27 +482,36 @@ static async Task<int> RunEndpointAsync(
     var hashCalculator = new StreamingSha256HashCalculator();
     var markerReader = new JsonReadyMarkerReader();
     var markerTrust = CreateMarkerTrust(pairingKey, masterId, endpointId, keyId);
+    var endpointWorkTrust = new HmacEndpointWorkTrustService(masterId, endpointId, keyId, pairingKey);
     var endpointResultWriter = new JsonEndpointResultWriter();
+    var endpointWorkArtifactStore = new JsonEndpointWorkArtifactStore();
     var claimEventLog = new JsonlEndpointClaimEventLog();
     var registry = new InMemoryEndpointOperationRegistry();
     var abandonedWriter = new JsonAbandonedRecordWriter();
     var endpointService = new EndpointService(
         fs, hashCalculator, markerReader, endpointResultWriter, claimEventLog, registry, clock, markerTrust);
+    var endpointWorkService = new EndpointWorkService(
+        fs, hashCalculator, endpointWorkArtifactStore, endpointWorkTrust, clock);
     var recoveryService = new EndpointRecoveryService(
         fs, markerReader, claimEventLog, endpointResultWriter, hashCalculator, abandonedWriter, registry, clock,
         markerTrust);
+    var endpointWorkRecoveryService = new EndpointWorkRecoveryService(fs, endpointWorkArtifactStore, clock);
     var runner = new EndpointRunner(endpointService);
+    var workRunner = new EndpointWorkRunner(endpointWorkService);
 
     var options = new EndpointServiceOptions
     {
         JobsFolder = jobsFolder,
+        EndpointId = endpointId,
         AllowlistRoots = roots
     };
 
     var builder = new HostApplicationBuilder();
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(runner);
+    builder.Services.AddSingleton(workRunner);
     builder.Services.AddSingleton(recoveryService);
+    builder.Services.AddSingleton(endpointWorkRecoveryService);
     builder.Services.AddHostedService<EndpointHostedService>();
 
     using var host = builder.Build();
@@ -450,6 +529,16 @@ static int ReportUnknownRole(string role)
 
 static string[]? UseConfiguredAllowlist(string[]? commandLineRoots, ServiceHostConfig? config) =>
     commandLineRoots is { Length: > 0 } ? commandLineRoots : config?.Allowlist;
+
+static EndpointJobRootMap SelectEndpointJobRootMap(
+    string[]? commandLineAssignments,
+    IReadOnlyDictionary<string, string>? configuredEndpointJobRoots) =>
+    commandLineAssignments is { Length: > 0 }
+        ? EndpointJobRootMap.FromAssignments(commandLineAssignments)
+        : EndpointJobRootMap.FromDictionary(configuredEndpointJobRoots);
+
+static bool HasEndpointJobRoot(EndpointJobRootMap map, EndpointIdentity endpointId) =>
+    map.RootsByEndpointId.ContainsKey(endpointId.Value);
 
 static IReadyMarkerTrustService CreateMarkerTrust(
     string pairingKey,
@@ -501,6 +590,7 @@ public sealed class ServiceHostConfig
     public string? Role { get; init; }
     public string? SubmitFolder { get; init; }
     public string? EndpointJobs { get; init; }
+    public Dictionary<string, string>? EndpointJobRoots { get; init; }
     public string? JobsRoot { get; init; }
     public string? Jobs { get; init; }
     public string[]? Allowlist { get; init; }

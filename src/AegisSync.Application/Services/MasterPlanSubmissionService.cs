@@ -127,6 +127,25 @@ public sealed class MasterPlanSubmissionService
                 $"Could not create submitted job artifact: {ex.Message}");
         }
 
+        try
+        {
+            await _jobStore.UpdateExecutionDispatchProofAsync(
+                job,
+                BuildExecutionDispatchProof(job, dispatchPreconditions),
+                cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            return MasterPlanSubmissionResult.Failure(
+                job.RunId,
+                $"Could not persist execution dispatch proof: {ex.Message}",
+                job.JobFolder);
+        }
+
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
 
         try
@@ -222,6 +241,22 @@ public sealed class MasterPlanSubmissionService
         $"Run id: {runId}" + Environment.NewLine +
         $"Plan: {planPath}" + Environment.NewLine +
         $"Reason: {message}" + Environment.NewLine;
+
+    private JobExecutionDispatchProof BuildExecutionDispatchProof(
+        JobHandle job,
+        EndpointExecutionDispatchPreconditions dispatchPreconditions) =>
+        new JobExecutionDispatchProof
+        {
+            ProofId = string.IsNullOrWhiteSpace(dispatchPreconditions.ProofId)
+                ? $"submission-{job.RunId}"
+                : dispatchPreconditions.ProofId,
+            CreatedAt = job.Metadata.CreatedAt,
+            DestinationSpaceProofSatisfied = dispatchPreconditions.DestinationSpaceProofSatisfied,
+            PlanSafetyProofSatisfied = dispatchPreconditions.PlanSafetyProofSatisfied,
+            ExecutorKind = _executor is IEndpointPreconditionedStagedPlanExecutor
+                ? JobExecutionDispatchProof.EndpointPreconditionedExecutorKind
+                : JobExecutionDispatchProof.CompatibilityExecutorKind
+        }.Validate();
 
     private async Task<RunReport> WriteCurrentStateAndReportsAsync(
         JobHandle job,

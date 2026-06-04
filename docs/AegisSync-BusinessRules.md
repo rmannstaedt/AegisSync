@@ -162,8 +162,9 @@ and execution logs.
 
 ### BR-SERVICE-003 — Endpoint service owns local endpoint work
 
-The endpoint service owns trusted-orchestrator/master compatibility authorization, optional restricted-path enforcement, local
-hashing, staged payload verification, finalization, failed payload handling, and result writing.
+The endpoint service owns trusted-orchestrator/master compatibility authorization for ready markers,
+signed endpoint-work authorization for endpoint-symmetric work, optional restricted-path enforcement,
+local hashing, staged payload verification, finalization, failed payload handling, and result writing.
 
 ### BR-SERVICE-004 — Endpoint service does not decide sync policy
 

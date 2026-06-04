@@ -70,7 +70,9 @@ Staged files must use a reserved AegisSync suffix such as `.aegissync-part`, not
 
 ### SR-STAGE-004 — No processing without ready marker
 
-Endpoint services must not process staged payloads without a valid ready marker.
+In the compatibility ready-marker staged path, endpoint services must not process staged payloads
+without a valid ready marker. In the endpoint-symmetric path, endpoint services must not process
+endpoint work without a valid signed endpoint-work request.
 
 ### SR-STAGE-005 — Ready marker after close
 
@@ -96,9 +98,11 @@ Endpoint services must not execute arbitrary commands or files supplied by anoth
 
 ### SR-ENDPOINT-002 — Trusted endpoint authorization
 
-Endpoint services must reject work that is not authorized by the configured trusted orchestrator/master compatibility pairing
-mechanism before any local endpoint operation, including startup recovery of marker-referenced
-payloads or final destinations.
+Endpoint services must reject work that is not authorized by the configured trusted
+orchestrator/master compatibility pairing mechanism before any local endpoint operation. Ready-marker
+work uses signed ready markers; endpoint-symmetric work uses signed endpoint-work requests. This
+includes startup recovery of marker-referenced payloads, claimed endpoint-work requests, or final
+destinations.
 
 ### SR-ENDPOINT-003 — Endpoint does not decide sync policy
 

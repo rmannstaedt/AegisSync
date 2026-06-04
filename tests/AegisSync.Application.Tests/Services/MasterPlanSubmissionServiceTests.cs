@@ -254,6 +254,34 @@ public sealed class MasterPlanSubmissionServiceTests
     }
 
     [Fact]
+    public async Task ProcessAsync_PersistsDispatchProofBeforeRunningAndExecution()
+    {
+        var operations = new List<string>();
+        var store = new FakeJobStore(operations);
+        var executor = new ProofRecordingExecutor(operations);
+        var service = BuildService(store, new FakePlanReader(Plan()), executor);
+
+        var result = await service.ProcessAsync(
+            new MasterPlanSubmissionRequest
+            {
+                RunId = "run-durable-proof",
+                PlanPath = "plan.json",
+                EndpointJobsFolder = @"H:\AegisSyncJobs",
+                SubmittedAt = Now
+            },
+            configuredEndpointJobsFolder: "");
+
+        Assert.True(result.Succeeded);
+        var proof = Assert.Single(store.DispatchProofs);
+        Assert.Equal("submission-run-durable-proof", proof.ProofId);
+        Assert.Equal(Now, proof.CreatedAt);
+        Assert.True(proof.DestinationSpaceProofSatisfied);
+        Assert.True(proof.PlanSafetyProofSatisfied);
+        Assert.True(operations.IndexOf("proof") < operations.IndexOf("status:Running"));
+        Assert.True(operations.IndexOf("proof") < operations.IndexOf("execute-with-proof"));
+    }
+
+    [Fact]
     public async Task ProcessAsync_UnreadablePlan_FailsWithoutCreatingJobArtifact()
     {
         var store = new FakeJobStore();
@@ -477,6 +505,13 @@ public sealed class MasterPlanSubmissionServiceTests
 
     private sealed class ProofRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor
     {
+        private readonly List<string>? _operations;
+
+        public ProofRecordingExecutor(List<string>? operations = null)
+        {
+            _operations = operations;
+        }
+
         public EndpointExecutionDispatchPreconditions? DispatchPreconditions { get; private set; }
         public bool CalledWithoutProof { get; private set; }
 
@@ -485,6 +520,7 @@ public sealed class MasterPlanSubmissionServiceTests
             string endpointJobsFolder,
             CancellationToken cancellationToken = default)
         {
+            _operations?.Add("execute-without-proof");
             CalledWithoutProof = true;
             return Task.CompletedTask;
         }
@@ -495,6 +531,7 @@ public sealed class MasterPlanSubmissionServiceTests
             EndpointExecutionDispatchPreconditions dispatchPreconditions,
             CancellationToken cancellationToken = default)
         {
+            _operations?.Add("execute-with-proof");
             DispatchPreconditions = dispatchPreconditions;
             foreach (var action in job.Plan.Actions)
             {
@@ -562,10 +599,18 @@ public sealed class MasterPlanSubmissionServiceTests
 
     private sealed class FakeJobStore : IJobStore
     {
+        private readonly List<string>? _operations;
+
+        public FakeJobStore(List<string>? operations = null)
+        {
+            _operations = operations;
+        }
+
         public JobHandle? CreatedJob { get; private set; }
         public List<ActionCurrentState> WrittenStates { get; } = [];
         public Dictionary<string, string> Reports { get; } = new(StringComparer.OrdinalIgnoreCase);
         public List<JobStatus> StatusTransitions { get; } = [];
+        public List<JobExecutionDispatchProof> DispatchProofs { get; } = [];
 
         public Task<JobHandle> CreateJobAsync(
             SyncPlan plan,
@@ -573,6 +618,7 @@ public sealed class MasterPlanSubmissionServiceTests
             string? displayName = null,
             CancellationToken cancellationToken = default)
         {
+            _operations?.Add("create");
             var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate) ? "generated" : plan.RunIdCandidate;
             CreatedJob = new JobHandle
             {
@@ -589,6 +635,16 @@ public sealed class MasterPlanSubmissionServiceTests
                 EventLog = new FakeActionEventLog()
             };
             return Task.FromResult(CreatedJob);
+        }
+
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default)
+        {
+            _operations?.Add("proof");
+            DispatchProofs.Add(proof);
+            return Task.CompletedTask;
         }
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -610,6 +666,7 @@ public sealed class MasterPlanSubmissionServiceTests
 
         public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default)
         {
+            _operations?.Add($"status:{status}");
             StatusTransitions.Add(status);
             return Task.CompletedTask;
         }

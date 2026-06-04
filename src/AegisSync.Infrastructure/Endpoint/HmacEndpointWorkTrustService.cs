@@ -30,13 +30,14 @@ public sealed class HmacEndpointWorkTrustService : IEndpointWorkTrustService
 
     public EndpointWorkRequest Sign(EndpointWorkRequest request)
     {
-        var signature = ComputeSignature(request, _orchestratorId, _endpointId, _keyId);
+        var endpointId = request.EndpointId.Value;
+        var signature = ComputeSignature(request, _orchestratorId, endpointId, _keyId);
         return request with
         {
             Authorization = new EndpointWorkAuthorization
             {
                 OrchestratorId = _orchestratorId,
-                EndpointId = _endpointId,
+                EndpointId = endpointId,
                 KeyId = _keyId,
                 Algorithm = DefaultAlgorithm,
                 Signature = signature

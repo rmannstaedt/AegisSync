@@ -1346,6 +1346,7 @@ AegisSync.Service --role orchestrator --console `
                   --pairing-key <key> `
                   [--submit-folder <folder>] `
                   [--endpoint-jobs <folder>] `
+                  [--endpoint-job-root <endpointId=folder> ...] `
                   [--jobs-root <folder>] `
                   [--http-port <port>] `
                   [--master-id <id>] `
@@ -1357,10 +1358,18 @@ AegisSync.Service --role orchestrator --console `
 
 `--role master` is accepted as a compatibility alias for `--role orchestrator`.
 
+When both `firebird` and `aegis` endpoint job roots are configured through repeated
+`--endpoint-job-root endpointId=folder` options or the `endpointJobRoots` configuration object, the
+orchestrator uses endpoint-symmetric file-based endpoint work as the primary execution path. The
+source endpoint stages and proves source bytes; the destination endpoint verifies and finalizes
+locally. If the endpoint-root map is incomplete, the orchestrator uses compatibility ready-marker
+staged execution only when `--endpoint-jobs <folder>` is configured. With neither a complete map nor
+`--endpoint-jobs`, startup fails with a configuration error.
+
 The orchestrator watches the submit folder for `*.submit.json`, claims each request by renaming it to
-`*.processing.json`, executes the submitted plan over the staged path, writes the standard job folder
-and reports, and deletes the processing file after successful completion, terminal failed-job
-creation, or operator-cancelled processing. Unsafe or unreadable claims are moved to
+`*.processing.json`, executes the submitted plan, writes the standard job folder and reports, and
+deletes the processing file after successful completion, terminal failed-job creation, or
+operator-cancelled processing. Unsafe or unreadable claims are moved to
 `failed-submissions/<timestamp-safe-id>/` with `failure.json`. If the orchestrator restarts with a claimed
 `.processing.json` file but no corresponding job folder or failed-submission record, the claim is
 requeued as `*.submit.json` instead of being discarded.
@@ -1377,6 +1386,10 @@ configuration property names; JSON property casing is not significant:
   "role": "orchestrator",
   "submitFolder": "C:\\ProgramData\\AegisSync\\Submit",
   "endpointJobs": "H:\\AegisSyncJobs",
+  "endpointJobRoots": {
+    "firebird": "C:\\ProgramData\\AegisSync\\FirebirdEndpointJobs",
+    "aegis": "H:\\AegisSyncJobs"
+  },
   "jobsRoot": "C:\\ProgramData\\AegisSync\\Jobs",
   "httpPort": 9444,
   "profilesFolder": "C:\\ProgramData\\AegisSync\\Profiles",
@@ -1416,7 +1429,7 @@ When `--http-port <port>` is provided, the orchestrator also binds a loopback HT
 
 | Method | Path                          | Purpose                                                       |
 |--------|-------------------------------|---------------------------------------------------------------|
-| GET    | `/health`                     | Orchestrator alive, topology role, version, ready-marker signing status, configured endpoint jobs folder, and runtime configuration snapshot. |
+| GET    | `/health`                     | Orchestrator alive, topology role, execution mode, version, ready-marker signing status, configured endpoint jobs folder/root map, and runtime configuration snapshot. |
 | GET    | `/configuration`              | Returns runtime safety policy (`planSafety`, `destinationSpace`). |
 | PUT    | `/configuration`              | Updates runtime safety policy and persists it into the service configuration file. |
 | GET    | `/jobs`                       | All jobs newest-first.                                        |

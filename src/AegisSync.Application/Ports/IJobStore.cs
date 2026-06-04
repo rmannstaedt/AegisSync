@@ -24,6 +24,11 @@ public interface IJobStore
         JobStatus status,
         CancellationToken cancellationToken = default);
 
+    Task UpdateExecutionDispatchProofAsync(
+        JobHandle job,
+        JobExecutionDispatchProof proof,
+        CancellationToken cancellationToken = default);
+
     Task WriteCurrentStateAsync(
         JobHandle job,
         IReadOnlyList<ActionCurrentState> states,

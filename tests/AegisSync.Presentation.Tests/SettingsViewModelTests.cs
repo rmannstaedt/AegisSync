@@ -308,7 +308,13 @@ public sealed class SettingsViewModelTests
                 JobsRoot: @"C:\Tmp\AegisSync\Jobs",
                 ProfilesFolder: @"C:\Tmp\AegisSync\Profiles",
                 ScratchFolder: @"C:\Tmp\AegisSync\Scratch",
-                DeepVerificationRoot: @"C:\ProgramData\AegisSync\DeepVerification")
+                DeepVerificationRoot: @"C:\ProgramData\AegisSync\DeepVerification",
+                EndpointJobRoots: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["firebird"] = @"C:\Tmp\AegisSync\FirebirdEndpointJobs",
+                    ["aegis"] = @"C:\Tmp\AegisSync\AegisEndpointJobs"
+                },
+                ExecutionMode: "EndpointSymmetric")
         };
         var vm = new SettingsViewModel(
             client,
@@ -320,10 +326,13 @@ public sealed class SettingsViewModelTests
         await vm.RefreshRuntimeDetailsAsync();
 
         Assert.Contains("ok", vm.RuntimeStatus);
+        Assert.Equal("Endpoint-symmetric", vm.RuntimeExecutionMode);
         Assert.Equal("local-master", vm.RuntimeMasterServer);
         Assert.Equal("local-endpoint", vm.RuntimeEndpointServer);
         Assert.Equal("local-dev", vm.RuntimePairingKey);
         Assert.Equal(@"C:\Tmp\AegisSync\EndpointJobs", vm.RuntimeEndpointJobsFolder);
+        Assert.Contains(@"firebird: C:\Tmp\AegisSync\FirebirdEndpointJobs", vm.RuntimeEndpointJobRoots);
+        Assert.Contains(@"aegis: C:\Tmp\AegisSync\AegisEndpointJobs", vm.RuntimeEndpointJobRoots);
         Assert.Equal("http://127.0.0.1:9444", vm.RuntimeUiMasterUrl);
         Assert.EndsWith(@"ui-layout.json", vm.RuntimeUiLayoutPath);
         Assert.Contains("--master-url", vm.RuntimeUiCommandLine);
@@ -337,6 +346,8 @@ public sealed class SettingsViewModelTests
         Assert.Equal(@"C:\ProgramData\AegisSync\DeepVerification", vm.RuntimeDeepVerificationRoot);
         Assert.Equal(@"C:\Tmp\AegisSync\EndpointJobs\incoming", vm.RuntimeEndpointIncomingFolder);
         Assert.Contains("--role endpoint", vm.RuntimeEndpointEquivalentCommandLine);
+        Assert.Contains("--endpoint-id firebird", vm.RuntimeEndpointEquivalentCommandLine);
+        Assert.Contains("--endpoint-id aegis", vm.RuntimeEndpointEquivalentCommandLine);
         Assert.Contains("--pairing-key <redacted>", vm.RuntimeEndpointEquivalentCommandLine);
         Assert.Equal(@"<destination volume>\.AegisSyncStaging", vm.RuntimeDestinationStagingRoot);
         Assert.Null(vm.RuntimeDetailsErrorMessage);

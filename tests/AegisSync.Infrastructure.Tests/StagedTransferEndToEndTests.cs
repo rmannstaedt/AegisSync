@@ -176,7 +176,7 @@ public sealed class StagedTransferEndToEndTests : IDisposable
             {
                 PollInterval = TimeSpan.FromMilliseconds(50),
                 PerActionTimeout = TimeSpan.FromSeconds(30),
-                AfterStageAsync = (stage, ct) =>
+                AfterStageAsync = async (stage, ct) =>
                 {
                     if (stage.Marker.ActionId == "act-0002")
                     {
@@ -184,19 +184,13 @@ public sealed class StagedTransferEndToEndTests : IDisposable
                         var corrupted = Encoding.UTF8.GetBytes(new string('Z', b.Length));
                         File.WriteAllBytes(stage.StagedPayloadPath, corrupted);
                     }
-                    return Task.CompletedTask;
+
+                    await endpoint.ProcessOneAsync(EndpointJobs, pieces.Allowlist, ct);
                 }
             },
             endpointClaimLog: claimLog);
 
-        using var cts = new CancellationTokenSource();
-        var runner = new EndpointRunner(endpoint, idlePollInterval: TimeSpan.FromMilliseconds(50));
-        var endpointTask = Task.Run(() => runner.RunAsync(EndpointJobs, pieces.Allowlist, cts.Token));
-
         await executor.ExecuteAsync(job, EndpointJobs);
-
-        cts.Cancel();
-        try { await endpointTask; } catch (OperationCanceledException) { }
 
         var states = await CurrentStateReplay.ReplayAsync(plan, job.EventLog);
         var byId = states.ToDictionary(s => s.ActionId);

@@ -233,7 +233,9 @@ and return job status. The endpoint service shall not support arbitrary command 
 
 ### FR-036 — Endpoint trust and optional path restrictions
 
-Each endpoint service shall accept work only from its configured trusted orchestrator/master compatibility pairing mechanism.
+Each endpoint service shall accept work only from its configured trusted orchestrator/master
+compatibility pairing mechanism: signed ready markers for compatibility staged work and signed
+endpoint-work requests for endpoint-symmetric work.
 Optional restricted-path mode may additionally constrain permitted local roots. Jobs failing endpoint
 trust or optional restricted-path policy shall fail before destination I/O.
 
@@ -276,7 +278,9 @@ The system shall still verify the received/staged file by hashing it locally on 
 ### FR-044 — Ready marker protocol
 
 The orchestrator/master compatibility executor shall create a ready marker only after a staged payload has been completely written and closed.
-The endpoint service shall process staged payloads only when a valid ready marker exists.
+The endpoint service shall process compatibility staged payloads only when a valid ready marker exists.
+The endpoint-symmetric service-host path shall use signed endpoint-work requests and endpoint-work
+result artifacts instead of ready markers.
 
 ### FR-045 — Endpoint verification and finalization
 
@@ -465,7 +469,7 @@ artifact locations, and file formats) is `docs/AegisSync-CliReference.md`.
 - **SR-004** — In one-way sync, the authoritative side shall not be modified.
 - **SR-005** — Conflicts shall be surfaced and not silently resolved in two-way mode.
 - **SR-006** — Files that change during scan, hash, or copy shall not be treated as verified.
-- **SR-007** — Endpoint services shall not verify or finalize staged payloads unless a valid ready marker exists.
+- **SR-007** — Endpoint services shall not verify or finalize staged payloads unless the work is authorized by a valid ready marker or signed endpoint-work request.
 - **SR-008** — Endpoint services shall not finalize staged payloads unless destination-side checksum matches expected source checksum.
 - **SR-009** — Suspicious mass-change plans shall be blocked or escalated before execution, including scheduled jobs.
 

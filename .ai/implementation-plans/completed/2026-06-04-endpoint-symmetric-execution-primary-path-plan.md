@@ -10,11 +10,11 @@
 
 ---
 
-Status: Active
+Status: Completed
 Created: 2026-06-04
 Last updated: 2026-06-04
 Owner/context: AegisSync Orchestrator + two Endpoint runtime topology, endpoint-symmetric execution, recovery proof, endpoint work artifacts, service-host wiring, UI/runtime reporting, and documentation alignment
-Plan file: `.ai/implementation-plans/active/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md`
+Plan file: `.ai/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md`
 
 Related docs:
 - `README.md`
@@ -230,7 +230,7 @@ Likely docs/context changes:
 ## Stage 0 - Runner Intake And Baseline Verification
 
 Stage type: Verification / Planning
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -278,12 +278,20 @@ Rollback point:
 - No code changes in this stage.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Source files changed: none.
+- Plan file updated: endpoint-symmetric primary-path plan file, now completed at
+  `.ai/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md`.
+- Baseline summary: `git status --short --untracked-files=all` reported no unrelated work; this was the only active plan. Source inspection confirmed the service host still composes `StagedTransferExecutor` plus `ResumableStagedExecutor`, the endpoint host still drains ready-marker jobs, and `EndpointCoordinatedStagedExecutor` is not yet the default primary submit path.
+- Verification: `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed with 59 tests. `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` initially hit a build-output file lock when run concurrently with the Service suite, then passed when rerun alone with 333 tests.
+- Deviations: Stage 0 verification commands were rerun sequentially after the concurrent build lock.
+- New risks or open questions: none.
+- Next recommended stage: Stage 1 - Durable Dispatch Proof And Preconditioned Recovery.
 
 ## Stage 1 - Durable Dispatch Proof And Preconditioned Recovery
 
 Stage type: Implementation / Verification
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -373,12 +381,33 @@ Rollback point:
 - Revert Stage 1 files only. Compatibility runtime should be unchanged before Stage 2.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Files changed:
+  - `src/AegisSync.Domain/Jobs/JobExecutionDispatchProof.cs`
+  - `src/AegisSync.Domain/Jobs/JobMetadata.cs`
+  - `src/AegisSync.Application/Ports/IJobStore.cs`
+  - `src/AegisSync.Application/Services/MasterPlanSubmissionService.cs`
+  - `src/AegisSync.Application/Services/ResumableStagedExecutor.cs`
+  - `src/AegisSync.Application/Services/MasterJobRecoveryService.cs`
+  - `src/AegisSync.Infrastructure/Jobs/FileSystemJobStore.cs`
+  - `src/AegisSync.Service/Program.cs`
+  - related Application, Infrastructure, Service, and CLI test fakes/fixtures.
+- Implementation summary: added durable `JobExecutionDispatchProof` metadata, persisted it in `job.json`, preserved it across status updates, wrote proof during master submission before `Running`, made `ResumableStagedExecutor` preserve proof overloads, and made recovery fail closed for endpoint-preconditioned execution when durable proof is missing or invalid.
+- TDD evidence: focused tests were added first and initially failed at compile time because `JobExecutionDispatchProof`, `ExecutionDispatchProof`, and `UpdateExecutionDispatchProofAsync` did not exist.
+- Verification:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed with 337 tests.
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false` passed with 110 tests and 1 skipped performance test.
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed with 59 tests.
+  - `dotnet build AegisSync.slnx -nodeReuse:false` passed with 0 warnings and 0 errors.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: added the full solution build because `IJobStore` is shared beyond the three stage verification projects.
+- New risks or open questions: running jobs created before this proof metadata existed will fail closed during preconditioned recovery rather than being redispatched without proof. This matches the stage safety intent but is an operator-visible recovery behavior change.
+- Next recommended stage: Stage 2 - Endpoint Job-Root Routing, after user review/approval of the durable proof and recovery behavior change.
 
 ## Stage 2 - Endpoint Job-Root Routing
 
 Stage type: Implementation / Configuration
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -458,12 +487,33 @@ Rollback point:
 - Revert routing additions while keeping Stage 1 proof changes.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Files changed:
+  - `src/AegisSync.Application/Models/EndpointJobRootMap.cs`
+  - `src/AegisSync.Application/Ports/IMasterControlClient.cs`
+  - `src/AegisSync.Service/Program.cs`
+  - `src/AegisSync.Service/Roles/MasterHostedService.cs`
+  - `src/AegisSync.Service/Http/MasterHttpEndpoints.cs`
+  - `src/AegisSync.Service/Http/MasterSetupEndpoints.cs`
+  - `src/AegisSync.Service/Properties/launchSettings.json`
+  - related Application and Service tests/fixtures.
+- Implementation summary: added validated endpoint-id-to-job-root routing, repeatable `--endpoint-job-root endpointId=path` command-line support, JSON `ServiceHostConfig.EndpointJobRoots`, health exposure via `MasterHealth.EndpointJobRoots`, launch-profile endpoint roots for FIREBIRD and AEGIS, ownership-marker creation for every configured endpoint root, and setup cleanup/preview inclusion for all configured endpoint job roots. The singular `--endpoint-jobs` compatibility path remains intact.
+- TDD evidence: Stage 2 tests were added first and initially failed because the endpoint-root map, service config field, health DTO field, and fixture endpoint roots did not exist.
+- Verification:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed with 342 tests.
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed with 59 tests.
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false` initially hit a shared build-output lock when run concurrently with WPF tests, then passed when rerun alone with 210 tests.
+  - `dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false` passed with 3 tests and 2 skipped UI smoke tests.
+  - `dotnet build AegisSync.slnx -nodeReuse:false` passed with 0 warnings and 0 errors.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: added the Application test project and a full solution build because Stage 2 introduced a new Application model and service contract field.
+- New risks or open questions: none. Endpoint-root routing is now available to later stages, but primary execution is still compatibility staged execution until Stage 3/4 wiring.
+- Next recommended stage: Stage 3 - File-Based Endpoint Execution Work Client.
 
 ## Stage 3 - File-Based Endpoint Execution Work Client
 
 Stage type: Implementation / Infrastructure
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -541,12 +591,26 @@ Rollback point:
 - Revert the new file client and related tests. Stage 1 and 2 can remain.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Files changed:
+  - `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+  - `src/AegisSync.Infrastructure/Endpoint/HmacEndpointWorkTrustService.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Endpoint/FileEndpointExecutionWorkClientTests.cs`
+- Implementation summary: added a durable file-based `IEndpointExecutionWorkClient` that publishes signed source-transfer, destination-verify/finalize, and cancel endpoint-work requests into endpoint-specific `incoming` folders, reads completed/failed/progress artifacts, maps endpoint-work terminal results to execution snapshots, and fails missing endpoint-root routing before writing. HMAC signing now uses the request target endpoint id so one orchestrator-side signer can sign work for both configured endpoints while endpoint-side validation still checks the local endpoint id.
+- TDD evidence: Infrastructure tests were added first and initially failed because `FileEndpointExecutionWorkClient` did not exist.
+- Verification:
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false` passed with 116 tests and 1 skipped performance test.
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed with 342 tests.
+  - `dotnet build AegisSync.slnx -nodeReuse:false` passed with 0 warnings and 0 errors.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: added a full solution build because endpoint work trust signing is shared infrastructure behavior.
+- New risks or open questions: the file client keeps an in-memory submission index to map durable endpoint-work results back to execution snapshots with run/action/source/destination context; the current endpoint-work result artifact does not independently carry that full execution context.
+- Next recommended stage: Stage 4 - Endpoint Work Processor And Runner.
 
 ## Stage 4 - Endpoint Work Processor And Runner
 
 Stage type: Implementation / Endpoint Runtime
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -644,12 +708,37 @@ Rollback point:
 - Revert Stage 4 changes. Previous stages do not require endpoint host behavior changes.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Files changed:
+  - `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+  - `src/AegisSync.Application/Ports/IEndpointWorkArtifactStore.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkService.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkRecoveryService.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkRunner.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkTrust.cs`
+  - `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+  - `src/AegisSync.Service/Program.cs`
+  - `src/AegisSync.Service/Roles/EndpointHostedService.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
+  - `tests/AegisSync.Service.Tests/CurrentServiceTopologyCharacterizationTests.cs`
+- Implementation summary: added endpoint-local durable endpoint-work processing for source transfer, destination verify/finalize, cancellation, progress/result artifacts, failed payload evidence, failed-closed startup recovery for claimed endpoint-work, and an endpoint-work runner. The endpoint host now composes endpoint-work processing plus compatibility ready-marker processing. Endpoint-work request JSON and HMAC canonicalization now include source metadata proof and destination finalization/precondition fields.
+- TDD evidence: endpoint-work processor and recovery tests were added before production code and initially failed until `EndpointWorkService` and `EndpointWorkRecoveryService` were implemented. Service topology tests were updated to require endpoint-work runner composition.
+- Verification:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed with 353 tests.
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false` passed with 116 tests and 1 skipped performance test.
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed with 59 tests.
+  - `dotnet build AegisSync.slnx -nodeReuse:false` passed with 0 warnings and 0 errors.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: endpoint-work request schema gained additional optional fields for source mtime proof and destination finalization/precondition proof because the existing request contract did not safely carry enough information to perform endpoint-local validation.
+- New risks or open questions: no user-input questions. Endpoint-work progress currently records running progress and terminal results, but it does not yet stream fine-grained byte progress during the source copy or destination hash.
+- End-of-stage user action classification: No blocking user action. Continuing automatically to Stage 5 because verification passed and there is no concrete decision point.
+- Next recommended stage: Stage 5 - Make Endpoint-Symmetric Execution Primary In The Orchestrator Service.
 
 ## Stage 5 - Make Endpoint-Symmetric Execution Primary In The Orchestrator Service
 
 Stage type: Implementation / Runtime Topology
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -714,12 +803,30 @@ Rollback point:
 - Switch service composition back to compatibility executor while keeping endpoint-work implementation available.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Files changed:
+  - `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+  - `src/AegisSync.Service/Program.cs`
+  - `src/AegisSync.Service/Roles/MasterHostedService.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Endpoint/FileEndpointExecutionWorkClientTests.cs`
+  - `tests/AegisSync.Service.Tests/CurrentServiceTopologyCharacterizationTests.cs`
+- Implementation summary: the orchestrator/master service now composes `FileEndpointExecutionWorkClient` plus `EndpointCoordinatedStagedExecutor` as the primary executor when both configured endpoint roots (`firebird` and `aegis`) exist. If that mapping is incomplete, the service keeps compatibility staged execution only when the legacy `--endpoint-jobs` root exists; otherwise startup fails with a clear configuration error. Master startup now prints the execution mode and recovery reconciles across configured endpoint roots. The file endpoint work client now treats existing incoming, working, completed, and failed endpoint-work artifacts as durable evidence and avoids overwriting/requeueing deterministic operation IDs after restart.
+- TDD evidence: an Infrastructure regression test first proved duplicate endpoint-work submission could overwrite an existing terminal result, then production publishing was made idempotent. Service topology tests were updated to require endpoint-symmetric primary composition and compatibility staged execution to remain present.
+- Verification:
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed with 59 tests.
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed with 353 tests.
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false` passed with 117 tests and 1 skipped performance test.
+  - `dotnet build AegisSync.slnx -nodeReuse:false` passed with 0 warnings and 0 errors.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: added idempotent publish behavior in the file endpoint work client because deterministic endpoint operation IDs are reused during recovery and must not create duplicate endpoint work after restart.
+- New risks or open questions: no user-input questions. The legacy singular `EndpointJobsFolder` still exists and may point at a compatibility placeholder when endpoint-symmetric execution is active; Stage 6 will make health/UI reporting more explicit.
+- End-of-stage user action classification: No blocking user action. Continuing automatically to Stage 6 because verification passed and there is no concrete decision point.
+- Next recommended stage: Stage 6 - UI, Health, Progress, Reports, And Setup Display Alignment.
 
 ## Stage 6 - UI, Health, Progress, Reports, And Setup Display Alignment
 
 Stage type: Implementation / UI Boundary
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -777,12 +884,33 @@ Rollback point:
 - Revert display changes; service execution remains controlled by Stage 5.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Files changed:
+  - `src/AegisSync.Application/Ports/IMasterControlClient.cs`
+  - `src/AegisSync.Service/Http/MasterHttpEndpoints.cs`
+  - `src/AegisSync.Presentation/ViewModels/SettingsViewModel.cs`
+  - `src/AegisSync.Presentation.Wpf/RuntimeDetailsWindow.xaml`
+  - `tests/AegisSync.Service.Tests/MasterHttpContractTests.cs`
+  - `tests/AegisSync.Service.Tests/MasterHttpHostFixture.cs`
+  - `tests/AegisSync.Presentation.Tests/SettingsViewModelTests.cs`
+  - `tests/AegisSync.Presentation.Wpf.Tests/AegisSyncProcessHarness.cs`
+- Implementation summary: health now reports an explicit `ExecutionMode` (`EndpointSymmetric` or `CompatibilityStaged`) alongside the endpoint job-root map. Settings/runtime details display a formatted execution mode and root map, and the endpoint equivalent launch command lists one endpoint service command per configured endpoint root. The WPF smoke-test harness now launches the service host from the service project output so full UI smoke tests can run against the service with its own dependency set.
+- TDD evidence: Service health and Settings ViewModel tests were updated to require execution mode and endpoint root display before verification. The WPF smoke test exposed a harness packaging issue, which was fixed by using the service project output for service process startup.
+- Verification:
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed with 59 tests.
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false` passed with 210 tests.
+  - `$env:AEGISSYNC_RUN_UI_TESTS='1'; dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false; Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS` passed with 5 tests.
+  - `dotnet build AegisSync.slnx -nodeReuse:false` passed with 0 warnings and 0 errors.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: fixed the WPF smoke-test harness service path after the full smoke tests failed before UI execution because the service apphost was launched from an incomplete test output folder.
+- New risks or open questions: no user-input questions. The New Job wizard still submits the singular endpoint jobs folder for compatibility; endpoint-symmetric routing is determined by the orchestrator service composition.
+- End-of-stage user action classification: No blocking user action. Continuing automatically to Stage 7 because verification passed and there is no concrete decision point.
+- Next recommended stage: Stage 7 - Documentation Refresh.
 
 ## Stage 7 - Documentation Refresh
 
 Stage type: Documentation
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -836,12 +964,35 @@ Rollback point:
 - Revert docs only.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Files changed:
+  - `README.md`
+  - `docs/PROJECT-GUIDE.md`
+  - `docs/AegisSync-SystemArchitecture.md`
+  - `docs/AegisSync-CliReference.md`
+  - `docs/AegisSync-Design.md`
+  - `docs/AegisSync-Requirements.md`
+  - `docs/AegisSync-SafetyRequirements.md`
+  - `docs/AegisSync-BusinessRules.md`
+  - `docs/AegisSync-ImplementationPlan.md`
+  - `.ai/context/architecture.md`
+  - `.ai/context/decisions.md`
+  - `.ai/context/progress.md`
+  - `.ai/context/HANDOFF.md`
+- Documentation summary: updated current-status, topology, safety, CLI, and AI-context wording so endpoint-symmetric service-host execution is described as primary when both `firebird` and `aegis` endpoint job roots are configured, while ready-marker staged execution remains a compatibility path. Documentation now distinguishes compatibility ready-marker authorization from signed endpoint-work authorization and result evidence.
+- Verification:
+  - `rg -n "service host still composes|primary submit path still|Full default use|still composes the compatibility|still uses the compatibility|currently retains the compatibility|not implemented.*endpoint-symmetric|Endpoint-symmetric execution contracts and focused tests exist|Staged payloads are not trusted until|process staged payloads without ready markers" README.md docs .ai\context` returned no matches.
+  - `rg -n "endpoint-symmetric|compatibility staged|ready marker|endpoint job-root|EndpointJobsFolder|master compatibility" README.md docs .ai\context` returned expected current, compatibility, and historical references.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: refreshed additional formal docs and context files beyond the minimum list because the terminology updates touched safety and requirements language.
+- New risks or open questions: no user-input questions.
+- End-of-stage user action classification: No blocking user action. Continuing automatically to Stage 8 because docs align with implemented behavior and there is no concrete decision point.
+- Next recommended stage: Stage 8 - Focused Code Review.
 
 ## Stage 8 - Focused Code Review
 
 Stage type: Review
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -877,12 +1028,32 @@ git diff --check
 ```
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Files changed during review fixes:
+  - `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkService.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/StagedTransferEndToEndTests.cs`
+- Review summary: focused code review covered endpoint-work authorization, endpoint-local path checks, source metadata/checksum proof, destination checksum/finalization gates, failed payload evidence, durable dispatch proof recovery, compatibility ready-marker behavior, WPF boundary preservation, and changed tests.
+- Findings and fixes:
+  - Fixed a source-transfer endpoint-work safety gap: source work validated the source path but did not require/validate that the staged payload path lived under the destination-volume staging root derived from the final destination. Source-transfer endpoint-work requests now require `DestinationPath`, and `EndpointWorkService` rejects staged payload paths outside that expected staging root before copying.
+  - Fixed a flaky compatibility staged-transfer test: the test corrupted a staged payload after the ready marker had already been published while an endpoint runner was draining concurrently, so the endpoint could finalize before corruption. The test now processes exactly one marker synchronously after the corruption hook, preserving the intended ordering.
+- Verification:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed with 354 tests.
+  - `dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false` passed with 81 tests.
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --filter "FullyQualifiedName~StagedTransferEndToEndTests.RealFS_PartialFailure_HashMismatchAndAllowlistRejection_Contained" -nodeReuse:false` passed with 1 test.
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false` passed with 117 tests and 1 skipped performance test.
+  - `dotnet test AegisSync.slnx -nodeReuse:false` passed with Domain 81, Application 354, Infrastructure 117 plus 1 skipped performance test, Presentation 210, WPF 3 plus 2 skipped UI-smoke tests, and Service 59.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: entered narrow fix mode during code review because the review found a concrete safety invariant violation and the user had asked the runner to continue until a real decision point.
+- New risks or open questions: no user-input questions. Future bounded/parallel execution should revisit the file endpoint work client's in-memory operation map and synchronization assumptions.
+- End-of-stage user action classification: No blocking user action. Continuing automatically to Stage 9 because review findings were fixed and verification passed.
+- Next recommended stage: Stage 9 - Architecture Review And Plan Closure.
 
 ## Stage 9 - Architecture Review And Plan Closure
 
 Stage type: Review / Closure
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -923,7 +1094,29 @@ Closure steps:
 3. Summarize remaining follow-up work, if any.
 
 Completion log:
-- Pending.
+- Completed on 2026-06-04.
+- Architecture verdict: Pass. The solution is now architecturally coherent for the intended Orchestrator + two Endpoint primary path.
+- Architecture strengths:
+  - Project references still preserve the intended dependency direction: Domain has no project dependencies, Application depends on Domain, Infrastructure depends on Application + Domain, Presentation depends on Application + Domain, and executable hosts compose the concrete implementations.
+  - Service-host composition now makes endpoint-symmetric execution primary when both endpoint roots are configured, while compatibility ready-marker execution remains explicit and bounded.
+  - The Orchestrator owns policy, safety gates, durable job state, recovery, and reporting; endpoint services own endpoint-local authorization, path checks, source work, destination verification/finalization, failed payload evidence, and endpoint-work result artifacts.
+  - Durable endpoint-work requests/results and dispatch proof are inspectable JSON artifacts, and recovery fails closed rather than inventing missing endpoint proof.
+  - WPF remains a control and observation surface through Application/HTTP contracts; it does not coordinate endpoint execution directly.
+  - Documentation and AI context now agree with the implemented runtime topology.
+- Findings:
+  - No blocking architecture findings.
+  - Non-blocking follow-up: future bounded/parallel endpoint execution should revisit `FileEndpointExecutionWorkClient`'s in-memory operation map and synchronization assumptions before multiple actions can run concurrently.
+  - Non-blocking follow-up: `master` names remain in accepted compatibility aliases and class names. This is documented debt, not a current boundary violation.
+  - Non-blocking follow-up: the New Job wizard still carries the singular compatibility endpoint jobs folder in its submit surface while service composition determines endpoint-symmetric routing. Runtime display now makes the active mode clear; a later UI/config cleanup can remove the compatibility bias when aliases are retired.
+- Verification:
+  - `rg -n "<ProjectReference|<TargetFramework|<UseWPF|<Nullable" src tests -g "*.csproj"` confirmed project-reference direction matches the layered architecture rules.
+  - `rg -n "using AegisSync\.Infrastructure|using AegisSync\.Presentation|using System\.Text\.Json|File\.|Directory\.|Path\.|Json|Wpf|Windows" src\AegisSync.Domain src\AegisSync.Application` found no Domain infrastructure/UI dependencies; Application path usage remains in Application-owned path policy, staging, and artifact-layout abstractions.
+  - `dotnet build AegisSync.slnx -nodeReuse:false` passed with 0 warnings and 0 errors.
+  - `dotnet test AegisSync.slnx -nodeReuse:false` passed with Domain 81, Application 354, Infrastructure 117 plus 1 skipped performance test, Presentation 210, WPF 3 plus 2 skipped UI-smoke tests, and Service 59.
+  - `git diff --check` passed; it emitted only CRLF normalization warnings for modified files.
+- Deviations: during Stage 8 review, fixed one endpoint-work safety invariant and one compatibility test race before Stage 9 closure.
+- New risks or open questions: no user-input questions.
+- End-of-stage user action classification: No blocking user action. Plan is ready to move from active to completed.
 
 ## Overall Verification Strategy
 

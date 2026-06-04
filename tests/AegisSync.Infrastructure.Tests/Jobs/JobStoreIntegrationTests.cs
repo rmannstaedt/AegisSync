@@ -192,6 +192,28 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task UpdateExecutionDispatchProof_PersistsProofAndStatusUpdatesPreserveIt()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-dispatch-proof"));
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = "proof-smoke-dispatch",
+            CreatedAt = new DateTimeOffset(2026, 6, 4, 12, 0, 0, TimeSpan.Zero),
+            DestinationSpaceProofSatisfied = true,
+            PlanSafetyProofSatisfied = true,
+            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind
+        };
+
+        await store.UpdateExecutionDispatchProofAsync(job, proof);
+        await store.UpdateStatusAsync(job, JobStatus.Running);
+
+        var loaded = await store.LoadJobAsync("smoke-dispatch-proof");
+        Assert.Equal(JobStatus.Running, loaded.Metadata.Status);
+        Assert.Equal(proof, loaded.Metadata.ExecutionDispatchProof);
+    }
+
+    [Fact]
     public async Task CreateJob_UnsafeRunIdCandidate_Throws()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());

@@ -618,16 +618,23 @@ public sealed class MasterEngineHttpContractTests
 
         var queued = Path.Combine(host.SubmitFolder, "queued.submit.json");
         var profile = Path.Combine(host.ProfilesFolder, "photos.profile.json");
+        var firebirdIncoming = Path.Combine(host.EndpointJobRoots["firebird"], "incoming", "source.ready.json");
         await File.WriteAllTextAsync(queued, "{}");
         await File.WriteAllTextAsync(profile, "{}");
+        Directory.CreateDirectory(Path.GetDirectoryName(firebirdIncoming)!);
+        await File.WriteAllTextAsync(firebirdIncoming, "{}");
 
         var preview = await client.PreviewClearAllDataAsync();
 
         var entries = preview.Paths.SelectMany(p => p.Entries).Select(e => e.Path).ToArray();
         Assert.Contains(queued, entries);
         Assert.Contains(profile, entries);
+        Assert.Contains(firebirdIncoming, entries);
+        Assert.Contains(preview.Paths, p => p.Name == "Endpoint jobs (firebird)" && p.Kind == "EndpointJobsRoot");
+        Assert.Contains(preview.Paths, p => p.Name == "Endpoint jobs (aegis)" && p.Kind == "EndpointJobsRoot");
         Assert.True(File.Exists(queued));
         Assert.True(File.Exists(profile));
+        Assert.True(File.Exists(firebirdIncoming));
     }
 
     [Fact]

@@ -107,11 +107,29 @@ public sealed class FileSystemJobStore : IJobStore
         JobStatus status,
         CancellationToken cancellationToken = default)
     {
-        var updated = job.Metadata with { Status = status, LastUpdatedAt = _clock.UtcNow };
+        var current = await ReadJobJsonAsync(job.JobFolder, cancellationToken);
+        var updated = current with { Status = status, LastUpdatedAt = _clock.UtcNow };
         await WriteJobJsonAsync(job.JobFolder, updated, cancellationToken);
         // JobHandle.Metadata is init-only; callers that need the fresh value should reload.
         // We don't mutate the in-memory record on purpose — recovery and status callers
         // always read job.json directly.
+    }
+
+    public async Task UpdateExecutionDispatchProofAsync(
+        JobHandle job,
+        JobExecutionDispatchProof proof,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(proof);
+        proof.Validate();
+
+        var current = await ReadJobJsonAsync(job.JobFolder, cancellationToken);
+        var updated = current with
+        {
+            ExecutionDispatchProof = proof,
+            LastUpdatedAt = _clock.UtcNow
+        };
+        await WriteJobJsonAsync(job.JobFolder, updated, cancellationToken);
     }
 
     public async Task WriteCurrentStateAsync(
@@ -190,7 +208,17 @@ public sealed class FileSystemJobStore : IJobStore
             profileId = metadata.ProfileId,
             displayName = metadata.DisplayName,
             status = metadata.Status.ToString(),
-            lastUpdatedAt = metadata.LastUpdatedAt
+            lastUpdatedAt = metadata.LastUpdatedAt,
+            executionDispatchProof = metadata.ExecutionDispatchProof is null
+                ? null
+                : new
+                {
+                    proofId = metadata.ExecutionDispatchProof.ProofId,
+                    createdAt = metadata.ExecutionDispatchProof.CreatedAt,
+                    destinationSpaceProofSatisfied = metadata.ExecutionDispatchProof.DestinationSpaceProofSatisfied,
+                    planSafetyProofSatisfied = metadata.ExecutionDispatchProof.PlanSafetyProofSatisfied,
+                    executorKind = metadata.ExecutionDispatchProof.ExecutorKind
+                }
         };
         var path = Path.Combine(jobFolder, "job.json");
         var tempPath = Path.Combine(jobFolder, $".job.{Guid.NewGuid():N}.tmp");
@@ -257,7 +285,28 @@ public sealed class FileSystemJobStore : IJobStore
                 ? Enum.Parse<JobStatus>(st.GetString()!, ignoreCase: true)
                 : JobStatus.Created,
             LastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
-                ? lu.GetDateTimeOffset() : null
+                ? lu.GetDateTimeOffset() : null,
+            ExecutionDispatchProof = ReadExecutionDispatchProof(root)
         };
+    }
+
+    private static JobExecutionDispatchProof? ReadExecutionDispatchProof(JsonElement root)
+    {
+        if (!root.TryGetProperty("executionDispatchProof", out var proofElement) ||
+            proofElement.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+            return null;
+
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = proofElement.GetProperty("proofId").GetString()!,
+            CreatedAt = proofElement.GetProperty("createdAt").GetDateTimeOffset(),
+            DestinationSpaceProofSatisfied = proofElement.GetProperty("destinationSpaceProofSatisfied").GetBoolean(),
+            PlanSafetyProofSatisfied = proofElement.GetProperty("planSafetyProofSatisfied").GetBoolean(),
+            ExecutorKind = proofElement.TryGetProperty("executorKind", out var kind) && kind.ValueKind == JsonValueKind.String
+                ? kind.GetString()
+                : null
+        };
+
+        return proof.Validate();
     }
 }

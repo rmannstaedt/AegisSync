@@ -26,6 +26,7 @@ public sealed class MasterRecoveryIntegrationTests : IDisposable
 
         var plan = SimplePlan("run-1", _dir.Root);
         var job = await jobStore.CreateJobAsync(plan);
+        await jobStore.UpdateExecutionDispatchProofAsync(job, DispatchProof("run-1"));
         await jobStore.UpdateStatusAsync(job, JobStatus.Running);
 
         // Simulate "master started copying, then died before staging finished" — append a
@@ -64,6 +65,7 @@ public sealed class MasterRecoveryIntegrationTests : IDisposable
         var reconciliation = new MasterJobReconciliationService(resultReader, abandonedReader, clock);
         var recovery = new MasterJobRecoveryService(
             jobStore, executor, reconciliation,
+            clock,
             new ReportBuilder(clock),
             new MarkdownReportWriter(),
             new JsonReportWriter());
@@ -102,6 +104,7 @@ public sealed class MasterRecoveryIntegrationTests : IDisposable
         var jobStore = new FileSystemJobStore(jobsRoot, clock);
         var plan = SimplePlan("run-2", _dir.Root);
         var job = await jobStore.CreateJobAsync(plan);
+        await jobStore.UpdateExecutionDispatchProofAsync(job, DispatchProof("run-2"));
         await jobStore.UpdateStatusAsync(job, JobStatus.Running);
 
         var fs = new SystemFileSystem();
@@ -114,6 +117,7 @@ public sealed class MasterRecoveryIntegrationTests : IDisposable
         var reconciliation = new MasterJobReconciliationService(resultReader, abandonedReader, clock);
         var recovery = new MasterJobRecoveryService(
             jobStore, executor, reconciliation,
+            clock,
             new ReportBuilder(clock),
             new MarkdownReportWriter(),
             new JsonReportWriter());
@@ -154,5 +158,14 @@ public sealed class MasterRecoveryIntegrationTests : IDisposable
                 ExpectedChecksum = "abc"
             }
         ]
+    };
+
+    private static JobExecutionDispatchProof DispatchProof(string runId) => new()
+    {
+        ProofId = "test-proof-" + runId,
+        CreatedAt = new DateTimeOffset(2026, 6, 4, 12, 0, 0, TimeSpan.Zero),
+        DestinationSpaceProofSatisfied = true,
+        PlanSafetyProofSatisfied = true,
+        ExecutorKind = JobExecutionDispatchProof.CompatibilityExecutorKind
     };
 }

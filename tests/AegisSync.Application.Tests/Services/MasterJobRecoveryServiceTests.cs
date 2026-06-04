@@ -82,6 +82,7 @@ public sealed class MasterJobRecoveryServiceTests
             store,
             executor,
             reconcile,
+            new FakeClock(Now),
             new ReportBuilder(new FakeClock(Now)),
             new RecoveryFakeMarkdownReportWriter(),
             new RecoveryFakeJsonReportWriter());
@@ -121,6 +122,7 @@ public sealed class MasterJobRecoveryServiceTests
             store,
             executor,
             reconcile,
+            new FakeClock(Now),
             new ReportBuilder(new FakeClock(Now)),
             new RecoveryFakeMarkdownReportWriter(),
             new RecoveryFakeJsonReportWriter());
@@ -147,6 +149,55 @@ public sealed class MasterJobRecoveryServiceTests
         Assert.Contains("report.json", store.ReportsFor("run-1").Keys);
     }
 
+    [Fact]
+    public async Task RecoverAsync_PreconditionedExecutorWithoutDurableDispatchProof_FailsClosed()
+    {
+        var store = new InMemoryJobStore();
+        var job = await store.SeedJobAsync("run-proofless", JobStatus.Running, "act-0001");
+        var executor = new PreconditionedRecoveryExecutor();
+        var svc = BuildRecovery(store, executor);
+
+        var report = await svc.RecoverAsync(Jobs);
+
+        var recovered = Assert.Single(report.Jobs);
+        Assert.Equal(RecoveryOutcome.ExecuteFailed, recovered.Outcome);
+        Assert.Contains("dispatch proof", recovered.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(executor.WasInvoked);
+        Assert.Equal([JobStatus.Failed], store.StatusTransitionsFor(job.RunId));
+        Assert.Contains("report.md", store.ReportsFor(job.RunId).Keys);
+        Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
+        Assert.Contains(((FakeActionEventLog)job.EventLog).Events, e =>
+            e.ToState == ActionState.Failed &&
+            (e.Message ?? "").Contains("dispatch proof", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public async Task RecoverAsync_PreconditionedExecutorWithDurableDispatchProof_UsesProofOverload()
+    {
+        var store = new InMemoryJobStore();
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = "proof-run-1",
+            CreatedAt = Now,
+            DestinationSpaceProofSatisfied = true,
+            PlanSafetyProofSatisfied = true
+        };
+        var job = await store.SeedJobAsync("run-proofed", JobStatus.Running, proof, "act-0001");
+        var executor = new PreconditionedRecoveryExecutor();
+        var svc = BuildRecovery(store, executor);
+
+        var report = await svc.RecoverAsync(Jobs);
+
+        var recovered = Assert.Single(report.Jobs);
+        Assert.Equal(RecoveryOutcome.Completed, recovered.Outcome);
+        Assert.False(executor.CalledWithoutProof);
+        Assert.Equal(job.RunId, executor.RunId);
+        Assert.Equal(proof.ProofId, executor.DispatchPreconditions?.ProofId);
+        Assert.True(executor.DispatchPreconditions?.DestinationSpaceProofSatisfied);
+        Assert.True(executor.DispatchPreconditions?.PlanSafetyProofSatisfied);
+        Assert.Equal([JobStatus.Completed], store.StatusTransitionsFor(job.RunId));
+    }
+
     private static MasterJobRecoveryService BuildRecovery(
         InMemoryJobStore store,
         IStagedPlanExecutor executor) =>
@@ -157,6 +208,7 @@ public sealed class MasterJobRecoveryServiceTests
                 new FakeEndpointResultReader(new FakeEndpointResultWriter()),
                 new FakeAbandonedRecordReader(),
                 new FakeClock(Now)),
+            new FakeClock(Now),
             new ReportBuilder(new FakeClock(Now)),
             new RecoveryFakeMarkdownReportWriter(),
             new RecoveryFakeJsonReportWriter());
@@ -178,6 +230,43 @@ public sealed class MasterJobRecoveryServiceTests
             throw new OperationCanceledException("Cancelled via control channel.");
     }
 
+    private sealed class PreconditionedRecoveryExecutor : IEndpointPreconditionedStagedPlanExecutor
+    {
+        public string? RunId { get; private set; }
+        public bool WasInvoked { get; private set; }
+        public bool CalledWithoutProof { get; private set; }
+        public EndpointExecutionDispatchPreconditions? DispatchPreconditions { get; private set; }
+
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        {
+            WasInvoked = true;
+            CalledWithoutProof = true;
+            return Task.CompletedTask;
+        }
+
+        public async Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            EndpointExecutionDispatchPreconditions dispatchPreconditions,
+            CancellationToken cancellationToken = default)
+        {
+            WasInvoked = true;
+            RunId = job.RunId;
+            DispatchPreconditions = dispatchPreconditions;
+            foreach (var action in job.Plan.Actions)
+            {
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId,
+                    Timestamp = Now,
+                    FromState = ActionState.Approved,
+                    ToState = ActionState.Finalized,
+                    Message = "Recovered with durable dispatch proof."
+                }, cancellationToken);
+            }
+        }
+    }
+
     private sealed class RecoveryFakeMarkdownReportWriter : IMarkdownReportWriter
     {
         public string Render(RunReport report) => "md";
@@ -195,7 +284,17 @@ public sealed class MasterJobRecoveryServiceTests
         private readonly Dictionary<string, List<JobStatus>> _transitions = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Dictionary<string, string>> _reports = new(StringComparer.OrdinalIgnoreCase);
 
-        public Task<JobHandle> SeedJobAsync(string runId, JobStatus status, params string[] actionIds)
+        public Task<JobHandle> SeedJobAsync(
+            string runId,
+            JobStatus status,
+            params string[] actionIds) =>
+            SeedJobAsync(runId, status, dispatchProof: null, actionIds);
+
+        public Task<JobHandle> SeedJobAsync(
+            string runId,
+            JobStatus status,
+            JobExecutionDispatchProof? dispatchProof,
+            params string[] actionIds)
         {
             var plan = new SyncPlan
             {
@@ -217,7 +316,13 @@ public sealed class MasterJobRecoveryServiceTests
             {
                 RunId = runId,
                 JobFolder = @"C:\Jobs\" + runId,
-                Metadata = new JobMetadata { RunId = runId, CreatedAt = Now, Status = status },
+                Metadata = new JobMetadata
+                {
+                    RunId = runId,
+                    CreatedAt = Now,
+                    Status = status,
+                    ExecutionDispatchProof = dispatchProof
+                },
                 Plan = plan,
                 EventLog = new FakeActionEventLog()
             };
@@ -260,6 +365,22 @@ public sealed class MasterJobRecoveryServiceTests
                 _transitions[job.RunId] = list;
             }
             list.Add(status);
+            return Task.CompletedTask;
+        }
+
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default)
+        {
+            _jobs[job.RunId] = new JobHandle
+            {
+                RunId = job.RunId,
+                JobFolder = job.JobFolder,
+                Metadata = job.Metadata with { ExecutionDispatchProof = proof },
+                Plan = job.Plan,
+                EventLog = job.EventLog
+            };
             return Task.CompletedTask;
         }
 

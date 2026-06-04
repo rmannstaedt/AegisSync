@@ -163,6 +163,12 @@
                                  AutomationProperties.AutomationId="RuntimeDetails.DeepVerificationRoot"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
                                  Text="{Binding RuntimeDeepVerificationRoot}" />
+
+                        <TextBlock Grid.Row="9" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Execution mode" />
+                        <TextBox Grid.Row="9" Grid.Column="1"
+                                 AutomationProperties.AutomationId="RuntimeDetails.ExecutionMode"
+                                 Style="{StaticResource RuntimeTextBoxStyle}"
+                                 Text="{Binding RuntimeExecutionMode}" />
                     </Grid>
                 </GroupBox>
 
@@ -173,6 +179,7 @@
                             <ColumnDefinition Width="*" />
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
@@ -251,6 +258,12 @@
                                  AutomationProperties.AutomationId="RuntimeDetails.DestinationStagingRoot"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
                                  Text="{Binding RuntimeDestinationStagingRoot}" />
+
+                        <TextBlock Grid.Row="11" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Root map" />
+                        <TextBox Grid.Row="11" Grid.Column="1"
+                                 AutomationProperties.AutomationId="RuntimeDetails.EndpointJobRoots"
+                                 Style="{StaticResource RuntimeMultilineTextBoxStyle}"
+                                 Text="{Binding RuntimeEndpointJobRoots}" />
                     </Grid>
                 </GroupBox>
             </StackPanel>

@@ -594,7 +594,11 @@ public static class MasterHttpEndpoints
         ProfilesFolder: options.ProfilesFolder,
         ScratchFolder: workspace.ResolveScratchFolder(),
         DeepVerificationRoot: workspace.ResolveDeepVerificationRoot(),
-        Configuration: configuration.GetSnapshot()));
+        EndpointJobRoots: options.EndpointJobRoots.RootsByEndpointId,
+        Configuration: configuration.GetSnapshot(),
+        ExecutionMode: options.EndpointSymmetricExecutionActive
+            ? "EndpointSymmetric"
+            : "CompatibilityStaged"));
 
     private static async Task<IResult> ControlJobGroupAsync(
         string groupId,
