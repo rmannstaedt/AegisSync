@@ -1,6 +1,7 @@
 <UserControl x:Class="AegisSync.Presentation.Wpf.Views.NewJobView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:behaviors="clr-namespace:AegisSync.Presentation.Wpf.Behaviors"
              xmlns:converters="clr-namespace:AegisSync.Presentation.Wpf.Converters"
              xmlns:p="clr-namespace:AegisSync.Presentation;assembly=AegisSync.Presentation"
              xmlns:views="clr-namespace:AegisSync.Presentation.Wpf.Views">
@@ -227,6 +228,16 @@
                     <TextBlock Grid.Row="0" Text="Step 1 — Prepare run" FontWeight="Bold" Margin="0,0,0,10" />
 
                     <GroupBox Grid.Row="1" Header="Preflight checks" Margin="0,0,0,12">
+                        <GroupBox.Style>
+                            <Style TargetType="GroupBox">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowPreflightChecksPanel}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </GroupBox.Style>
                         <Grid DataContext="{Binding PreflightStep}" Margin="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -334,7 +345,17 @@
                         </Grid>
                     </GroupBox>
 
-                    <GroupBox Grid.Row="2" Header="Build review plan" Margin="0,0,0,12">
+                    <GroupBox Grid.Row="2" Header="Build review plan" Margin="0,0,0,12" MinHeight="252">
+                        <GroupBox.Style>
+                            <Style TargetType="GroupBox">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowBuildReviewPlanPanel}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </GroupBox.Style>
                         <Grid DataContext="{Binding CompareStep}" Margin="8">
                             <Grid.RowDefinitions>
                                 <RowDefinition Height="Auto" />
@@ -359,6 +380,9 @@
                                         <Setter Property="Visibility" Value="Visible" />
                                         <Style.Triggers>
                                             <DataTrigger Binding="{Binding HasErrorMessage}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ShowLiveProgressDetails}" Value="False">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding DataContext.HasPreparedPlanResult, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
@@ -388,8 +412,11 @@
                             <StackPanel Grid.Row="3" Margin="0,8,0,0">
                                 <StackPanel.Style>
                                     <Style TargetType="StackPanel">
-                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Setter Property="Visibility" Value="Collapsed" />
                                         <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowLiveProgressDetails}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding HasErrorMessage}" Value="True">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                             </DataTrigger>
@@ -399,15 +426,43 @@
                                         </Style.Triggers>
                                     </Style>
                                 </StackPanel.Style>
+                                <TextBlock Foreground="#57606A"
+                                           Margin="0,0,0,8"
+                                           TextWrapping="Wrap">
+                                    <Run Text="These numbers are scan progress, not the final review plan." />
+                                    <LineBreak />
+                                    <Run Text="Step 2 will show the actual copy/overwrite/verify actions after AegisSync has finished scanning and comparing." />
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShowLiveProgressDetails}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <ProgressBar Height="12"
-                                             IsIndeterminate="{Binding ShowLiveProgress}"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="0"
+                                             behaviors:AnimatedProgressBar.TargetValue="{Binding LiveProgressValue}"
+                                             behaviors:AnimatedProgressBar.AnimationDurationMilliseconds="1200"
+                                             behaviors:AnimatedProgressBar.ResetToMinimumWhenHidden="True"
+                                             IsIndeterminate="{Binding IsLiveProgressIndeterminate}"
+                                             HorizontalAlignment="Stretch"
                                              Margin="0,0,0,8">
                                     <ProgressBar.Style>
                                         <Style TargetType="ProgressBar">
                                             <Setter Property="Visibility" Value="Collapsed" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ShowLiveProgress}" Value="True">
+                                                <DataTrigger Binding="{Binding ShowLiveProgressDetails}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding IsLiveProgressIndeterminate}" Value="True">
+                                                    <Setter Property="Width" Value="160" />
+                                                    <Setter Property="HorizontalAlignment" Value="Left" />
                                                 </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
@@ -415,17 +470,13 @@
                                 </ProgressBar>
                                 <TextBlock Foreground="#57606A"
                                            Margin="0,0,0,6"
+                                           Text="The discovered scan workload can grow while folders are still being walked."
                                            TextWrapping="Wrap">
-                                    <Run Text="These numbers are scan progress, not the final review plan." />
-                                    <LineBreak />
-                                    <Run Text="Step 2 will show the actual copy/overwrite/verify actions after AegisSync has finished scanning and comparing." />
-                                    <LineBreak />
-                                    <Run Text="The discovered scan workload can grow while folders are still being walked." />
                                     <TextBlock.Style>
                                         <Style TargetType="TextBlock">
                                             <Setter Property="Visibility" Value="Collapsed" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding ShowLiveProgress}" Value="True">
+                                                <DataTrigger Binding="{Binding ShowScanWorkloadGrowthHint}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -461,7 +512,7 @@
                                     </TextBlock.Style>
                                 </TextBlock>
                                 <TextBlock Text="{Binding CurrentItemText}"
-                                           Foreground="#0969DA"
+                                           Foreground="#57606A"
                                            Margin="0,3,0,0"
                                            TextWrapping="Wrap">
                                     <TextBlock.Style>
@@ -475,10 +526,6 @@
                                         </Style>
                                     </TextBlock.Style>
                                 </TextBlock>
-                                <TextBlock Text="{Binding LeftManifest.FileCount, StringFormat='Left manifest files: {0}', TargetNullValue='Left scan pending...'}"
-                                           Margin="0,8,0,0" />
-                                <TextBlock Text="{Binding RightManifest.FileCount, StringFormat='Right manifest files: {0}', TargetNullValue='Right scan pending...'}" />
-                                <TextBlock Text="{Binding PlanResult.TotalActions, StringFormat='Plan actions: {0}', TargetNullValue='Plan pending...'}" />
                             </StackPanel>
 
                             <Border Grid.Row="3"
@@ -534,7 +581,7 @@
                             <Style TargetType="Border">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasWizardStatus}" Value="True">
+                                    <DataTrigger Binding="{Binding ShowPrepareWizardStatusPanel}" Value="True">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -967,6 +1014,22 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Grid>
+                                            <Border x:Name="ExecutionStatePanel"
+                                                    HorizontalAlignment="Center"
+                                                    MinWidth="62"
+                                                    Padding="6,2"
+                                                    CornerRadius="2"
+                                                    Background="#EEF0F2"
+                                                    BorderBrush="#D0D7DE"
+                                                    BorderThickness="1"
+                                                    Visibility="Collapsed"
+                                                    ToolTip="{Binding ExecutionToolTip}">
+                                                <TextBlock Text="{Binding ExecutionStateText}"
+                                                           FontSize="12"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="#24292F"
+                                                           TextAlignment="Center" />
+                                            </Border>
                                             <StackPanel x:Name="ActionPanel"
                                                         Orientation="Horizontal"
                                                         HorizontalAlignment="Center"
@@ -1018,6 +1081,26 @@
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
                                                 <Setter TargetName="ActionPanel" Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding HasExecutionState}" Value="True">
+                                                <Setter TargetName="ActionPanel" Property="Visibility" Value="Collapsed" />
+                                                <Setter TargetName="ExecutionStatePanel" Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Active">
+                                                <Setter TargetName="ExecutionStatePanel" Property="Background" Value="#DDFBE7" />
+                                                <Setter TargetName="ExecutionStatePanel" Property="BorderBrush" Value="#7CE38B" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Done">
+                                                <Setter TargetName="ExecutionStatePanel" Property="Background" Value="#B9F4CC" />
+                                                <Setter TargetName="ExecutionStatePanel" Property="BorderBrush" Value="#4AC26B" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Error">
+                                                <Setter TargetName="ExecutionStatePanel" Property="Background" Value="#FFEBE9" />
+                                                <Setter TargetName="ExecutionStatePanel" Property="BorderBrush" Value="#FF8182" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Muted">
+                                                <Setter TargetName="ExecutionStatePanel" Property="Background" Value="#F6F8FA" />
+                                                <Setter TargetName="ExecutionStatePanel" Property="BorderBrush" Value="#D0D7DE" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CopyNew">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />

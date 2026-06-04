@@ -44,7 +44,9 @@ public sealed class WizardEngineService
         _fileSystem.EnsureDirectory(scratch);
 
         var ts = _clock.UtcNow.ToString("yyyyMMddTHHmmssfff");
-        var manifestPath = Path.Combine(scratch, $"{ts}-{MakeSafeFileSegment(request.Folder)}.manifest.jsonl");
+        var manifestPath = Path.Combine(
+            scratch,
+            $"{ts}-{MakeSafeFileSegment(request.Folder)}-{NewScratchArtifactId()}.manifest.jsonl");
 
         if (!_fileSystem.DirectoryExists(request.Folder))
         {
@@ -133,7 +135,7 @@ public sealed class WizardEngineService
         var scratch = workspace.ResolveScratchFolder();
         _fileSystem.EnsureDirectory(scratch);
         var ts = _clock.UtcNow.ToString("yyyyMMddTHHmmssfff");
-        var planPath = Path.Combine(scratch, $"{ts}-{plan.RunIdCandidate}.plan.json");
+        var planPath = Path.Combine(scratch, $"{ts}-{plan.RunIdCandidate}-{NewScratchArtifactId()}.plan.json");
         await _planWriter.WriteAsync(plan, planPath, cancellationToken);
 
         return SyncPlanDtoMapper.ToDto(plan, planPath);
@@ -287,6 +289,8 @@ public sealed class WizardEngineService
             stem = stem.Replace(ch, '_');
         return stem.Length > 32 ? stem[..32] : stem;
     }
+
+    private static string NewScratchArtifactId() => Guid.NewGuid().ToString("N")[..12];
 
     private static SyncPlan ApplyApprovals(SyncPlan plan, PlanApprovalRequestDto request)
     {

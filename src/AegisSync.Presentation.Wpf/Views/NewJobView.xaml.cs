@@ -45,7 +45,8 @@ public partial class NewJobView : UserControl
     private async void OnRunProgressTimerTick(object? sender, EventArgs e)
     {
         if (_isRefreshingRunProgress ||
-            DataContext is not NewJobWizardViewModel { CurrentStep: WizardStep.Submit, RunDetails.HasRunId: true } vm)
+            DataContext is not NewJobWizardViewModel vm ||
+            (vm.CurrentStep != WizardStep.Submit && !vm.CanRefreshReviewedRunExecution))
         {
             return;
         }
@@ -53,11 +54,14 @@ public partial class NewJobView : UserControl
         _isRefreshingRunProgress = true;
         try
         {
-            await vm.RunDetails.RefreshAsync();
+            if (vm.CanRefreshReviewedRunExecution)
+                await vm.RefreshReviewedRunExecutionAsync();
+            else if (vm.RunDetails.HasRunId)
+                await vm.RunDetails.RefreshAsync();
         }
         catch
         {
-            // Refresh errors are exposed through RunDetails.ErrorMessage.
+            // Refresh errors are exposed through the relevant view model on the next explicit refresh.
         }
         finally
         {

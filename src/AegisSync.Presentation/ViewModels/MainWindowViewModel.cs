@@ -44,11 +44,28 @@ public partial class MainWindowViewModel : ObservableObject
         NewJob.PropertyChanged += OnNewJobPropertyChanged;
         JobDetails.RunAgainRequested += OnRunAgainRequested;
         JobsList.ReviewPlanRequested += OnReviewPlanRequested;
+        JobsList.RunDetailsRequested += OnRunDetailsRequested;
         Settings.DataCleared += OnDataCleared;
         Settings.ConfigurationChanged += OnConfigurationChanged;
     }
 
     public bool ShowShellChrome => CurrentPage != AppPage.NewJob || !NewJob.UseFocusedRunShell;
+    public bool ShouldNavigateToJobsForWindowClose => CurrentPage == AppPage.NewJob && NewJob.UseFocusedRunShell;
+
+    public async Task<bool> TryNavigateToJobsForWindowCloseAsync(CancellationToken ct = default)
+    {
+        if (!ShouldNavigateToJobsForWindowClose)
+            return false;
+
+        CurrentPage = AppPage.Jobs;
+        try { await JobsList.RefreshAsync(ct); }
+        catch
+        {
+            // JobsList exposes refresh errors on the Jobs page; close-as-navigation should still land there.
+        }
+
+        return true;
+    }
 
     [RelayCommand]
     public void NavigateTo(AppPage page)
@@ -93,6 +110,13 @@ public partial class MainWindowViewModel : ObservableObject
         _newJobReturnPage = AppPage.Jobs;
         CurrentPage = AppPage.NewJob;
         await NewJob.LoadReviewedRunAsync(runId);
+    }
+
+    private async void OnRunDetailsRequested(object? sender, string runId)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        CurrentPage = AppPage.NewJob;
+        await NewJob.LoadRunDetailsAsync(runId);
     }
 
     private async void OnRunRequested(object? sender, ProfileSummaryDto definition)

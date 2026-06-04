@@ -6,6 +6,8 @@ public partial class WizardTasksViewModel : ObservableObject
 
     public ObservableCollection<WizardTaskRowViewModel> Tasks { get; } = [];
 
+    public bool HasTasks => Tasks.Count > 0;
+
     [ObservableProperty]
     private WizardTaskRowViewModel? _selectedTask;
 
@@ -28,9 +30,7 @@ public partial class WizardTasksViewModel : ObservableObject
         try
         {
             var tasks = await _client.ListWizardTasksAsync(ct);
-            Tasks.Clear();
-            foreach (var task in tasks.OrderByDescending(t => t.CreatedAt))
-                Tasks.Add(new WizardTaskRowViewModel(task));
+            ReplaceTasks(tasks);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -65,6 +65,15 @@ public partial class WizardTasksViewModel : ObservableObject
 
     public bool CanCancelSelected => SelectedTask?.CanCancel == true;
 
+    public void ReplaceTasks(IReadOnlyList<WizardTaskDto> tasks)
+    {
+        Tasks.Clear();
+        foreach (var task in tasks.OrderByDescending(t => t.CreatedAt))
+            Tasks.Add(new WizardTaskRowViewModel(task));
+
+        OnPropertyChanged(nameof(HasTasks));
+    }
+
     partial void OnSelectedTaskChanged(WizardTaskRowViewModel? value)
     {
         CancelSelectedCommand.NotifyCanExecuteChanged();
@@ -84,6 +93,7 @@ public partial class WizardTasksViewModel : ObservableObject
         }
 
         Tasks.Insert(0, row);
+        OnPropertyChanged(nameof(HasTasks));
     }
 }
 

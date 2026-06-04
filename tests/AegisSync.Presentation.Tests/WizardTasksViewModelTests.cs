@@ -14,6 +14,7 @@ public sealed class WizardTasksViewModelTests
 
         await vm.RefreshAsync();
 
+        Assert.True(vm.HasTasks);
         Assert.Equal(["task-new", "task-old"], vm.Tasks.Select(t => t.TaskId).ToArray());
         Assert.True(vm.Tasks[0].CanCancel);
         Assert.Equal("Plan", vm.Tasks[0].Kind);
@@ -73,6 +74,21 @@ public sealed class WizardTasksViewModelTests
         var row = Assert.Single(vm.Tasks);
         Assert.Equal(@"C:\verify\task-deep\deep-verification.md", row.ResultPath);
         Assert.Equal(1, row.DeepVerificationProblems);
+    }
+
+    [Fact]
+    public async Task Refresh_NoTasks_ClearsHasTasks()
+    {
+        var client = new FakeMasterControlClient();
+        client.WizardTasks.Add(Task("task-old", "Scan", "Succeeded", DateTimeOffset.UtcNow));
+        var vm = new WizardTasksViewModel(client);
+        await vm.RefreshAsync();
+        client.WizardTasks.Clear();
+
+        await vm.RefreshAsync();
+
+        Assert.False(vm.HasTasks);
+        Assert.Empty(vm.Tasks);
     }
 
     private static WizardTaskDto Task(

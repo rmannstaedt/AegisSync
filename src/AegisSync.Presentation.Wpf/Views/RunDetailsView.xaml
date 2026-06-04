@@ -96,36 +96,50 @@
                        Foreground="DarkRed" Text="{Binding ErrorMessage}" TextWrapping="Wrap" />
         </StackPanel>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,4,0,6">
-            <Button AutomationProperties.AutomationId="JobDetails.Refresh"
-                    Content="Refresh" Command="{Binding RefreshUserActionCommand}" Margin="0,0,8,0" Padding="10,4" />
-            <Button AutomationProperties.AutomationId="JobDetails.Pause"
-                    Content="Pause" Command="{Binding PauseCommand}" Margin="0,0,8,0" Padding="10,4" />
-            <Button AutomationProperties.AutomationId="JobDetails.Resume"
-                    Content="Resume" Command="{Binding ResumeCommand}" Margin="0,0,8,0" Padding="10,4" />
-            <Button AutomationProperties.AutomationId="JobDetails.Cancel"
-                    Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,16,0" Padding="10,4" />
-            <Button AutomationProperties.AutomationId="JobDetails.OpenFolder"
-                    Content="{Binding OpenJobFolderButtonText}" Command="{Binding OpenJobFolderCommand}" Margin="0,0,8,0" Padding="10,4" />
-            <Button AutomationProperties.AutomationId="JobDetails.OpenReport"
-                    Content="{Binding OpenReportButtonText}" Command="{Binding OpenReportFileCommand}" Margin="0,0,8,0" Padding="10,4" />
-            <Button AutomationProperties.AutomationId="JobDetails.WizardTasks"
-                    Content="Wizard tasks"
-                    IsEnabled="{Binding HasRunId}"
-                    Click="OnOpenWizardTasksClick"
-                    Padding="10,4">
-                <Button.Style>
-                    <Style TargetType="Button">
-                        <Setter Property="Visibility" Value="Visible" />
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding WizardTasks, ElementName=Root}" Value="{x:Null}">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Button.Style>
+        <Grid Grid.Row="1" Margin="0,4,0,6">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <WrapPanel Grid.Column="0">
+                <Button AutomationProperties.AutomationId="JobDetails.Refresh"
+                        Content="Refresh" Command="{Binding RefreshUserActionCommand}" Margin="0,0,8,0" Padding="10,4" />
+                <Button AutomationProperties.AutomationId="JobDetails.Pause"
+                        Content="Pause" Command="{Binding PauseCommand}" Margin="0,0,8,0" Padding="10,4" />
+                <Button AutomationProperties.AutomationId="JobDetails.Resume"
+                        Content="Resume" Command="{Binding ResumeCommand}" Margin="0,0,8,0" Padding="10,4" />
+                <Button AutomationProperties.AutomationId="JobDetails.Cancel"
+                        Content="Cancel" Command="{Binding CancelCommand}" Margin="0,0,16,0" Padding="10,4" />
+                <Button AutomationProperties.AutomationId="JobDetails.RunDetails"
+                        Content="Run details" Command="{Binding OpenRunDetailsCommand}" Margin="0,0,8,0" Padding="10,4" />
+                <Button AutomationProperties.AutomationId="JobDetails.ReviewPlan"
+                        Content="Review plan" Command="{Binding ReviewPlanCommand}" Margin="0,0,8,0" Padding="10,4" />
+            </WrapPanel>
+            <Button AutomationProperties.AutomationId="JobDetails.MoreTechnical"
+                    Grid.Column="1"
+                    Content="More ▾"
+                    HorizontalAlignment="Right"
+                    Padding="10,4"
+                    Tag="{Binding WizardTasks, ElementName=Root}"
+                    Click="OnJobDetailsMoreClick">
+                <Button.ContextMenu>
+                    <ContextMenu>
+                        <MenuItem AutomationProperties.AutomationId="JobDetails.OpenArtifacts"
+                                  Header="{Binding PlacementTarget.DataContext.OpenJobFolderButtonText, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                  Command="{Binding PlacementTarget.DataContext.OpenJobFolderCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                        <MenuItem AutomationProperties.AutomationId="JobDetails.OpenReport"
+                                  Header="{Binding PlacementTarget.DataContext.OpenReportButtonText, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                  Command="{Binding PlacementTarget.DataContext.OpenReportFileCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                        <Separator />
+                        <MenuItem AutomationProperties.AutomationId="JobDetails.PreparationTasks"
+                                  Header="Preparation tasks"
+                                  Tag="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                  IsEnabled="{Binding PlacementTarget.Tag.HasTasks, RelativeSource={RelativeSource AncestorType=ContextMenu}}"
+                                  Click="OnOpenWizardTasksClick" />
+                    </ContextMenu>
+                </Button.ContextMenu>
             </Button>
-        </StackPanel>
+        </Grid>
 
         <DataGrid x:Name="RunDetailsEventsGrid"
                   AutomationProperties.AutomationId="JobDetails.EventsGrid"

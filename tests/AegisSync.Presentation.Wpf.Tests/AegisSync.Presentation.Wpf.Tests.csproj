@@ -15,7 +15,7 @@
   <ItemGroup>
     <ProjectReference Include="..\..\src\AegisSync.Domain\AegisSync.Domain.csproj" />
     <ProjectReference Include="..\..\src\AegisSync.Infrastructure\AegisSync.Infrastructure.csproj" />
-    <ProjectReference Include="..\..\src\AegisSync.Presentation.Wpf\AegisSync.Presentation.Wpf.csproj" ReferenceOutputAssembly="false" OutputItemType="WpfAppBuildOnly" />
+    <ProjectReference Include="..\..\src\AegisSync.Presentation.Wpf\AegisSync.Presentation.Wpf.csproj" />
     <ProjectReference Include="..\..\src\AegisSync.Service\AegisSync.Service.csproj" ReferenceOutputAssembly="false" OutputItemType="ServiceBuildOnly" />
   </ItemGroup>
 </Project>

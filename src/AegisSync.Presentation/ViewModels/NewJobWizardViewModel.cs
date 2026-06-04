@@ -29,6 +29,14 @@ public sealed class SubmittedRunEventArgs : EventArgs
     public string? DisplayName { get; }
 }
 
+internal sealed record RetainedReviewLiveRun(
+    string RunId,
+    IReadOnlyList<RetainedReviewLiveChild> Children);
+
+internal sealed record RetainedReviewLiveChild(
+    int PlanIndex,
+    string RunId);
+
 // Run-preparation flow (UIConcept §5).
 // Phase 8.1 wires real per-step ViewModels so the UI drives the engine end-to-end
 // through the master service's HTTP control channel — no CLI fallback.
@@ -50,6 +58,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     private CancellationTokenSource? _destinationSpaceCheckCts;
     private int _destinationSpaceCheckVersion;
     private PreparationProgressScope? _preparationProgressScope;
+    private RetainedReviewLiveRun? _retainedReviewLiveRun;
+    private readonly Dictionary<string, int> _retainedReviewLastEventIndexes = new(StringComparer.Ordinal);
+    private bool _isRefreshingRetainedReviewExecution;
 
     public FolderPairsStepViewModel PairsStep { get; }
     public PreflightStepViewModel PreflightStep { get; }
@@ -166,6 +177,11 @@ public partial class NewJobWizardViewModel : ObservableObject
     public bool ShowNextButton => CurrentStep is not (WizardStep.PlanReview or WizardStep.Submit);
     public string NextButtonText => IsPrepareStep ? "Review plan" : "Next";
     public bool ShowRunButton => IsFinalPlanReview && PlanReviewStep.HasActions && !_definitionSubmitted;
+    public bool ShowBuildReviewPlanPanel => IsPrepareStep;
+    public bool ShowPreflightChecksPanel =>
+        IsPrepareStep;
+    public bool ShowPrepareWizardStatusPanel =>
+        HasWizardStatus && IsPrepareStep;
     public bool HasPreparedPlanResult =>
         IsPrepareStep &&
         !CompareStep.IsRunning &&
@@ -210,6 +226,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         PlanReviewStep = new PlanReviewStepViewModel();
         RunDetails = new JobDetailsViewModel(client);
         PairsStep.PropertyChanged += OnPairsStepPropertyChanged;
+        PreflightStep.PropertyChanged += OnPreflightStepPropertyChanged;
         CompareStep.PropertyChanged += OnCompareStepPropertyChanged;
         PlanReviewStep.PropertyChanged += OnPlanReviewStepPropertyChanged;
     }
@@ -575,6 +592,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     partial void OnWizardStatusTextChanged(string? value)
     {
         OnPropertyChanged(nameof(HasWizardStatus));
+        OnPropertyChanged(nameof(ShowPrepareWizardStatusPanel));
         NotifyDefinitionStateChanged();
     }
     partial void OnSubmitMessageChanged(string? value) => OnPropertyChanged(nameof(HasSubmitMessage));
@@ -601,6 +619,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowNextButton));
         OnPropertyChanged(nameof(NextButtonText));
         OnPropertyChanged(nameof(ShowRunButton));
+        OnPropertyChanged(nameof(ShowBuildReviewPlanPanel));
+        OnPropertyChanged(nameof(ShowPreflightChecksPanel));
+        OnPropertyChanged(nameof(ShowPrepareWizardStatusPanel));
         OnPropertyChanged(nameof(RunProgressTitle));
         OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
     }
@@ -682,6 +703,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         _definitionSubmitted = false;
         _currentJobDefinitionName = null;
         _backFromFirstPrepareReturnsToJobs = false;
+        _retainedReviewLiveRun = null;
+        _retainedReviewLastEventIndexes.Clear();
         _jobPairs.Clear();
         _reviewedPlans.Clear();
         _currentPairIndex = 0;
@@ -795,9 +818,12 @@ public partial class NewJobWizardViewModel : ObservableObject
                     p.Plan))
                 .ToArray());
             PlanPath = PlanReviewStep.PlanPath;
-            SubmitMessage = "Showing the retained review plan for an already-submitted run. This view will not submit another run.";
-            WizardStatusText = "Retained review plan loaded. This view is for inspection; it will not submit another run.";
+            SubmitMessage = "Showing the retained review plan with live execution state for an already-submitted run. This view will not submit another run.";
+            WizardStatusText = "Retained review plan loaded with live execution state. This view is for inspection; it will not submit another run.";
+            _retainedReviewLiveRun = await BuildRetainedReviewLiveRunAsync(runId, review, ct);
+            _retainedReviewLastEventIndexes.Clear();
             CurrentStep = WizardStep.PlanReview;
+            await RefreshReviewedRunExecutionAsync(ct);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -809,6 +835,108 @@ public partial class NewJobWizardViewModel : ObservableObject
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
         }
+    }
+
+    public async Task LoadRunDetailsAsync(string runId, CancellationToken ct = default)
+    {
+        BeginFreshDefinition();
+        _backFromFirstPrepareReturnsToJobs = true;
+        _definitionSubmitted = true;
+        LastSubmittedRunId = runId;
+        CurrentStep = WizardStep.Submit;
+        WizardStatusText = $"Loading run details for run '{runId}'...";
+        NotifyAllCanExecute();
+
+        try
+        {
+            var group = await _client.GetJobGroupAsync(runId, ct);
+            if (group is not null)
+            {
+                JobName = group.DisplayName;
+                _currentJobDefinitionName = group.JobDefinitionName;
+                await RunDetails.LoadGroupAsync(runId, ct);
+            }
+            else
+            {
+                await RunDetails.LoadAsync(runId, ct);
+                JobName = RunDetails.Status?.DisplayName;
+                _currentJobDefinitionName = RunDetails.Status?.JobDefinitionName;
+            }
+
+            WizardStatusText = $"Run details loaded for run '{runId}'.";
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            WizardStatusText = $"Could not load run details for run '{runId}': {ex.Message}";
+        }
+        finally
+        {
+            NotifyAllCanExecute();
+            NotifyDefinitionStateChanged();
+        }
+    }
+
+    public bool CanRefreshReviewedRunExecution =>
+        CurrentStep == WizardStep.PlanReview && _retainedReviewLiveRun is not null;
+
+    public async Task RefreshReviewedRunExecutionAsync(CancellationToken ct = default)
+    {
+        if (!CanRefreshReviewedRunExecution || _isRefreshingRetainedReviewExecution)
+            return;
+
+        var liveRun = _retainedReviewLiveRun;
+        if (liveRun is null)
+            return;
+
+        _isRefreshingRetainedReviewExecution = true;
+        try
+        {
+            foreach (var child in liveRun.Children)
+            {
+                var since = _retainedReviewLastEventIndexes.GetValueOrDefault(child.RunId);
+                var events = await _client.GetEventsAsync(child.RunId, since, ct);
+                _retainedReviewLastEventIndexes[child.RunId] = since + events.Count;
+
+                foreach (var ev in events)
+                    PlanReviewStep.ApplyExecutionEvent(child.PlanIndex, ev);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        finally
+        {
+            _isRefreshingRetainedReviewExecution = false;
+        }
+    }
+
+    private async Task<RetainedReviewLiveRun> BuildRetainedReviewLiveRunAsync(
+        string runId,
+        JobReviewPlansDto review,
+        CancellationToken ct)
+    {
+        var group = await _client.GetJobGroupAsync(runId, ct);
+        if (group is not null)
+        {
+            var planIndexes = review.Plans
+                .Select(p => p.PlanIndex)
+                .ToHashSet();
+            var children = group.Children
+                .Select((child, index) => new RetainedReviewLiveChild(index, child.RunId))
+                .Where(child => planIndexes.Contains(child.PlanIndex))
+                .ToArray();
+
+            return new RetainedReviewLiveRun(runId, children);
+        }
+
+        var singlePlanIndex = review.Plans.Count == 0
+            ? 0
+            : review.Plans.Min(p => p.PlanIndex);
+        return new RetainedReviewLiveRun(
+            runId,
+            [new RetainedReviewLiveChild(singlePlanIndex, runId)]);
     }
 
     private async Task StartPreparedRunAsync(bool saveDefinition, CancellationToken ct)
@@ -932,13 +1060,22 @@ public partial class NewJobWizardViewModel : ObservableObject
         IReadOnlyList<PreflightIssueDto> retainedIssues,
         CancellationToken ct)
     {
-        PreflightStep.LoadResult(retainedIssues, hasRun: retainedIssues.Count > 0);
-        CompareStep.Reset();
+        var hasPreparedPair = _reviewedPlans.Count > 0;
+        if (!hasPreparedPair)
+        {
+            PreflightStep.LoadResult(retainedIssues, hasRun: retainedIssues.Count > 0);
+            CompareStep.Reset();
+        }
+
         var pairLabel = DescribePairForStatus(CurrentPair);
         AppendWizardStatus($"Preflight started for {pairLabel}.");
-        CurrentStep = WizardStep.Preflight;
+        CurrentStep = hasPreparedPair ? WizardStep.Compare : WizardStep.Preflight;
         NotifyAllCanExecute();
-        await PreflightStep.RunAsync(CurrentPair, retainedIssues, ct);
+        await PreflightStep.RunAsync(
+            CurrentPair,
+            retainedIssues,
+            preserveDisplayWhileRunning: hasPreparedPair,
+            ct);
         AppendWizardStatus(
             $"Preflight complete for {pairLabel}: " +
             $"{FormatCount(PreflightStep.ErrorCount, "error", "errors")}, " +
@@ -953,12 +1090,30 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     private async Task<bool> RunCompareForCurrentPairAsync(CancellationToken ct)
     {
-        CompareStep.Reset();
+        var preserveDisplayUntilUsefulProgress = _reviewedPlans.Count > 0;
+        if (!preserveDisplayUntilUsefulProgress)
+        {
+            CompareStep.Reset();
+            CompareStep.StatusMessage = "Scanning files...";
+        }
         var pairLabel = DescribePairForStatus(CurrentPair);
         AppendWizardStatus($"Compare started for {pairLabel}.");
-        CurrentStep = WizardStep.Compare;
-        NotifyAllCanExecute();
-        await CompareStep.RunAsync(CurrentPair, _preparationProgressScope, ct);
+        try
+        {
+            CurrentStep = WizardStep.Compare;
+            NotifyAllCanExecute();
+            await CompareStep.RunAsync(
+                CurrentPair,
+                _preparationProgressScope,
+                preserveDisplayUntilUsefulProgress,
+                suppressPairCompletionStatus: _jobPairs.Count > 1,
+                ct);
+        }
+        finally
+        {
+            NotifyAllCanExecute();
+        }
+
         if (CompareStep.PlanResult is not null)
         {
             PlanPath = CompareStep.PlanResult.PlanPath;
@@ -1233,10 +1388,29 @@ public partial class NewJobWizardViewModel : ObservableObject
             QueueDestinationSpaceBlockRefresh();
     }
 
+    private void OnPreflightStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PreflightStepViewModel.HasIssues)
+            or nameof(PreflightStepViewModel.HasErrorMessage)
+            or nameof(PreflightStepViewModel.Issues)
+            or nameof(PreflightStepViewModel.ErrorMessage))
+        {
+            OnPropertyChanged(nameof(ShowPreflightChecksPanel));
+            OnPropertyChanged(nameof(ShowPrepareWizardStatusPanel));
+            OnPropertyChanged(nameof(ShowBuildReviewPlanPanel));
+        }
+    }
+
     private void OnCompareStepPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName is nameof(CompareStepViewModel.IsRunning)
-            or nameof(CompareStepViewModel.CanCancel))
+            or nameof(CompareStepViewModel.CanCancel)
+            or nameof(CompareStepViewModel.ShowLiveProgressDetails)
+            or nameof(CompareStepViewModel.HasShownLiveProgressDetails)
+            or nameof(CompareStepViewModel.HasResult)
+            or nameof(CompareStepViewModel.PlanResult)
+            or nameof(CompareStepViewModel.HasErrorMessage)
+            or nameof(CompareStepViewModel.ErrorMessage))
         {
             NotifyAllCanExecute();
         }

@@ -48,6 +48,7 @@ public partial class JobsListViewModel : ObservableObject
 
     public event EventHandler<ProfileSummaryDto>? RunRequested;
     public event EventHandler<string>? ReviewPlanRequested;
+    public event EventHandler<string>? RunDetailsRequested;
 
     public JobsListViewModel(
         IMasterControlClient client,
@@ -69,6 +70,7 @@ public partial class JobsListViewModel : ObservableObject
             Details.BeforeUserActionAsync = SaveInlineDefinitionEditsIfNeededAsync;
             Details.PlayCompletionSounds = PlayCompletionSounds;
             Details.ReviewPlanRequested += OnDetailsReviewPlanRequested;
+            Details.RunDetailsRequested += OnDetailsRunDetailsRequested;
         }
     }
 
@@ -111,6 +113,7 @@ public partial class JobsListViewModel : ObservableObject
             var jobs = await _client.ListJobsAsync(ct);
             var groups = await _client.ListJobGroupsAsync(ct);
             var wizardTasks = await _client.ListWizardTasksAsync(ct);
+            WizardTasks?.ReplaceTasks(wizardTasks);
             var groupedRunIds = groups
                 .SelectMany(g => g.Children.Select(c => c.RunId))
                 .ToHashSet(StringComparer.Ordinal);
@@ -459,6 +462,7 @@ public partial class JobsListViewModel : ObservableObject
             PlayCompletionSounds = PlayCompletionSounds
         };
         details.ReviewPlanRequested += OnDetailsReviewPlanRequested;
+        details.RunDetailsRequested += OnDetailsRunDetailsRequested;
         var selectedDisplayName = DisplayNameForRunDetails(selected);
 
         if (selected.IsDeepVerification)
@@ -476,6 +480,9 @@ public partial class JobsListViewModel : ObservableObject
 
     private void OnDetailsReviewPlanRequested(object? sender, string runId) =>
         ReviewPlanRequested?.Invoke(this, runId);
+
+    private void OnDetailsRunDetailsRequested(object? sender, string runId) =>
+        RunDetailsRequested?.Invoke(this, runId);
 
     partial void OnPlayCompletionSoundsChanged(bool value)
     {

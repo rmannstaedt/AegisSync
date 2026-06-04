@@ -40,6 +40,46 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public void BuildReviewPlanPanel_ShowsInitialPreflightPlaceholderOnlyBeforeAnyPlanIsPrepared()
+    {
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient());
+
+        vm.CurrentStep = WizardStep.Preflight;
+
+        Assert.True(vm.ShowBuildReviewPlanPanel);
+    }
+
+    [Fact]
+    public void BuildReviewPlanPanel_StaysVisibleDuringLaterPairPreflight()
+    {
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
+        {
+            CurrentStep = WizardStep.Preflight
+        };
+        var reviewedPlans = (List<PlanResultDto>)typeof(NewJobWizardViewModel)
+            .GetField("_reviewedPlans", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .GetValue(vm)!;
+        reviewedPlans.Add(new PlanResultDto(
+            "scratch/first.plan.json",
+            @"C:\Source",
+            @"H:\Dest",
+            "OneWayLeftToRight",
+            "Checksum",
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            []));
+        vm.CompareStep.Reset();
+        vm.CompareStep.StatusMessage = "Preparing next folder pair...";
+
+        Assert.True(vm.ShowBuildReviewPlanPanel);
+        Assert.Equal("Preparing next folder pair...", vm.CompareStep.DisplayStatusText);
+    }
+
+    [Fact]
     public async Task NextAsync_FromPairs_RunsPreflightAndStaysOnPreflightUntilNoErrors()
     {
         var client = new FakeMasterControlClient
@@ -61,6 +101,89 @@ public sealed class NewJobWizardViewModelTests
         Assert.Empty(client.PlanCalls);
         Assert.False(vm.CanGoNext);   // gated by Error
         Assert.Equal(1, vm.PreflightStep.ErrorCount);
+    }
+
+    [Fact]
+    public async Task NextAsync_FirstCompareStartup_KeepsBuildReviewPanelVisibleWhileProgressDetailsWait()
+    {
+        NewJobWizardViewModel? vm = null;
+        var scanStartObserved = false;
+        var client = new FakeMasterControlClient
+        {
+            PreflightResultFactory = _ => new PreflightResultDto([]),
+            StartScanTaskFactory = request =>
+            {
+                Assert.NotNull(vm);
+                Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+                Assert.True(vm.ShowBuildReviewPlanPanel);
+                Assert.False(vm.CompareStep.ShowLiveProgressDetails);
+                scanStartObserved = true;
+                return Task.FromResult(new WizardTaskDto(
+                    TaskId: $"scan-{Guid.NewGuid():N}",
+                    Kind: "Scan",
+                    Status: "Succeeded",
+                    CreatedAt: DateTimeOffset.UtcNow,
+                    StartedAt: DateTimeOffset.UtcNow,
+                    CompletedAt: DateTimeOffset.UtcNow,
+                    Progress: new WizardTaskProgressDto(
+                        "Scan complete.",
+                        FilesProcessed: 1,
+                        ErrorCount: 0,
+                        BytesProcessed: 1,
+                        CurrentPath: null,
+                        TotalBytesExpected: 1,
+                        TotalFilesExpected: 1),
+                    ScanResult: new ScanResultDto(
+                        $"{request.Folder}.manifest.jsonl",
+                        FileCount: 1,
+                        ErrorCount: 0,
+                        TotalBytes: 1),
+                    PlanResult: null,
+                    PreflightResult: null,
+                    ErrorMessage: null));
+            }
+        };
+        vm = new NewJobWizardViewModel(client)
+        {
+            JobName = "Photos",
+            PairsStep =
+            {
+                LeftPath = @"C:\Source",
+                RightPath = @"H:\Dest"
+            }
+        };
+
+        await vm.NextAsync();
+
+        Assert.True(scanStartObserved);
+    }
+
+    [Fact]
+    public void BuildReviewPlanPanel_StaysVisibleWhileLiveProgressDetailsWaitUntilReady()
+    {
+        var vm = new NewJobWizardViewModel(new FakeMasterControlClient())
+        {
+            CurrentStep = WizardStep.Compare
+        };
+        vm.CompareStep.IsRunning = true;
+        vm.CompareStep.StatusMessage = "Scanning files...";
+
+        Assert.True(vm.ShowBuildReviewPlanPanel);
+        Assert.False(vm.CompareStep.ShowLiveProgressDetails);
+
+        vm.CompareStep.StatusMessage =
+            $"Read: 10 MB{Environment.NewLine}Errors: 0{Environment.NewLine}ETA: ~10 sec";
+
+        Assert.True(vm.ShowBuildReviewPlanPanel);
+        Assert.True(vm.CompareStep.ShowLiveProgressDetails);
+
+        typeof(CompareStepViewModel)
+            .GetMethod("SetHasShownLiveProgressDetails", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(vm.CompareStep, [true]);
+        vm.CompareStep.StatusMessage = "Scanning files...";
+
+        Assert.False(vm.CompareStep.ShowLiveProgressDetails);
+        Assert.True(vm.ShowBuildReviewPlanPanel);
     }
 
     [Fact]
@@ -202,9 +325,21 @@ public sealed class NewJobWizardViewModelTests
     [Fact]
     public async Task NextAsync_FromPairs_PreparesAllPairsThenWaitsBeforeCombinedReview()
     {
-        var client = new FakeMasterControlClient
+        NewJobWizardViewModel? vm = null;
+        var client = new FakeMasterControlClient();
+        client.PreflightResultFactory = _ =>
         {
-            PreflightResultFactory = _ => new PreflightResultDto([])
+            if (client.PreflightCalls.Count == 2)
+            {
+                Assert.NotNull(vm);
+                Assert.True(vm.ShowBuildReviewPlanPanel);
+                Assert.True(vm.ShowPreflightChecksPanel);
+                Assert.True(vm.ShowPrepareWizardStatusPanel);
+                Assert.Equal("Preflight passed.", vm.PreflightStep.PreflightStatusText);
+                Assert.StartsWith("Plan ready:", vm.CompareStep.DisplayStatusText);
+            }
+
+            return new PreflightResultDto([]);
         };
         client.PlanResultFactory = _ =>
         {
@@ -235,7 +370,7 @@ public sealed class NewJobWizardViewModelTests
             ],
             Endpoints: []);
 
-        var vm = new NewJobWizardViewModel(client);
+        vm = new NewJobWizardViewModel(client);
         await vm.ApplyProfileAsync(summary);
 
         await vm.NextAsync();
@@ -286,6 +421,111 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task NextAsync_FromPairs_KeepsPreviousScanProgressVisibleUntilLaterPairHasUsefulProgress()
+    {
+        NewJobWizardViewModel? vm = null;
+        var statusFrames = new List<string>();
+        var progressFrames = new List<double>();
+        var client = new FakeMasterControlClient
+        {
+            PreflightResultFactory = _ => new PreflightResultDto([])
+        };
+        client.ScanEstimateResultFactory = request => request.Folder.Contains("Large Files", StringComparison.Ordinal)
+            ? new ScanEstimateDto(1, 0, 20L * 1024 * 1024 * 1024)
+            : new ScanEstimateDto(1, 0, 2L * 1024 * 1024 * 1024);
+        client.StartScanTaskFactory = request =>
+        {
+            Assert.NotNull(vm);
+            if (request.Folder.Contains("2016 Fantastiske Billeder", StringComparison.Ordinal))
+            {
+                Assert.StartsWith("Read:", vm.CompareStep.StatusMessage);
+                Assert.True(vm.CompareStep.ShowLiveProgressDetails);
+                Assert.True(vm.CompareStep.LiveProgressValue > 0);
+            }
+
+            var totalBytes = request.Folder.Contains("Large Files", StringComparison.Ordinal)
+                ? 20L * 1024 * 1024 * 1024
+                : 2L * 1024 * 1024 * 1024;
+            var bytesProcessed = request.Folder.Contains("Large Files", StringComparison.Ordinal)
+                ? 9L * 1024 * 1024 * 1024
+                : 1L * 1024 * 1024 * 1024;
+            var result = new ScanResultDto(
+                $"{request.Folder}.manifest.jsonl",
+                FileCount: 1,
+                ErrorCount: 0,
+                TotalBytes: bytesProcessed);
+
+            return Task.FromResult(new WizardTaskDto(
+                TaskId: $"scan-{Guid.NewGuid():N}",
+                Kind: "Scan",
+                Status: "Succeeded",
+                CreatedAt: DateTimeOffset.UtcNow,
+                StartedAt: DateTimeOffset.UtcNow,
+                CompletedAt: DateTimeOffset.UtcNow,
+                Progress: new WizardTaskProgressDto(
+                    "Scan complete.",
+                    FilesProcessed: result.FileCount,
+                    ErrorCount: result.ErrorCount,
+                    BytesProcessed: result.TotalBytes,
+                    CurrentPath: null,
+                    TotalBytesExpected: totalBytes,
+                    TotalFilesExpected: 1),
+                ScanResult: result,
+                PlanResult: null,
+                PreflightResult: null,
+                ErrorMessage: null));
+        };
+        client.PlanResultFactory = request => new PlanResultDto(
+            PlanPath: $@"C:\scratch\{client.PlanCalls.Count}.plan.json",
+            LeftRoot: request.LeftManifestPath,
+            RightRoot: request.RightManifestPath,
+            SyncMode: request.SyncMode,
+            CompareMode: request.CompareMode,
+            TotalActions: client.PlanCalls.Count == 1 ? 1 : 0,
+            CopyNew: client.PlanCalls.Count == 1 ? 1 : 0,
+            CopyOverwrite: 0,
+            Verify: 0,
+            Report: 0,
+            TotalCopyBytes: 0,
+            Actions: client.PlanCalls.Count == 1
+                ? [new PlanActionDto("act-0001", "large.bin", "CopyNew", "OnlyInLeft", 0)]
+                : []);
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                Pair("large", "Large Files", @"D:\Tmp\TestData - Source\Large Files", @"E:\tmp\My Test Destination\Large Files"),
+                Pair("photos", "2016 Fantastiske Billeder", @"D:\Tmp\TestData - Source\2016 Fantastiske Billeder 2016", @"E:\tmp\My Test Destination\2016 Fantastiske Billeder 2016")
+            ],
+            Endpoints: []);
+
+        vm = new NewJobWizardViewModel(client);
+        vm.CompareStep.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(CompareStepViewModel.DisplayStatusText) or nameof(CompareStepViewModel.StatusMessage))
+                statusFrames.Add(vm.CompareStep.DisplayStatusText);
+
+            if (e.PropertyName == nameof(CompareStepViewModel.LiveProgressValue))
+                progressFrames.Add(vm.CompareStep.LiveProgressValue);
+        };
+        await vm.ApplyProfileAsync(summary);
+
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.True(vm.ShowBuildReviewPlanPanel);
+        Assert.DoesNotContain(statusFrames, frame => frame == "Plan ready: 1 action.");
+        Assert.DoesNotContain(statusFrames, frame => frame == "Plan ready: 0 actions.");
+        Assert.NotEqual("Scanning files...", vm.CompareStep.DisplayStatusText);
+        Assert.NotEqual("Preparing next folder pair...", vm.CompareStep.DisplayStatusText);
+        for (var i = 1; i < progressFrames.Count; i++)
+            Assert.True(
+                progressFrames[i] + 0.01 >= progressFrames[i - 1],
+                $"Progress moved backwards from {progressFrames[i - 1]:0.##} to {progressFrames[i]:0.##}. Frames: {string.Join(", ", progressFrames.Select(frame => frame.ToString("0.##")))}");
+    }
+
+    [Fact]
     public async Task NextAsync_FromPairs_KeepsEarlierWarningsVisibleWhilePreparingLaterPairs()
     {
         NewJobWizardViewModel? vm = null;
@@ -296,6 +536,7 @@ public sealed class NewJobWizardViewModelTests
             {
                 Assert.NotNull(vm);
                 Assert.Contains(vm.PreflightStep.Issues, i => i.Message == "first warning");
+                Assert.True(vm.ShowBuildReviewPlanPanel);
             }
 
             var message = client.PreflightCalls.Count == 1
@@ -967,6 +1208,155 @@ public sealed class NewJobWizardViewModelTests
         Assert.False(vm.CanSubmit);
         Assert.Contains("Retained review plan", vm.WizardStatusText);
         Assert.Contains("will not submit another run", vm.SubmitMessage);
+    }
+
+    [Fact]
+    public async Task LoadReviewedRun_ForRunningGroup_AppliesLiveExecutionStatePerFolderPair()
+    {
+        var client = new FakeMasterControlClient();
+        client.ReviewPlans["group-1"] = new JobReviewPlansDto(
+            "group-1",
+            "Backup",
+            "backup",
+            [
+                new JobReviewPlanDto(
+                    0,
+                    "photos",
+                    "Photos",
+                    new PlanResultDto(
+                        PlanPath: @"C:\Jobs\child-1\plan.json",
+                        LeftRoot: @"D:\Photos",
+                        RightRoot: @"H:\Photos",
+                        SyncMode: "OneWayLeftToRight",
+                        CompareMode: "Checksum",
+                        TotalActions: 1,
+                        CopyNew: 1,
+                        CopyOverwrite: 0,
+                        Verify: 0,
+                        Report: 0,
+                        TotalCopyBytes: 10,
+                        Actions:
+                        [
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "OnlyInLeft", 10)
+                        ])),
+                new JobReviewPlanDto(
+                    1,
+                    "docs",
+                    "Docs",
+                    new PlanResultDto(
+                        PlanPath: @"C:\Jobs\child-2\plan.json",
+                        LeftRoot: @"D:\Docs",
+                        RightRoot: @"H:\Docs",
+                        SyncMode: "OneWayLeftToRight",
+                        CompareMode: "Checksum",
+                        TotalActions: 1,
+                        CopyNew: 1,
+                        CopyOverwrite: 0,
+                        Verify: 0,
+                        Report: 0,
+                        TotalCopyBytes: 10,
+                        Actions:
+                        [
+                            new PlanActionDto("act-0001", "doc.txt", "CopyNew", "OnlyInLeft", 10)
+                        ]))
+            ]);
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", @"C:\Jobs\child-1\plan.json", @"H:\Jobs", "photos", "Photos", JobStatus.Running, @"C:\Jobs\child-1", DateTimeOffset.UtcNow),
+                new JobGroupChildDto("child-2", @"C:\Jobs\child-2\plan.json", @"H:\Jobs", "docs", "Docs", JobStatus.Running, @"C:\Jobs\child-2", DateTimeOffset.UtcNow)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.EventsByRun["child-1"] =
+        [
+            new ActionEventDto(0, "act-0001", DateTimeOffset.UtcNow, ActionState.Approved, ActionState.CopyingToStaging, "copying", "photo.jpg")
+        ];
+        client.EventsByRun["child-2"] =
+        [
+            new ActionEventDto(0, "act-0001", DateTimeOffset.UtcNow, ActionState.DestinationVerifying, ActionState.Finalized, "done", "doc.txt")
+        ];
+
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("group-1");
+
+        var photoAction = vm.PlanReviewStep.Actions.Single(a => a.PlanIndex == 0);
+        var docsAction = vm.PlanReviewStep.Actions.Single(a => a.PlanIndex == 1);
+        Assert.Equal(ActionState.CopyingToStaging, photoAction.ExecutionState);
+        Assert.Equal("Copying", photoAction.ExecutionStateText);
+        Assert.Equal(ActionState.Finalized, docsAction.ExecutionState);
+        Assert.Equal("Done", docsAction.ExecutionStateText);
+        Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 0);
+        Assert.Contains(client.EventRequests, r => r.RunId == "child-2" && r.Since == 0);
+
+        client.EventsByRun["child-1"].Add(
+            new ActionEventDto(1, "act-0001", DateTimeOffset.UtcNow, ActionState.CopyingToStaging, ActionState.Finalized, "done", "photo.jpg"));
+
+        await vm.RefreshReviewedRunExecutionAsync();
+
+        Assert.Equal(ActionState.Finalized, photoAction.ExecutionState);
+        Assert.Equal("Done", photoAction.ExecutionStateText);
+        Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 1);
+    }
+
+    [Fact]
+    public async Task LoadRunDetails_LoadsExistingGroupRunIntoSubmitStep()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeMasterControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            now,
+            now,
+            JobStatus.Completed,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    @"C:\Jobs\child-1\plan.json",
+                    @"H:\Jobs",
+                    "photos",
+                    "Photos",
+                    JobStatus.Completed,
+                    @"C:\Jobs\child-1",
+                    now)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1",
+            JobStatus.Completed,
+            now,
+            now,
+            TotalActions: 1,
+            Approved: 0,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 1,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false);
+
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadRunDetailsAsync("group-1");
+
+        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
+        Assert.Equal("Backup", vm.JobName);
+        Assert.Equal("Step 3 - Run: Backup", vm.RunProgressTitle);
+        Assert.Equal("group-1", vm.LastSubmittedRunId);
+        Assert.True(vm.RunDetails.IsGroup);
+        Assert.Equal("group-1", vm.RunDetails.RunId);
+        Assert.Equal(JobStatus.Completed, vm.RunDetails.Status?.Status);
+        Assert.False(vm.ShowRunButton);
+        Assert.False(vm.CanSubmit);
     }
 
     private static FolderPairDto Pair(string id, string display, string left, string right) =>

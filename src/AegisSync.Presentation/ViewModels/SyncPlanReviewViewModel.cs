@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace AegisSync.Presentation;
 
 public enum SyncPlanRowKind
@@ -52,6 +54,11 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string ReasonHoverInfoText => "";
     public virtual string OperationLabel => "";
     public virtual string OperationToolTip => "";
+    public virtual bool HasExecutionState => Action?.HasExecutionState ?? false;
+    public virtual ActionState? ExecutionState => Action?.ExecutionState;
+    public virtual string ExecutionStateText => Action?.ExecutionStateText ?? "";
+    public virtual string ExecutionStateTone => Action?.ExecutionStateTone ?? "";
+    public virtual string ExecutionToolTip => Action?.ExecutionToolTip ?? "";
 
     public virtual bool IsIncluded
     {
@@ -221,6 +228,7 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
         ContainingFolderDisplayName = containingFolderDisplayName;
         Depth = depth;
         UseCompactPathRow = useCompactPathRow;
+        Action.PropertyChanged += OnActionPropertyChanged;
     }
 
     public override SyncPlanRowKind Kind => SyncPlanRowKind.File;
@@ -249,6 +257,11 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     public override string OperationLabel => Action.OperationLabel;
     public override string OperationToolTip => Action.OperationToolTip;
     public override string HoverInfoText => Action.BuildHoverInfoText(ContainingFolderDisplayName);
+    public override bool HasExecutionState => Action.HasExecutionState;
+    public override ActionState? ExecutionState => Action.ExecutionState;
+    public override string ExecutionStateText => Action.ExecutionStateText;
+    public override string ExecutionStateTone => Action.ExecutionStateTone;
+    public override string ExecutionToolTip => Action.ExecutionToolTip;
 
     public override bool IsIncluded
     {
@@ -275,6 +288,26 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
         OnPropertyChanged(nameof(IsIncluded));
         OnPropertyChanged(nameof(IsSkipped));
         OnPropertyChanged(nameof(ReasonLabel));
+    }
+
+    private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PlanActionReviewViewModel.ExecutionState)
+            or nameof(PlanActionReviewViewModel.ExecutionMessage)
+            or nameof(PlanActionReviewViewModel.ExecutionRelativePath)
+            or nameof(PlanActionReviewViewModel.HasExecutionState)
+            or nameof(PlanActionReviewViewModel.ExecutionStateText)
+            or nameof(PlanActionReviewViewModel.ExecutionStateTone)
+            or nameof(PlanActionReviewViewModel.ExecutionToolTip))
+        {
+            OnPropertyChanged(nameof(HasExecutionState));
+            OnPropertyChanged(nameof(ExecutionState));
+            OnPropertyChanged(nameof(ExecutionStateText));
+            OnPropertyChanged(nameof(ExecutionStateTone));
+            OnPropertyChanged(nameof(ExecutionToolTip));
+            OnPropertyChanged(nameof(OperationToolTip));
+            OnPropertyChanged(nameof(HoverInfoText));
+        }
     }
 }
 

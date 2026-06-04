@@ -23,6 +23,25 @@ public sealed class WizardEngineServiceTests
     }
 
     [Fact]
+    public async Task ScanAsync_SameFolderAndTimestamp_UsesDistinctManifestPaths()
+    {
+        var service = CreateService();
+        var workspace = new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", @"C:\EndpointJobs");
+
+        var first = await service.ScanAsync(
+            new ScanRequestDto(@"C:\Missing\Large Files", Hash: true, AllowMissingAsEmpty: true),
+            workspace);
+        var second = await service.ScanAsync(
+            new ScanRequestDto(@"D:\Other\Large Files", Hash: true, AllowMissingAsEmpty: true),
+            workspace);
+
+        Assert.NotEqual(first.ManifestPath, second.ManifestPath);
+        Assert.StartsWith(@"C:\Scratch\20260102T030405000-Large Files-", first.ManifestPath);
+        Assert.EndsWith(".manifest.jsonl", first.ManifestPath);
+        Assert.EndsWith(".manifest.jsonl", second.ManifestPath);
+    }
+
+    [Fact]
     public async Task PlanAsync_BuildsPlanAndPersistsResult()
     {
         var leftManifest = Manifest(@"C:\Left",

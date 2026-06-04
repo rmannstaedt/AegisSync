@@ -1,6 +1,7 @@
 using System.Media;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf.Views;
@@ -79,9 +80,29 @@ public partial class RunDetailsView : UserControl
             System.Windows.Threading.DispatcherPriority.Background);
     }
 
+    private static void OpenButtonContextMenu(Button button)
+    {
+        if (button.ContextMenu is not { } menu)
+            return;
+
+        menu.PlacementTarget = button;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void OnJobDetailsMoreClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button)
+            OpenButtonContextMenu(button);
+    }
+
     private async void OnOpenWizardTasksClick(object sender, RoutedEventArgs e)
     {
-        if (WizardTasks is not { } tasks)
+        var tasks = sender is FrameworkElement { Tag: WizardTasksViewModel taggedTasks }
+            ? taggedTasks
+            : WizardTasks;
+
+        if (tasks is null)
             return;
 
         try
@@ -96,7 +117,7 @@ public partial class RunDetailsView : UserControl
         var owner = Window.GetWindow(this);
         var window = new Window
         {
-            Title = "Wizard tasks",
+            Title = "Preparation tasks",
             Owner = owner,
             FontSize = 14,
             Width = 1050,

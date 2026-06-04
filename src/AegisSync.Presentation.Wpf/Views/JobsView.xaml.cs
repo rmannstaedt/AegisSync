@@ -600,7 +600,7 @@ public partial class JobsView : UserControl
             WindowStartupLocation = owner is null
                 ? WindowStartupLocation.CenterScreen
                 : WindowStartupLocation.CenterOwner,
-            Content = new RunDetailsView { DataContext = details }
+            Content = new RunDetailsView { DataContext = details, WizardTasks = vm.WizardTasks }
         };
 
         timer.Tick += async (_, _) =>
@@ -624,9 +624,31 @@ public partial class JobsView : UserControl
             ? "Run details"
             : $"Run details - {details.DisplayNameText}";
 
+    private static void OpenButtonContextMenu(Button button)
+    {
+        if (button.ContextMenu is not { } menu)
+            return;
+
+        menu.PlacementTarget = button;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void OnJobDetailsMoreClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button)
+            OpenButtonContextMenu(button);
+    }
+
     private async void OnOpenWizardTasksClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not JobsListViewModel { WizardTasks: { } tasks } vm)
+        var tasks = sender is FrameworkElement { Tag: WizardTasksViewModel taggedTasks }
+            ? taggedTasks
+            : DataContext is JobsListViewModel { WizardTasks: { } viewModelTasks }
+                ? viewModelTasks
+                : null;
+
+        if (tasks is null || DataContext is not JobsListViewModel vm)
             return;
 
         if (!await SaveInlineDefinitionEditsForCurrentJobActionAsync(vm))
@@ -644,7 +666,7 @@ public partial class JobsView : UserControl
         var owner = Window.GetWindow(this);
         var window = new Window
         {
-            Title = "Wizard tasks",
+            Title = "Preparation tasks",
             Owner = owner,
             FontSize = 14,
             Width = 1050,

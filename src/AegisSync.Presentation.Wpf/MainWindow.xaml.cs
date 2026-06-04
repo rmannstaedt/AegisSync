@@ -31,7 +31,21 @@ public partial class MainWindow : Window
                 await vm.JobsList.RefreshAsync();
             }
         };
-        Closing += (_, _) => SaveWindowLayout();
+        Closing += OnClosing;
+    }
+
+    private async void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        SaveWindowLayout();
+
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        if (!vm.ShouldNavigateToJobsForWindowClose)
+            return;
+
+        e.Cancel = true;
+        await vm.TryNavigateToJobsForWindowCloseAsync();
     }
 
     private void ApplySavedWindowLayout()

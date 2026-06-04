@@ -537,8 +537,8 @@ public sealed class JobDetailsViewModelTests
 
         Assert.Equal(@"C:\Jobs", vm.JobFolder);
         Assert.Equal(@"C:\Jobs", vm.ReportFilePath);
-        Assert.Equal("Open run folders", vm.OpenJobFolderButtonText);
-        Assert.Equal("Open reports", vm.OpenReportButtonText);
+        Assert.Equal("Open artifact folders", vm.OpenJobFolderButtonText);
+        Assert.Equal("Open report folder", vm.OpenReportButtonText);
         Assert.True(vm.HasReportFile);
     }
 
@@ -597,6 +597,21 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task RunDetails_RaisesSelectedRunId()
+    {
+        var client = new FakeMasterControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        var vm = new JobDetailsViewModel(client);
+        string? requestedRunId = null;
+        vm.RunDetailsRequested += (_, runId) => requestedRunId = runId;
+
+        await vm.LoadAsync("run-1");
+        vm.OpenRunDetails();
+
+        Assert.Equal("run-1", requestedRunId);
+    }
+
+    [Fact]
     public async Task PauseAndResume_RoundTripThroughClient()
     {
         var client = new FakeMasterControlClient();
@@ -618,6 +633,34 @@ public sealed class JobDetailsViewModelTests
         await vm.LoadAsync("run-1");
         await vm.CancelAsync();
         Assert.Equal(["run-1"], client.CancelCalls);
+    }
+
+    [Fact]
+    public void StatusChange_NotifiesRunControlCommands()
+    {
+        var client = new FakeMasterControlClient();
+        var vm = new JobDetailsViewModel(client);
+        var changedProperties = new List<string?>();
+        var pauseCanExecuteChanged = 0;
+        var resumeCanExecuteChanged = 0;
+        var cancelCanExecuteChanged = 0;
+
+        vm.PropertyChanged += (_, e) => changedProperties.Add(e.PropertyName);
+        vm.PauseCommand.CanExecuteChanged += (_, _) => pauseCanExecuteChanged++;
+        vm.ResumeCommand.CanExecuteChanged += (_, _) => resumeCanExecuteChanged++;
+        vm.CancelCommand.CanExecuteChanged += (_, _) => cancelCanExecuteChanged++;
+
+        vm.Status = Status(JobStatus.Running);
+
+        Assert.Contains(nameof(vm.CanPause), changedProperties);
+        Assert.Contains(nameof(vm.CanResume), changedProperties);
+        Assert.Contains(nameof(vm.CanCancel), changedProperties);
+        Assert.True(pauseCanExecuteChanged > 0);
+        Assert.True(resumeCanExecuteChanged > 0);
+        Assert.True(cancelCanExecuteChanged > 0);
+        Assert.True(vm.PauseCommand.CanExecute(null));
+        Assert.False(vm.ResumeCommand.CanExecute(null));
+        Assert.True(vm.CancelCommand.CanExecute(null));
     }
 
     [Fact]

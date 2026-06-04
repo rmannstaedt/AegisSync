@@ -6,29 +6,38 @@ namespace AegisSync.Service.Http;
 // Endpoints are pure thin handlers around Application services and the file-based submit queue.
 public static class MasterHttpEndpoints
 {
+    private const int ClientClosedRequestStatusCode = 499;
+
     public static void MapAll(WebApplication app)
     {
         app.MapGet("/health", GetHealth);
 
         app.MapGet("/jobs", async (IJobStore jobStore, CancellationToken ct) =>
         {
-            var summaries = await jobStore.ListJobsAsync(ct);
-            var dtos = new List<JobSummaryDto>(summaries.Count);
-            foreach (var s in summaries.OrderByDescending(s => s.CreatedAt))
+            try
             {
-                // CreatedAt is the only timestamp the JobSummary carries today;
-                // LastUpdatedAt requires loading job metadata.
-                var job = await jobStore.LoadJobAsync(s.RunId, ct);
-                dtos.Add(new JobSummaryDto(
-                    RunId: s.RunId,
-                    CreatedAt: s.CreatedAt,
-                    LastUpdatedAt: job.Metadata.LastUpdatedAt,
-                    Status: s.Status,
-                    JobFolder: s.JobFolder,
-                    DisplayName: job.Metadata.DisplayName,
-                    JobDefinitionName: job.Metadata.ProfileId));
+                var summaries = await jobStore.ListJobsAsync(ct);
+                var dtos = new List<JobSummaryDto>(summaries.Count);
+                foreach (var s in summaries.OrderByDescending(s => s.CreatedAt))
+                {
+                    // CreatedAt is the only timestamp the JobSummary carries today;
+                    // LastUpdatedAt requires loading job metadata.
+                    var job = await jobStore.LoadJobAsync(s.RunId, ct);
+                    dtos.Add(new JobSummaryDto(
+                        RunId: s.RunId,
+                        CreatedAt: s.CreatedAt,
+                        LastUpdatedAt: job.Metadata.LastUpdatedAt,
+                        Status: s.Status,
+                        JobFolder: s.JobFolder,
+                        DisplayName: job.Metadata.DisplayName,
+                        JobDefinitionName: job.Metadata.ProfileId));
+                }
+                return Results.Ok(dtos);
             }
-            return Results.Ok(dtos);
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
         });
 
         app.MapGet("/job-groups", async (
@@ -37,11 +46,18 @@ public static class MasterHttpEndpoints
             IClock clock,
             CancellationToken ct) =>
         {
-            var groups = await groupStore.ListAsync(ct);
-            var dtos = new List<JobGroupSummaryDto>(groups.Count);
-            foreach (var group in groups.OrderByDescending(g => g.CreatedAt))
-                dtos.Add(await ToGroupDtoAsync(group, jobStore, clock, includeExecutionProgress: false, ct));
-            return Results.Ok(dtos);
+            try
+            {
+                var groups = await groupStore.ListAsync(ct);
+                var dtos = new List<JobGroupSummaryDto>(groups.Count);
+                foreach (var group in groups.OrderByDescending(g => g.CreatedAt))
+                    dtos.Add(await ToGroupDtoAsync(group, jobStore, clock, includeExecutionProgress: false, ct));
+                return Results.Ok(dtos);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
         });
 
         app.MapGet("/job-groups/{groupId}", async (
@@ -56,7 +72,14 @@ public static class MasterHttpEndpoints
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-group-id", groupId }); }
             catch (InvalidDataException ex) { return Results.BadRequest(new { error = "invalid-group-id", detail = ex.Message }); }
 
-            return Results.Ok(await ToGroupDtoAsync(group, jobStore, clock, includeExecutionProgress: true, ct));
+            try
+            {
+                return Results.Ok(await ToGroupDtoAsync(group, jobStore, clock, includeExecutionProgress: true, ct));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
         });
 
         app.MapGet("/job-groups/{groupId}/definition", async (
@@ -185,28 +208,35 @@ public static class MasterHttpEndpoints
             try { job = await jobStore.LoadJobAsync(runId, ct); }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
-            var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
-            var progress = await JobExecutionProgressCalculator.CalculateAsync(job, clock.UtcNow, states, ct);
-            return Results.Ok(new JobStatusDto(
-                RunId: job.RunId,
-                Status: job.Metadata.Status,
-                CreatedAt: job.Metadata.CreatedAt,
-                LastUpdatedAt: job.Metadata.LastUpdatedAt,
-                TotalActions: states.Count,
-                Approved: states.Count(s => s.State == ActionState.Approved),
-                CopyingToStaging: states.Count(s =>
-                    s.State == ActionState.CopyingToStaging || s.State == ActionState.CopiedToStaging),
-                DestinationVerifying: states.Count(s => s.State == ActionState.DestinationVerifying),
-                Finalized: states.Count(s => s.State == ActionState.Finalized),
-                Skipped: states.Count(s => s.State == ActionState.Skipped),
-                Failed: states.Count(s => s.State == ActionState.Failed),
-                VerificationFailed: states.Count(s => s.State == ActionState.DestinationVerificationFailed),
-                IsPaused: pause.IsPaused(job.RunId),
-                IsCancelRequested: pause.IsCancelRequested(job.RunId),
-                DisplayName: job.Metadata.DisplayName,
-                JobDefinitionName: job.Metadata.ProfileId,
-                ExecutionProgress: progress,
-                DestinationFreeSpace: GetDestinationFreeSpace(job.Plan, fileSystem)));
+            try
+            {
+                var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
+                var progress = await JobExecutionProgressCalculator.CalculateAsync(job, clock.UtcNow, states, ct);
+                return Results.Ok(new JobStatusDto(
+                    RunId: job.RunId,
+                    Status: job.Metadata.Status,
+                    CreatedAt: job.Metadata.CreatedAt,
+                    LastUpdatedAt: job.Metadata.LastUpdatedAt,
+                    TotalActions: states.Count,
+                    Approved: states.Count(s => s.State == ActionState.Approved),
+                    CopyingToStaging: states.Count(s =>
+                        s.State == ActionState.CopyingToStaging || s.State == ActionState.CopiedToStaging),
+                    DestinationVerifying: states.Count(s => s.State == ActionState.DestinationVerifying),
+                    Finalized: states.Count(s => s.State == ActionState.Finalized),
+                    Skipped: states.Count(s => s.State == ActionState.Skipped),
+                    Failed: states.Count(s => s.State == ActionState.Failed),
+                    VerificationFailed: states.Count(s => s.State == ActionState.DestinationVerificationFailed),
+                    IsPaused: pause.IsPaused(job.RunId),
+                    IsCancelRequested: pause.IsCancelRequested(job.RunId),
+                    DisplayName: job.Metadata.DisplayName,
+                    JobDefinitionName: job.Metadata.ProfileId,
+                    ExecutionProgress: progress,
+                    DestinationFreeSpace: GetDestinationFreeSpace(job.Plan, fileSystem)));
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
         });
 
         app.MapGet("/jobs/{runId}/definition", async (
