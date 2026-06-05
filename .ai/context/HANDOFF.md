@@ -1,22 +1,22 @@
 # AegisSync Handoff
 
-## Current objective
+## Current Objective
 
-The current active plan is
-`.ai/implementation-plans/active/2026-06-04-orchestrator-endpoint-topology-cleanup-plan.md`.
-It is being executed with `.ai/skills/plan-runner.md`.
+AegisSync is in a post-cleanup verification and continuation state. There are currently no active
+implementation plans under `.ai/implementation-plans/active/`.
 
-The cleanup goal is a no-compatibility topology:
+The most recent completed implementation plan is
+`.ai/implementation-plans/completed/2026-06-04-orchestrator-endpoint-topology-cleanup-plan.md`.
+It completed the no-compatibility cleanup around the durable topology:
 
 ```text
 UI -> Orchestrator -> Endpoint firebird/FIREBIRD
                  \-> Endpoint aegis/AEGIS
 ```
 
-The user has explicitly decided that old jobs, old artifacts from transitional protocols, old role
-aliases, and singular endpoint-root assumptions do not need to be preserved.
+Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 
-## Architecture state
+## Architecture State
 
 - UI controls and observes through the orchestrator HTTP surface.
 - Orchestrator owns policy, safety gates, durable jobs, endpoint-work scheduling, recovery,
@@ -29,7 +29,7 @@ aliases, and singular endpoint-root assumptions do not need to be preserved.
 - Destination finalization requires destination-local checksum verification and destination
   precondition recheck.
 
-## Work completed in the active cleanup
+## Recent Completed Work
 
 - Public service roles are `orchestrator` and `endpoint`.
 - WPF uses `--orchestrator-url`.
@@ -38,15 +38,15 @@ aliases, and singular endpoint-root assumptions do not need to be preserved.
   reconciliation types are in place.
 - Endpoint role runs endpoint-work processing and recovery only.
 - Setup cleanup and reports describe endpoint-work artifacts.
-- Tests were rewritten around the primary topology and all Stage 8 source/test scans were clean.
+- Topology cleanup, code review, architecture review, integrated verification, and plan completion
+  were performed before the plan was moved to `completed/`.
+- Application version metadata and presentation test health fixtures were updated to `0.8 beta`.
 
-## Current stage
+## Important Files
 
-Stage 9 is refreshing documentation, `.ai/context`, and `.ai/standards` so they describe the actual
-current topology and do not reintroduce transitional assumptions.
-
-## Important files
-
+- `Directory.Build.props`
+- `README.md`
+- `docs/PROJECT-GUIDE.md`
 - `src/AegisSync.Service/Program.cs`
 - `src/AegisSync.Service/Roles/OrchestratorHostedService.cs`
 - `src/AegisSync.Service/Roles/EndpointHostedService.cs`
@@ -61,26 +61,28 @@ current topology and do not reintroduce transitional assumptions.
 - `src/AegisSync.Presentation/ViewModels/SettingsViewModel.cs`
 - `tests/AegisSync.Presentation.Wpf.Tests/AegisSyncProcessHarness.cs`
 
-## Verification already performed before this handoff
+## Verification Already Performed
 
-- Domain, Application, Infrastructure, Service, CLI, Presentation, WPF opt-in, and full solution
-  tests passed during earlier stages of the active plan.
-- Source/test stale compatibility scans were clean after Stage 8.
-- `git diff --check` passed with line-ending warnings only.
+- The cleanup plan's staged source/test scans, code review, architecture review, and integrated
+  verification completed before the plan was moved to `completed/`.
+- For the `0.8 beta` version update:
+  - `dotnet build AegisSync.slnx -nodeReuse:false -p:UseSharedCompilation=false -m:1` passed.
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false -m:1` passed.
+  - Built WPF DLL version info reported `FileVersion 0.8.0.0` and `ProductVersion 0.8 beta`.
+  - A tight stale-version search found no prior application-version references.
 
-## Next steps
+## Recommended Next Steps
 
-1. Finish documentation/context refresh and run the Stage 9 stale-term scan.
-2. Update the active plan completion log for Stage 9.
-3. Run `.ai/skills/code-review.md` for Stage 10.
-4. Run `.ai/skills/architecture-review.md` for Stage 11.
-5. Run integrated verification, smoke checks, update final user test instructions, and move the plan
-   to `completed/` in Stage 12.
+1. Run full solution tests after any further meaningful source or project-file changes.
+2. Consider a focused documentation/architecture review when new endpoint execution phases are
+   added.
+3. Plan future work separately for bounded concurrent execution, delete/quarantine/rename phases,
+   two-way sync, scheduler hardening, and Windows service installation/operator packaging.
 
 ## Pitfalls
 
-- Do not ask the user for generic approval between stages. The plan-runner should continue until a
-  real decision, failed verification, or environment blocker appears.
+- Do not ask the user for generic approval between plan-runner stages; continue until a real
+  decision, failed verification, or environment blocker appears.
 - Do not reintroduce compatibility aliases or transitional artifact assumptions.
 - Do not make WPF perform endpoint-local filesystem work.
 - Do not let endpoints decide sync policy.

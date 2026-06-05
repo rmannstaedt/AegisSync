@@ -1,6 +1,6 @@
 # AegisSync Progress Context
 
-Current date: 2026-06-04
+Current date: 2026-06-05
 
 ## Current state
 
@@ -9,6 +9,8 @@ AegisSync is centered on:
 ```text
 UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
+
+Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 
 Implemented for the current product surface:
 
@@ -38,6 +40,14 @@ The active topology cleanup removed transitional compatibility surfaces:
 - endpoint services process endpoint-work artifacts only;
 - service startup uses endpoint root maps such as `firebird=<path>` and `aegis=<path>`;
 - orchestration, recovery, status, setup cleanup, and tests use Orchestrator/Endpoint terminology.
+
+## Recent version/documentation progress
+
+- Application package, assembly, file, and informational versions were updated to `0.8 beta`.
+- Presentation test fixtures that surface orchestrator health versions now use `0.8 beta`.
+- Root README and project guide now document the current application version.
+- `.ai/context/HANDOFF.md` was refreshed after the topology cleanup plan was completed; there are
+  currently no active implementation plans under `.ai/implementation-plans/active/`.
 
 ## Known future work
 
