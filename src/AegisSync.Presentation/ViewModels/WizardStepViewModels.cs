@@ -1007,33 +1007,50 @@ public partial class CompareStepViewModel : ObservableObject
             return null;
         }
 
-        var waitingEndpoints = snapshot.Endpoints
-            .Where(endpoint =>
-                string.Equals(endpoint.Status, "Queued", StringComparison.OrdinalIgnoreCase) &&
-                endpoint.FilesHashed == 0 &&
-                endpoint.BytesHashed == 0)
-            .Select(endpoint => $"{endpoint.EndpointId} ({endpoint.Side})")
+        var endpointLines = snapshot.Endpoints
+            .Select(BuildEndpointPreparationStatusLine)
+            .Where(line => line is not null)
+            .Cast<string>()
             .ToArray();
 
-        if (waitingEndpoints.Length > 0)
+        return endpointLines.Length == 0
+            ? null
+            : string.Join(Environment.NewLine, ["Endpoints:", .. endpointLines]);
+    }
+
+    private static string? BuildEndpointPreparationStatusLine(RunPreparationEndpointSnapshotDto endpoint)
+    {
+        var endpointName = $"{endpoint.EndpointId} ({endpoint.Side})";
+        if (string.Equals(endpoint.Status, "Queued", StringComparison.OrdinalIgnoreCase) &&
+            endpoint.FilesHashed == 0 &&
+            endpoint.BytesHashed == 0)
         {
-            return waitingEndpoints.Length == 1
-                ? $"Waiting for endpoint: {waitingEndpoints[0]}"
-                : $"Waiting for endpoints: {string.Join(", ", waitingEndpoints)}";
+            return $"- {endpointName}: waiting";
         }
 
-        var runningEndpoints = snapshot.Endpoints
-            .Where(endpoint => string.Equals(endpoint.Status, "Running", StringComparison.OrdinalIgnoreCase))
-            .Select(endpoint => $"{endpoint.EndpointId} ({endpoint.Side})")
-            .ToArray();
-
-        return runningEndpoints.Length switch
+        if (!string.Equals(endpoint.Status, "Running", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(endpoint.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
         {
-            0 => null,
-            1 => $"Preparing endpoint: {runningEndpoints[0]}",
-            _ => $"Preparing endpoints: {string.Join(", ", runningEndpoints)}"
-        };
+            return null;
+        }
+
+        var readText = $"read {FormatEndpointBytes(endpoint.BytesHashed)}";
+        if (endpoint.FilesDiscovered <= 0 && endpoint.BytesDiscovered is not > 0)
+            return $"- {endpointName}: discovering totals; {readText}";
+
+        var details = new List<string>();
+        if (endpoint.FilesDiscovered > 0)
+            details.Add(FormatCount(endpoint.FilesDiscovered, "file", "files"));
+        if (endpoint.BytesDiscovered is > 0)
+            details.Add($"{FormatBytes(endpoint.BytesDiscovered.Value)} total");
+
+        return details.Count == 0
+            ? $"- {endpointName}: discovering totals; {readText}"
+            : $"- {endpointName}: {string.Join(", ", details)}; {readText}";
     }
+
+    private static string FormatEndpointBytes(long bytes) =>
+        bytes == 0 ? "0 B" : FormatBytes(bytes);
 
     private double? RecordProgressSample(
         WizardTaskProgressDto progress,

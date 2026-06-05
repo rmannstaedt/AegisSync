@@ -105,7 +105,9 @@ public sealed class WizardStepViewModelsTests
 
         InvokeUpdateFromTask(vm, task, "Preparing run...");
 
-        Assert.Contains("Waiting for endpoint: aegis (Right)", vm.StatusMessage);
+        Assert.Contains("Endpoints:", vm.StatusMessage);
+        Assert.Contains("- firebird (Left): 207 files; read 14 GB", vm.StatusMessage);
+        Assert.Contains("- aegis (Right): waiting", vm.StatusMessage);
         Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
     }
 
@@ -149,7 +151,8 @@ public sealed class WizardStepViewModelsTests
                         ManifestCount: 0,
                         FilesDiscovered: 2,
                         FilesHashed: 1,
-                        BytesHashed: 12L * 1024 * 1024 * 1024),
+                        BytesHashed: 12L * 1024 * 1024 * 1024,
+                        BytesDiscovered: 13L * 1024 * 1024 * 1024),
                     new RunPreparationEndpointSnapshotDto(
                         EndpointId: "aegis",
                         Side: "Right",
@@ -158,14 +161,17 @@ public sealed class WizardStepViewModelsTests
                         ManifestCount: 0,
                         FilesDiscovered: 2,
                         FilesHashed: 1,
-                        BytesHashed: 12L * 1024 * 1024 * 1024)
+                        BytesHashed: 12L * 1024 * 1024 * 1024,
+                        BytesDiscovered: 15L * 1024 * 1024 * 1024)
                 ]));
 
         InvokeUpdateFromTask(vm, task, "Preparing run...");
 
         Assert.Contains("Read: 24 GB of 28 GB", vm.StatusMessage);
         Assert.Contains("Found: 4 files, 28 GB total", vm.StatusMessage);
-        Assert.Contains("Preparing endpoints: firebird (Left), aegis (Right)", vm.StatusMessage);
+        Assert.Contains("Endpoints:", vm.StatusMessage);
+        Assert.Contains("- firebird (Left): 2 files, 13 GB total; read 12 GB", vm.StatusMessage);
+        Assert.Contains("- aegis (Right): 2 files, 15 GB total; read 12 GB", vm.StatusMessage);
         Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
     }
 
@@ -222,7 +228,9 @@ public sealed class WizardStepViewModelsTests
         InvokeUpdateFromTask(vm, task, "Preparing run...");
 
         Assert.Contains("Discovering endpoint file totals...", vm.StatusMessage);
-        Assert.Contains("Preparing endpoints: firebird (Left), aegis (Right)", vm.StatusMessage);
+        Assert.Contains("Endpoints:", vm.StatusMessage);
+        Assert.Contains("- firebird (Left): discovering totals; read 0 B", vm.StatusMessage);
+        Assert.Contains("- aegis (Right): discovering totals; read 0 B", vm.StatusMessage);
         Assert.DoesNotContain("Preparing run...", vm.StatusMessage);
     }
 
