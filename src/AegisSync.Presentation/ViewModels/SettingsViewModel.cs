@@ -48,6 +48,9 @@ public partial class SettingsViewModel : ObservableObject
     private string _runtimeUiLayoutPath = "Unknown";
 
     [ObservableProperty]
+    private string _runtimeUiCrashLogPath = "Unknown";
+
+    [ObservableProperty]
     private string _runtimeUiCommandLine = "Unknown";
 
     [ObservableProperty]
@@ -129,6 +132,7 @@ public partial class SettingsViewModel : ObservableObject
         RuntimeUiOrchestratorUrl = ValueOrUnknown(_uiRuntimeDetails.OrchestratorUrl);
         RuntimeOrchestratorHttpUrl = ValueOrUnknown(_uiRuntimeDetails.OrchestratorUrl);
         RuntimeUiLayoutPath = ValueOrUnknown(_uiRuntimeDetails.LayoutFilePath);
+        RuntimeUiCrashLogPath = ValueOrUnknown(_uiRuntimeDetails.CrashLogFilePath);
         RuntimeUiCommandLine = ValueOrUnknown(_uiRuntimeDetails.CommandLine);
     }
 

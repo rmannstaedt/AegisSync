@@ -23,6 +23,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         FirebirdEndpointJobs = _temp.PathFor("FirebirdEndpointJobs");
         AegisEndpointJobs = _temp.PathFor("AegisEndpointJobs");
         OrchestratorJobs = _temp.PathFor("OrchestratorJobs");
+        DestinationStagingRoot = _temp.PathFor("DestinationStaging");
         Profiles = _temp.PathFor("Profiles");
         Port = GetFreeTcpPort();
         OrchestratorUrl = $"http://127.0.0.1:{Port}";
@@ -34,6 +35,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
     public string FirebirdEndpointJobs { get; }
     public string AegisEndpointJobs { get; }
     public string OrchestratorJobs { get; }
+    public string DestinationStagingRoot { get; }
     public string Profiles { get; }
     public int Port { get; }
     public string OrchestratorUrl { get; }
@@ -117,7 +119,8 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--pairing-key", "ui-test-pairing-key",
             "--orchestrator-id", "ui-test-orchestrator",
             "--endpoint-id", endpointId,
-            "--key-id", "ui-test"
+            "--key-id", "ui-test",
+            "--destination-staging-root", Quote(DestinationStagingRoot)
         ]);
         _processes.Add(StartProcess(ServiceExePath, args, endpointId));
     }
@@ -137,7 +140,8 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
             "--pairing-key", "ui-test-pairing-key",
             "--orchestrator-id", "ui-test-orchestrator",
             "--endpoint-id", "aegis",
-            "--key-id", "ui-test"
+            "--key-id", "ui-test",
+            "--destination-staging-root", Quote(DestinationStagingRoot)
         ]);
         _processes.Add(StartProcess(ServiceExePath, args, "orchestrator"));
     }
@@ -234,7 +238,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         return Path.Combine(root, topFolder, projectName, "bin", configuration, targetFramework, exeName);
     }
 
-    private string BuildDiagnosticSnapshot(string? jobJsonPath = null)
+    public string BuildDiagnosticSnapshot(string? jobJsonPath = null)
     {
         var builder = new StringBuilder();
 

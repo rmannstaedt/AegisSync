@@ -54,6 +54,70 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task LoadJob_NumericStatus_Throws()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("numeric-status"));
+        var jobJsonPath = Path.Combine(created.JobFolder, "job.json");
+        var json = await File.ReadAllTextAsync(jobJsonPath);
+        await File.WriteAllTextAsync(jobJsonPath, json.Replace("\"status\": \"Created\"", "\"status\": \"999\""));
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadJobAsync("numeric-status"));
+        Assert.Contains("status", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("missing-schema", null, "schemaVersion")]
+    [InlineData("old-schema", "1", "schemaVersion")]
+    public async Task LoadJob_MissingOrUnsupportedSchema_Throws(
+        string runId,
+        string? schemaVersion,
+        string expectedMessage)
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan(runId));
+        var jobJsonPath = Path.Combine(created.JobFolder, "job.json");
+        var json = await File.ReadAllTextAsync(jobJsonPath);
+        json = schemaVersion is null
+            ? json.Replace("  \"schemaVersion\": \"2\",\r\n", "").Replace("  \"schemaVersion\": \"2\",\n", "")
+            : json.Replace("\"schemaVersion\": \"2\"", $"\"schemaVersion\": \"{schemaVersion}\"");
+        await File.WriteAllTextAsync(jobJsonPath, json);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadJobAsync(runId));
+        Assert.Contains(expectedMessage, ex.Message);
+    }
+
+    [Fact]
+    public async Task LoadJob_MissingStatus_Throws()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("missing-status"));
+        var jobJsonPath = Path.Combine(created.JobFolder, "job.json");
+        var json = await File.ReadAllTextAsync(jobJsonPath);
+        json = json.Replace("  \"status\": \"Created\",\r\n", "").Replace("  \"status\": \"Created\",\n", "");
+        await File.WriteAllTextAsync(jobJsonPath, json);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadJobAsync("missing-status"));
+        Assert.Contains("status", ex.Message);
+    }
+
+    [Fact]
+    public async Task ListNonTerminalJobs_IgnoresUnsupportedSchema()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var valid = await store.CreateJobAsync(MakePlan("valid-list-job"));
+        var invalid = await store.CreateJobAsync(MakePlan("invalid-list-job"));
+        var jobJsonPath = Path.Combine(invalid.JobFolder, "job.json");
+        var json = await File.ReadAllTextAsync(jobJsonPath);
+        await File.WriteAllTextAsync(jobJsonPath, json.Replace("\"schemaVersion\": \"2\"", "\"schemaVersion\": \"1\""));
+
+        var summaries = await store.ListNonTerminalJobsAsync();
+
+        Assert.Contains(summaries, summary => summary.RunId == valid.RunId);
+        Assert.DoesNotContain(summaries, summary => summary.RunId == invalid.RunId);
+    }
+
+    [Fact]
     public async Task EventLog_AppendThenReadAll_PreservesOrder()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
@@ -150,6 +214,28 @@ public sealed class JobStoreIntegrationTests : IDisposable
         });
         Assert.Contains("line 2", ex.Message);
         Assert.Contains("action-events.jsonl", ex.Message);
+    }
+
+    [Fact]
+    public async Task EventLog_ReadAll_NumericState_Throws()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-numeric-log"));
+        var eventLogPath = Path.Combine(job.JobFolder, "action-events.jsonl");
+        await File.WriteAllTextAsync(
+            eventLogPath,
+            """
+            {"schemaVersion":"1","actionId":"act-0001","timestamp":"2025-01-01T00:00:00+00:00","fromState":"Approved","toState":"999","message":"bad"}
+            """ + "\n");
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            await foreach (var _ in job.EventLog.ReadAllAsync())
+            {
+            }
+        });
+        Assert.Contains("line 1", ex.Message);
+        Assert.Contains("toState", ex.Message);
     }
 
     [Fact]

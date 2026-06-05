@@ -2,6 +2,8 @@ namespace AegisSync.Infrastructure;
 
 public sealed class FileSystemJobStore : IJobStore
 {
+    private const string SupportedJobSchemaVersion = "2";
+
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
@@ -181,11 +183,10 @@ public sealed class FileSystemJobStore : IJobStore
             {
                 using var doc = ReadJobJsonDocument(jobJsonPath);
                 var root = doc.RootElement;
+                ValidateJobSchema(root);
                 var runId = root.GetProperty("runId").GetString()!;
                 var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
-                var status = root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String
-                    ? Enum.Parse<JobStatus>(st.GetString()!, ignoreCase: true)
-                    : JobStatus.Created;
+                var status = ReadRequiredJobStatus(root);
                 var summary = new JobSummary(runId, createdAt, jobFolder, status);
                 if (filter is null || filter(summary))
                     summaries.Add(summary);
@@ -271,23 +272,48 @@ public sealed class FileSystemJobStore : IJobStore
         var path = Path.Combine(jobFolder, "job.json");
         using var doc = await ReadJobJsonDocumentAsync(path, ct);
         var root = doc.RootElement;
+        ValidateJobSchema(root);
         return new JobMetadata
         {
-            SchemaVersion = root.TryGetProperty("schemaVersion", out var sv) && sv.ValueKind == JsonValueKind.String
-                ? sv.GetString()! : "2",
+            SchemaVersion = root.GetProperty("schemaVersion").GetString()!,
             RunId = root.GetProperty("runId").GetString()!,
             CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset(),
             ProfileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
                 ? pid.GetString() : null,
             DisplayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
                 ? dn.GetString() : null,
-            Status = root.TryGetProperty("status", out var st) && st.ValueKind == JsonValueKind.String
-                ? Enum.Parse<JobStatus>(st.GetString()!, ignoreCase: true)
-                : JobStatus.Created,
+            Status = ReadRequiredJobStatus(root),
             LastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
                 ? lu.GetDateTimeOffset() : null,
             ExecutionDispatchProof = ReadExecutionDispatchProof(root)
         };
+    }
+
+    private static void ValidateJobSchema(JsonElement root)
+    {
+        if (!root.TryGetProperty("schemaVersion", out var schema) ||
+            schema.ValueKind != JsonValueKind.String)
+        {
+            throw new InvalidDataException("Job metadata is missing required 'schemaVersion'.");
+        }
+
+        var schemaVersion = schema.GetString();
+        if (!string.Equals(schemaVersion, SupportedJobSchemaVersion, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException(
+                $"Job metadata schemaVersion '{schemaVersion}' is not supported.");
+        }
+    }
+
+    private static JobStatus ReadRequiredJobStatus(JsonElement root)
+    {
+        if (!root.TryGetProperty("status", out var status) ||
+            status.ValueKind != JsonValueKind.String)
+        {
+            throw new InvalidDataException("Job metadata is missing required 'status'.");
+        }
+
+        return StrictEnumParser.Parse<JobStatus>(status.GetString(), "status");
     }
 
     private static JobExecutionDispatchProof? ReadExecutionDispatchProof(JsonElement root)

@@ -115,6 +115,27 @@ public sealed class EndpointWorkServiceTests
     }
 
     [Fact]
+    public async Task ProcessOneAsync_SourceStagedPayloadOutsideRestrictedPolicyIsRejectedBeforeCopy()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        fs.AddFile(@"C:\Left\file.bin", "payload"u8.ToArray(), Now);
+        Queue(artifacts, fs, Sign(SourceRequest("op-source-staging-policy")));
+        var service = BuildService(fs, artifacts);
+
+        var outcome = await service.ProcessOneAsync(
+            JobsRoot,
+            EndpointIdentity.Parse("firebird"),
+            new PathAllowlist([@"C:\Left", @"H:\Right"]));
+
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+        Assert.False(fs.HasFile(ExpectedSourceStagedPath()));
+        var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-source-staging-policy"));
+        Assert.Equal(EndpointOperationStatus.Rejected, result.Status);
+        Assert.Contains("path policy", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task ProcessOneAsync_DestinationStagedPayloadOutsideStagingRootIsRejected()
     {
         var fs = new FakeFileSystem();
@@ -130,6 +151,34 @@ public sealed class EndpointWorkServiceTests
         var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-bad-staging"));
         Assert.Equal(EndpointOperationStatus.Rejected, result.Status);
         Assert.Contains("staging root", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_DestinationStagedPayloadOutsideRestrictedPolicyIsRejected()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var staged = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
+        fs.AddFile(staged, "payload"u8.ToArray(), Now);
+        Queue(artifacts, fs, Sign(DestinationRequest("op-dest-staging-policy") with
+        {
+            StagedPayloadPath = staged,
+            ExpectedSizeBytes = 7,
+            ExpectedChecksum = "abc"
+        }));
+        var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
+
+        var outcome = await service.ProcessOneAsync(
+            JobsRoot,
+            _endpointId,
+            new PathAllowlist([@"H:\Right"]));
+
+        Assert.Equal(EndpointOperationStatus.Rejected, outcome?.Status);
+        Assert.True(fs.HasFile(staged));
+        Assert.False(fs.HasFile(@"H:\Right\file.bin"));
+        var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-dest-staging-policy"));
+        Assert.Equal(EndpointOperationStatus.Rejected, result.Status);
+        Assert.Contains("path policy", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -206,6 +255,69 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(
             EndpointOperationStatus.Succeeded,
             artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-dest-success")).Status);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_DestinationCancellationDuringHashDoesNotFinalize()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var staged = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
+        fs.AddFile(staged, "payload"u8.ToArray(), Now);
+        Queue(artifacts, fs, Sign(DestinationRequest("op-dest-cancel") with
+        {
+            StagedPayloadPath = staged,
+            ExpectedSizeBytes = 7,
+            ExpectedChecksum = "abc"
+        }));
+        using var cts = new CancellationTokenSource();
+        var hash = new FakeHashCalculator("abc")
+        {
+            OnCompute = (_, _) => cts.Cancel()
+        };
+        var service = BuildService(fs, artifacts, hash);
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() =>
+            service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance, cts.Token));
+
+        Assert.True(fs.HasFile(staged));
+        Assert.False(fs.HasFile(@"H:\Right\file.bin"));
+        Assert.Empty(artifacts.Results);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_AuthorizedCancelRequestBeforeFinalizationCancelsOriginalOperation()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var staged = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
+        fs.AddFile(staged, "payload"u8.ToArray(), Now);
+        Queue(artifacts, fs, Sign(DestinationRequest("op-dest-artifact-cancel") with
+        {
+            StagedPayloadPath = staged,
+            ExpectedSizeBytes = 7,
+            ExpectedChecksum = "abc"
+        }));
+        Queue(artifacts, fs, Sign(new EndpointWorkRequest
+        {
+            OperationId = EndpointOperationId.Parse("op-dest-artifact-cancel-cancel"),
+            OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+            EndpointId = _endpointId,
+            OperationKind = EndpointOperationKind.CancelOperation,
+            RequestedAt = Now
+        }));
+        var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
+
+        var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointOperationStatus.Cancelled, outcome?.Status);
+        Assert.True(fs.HasFile(staged));
+        Assert.False(fs.HasFile(@"H:\Right\file.bin"));
+        Assert.Equal(
+            EndpointOperationStatus.Cancelled,
+            artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(
+                JobsRoot,
+                "op-dest-artifact-cancel")).Status);
     }
 
     [Fact]

@@ -42,6 +42,37 @@ public sealed class WizardEngineServiceTests
         Assert.Equal("a.txt", Assert.Single(result.Actions).RelativePath);
     }
 
+    [Fact]
+    public async Task PlanAsync_NumericCompareMode_Throws()
+    {
+        var leftManifest = Manifest(@"C:\Left",
+        [
+            new ManifestFileEntry
+            {
+                RelativePath = RelativeFilePath.Parse("a.txt"),
+                SizeBytes = 5,
+                LastModifiedUtc = Now,
+                Checksum = "abc",
+                ChecksumAlgorithm = "SHA-256"
+            }
+        ]);
+        var rightManifest = Manifest(@"C:\Right", []);
+        var service = CreateService(
+            manifestReader: new MapManifestReader(new Dictionary<string, ManifestDocument>
+            {
+                ["left.manifest.jsonl"] = leftManifest,
+                ["right.manifest.jsonl"] = rightManifest
+            }));
+        var workspace = new WizardWorkspaceOptions(@"C:\Jobs", @"C:\Scratch", EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["aegis"] = @"C:\EndpointJobs" }));
+
+        var ex = await Assert.ThrowsAsync<WizardEngineValidationException>(() =>
+            service.PlanAsync(
+                new PlanRequestDto("left.manifest.jsonl", "right.manifest.jsonl", "OneWayLeftToRight", "999"),
+                workspace));
+
+        Assert.Equal("unknown-compare-mode", ex.ErrorCode);
+    }
+
     private static WizardEngineService CreateService(
         IManifestReader? manifestReader = null,
         ISyncPlanWriter? planWriter = null)

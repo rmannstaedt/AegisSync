@@ -288,9 +288,9 @@ public sealed class RunPreparationDirector
 
     private static FolderPair ToFolderPair(RunPreparationFolderPairDto dto)
     {
-        if (!Enum.TryParse<SyncMode>(dto.SyncMode, ignoreCase: true, out var syncMode))
+        if (!StrictEnumParser.TryParse<SyncMode>(dto.SyncMode, out var syncMode))
             throw new WizardEngineValidationException("unknown-sync-mode", $"Unknown sync mode '{dto.SyncMode}'.", dto.SyncMode);
-        if (!Enum.TryParse<CompareMode>(dto.CompareMode, ignoreCase: true, out var compareMode))
+        if (!StrictEnumParser.TryParse<CompareMode>(dto.CompareMode, out var compareMode))
             throw new WizardEngineValidationException("unknown-compare-mode", $"Unknown compare mode '{dto.CompareMode}'.", dto.CompareMode);
 
         return new FolderPair

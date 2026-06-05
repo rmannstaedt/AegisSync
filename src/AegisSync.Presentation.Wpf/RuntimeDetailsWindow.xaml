@@ -88,6 +88,12 @@
                                  AutomationProperties.AutomationId="RuntimeDetails.UiCommandLine"
                                  Style="{StaticResource RuntimeMultilineTextBoxStyle}"
                                  Text="{Binding RuntimeUiCommandLine}" />
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Crash log" />
+                        <TextBox Grid.Row="3" Grid.Column="1"
+                                 AutomationProperties.AutomationId="RuntimeDetails.UiCrashLogPath"
+                                 Style="{StaticResource RuntimeTextBoxStyle}"
+                                 Text="{Binding RuntimeUiCrashLogPath}" />
                     </Grid>
                 </GroupBox>
 

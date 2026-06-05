@@ -37,6 +37,28 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
 
         _statuses[request.OperationId] = status.TransitionTo(EndpointExecutionStatus.SourceProving, startedAt);
 
+        if (_destinationAllowlist.RestrictedModeEnabled &&
+            !_destinationAllowlist.IsAllowed(request.FinalDestinationPath))
+        {
+            return CompleteSourceFailure(
+                request,
+                startedAt,
+                "Final destination is outside endpoint path policy.",
+                EndpointExecutionStatus.Rejected,
+                EndpointFailureKind.PathPolicyRejected);
+        }
+
+        if (_destinationAllowlist.RestrictedModeEnabled &&
+            !_destinationAllowlist.IsAllowed(request.DestinationStagedPayloadPath))
+        {
+            return CompleteSourceFailure(
+                request,
+                startedAt,
+                "Staged payload is outside endpoint path policy.",
+                EndpointExecutionStatus.Rejected,
+                EndpointFailureKind.PathPolicyRejected);
+        }
+
         var meta = _fs.TryGetMetadata(request.SourcePath);
         if (meta is null)
         {
@@ -110,7 +132,7 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
         var startedAt = _clock.UtcNow;
         _statuses[request.OperationId] = EndpointExecutionStatusSnapshot.Queued(
             request.OperationId,
-            EndpointIdentity.Parse("source"),
+            request.SourceEndpointId,
             request.DestinationEndpointId,
             request.RunId,
             request.ActionId,
@@ -135,6 +157,17 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
                 EndpointExecutionStatus.Rejected,
                 EndpointFailureKind.PathPolicyRejected,
                 "Staged payload is outside the expected destination-volume staging root.",
+                actualChecksum: null,
+                actualSize: null);
+        }
+        if (_destinationAllowlist.RestrictedModeEnabled &&
+            !_destinationAllowlist.IsAllowed(request.StagedPayloadPath))
+        {
+            return CompleteDestinationFailure(
+                request,
+                EndpointExecutionStatus.Rejected,
+                EndpointFailureKind.PathPolicyRejected,
+                "Staged payload is outside endpoint path policy.",
                 actualChecksum: null,
                 actualSize: null);
         }
@@ -201,7 +234,7 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
 
         _statuses[request.OperationId] = new EndpointExecutionStatusSnapshot(
             request.OperationId,
-            EndpointIdentity.Parse("source"),
+            request.SourceEndpointId,
             request.DestinationEndpointId,
             request.RunId,
             request.ActionId,
@@ -235,8 +268,8 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
         {
             current = new EndpointExecutionStatusSnapshot(
                 operationId,
-                EndpointIdentity.Parse("source"),
-                EndpointIdentity.Parse("destination"),
+                EndpointIdentity.Parse("unknown-source"),
+                EndpointIdentity.Parse("unknown-destination"),
                 RunId: "unknown",
                 ActionId: "unknown",
                 EndpointExecutionStatus.Cancelled,
@@ -259,7 +292,9 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
     private EndpointOperationSubmission CompleteSourceFailure(
         EndpointSourcePushRequest request,
         DateTimeOffset startedAt,
-        string message)
+        string message,
+        EndpointExecutionStatus status = EndpointExecutionStatus.Failed,
+        EndpointFailureKind failureKind = EndpointFailureKind.EndpointReturnedError)
     {
         _statuses[request.OperationId] = new EndpointExecutionStatusSnapshot(
             request.OperationId,
@@ -267,10 +302,10 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
             request.DestinationEndpointId,
             request.RunId,
             request.ActionId,
-            EndpointExecutionStatus.Failed,
+            status,
             startedAt,
             _clock.UtcNow,
-            new EndpointFailureClassification(EndpointFailureKind.EndpointReturnedError, message),
+            new EndpointFailureClassification(failureKind, message),
             StagedPayloadPath: request.DestinationStagedPayloadPath,
             FinalDestinationPath: request.FinalDestinationPath,
             ExpectedChecksum: request.PlanProof.ExpectedChecksum,
@@ -290,7 +325,7 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
     {
         _statuses[request.OperationId] = new EndpointExecutionStatusSnapshot(
             request.OperationId,
-            EndpointIdentity.Parse("source"),
+            request.SourceEndpointId,
             request.DestinationEndpointId,
             request.RunId,
             request.ActionId,

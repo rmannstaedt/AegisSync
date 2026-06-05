@@ -33,8 +33,8 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             {
                 ActionId = actionId,
                 RelativePath = RelativeFilePath.Parse(actionEl.GetProperty("relativePath").GetString()!),
-                Type = Enum.Parse<SyncActionType>(actionEl.GetProperty("type").GetString()!, ignoreCase: true),
-                Reason = Enum.Parse<ActionReason>(actionEl.GetProperty("reason").GetString()!, ignoreCase: true),
+                Type = ReadRequiredEnum<SyncActionType>(actionEl, "type"),
+                Reason = ReadRequiredEnum<ActionReason>(actionEl, "reason"),
                 Approval = ReadRequiredEnum<PlanActionApproval>(actionEl, "approval"),
                 ExpectedSizeBytes = ReadNullableLong(actionEl, "expectedSizeBytes"),
                 ExpectedLastModifiedUtc = ReadNullableDateTimeOffset(actionEl, "expectedLastModifiedUtc"),
@@ -55,8 +55,8 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             RunIdCandidate = runIdCandidate,
             LeftRoot = root.GetProperty("leftRoot").GetString()!,
             RightRoot = root.GetProperty("rightRoot").GetString()!,
-            SyncMode = Enum.Parse<SyncMode>(root.GetProperty("syncMode").GetString()!, ignoreCase: true),
-            CompareMode = Enum.Parse<CompareMode>(root.GetProperty("compareMode").GetString()!, ignoreCase: true),
+            SyncMode = StrictEnumParser.Parse<SyncMode>(root.GetProperty("syncMode").GetString(), "syncMode"),
+            CompareMode = StrictEnumParser.Parse<CompareMode>(root.GetProperty("compareMode").GetString(), "compareMode"),
             GeneratedAt = root.GetProperty("generatedAt").GetDateTimeOffset(),
             Actions = actions
         };
@@ -83,11 +83,8 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
         if (!parent.TryGetProperty(name, out var el))
             throw new InvalidDataException($"Plan action is missing required '{name}'.");
 
-        if (el.ValueKind == JsonValueKind.String &&
-            Enum.TryParse<T>(el.GetString(), ignoreCase: true, out var parsed))
-        {
-            return parsed;
-        }
+        if (el.ValueKind == JsonValueKind.String)
+            return StrictEnumParser.Parse<T>(el.GetString(), name);
 
         throw new InvalidDataException(
             $"Plan action has invalid '{name}' value. Expected one of: {string.Join(", ", Enum.GetNames<T>())}.");

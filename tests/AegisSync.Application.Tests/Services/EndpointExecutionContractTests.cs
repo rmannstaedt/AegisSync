@@ -1,3 +1,5 @@
+using AegisSync.Application.Tests;
+
 namespace AegisSync.Application.Tests.Services;
 
 public sealed class EndpointExecutionContractTests
@@ -56,6 +58,7 @@ public sealed class EndpointExecutionContractTests
         var request = DestinationRequest().Validate();
 
         Assert.Equal(EndpointOperationKind.DestinationVerifyFinalize, request.OperationKind);
+        Assert.Equal("firebird", request.SourceEndpointId.Value);
         Assert.Equal("aegis", request.DestinationEndpointId.Value);
         Assert.Equal("abc123", request.ExpectedChecksum);
         Assert.Equal(FinalizationMode.CreateNew, request.FinalizationMode);
@@ -119,6 +122,28 @@ public sealed class EndpointExecutionContractTests
         Assert.DoesNotContain(methodNames, name => name.Contains("Command", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public async Task LocalEndpointExecutionWorkClient_DestinationStagedPayloadOutsideRestrictedPolicyIsRejected()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddFile(@"H:\.AegisSyncStaging\incoming\payload.aegissync-part", new byte[100], PlannedAt);
+        var client = new LocalEndpointExecutionWorkClient(
+            fs,
+            new FakeHashCalculator("abc123"),
+            new FakeClock(PlannedAt),
+            new PathAllowlist([@"H:\Photos"]));
+
+        var submission = await client.SubmitDestinationVerifyFinalizeAsync(DestinationRequest());
+        var status = await client.GetExecutionStatusAsync(DestinationRequest().OperationId);
+
+        Assert.Equal(EndpointOperationStatus.Failed, submission.Status);
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.Rejected, status.Status);
+        Assert.Equal(EndpointFailureKind.PathPolicyRejected, status.Failure?.Kind);
+        Assert.True(fs.HasFile(@"H:\.AegisSyncStaging\incoming\payload.aegissync-part"));
+        Assert.False(fs.HasFile(@"H:\Photos\a.jpg"));
+    }
+
     private static EndpointSourcePushRequest SourcePushRequest() => new(
         OperationId: EndpointOperationId.Parse("exec-1-source"),
         SourceEndpointId: EndpointIdentity.Parse("firebird"),
@@ -142,6 +167,7 @@ public sealed class EndpointExecutionContractTests
 
     private static EndpointDestinationVerifyFinalizeRequest DestinationRequest() => new(
         OperationId: EndpointOperationId.Parse("exec-1-destination"),
+        SourceEndpointId: EndpointIdentity.Parse("firebird"),
         DestinationEndpointId: EndpointIdentity.Parse("aegis"),
         RunId: "run-1",
         ActionId: "act-0001",
@@ -152,4 +178,9 @@ public sealed class EndpointExecutionContractTests
         ExpectedChecksum: "abc123",
         ExpectedChecksumAlgorithm: "SHA-256",
         FinalizationMode: FinalizationMode.CreateNew);
+
+    private sealed class FakeClock(DateTimeOffset now) : IClock
+    {
+        public DateTimeOffset UtcNow { get; } = now;
+    }
 }

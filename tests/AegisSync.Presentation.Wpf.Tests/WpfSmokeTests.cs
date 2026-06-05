@@ -55,7 +55,10 @@ public sealed class WpfSmokeTests
             WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
             Click(window, "Jobs.Run");
             WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
-                "preparation to finish and review-plan button to enable");
+                "preparation to finish and review-plan button to enable",
+                () => BuildWpfDiagnosticSnapshot(app, window) +
+                    Environment.NewLine +
+                    harness.BuildDiagnosticSnapshot());
             Click(window, "NewJob.Next");
             WaitUntil(() => WaitForElement(window, "NewJob.Run").IsEnabled,
                 "plan review to enable Run");
@@ -132,11 +135,39 @@ public sealed class WpfSmokeTests
         var startInfo = new ProcessStartInfo
         {
             FileName = harness.WpfExePath,
-            Arguments = $"--orchestrator-url \"{harness.OrchestratorUrl}\"",
             UseShellExecute = false
         };
+        foreach (var arg in BuildWpfArguments(harness.OrchestratorUrl))
+            startInfo.ArgumentList.Add(arg);
 
-        return FlaUIApplication.Launch(startInfo);
+        PropagateEnvironmentVariable(startInfo, "AEGISSYNC_WPF_CRASH_LOG");
+        PropagateEnvironmentVariable(startInfo, "AEGISSYNC_RUN_UI_TESTS");
+
+        var process = Process.Start(startInfo)
+            ?? throw new InvalidOperationException($"Could not start WPF process: {harness.WpfExePath}");
+
+        return FlaUIApplication.Attach(process);
+    }
+
+    private static IReadOnlyList<string> BuildWpfArguments(string orchestratorUrl)
+    {
+        var args = new List<string>
+        {
+            "--orchestrator-url",
+            orchestratorUrl
+        };
+
+        return args;
+    }
+
+    private static void PropagateEnvironmentVariable(ProcessStartInfo startInfo, string name)
+    {
+        var value = Environment.GetEnvironmentVariable(name);
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            startInfo.Environment[name] = value;
+            startInfo.EnvironmentVariables[name] = value;
+        }
     }
 
     private static void CloseWpf(FlaUIApplication app)
@@ -144,6 +175,11 @@ public sealed class WpfSmokeTests
         try
         {
             app.Close(false);
+            if (!app.HasExited)
+            {
+                Thread.Sleep(250);
+                app.Close(false);
+            }
         }
         catch
         {
@@ -201,7 +237,73 @@ public sealed class WpfSmokeTests
         window.FindAllDescendants()
             .Any(e => (e.Name ?? string.Empty).Contains(text, StringComparison.OrdinalIgnoreCase));
 
-    private static void WaitUntil(Func<bool> condition, string description)
+    private static string BuildWpfDiagnosticSnapshot(FlaUIApplication app, Window window)
+    {
+        var processId = TryGetWpfProcessId(app);
+        var hasExited = TryGetWpfHasExited(app);
+        var lines = new List<string>
+        {
+            $"WPF process id: {processId?.ToString() ?? "<unavailable>"}",
+            $"WPF has exited: {hasExited?.ToString() ?? "<unavailable>"}"
+        };
+        try
+        {
+            if (processId is null)
+                throw new InvalidOperationException("WPF process id unavailable.");
+
+            using var process = Process.GetProcessById(processId.Value);
+            lines.Add($"WPF responding: {process.Responding}");
+            lines.Add($"WPF main window title: {process.MainWindowTitle}");
+        }
+        catch (Exception ex)
+        {
+            lines.Add("WPF process details unavailable: " + ex.Message);
+        }
+
+        if (hasExited == true)
+            lines.Add($"WPF exit code: {TryGetWpfExitCode(app)?.ToString() ?? "<unavailable>"}");
+
+        try
+        {
+            var visibleText = window.FindAllDescendants()
+                .Select(e => e.Name)
+                .Where(name => !string.IsNullOrWhiteSpace(name))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Take(40)
+                .ToArray();
+            lines.Add("Visible UI text:");
+            lines.AddRange(visibleText.Select(text => "- " + text));
+        }
+        catch (Exception ex)
+        {
+            lines.Add("Visible UI text unavailable: " + ex.Message);
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static int? TryGetWpfProcessId(FlaUIApplication app)
+    {
+        try { return app.ProcessId; }
+        catch { return null; }
+    }
+
+    private static bool? TryGetWpfHasExited(FlaUIApplication app)
+    {
+        try { return app.HasExited; }
+        catch { return null; }
+    }
+
+    private static int? TryGetWpfExitCode(FlaUIApplication app)
+    {
+        try { return app.ExitCode; }
+        catch { return null; }
+    }
+
+    private static void WaitUntil(
+        Func<bool> condition,
+        string description,
+        Func<string>? diagnostics = null)
     {
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(15);
         Exception? last = null;
@@ -220,6 +322,13 @@ public sealed class WpfSmokeTests
             Thread.Sleep(100);
         }
 
-        throw new TimeoutException($"Timed out waiting for {description}.", last);
+        var message = $"Timed out waiting for {description}.";
+        if (diagnostics is not null)
+        {
+            try { message += Environment.NewLine + diagnostics(); }
+            catch (Exception ex) { message += Environment.NewLine + "Diagnostics unavailable: " + ex.Message; }
+        }
+
+        throw new TimeoutException(message, last);
     }
 }

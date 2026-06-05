@@ -318,6 +318,7 @@ public sealed class SettingsViewModelTests
             new UiRuntimeDetails(
                 "http://127.0.0.1:9444",
                 @"C:\Users\Ruben\AppData\Roaming\AegisSync\ui-layout.json",
+                @"C:\Users\Ruben\AppData\Roaming\AegisSync\crash.log",
                 @"AegisSync.Presentation.Wpf --orchestrator-url http://127.0.0.1:9444"));
 
         await vm.RefreshRuntimeDetailsAsync();
@@ -331,6 +332,7 @@ public sealed class SettingsViewModelTests
         Assert.Contains(@"aegis: C:\Tmp\AegisSync\AegisEndpointJobs", vm.RuntimeEndpointJobRoots);
         Assert.Equal("http://127.0.0.1:9444", vm.RuntimeUiOrchestratorUrl);
         Assert.EndsWith(@"ui-layout.json", vm.RuntimeUiLayoutPath);
+        Assert.EndsWith(@"crash.log", vm.RuntimeUiCrashLogPath);
         Assert.Contains("--orchestrator-url", vm.RuntimeUiCommandLine);
         Assert.Equal("http://127.0.0.1:9444", vm.RuntimeOrchestratorHttpUrl);
         Assert.Equal(@"C:\ProgramData\AegisSync\Config\service.json", vm.RuntimeOrchestratorConfigPath);

@@ -221,6 +221,7 @@ AegisSync.Service --role orchestrator --console `
 | `--orchestrator-id` | no | Identity used when signing endpoint-work requests. |
 | `--pairing-key` | yes | Shared key for endpoint-work signatures. Prefix with `base64:` for base64 input. |
 | `--key-id` | no | Pairing key identifier. |
+| `--destination-staging-root` | no | Optional writable staging root for endpoint-coordinated execution. It must be on the same volume as each destination path; otherwise AegisSync rejects the work. If omitted, AegisSync uses `<destination volume>\.AegisSyncStaging`. Configure the same value on orchestrator and endpoint services. |
 | `--console` | no | Keep the service host attached to the console. |
 
 The orchestrator fails startup when the endpoint root map does not include both `firebird` and
@@ -245,7 +246,8 @@ AegisSync.Service --role endpoint --console `
 | `--orchestrator-id` | no | Trusted orchestrator identity. Must match the orchestrator signer. |
 | `--pairing-key` | yes | Shared key for endpoint-work signatures. Prefix with `base64:` for base64 input. |
 | `--key-id` | no | Pairing key identifier. |
-| `--allowlist` | no | Repeatable restricted-path root. When configured, endpoint-local paths must stay inside these roots. |
+| `--allowlist` | no | Repeatable restricted-path root. When configured, endpoint-local source, staged payload, and destination paths must stay inside these roots. Include any destination-volume staging root that endpoint work is allowed to use. |
+| `--destination-staging-root` | no | Optional writable staging root for endpoint-coordinated execution. It must be on the same volume as each destination path; otherwise AegisSync rejects the work. If omitted, AegisSync uses `<destination volume>\.AegisSyncStaging`. Configure the same value on orchestrator and endpoint services. |
 | `--console` | no | Keep the service host attached to the console. |
 
 ## WPF startup

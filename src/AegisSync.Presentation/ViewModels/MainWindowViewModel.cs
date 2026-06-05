@@ -101,29 +101,76 @@ public partial class MainWindowViewModel : ObservableObject
     private async void OnRunAgainRequested(object? sender, string runId)
     {
         _newJobReturnPage = AppPage.Jobs;
-        await NewJob.LoadJobDefinitionAsync(runId);
         CurrentPage = AppPage.NewJob;
+        await LoadNewJobViewAsync(
+            () => NewJob.LoadJobDefinitionAsync(runId),
+            $"Could not load run '{runId}' for rerun");
     }
 
     private async void OnReviewPlanRequested(object? sender, string runId)
     {
         _newJobReturnPage = AppPage.Jobs;
         CurrentPage = AppPage.NewJob;
-        await NewJob.LoadReviewedRunAsync(runId);
+        await LoadNewJobViewAsync(
+            () => NewJob.LoadReviewedRunAsync(runId),
+            $"Could not load retained review plan for run '{runId}'");
     }
 
     private async void OnRunDetailsRequested(object? sender, string runId)
     {
         _newJobReturnPage = AppPage.Jobs;
         CurrentPage = AppPage.NewJob;
-        await NewJob.LoadRunDetailsAsync(runId);
+        await LoadNewJobViewAsync(
+            () => NewJob.LoadRunDetailsAsync(runId),
+            $"Could not load run details for run '{runId}'");
     }
 
     private async void OnRunRequested(object? sender, ProfileSummaryDto definition)
     {
+        await StartRunFromProfileRequestAsync(definition);
+    }
+
+    public async Task StartRunFromProfileRequestAsync(
+        ProfileSummaryDto definition,
+        CancellationToken ct = default)
+    {
         _newJobReturnPage = AppPage.Jobs;
         CurrentPage = AppPage.NewJob;
-        await NewJob.StartRunFromProfileAsync(definition);
+        try
+        {
+            await NewJob.StartRunFromProfileAsync(definition, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            NewJob.WizardStatusText = "Run preparation was cancelled.";
+            NewJob.NotifyAllCanExecute();
+        }
+        catch (Exception ex)
+        {
+            var name = string.IsNullOrWhiteSpace(definition.DisplayName)
+                ? definition.Name
+                : definition.DisplayName;
+            NewJob.WizardStatusText = $"Could not start run '{name}': {ex.Message}";
+            NewJob.NotifyAllCanExecute();
+        }
+    }
+
+    private async Task LoadNewJobViewAsync(Func<Task> loadAsync, string failurePrefix)
+    {
+        try
+        {
+            await loadAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            NewJob.WizardStatusText = "Operation cancelled.";
+            NewJob.NotifyAllCanExecute();
+        }
+        catch (Exception ex)
+        {
+            NewJob.WizardStatusText = $"{failurePrefix}: {ex.Message}";
+            NewJob.NotifyAllCanExecute();
+        }
     }
 
     private async void OnRunSubmitted(object? sender, SubmittedRunEventArgs run)

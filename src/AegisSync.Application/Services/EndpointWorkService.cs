@@ -8,6 +8,7 @@ public sealed class EndpointWorkService
     private readonly IEndpointWorkArtifactStore _artifacts;
     private readonly IEndpointWorkTrustService _trustService;
     private readonly IClock _clock;
+    private readonly EndpointWorkServiceOptions _options;
 
     public EndpointWorkService(
         IFileSystem fs,
@@ -15,7 +16,8 @@ public sealed class EndpointWorkService
         ScanService scanService,
         IEndpointWorkArtifactStore artifacts,
         IEndpointWorkTrustService trustService,
-        IClock clock)
+        IClock clock,
+        EndpointWorkServiceOptions? options = null)
     {
         _fs = fs;
         _hashCalculator = hashCalculator;
@@ -23,6 +25,7 @@ public sealed class EndpointWorkService
         _artifacts = artifacts;
         _trustService = trustService;
         _clock = clock;
+        _options = options ?? new EndpointWorkServiceOptions();
     }
 
     public async Task<ProcessOutcome?> ProcessOneAsync(
@@ -299,7 +302,9 @@ public sealed class EndpointWorkService
                 cancellationToken);
         }
 
-        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(request.DestinationPath!);
+        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
+            request.DestinationPath!,
+            _options.DestinationStagingRoot);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(request.StagedPayloadPath!))
         {
             return await RejectAsync(
@@ -307,6 +312,16 @@ public sealed class EndpointWorkService
                 request,
                 workingPath,
                 $"Staged payload is outside expected staging root '{stagingRoot}'.",
+                EndpointFailureKind.PathPolicyRejected,
+                cancellationToken);
+        }
+        if (pathPolicy.RestrictedModeEnabled && !pathPolicy.IsAllowed(request.StagedPayloadPath!))
+        {
+            return await RejectAsync(
+                endpointJobsFolder,
+                request,
+                workingPath,
+                "Staged payload is outside endpoint path policy.",
                 EndpointFailureKind.PathPolicyRejected,
                 cancellationToken);
         }
@@ -386,7 +401,9 @@ public sealed class EndpointWorkService
                 cancellationToken);
         }
 
-        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(request.DestinationPath!);
+        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
+            request.DestinationPath!,
+            _options.DestinationStagingRoot);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(request.StagedPayloadPath!))
         {
             return await RejectAsync(
@@ -394,6 +411,16 @@ public sealed class EndpointWorkService
                 request,
                 workingPath,
                 $"Staged payload is outside expected staging root '{stagingRoot}'.",
+                EndpointFailureKind.PathPolicyRejected,
+                cancellationToken);
+        }
+        if (pathPolicy.RestrictedModeEnabled && !pathPolicy.IsAllowed(request.StagedPayloadPath!))
+        {
+            return await RejectAsync(
+                endpointJobsFolder,
+                request,
+                workingPath,
+                "Staged payload is outside endpoint path policy.",
                 EndpointFailureKind.PathPolicyRejected,
                 cancellationToken);
         }
@@ -425,7 +452,18 @@ public sealed class EndpointWorkService
                 cancellationToken);
         }
 
+        if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, cancellationToken))
+        {
+            return await CancelOriginalOperationAsync(
+                endpointJobsFolder,
+                request,
+                workingPath,
+                "Endpoint cancellation request was observed before destination finalization.",
+                cancellationToken);
+        }
+
         var hash = await _hashCalculator.ComputeAsync(request.StagedPayloadPath!, cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
         if (hash.Status != FileStatus.Ok ||
             string.IsNullOrWhiteSpace(hash.Hash) ||
             !string.Equals(hash.Hash, request.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
@@ -458,6 +496,17 @@ public sealed class EndpointWorkService
         }
 
         _fs.EnsureDirectoryFor(request.DestinationPath!);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, cancellationToken))
+        {
+            return await CancelOriginalOperationAsync(
+                endpointJobsFolder,
+                request,
+                workingPath,
+                "Endpoint cancellation request was observed before destination finalization.",
+                cancellationToken);
+        }
+
         _fs.Move(
             request.StagedPayloadPath!,
             request.DestinationPath!,
@@ -496,6 +545,57 @@ public sealed class EndpointWorkService
             cancellationToken: cancellationToken);
         MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
         return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Cancellation request recorded.");
+    }
+
+    private async Task<bool> IsAuthorizedCancelRequestedAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest originalRequest,
+        CancellationToken cancellationToken)
+    {
+        var cancelOperationId = EndpointOperationId.Parse(originalRequest.OperationId.Value + "-cancel");
+        var cancelPath = Path.Combine(
+            EndpointJobLayout.Incoming(endpointJobsFolder),
+            EndpointJobLayout.EndpointWorkRequestFileName(cancelOperationId.Value));
+        if (!_fs.FileExists(cancelPath))
+            return false;
+
+        EndpointWorkRequest cancelRequest;
+        try
+        {
+            cancelRequest = (await _artifacts.ReadRequestAsync(cancelPath, cancellationToken)).Validate();
+        }
+        catch
+        {
+            return false;
+        }
+
+        if (cancelRequest.OperationKind != EndpointOperationKind.CancelOperation ||
+            !string.Equals(cancelRequest.EndpointId.Value, originalRequest.EndpointId.Value, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        return _trustService.Validate(cancelRequest).IsAuthorized;
+    }
+
+    private async Task<ProcessOutcome> CancelOriginalOperationAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        string workingPath,
+        string message,
+        CancellationToken cancellationToken)
+    {
+        await RecordResultAsync(
+            endpointJobsFolder,
+            request.OperationId,
+            request.EndpointId,
+            EndpointOperationStatus.Cancelled,
+            message,
+            failed: false,
+            failureKind: null,
+            cancellationToken: cancellationToken);
+        MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
+        return new ProcessOutcome(EndpointOperationStatus.Cancelled, null, request.OperationId.Value, message);
     }
 
     private async Task<ProcessOutcome> RejectUnsupportedAsync(

@@ -65,7 +65,7 @@ public sealed class JsonlManifestReader : IManifestReader
             ? ca.GetString()
             : null,
         Status = el.TryGetProperty("status", out var st)
-            ? Enum.Parse<FileStatus>(st.GetString()!, ignoreCase: true)
+            ? StrictEnumParser.Parse<FileStatus>(st.GetString(), "status")
             : FileStatus.Ok
     };
 

@@ -45,6 +45,20 @@ public sealed class MainWindowViewModelTests
         Assert.Equal(AppPage.NewJob, vm.CurrentPage);
     }
 
+    [Fact]
+    public async Task StartRunFromProfileRequest_ContainsCancellationWithoutThrowing()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var summary = SeedRunnableProfile(client);
+        client.RunPreparationResultFactory = _ => throw new OperationCanceledException("cancelled");
+        var vm = CreateViewModel(client);
+
+        await vm.StartRunFromProfileRequestAsync(summary);
+
+        Assert.Equal(AppPage.NewJob, vm.CurrentPage);
+        Assert.Equal("Run preparation was cancelled.", vm.NewJob.WizardStatusText);
+    }
+
     private static MainWindowViewModel CreateViewModel(FakeOrchestratorControlClient client)
     {
         var wizardTasks = new WizardTasksViewModel(client);
@@ -58,5 +72,33 @@ public sealed class MainWindowViewModelTests
             new ProfilesViewModel(client, new ProfileEditorViewModel(client), wizardTasks),
             new ReportsListViewModel(client),
             new SettingsViewModel(client));
+    }
+
+    private static ProfileSummaryDto SeedRunnableProfile(FakeOrchestratorControlClient client)
+    {
+        var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "p1", "Photos", 1);
+        client.Profiles.Add(summary);
+        client.ProfilesByName["photos"] = new ProfileDto(
+            "1",
+            "p1",
+            "Photos",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1",
+                    "Photos",
+                    true,
+                    @"D:\Photos",
+                    @"E:\Backup\Photos",
+                    null,
+                    null,
+                    "OneWayLeftToRight",
+                    "Checksum",
+                    "ModifiedAndNewFilesOnly",
+                    "ReportOnly",
+                    "LeaveUnresolved")
+            ],
+            Endpoints: []);
+        return summary;
     }
 }

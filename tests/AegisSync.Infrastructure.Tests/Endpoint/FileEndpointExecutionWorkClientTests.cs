@@ -136,6 +136,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 
         Assert.NotNull(status);
         Assert.Equal(EndpointExecutionStatus.DestinationVerificationFailed, status.Status);
+        Assert.Equal("firebird", status.SourceEndpointId.Value);
         Assert.Equal(EndpointFailureKind.EndpointReturnedError, status.Failure?.Kind);
         Assert.Equal("def", status.ActualChecksum);
     }
@@ -193,6 +194,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 
     private static EndpointDestinationVerifyFinalizeRequest DestinationRequest() => new(
         EndpointOperationId.Parse("op-destination"),
+        EndpointIdentity.Parse("firebird"),
         EndpointIdentity.Parse("aegis"),
         "run-1",
         "act-0001",

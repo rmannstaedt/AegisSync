@@ -38,7 +38,7 @@ public sealed class WizardEngineService
         var leftDoc = await _manifestReader.ReadAsync(request.LeftManifestPath, cancellationToken);
         var rightDoc = await _manifestReader.ReadAsync(request.RightManifestPath, cancellationToken);
 
-        if (!Enum.TryParse<SyncMode>(request.SyncMode, ignoreCase: true, out var syncMode))
+        if (!StrictEnumParser.TryParse<SyncMode>(request.SyncMode, out var syncMode))
             throw new WizardEngineValidationException(
                 "unknown-sync-mode",
                 $"Unknown sync mode '{request.SyncMode}'.",
@@ -48,7 +48,7 @@ public sealed class WizardEngineService
                 "sync-mode-not-implemented",
                 $"Sync mode '{syncMode}' is not implemented.",
                 syncMode.ToString());
-        if (!Enum.TryParse<CompareMode>(request.CompareMode, ignoreCase: true, out var compareMode))
+        if (!StrictEnumParser.TryParse<CompareMode>(request.CompareMode, out var compareMode))
             throw new WizardEngineValidationException(
                 "unknown-compare-mode",
                 $"Unknown compare mode '{request.CompareMode}'.",
@@ -202,7 +202,7 @@ public sealed class WizardEngineService
         {
             if (string.IsNullOrWhiteSpace(item.ActionId))
                 throw new WizardEngineValidationException("action-id-required", "Action id is required.");
-            if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out var approval))
+            if (!StrictEnumParser.TryParse<PlanActionApproval>(item.Approval, out var approval))
                 throw new WizardEngineValidationException(
                     "unknown-approval",
                     $"Unknown approval '{item.Approval}' for action '{item.ActionId}'.",

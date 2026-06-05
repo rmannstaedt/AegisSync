@@ -58,6 +58,8 @@ unreadable claims should move to `failed-submissions/<timestamp-safe-id>/` with 
 - Use AegisSync-reserved staged names and suffixes such as `.aegissync-part`.
 - Do not rely on plain `.part` semantics.
 - Endpoint services process signed endpoint-work requests, not raw payload files.
+- When restricted-path mode is enabled, the configured policy must allow staged payload paths as
+  well as source and final-destination paths.
 - Destination endpoint-work finalization must not begin until payload copy is complete and closed.
 - Endpoint-work request/result/progress publication should be durable and inspectable.
 

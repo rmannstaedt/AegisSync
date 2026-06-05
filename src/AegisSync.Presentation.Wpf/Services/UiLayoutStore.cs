@@ -58,9 +58,21 @@ internal sealed class UiLayoutStore
         {
             var state = Load();
             update(state);
+            TrySave(state);
+        }
+    }
+
+    private void TrySave(UiLayoutState state)
+    {
+        try
+        {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var json = JsonSerializer.Serialize(state, Options);
             File.WriteAllText(_path, json);
+        }
+        catch
+        {
+            // Layout persistence is a convenience; it must not crash the UI during close/unload.
         }
     }
 }

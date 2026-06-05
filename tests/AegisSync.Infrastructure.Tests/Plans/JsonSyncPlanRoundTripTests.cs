@@ -168,6 +168,46 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Contains("approval", ex.Message);
     }
 
+    [Theory]
+    [InlineData("syncMode")]
+    [InlineData("compareMode")]
+    [InlineData("type")]
+    [InlineData("reason")]
+    [InlineData("approval")]
+    public async Task Reader_NumericEnumValues_Throw(string field)
+    {
+        var path = PlanPath();
+        var syncMode = field == "syncMode" ? "999" : "OneWayLeftToRight";
+        var compareMode = field == "compareMode" ? "999" : "Fast";
+        var type = field == "type" ? "999" : "CopyNew";
+        var reason = field == "reason" ? "999" : "OnlyInLeft";
+        var approval = field == "approval" ? "999" : "Process";
+        var json = $$"""
+            {
+              "schemaVersion": "1",
+              "runIdCandidate": "r",
+              "leftRoot": "L",
+              "rightRoot": "R",
+              "syncMode": "{{syncMode}}",
+              "compareMode": "{{compareMode}}",
+              "generatedAt": "2025-01-01T00:00:00+00:00",
+              "actions": [
+                {
+                  "actionId": "act-0001",
+                  "relativePath": "a.txt",
+                  "type": "{{type}}",
+                  "reason": "{{reason}}",
+                  "approval": "{{approval}}"
+                }
+              ]
+            }
+            """;
+        await File.WriteAllTextAsync(path, json);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(path));
+        Assert.Contains(field, ex.Message);
+    }
+
     [Fact]
     public async Task Reader_MissingApproval_Throws()
     {

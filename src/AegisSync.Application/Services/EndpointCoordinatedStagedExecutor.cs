@@ -140,7 +140,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         var sourcePath = CombineUnderRoot(job.Plan.LeftRoot, action.RelativePath);
         var finalDestinationPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);
         var stagedPayloadPath = Path.Combine(
-            DestinationVolumeStagingPaths.ResolveStagingRoot(finalDestinationPath),
+            DestinationVolumeStagingPaths.ResolveStagingRoot(finalDestinationPath, _options.DestinationStagingRoot),
             "incoming",
             StagedPayloadName.Generate(job.RunId, action.ActionId, action.RelativePath));
 
@@ -308,6 +308,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         var destinationOperationId = OperationId(job.RunId, action.ActionId, "destination");
         var destinationRequest = new EndpointDestinationVerifyFinalizeRequest(
             destinationOperationId,
+            _options.SourceEndpointId,
             _options.DestinationEndpointId,
             job.RunId,
             action.ActionId,

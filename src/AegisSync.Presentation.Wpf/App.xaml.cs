@@ -12,6 +12,11 @@ public partial class App : System.Windows.Application
 {
     private IServiceProvider? _services;
 
+    public App()
+    {
+        WpfCrashLog.Register(this);
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
@@ -35,6 +40,7 @@ public partial class App : System.Windows.Application
         services.AddSingleton(new UiRuntimeDetails(
             OrchestratorUrl: orchestratorUrl,
             LayoutFilePath: UiLayoutStore.DefaultPath,
+            CrashLogFilePath: WpfCrashLog.DefaultPath,
             CommandLine: BuildCommandLine()));
         services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         services.AddSingleton<IFolderPicker, WpfFolderPicker>();

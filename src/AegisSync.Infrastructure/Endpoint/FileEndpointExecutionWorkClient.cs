@@ -95,7 +95,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         await PublishAsync(work, cancellationToken);
         _operations[request.OperationId] = new OperationRecord(
             request.OperationId,
-            EndpointIdentity.Parse("source"),
+            request.SourceEndpointId,
             request.DestinationEndpointId,
             request.DestinationEndpointId,
             request.RunId,

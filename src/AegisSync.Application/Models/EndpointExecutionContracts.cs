@@ -82,6 +82,7 @@ public sealed record EndpointSourcePushRequest(
 
 public sealed record EndpointDestinationVerifyFinalizeRequest(
     EndpointOperationId OperationId,
+    EndpointIdentity SourceEndpointId,
     EndpointIdentity DestinationEndpointId,
     string RunId,
     string ActionId,
@@ -100,6 +101,7 @@ public sealed record EndpointDestinationVerifyFinalizeRequest(
     public EndpointDestinationVerifyFinalizeRequest Validate()
     {
         ArgumentNullException.ThrowIfNull(OperationId);
+        ArgumentNullException.ThrowIfNull(SourceEndpointId);
         ArgumentNullException.ThrowIfNull(DestinationEndpointId);
         ArgumentNullException.ThrowIfNull(RelativePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(RunId);

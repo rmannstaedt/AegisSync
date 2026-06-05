@@ -110,11 +110,11 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "left-manifest-not-found", path = request.LeftManifestPath });
             if (!File.Exists(request.RightManifestPath))
                 return Results.BadRequest(new { error = "right-manifest-not-found", path = request.RightManifestPath });
-            if (!Enum.TryParse<SyncMode>(request.SyncMode, ignoreCase: true, out var syncMode))
+            if (!StrictEnumParser.TryParse<SyncMode>(request.SyncMode, out var syncMode))
                 return Results.BadRequest(new { error = "unknown-sync-mode", value = request.SyncMode });
             if (syncMode is not (SyncMode.OneWayLeftToRight or SyncMode.VerifyOnly))
                 return Results.BadRequest(new { error = "sync-mode-not-implemented", value = syncMode.ToString() });
-            if (!Enum.TryParse<CompareMode>(request.CompareMode, ignoreCase: true, out _))
+            if (!StrictEnumParser.TryParse<CompareMode>(request.CompareMode, out _))
                 return Results.BadRequest(new { error = "unknown-compare-mode", value = request.CompareMode });
 
             try
@@ -145,7 +145,7 @@ public static class OrchestratorEngineEndpoints
             {
                 if (string.IsNullOrWhiteSpace(item.ActionId))
                     return Results.BadRequest(new { error = "action-id-required" });
-                if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out _))
+                if (!StrictEnumParser.TryParse<PlanActionApproval>(item.Approval, out _))
                     return Results.BadRequest(new { error = "unknown-approval", actionId = item.ActionId, value = item.Approval });
             }
 
@@ -178,7 +178,7 @@ public static class OrchestratorEngineEndpoints
                 {
                     if (string.IsNullOrWhiteSpace(item.ActionId))
                         return Results.BadRequest(new { error = "action-id-required" });
-                    if (!Enum.TryParse<PlanActionApproval>(item.Approval, ignoreCase: true, out _))
+                    if (!StrictEnumParser.TryParse<PlanActionApproval>(item.Approval, out _))
                         return Results.BadRequest(new { error = "unknown-approval", actionId = item.ActionId, value = item.Approval });
                 }
             }
@@ -439,8 +439,7 @@ public static class OrchestratorEngineEndpoints
 
     private static T ParseProfileEnum<T>(string? value, string field) where T : struct, Enum
     {
-        if (string.IsNullOrWhiteSpace(value) ||
-            !Enum.GetNames<T>().Contains(value, StringComparer.OrdinalIgnoreCase))
+        if (!StrictEnumParser.TryParse<T>(value, out var parsed))
         {
             throw new ProfileDtoValidationException(
                 field,
@@ -448,7 +447,7 @@ public static class OrchestratorEngineEndpoints
                 $"Invalid profile value for '{field}': '{value}'. Valid values: {string.Join(", ", Enum.GetNames<T>())}.");
         }
 
-        return Enum.Parse<T>(value, ignoreCase: true);
+        return parsed;
     }
 
     private sealed class ProfileDtoValidationException(string field, string? value, string message)
