@@ -1,6 +1,6 @@
 namespace AegisSync.Service.Http;
 
-// Phase 8.1 (ADR-017): engine-driving HTTP endpoints layered on top of ADR-014.
+// ADR-017: engine-driving HTTP endpoints layered on top of ADR-014.
 // Handlers validate the HTTP contract and delegate run-preparation/plan/preflight workflow to
 // Application services. Profile endpoints remain host-local profile management adapters.
 public static class OrchestratorEngineEndpoints

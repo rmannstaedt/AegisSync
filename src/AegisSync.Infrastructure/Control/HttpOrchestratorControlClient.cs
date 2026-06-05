@@ -3,7 +3,7 @@ using System.Net.Http.Json;
 
 namespace AegisSync.Infrastructure;
 
-// Phase 8 (ADR-014): HTTP implementation of IOrchestratorControlClient.
+// ADR-014: HTTP implementation of IOrchestratorControlClient.
 // Talks to the orchestrator loopback HTTP host through the existing route surface.
 public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, IDisposable
 {
@@ -209,7 +209,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return (await response.Content.ReadFromJsonAsync<JobControlResult>(JsonOptions, ct))!;
     }
 
-    // ── Phase 8.1 engine + profile endpoints ─────────────────────────────────
+    // ── Engine + profile endpoints ───────────────────────────────────────────
 
     public async Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
     {

@@ -17,8 +17,7 @@ public interface IJobStore
     // Only jobs whose Status is not terminal. Used by orchestrator startup recovery.
     Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
 
-    // Phase 7/8: persist a lifecycle transition. Updates
-    // LastUpdatedAt as a side effect.
+    // Persist a lifecycle transition. Updates LastUpdatedAt as a side effect.
     Task UpdateStatusAsync(
         JobHandle job,
         JobStatus status,

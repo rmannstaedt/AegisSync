@@ -2,7 +2,7 @@ namespace AegisSync.Infrastructure;
 
 /// <summary>
 /// File-based submit protocol: the CLI drops a *.submit.json in the submit folder;
-/// the orchestrator service picks it up and executes the plan.  (Phase 6)
+/// the orchestrator service picks it up and executes the plan.
 /// </summary>
 public sealed record SubmitRequest
 {
@@ -158,7 +158,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
             .ToArray();
     }
 
-    // Phase 7: *.processing.json files left in the submit folder by a crashed orchestrator.
+    // Handles *.processing.json files left in the submit folder by a crashed orchestrator.
     // Recovery compares each file with the JobStore: completed jobs can drop the claim,
     // non-terminal jobs keep it for inspection, and claims without a job are requeued.
     public IReadOnlyList<string> ListOrphanedProcessingFiles()

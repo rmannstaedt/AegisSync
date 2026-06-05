@@ -8,7 +8,7 @@ namespace AegisSync.Application;
 //   SR-FILE-003: source-drift detection skips actions whose pre-execution size/mtime no longer match the plan.
 //   SR-FILE-004: copies go to a .aegissync-part staging file; finalization is an atomic move.
 //   SR-FILE-005: per-action exceptions are captured into events; the run continues.
-//   SR-VERIFY-001/002: the hash computed during copy is compared against the plan's expected checksum.
+//   SR-VERIFY-001/002: copy is not verification; the staged payload is hashed before finalization.
 public sealed class LocalSyncExecutor
 {
     private const string StagingSuffix = ".aegissync-part";
@@ -152,15 +152,26 @@ public sealed class LocalSyncExecutor
         await EmitAndTrackAsync(job, action, ActionState.CopiedToStaging, ActionState.DestinationVerifying,
             "Verifying destination hash.", null, recordState, ct);
 
-        // SR-VERIFY-002.
-        if (!string.IsNullOrEmpty(action.ExpectedChecksum) &&
-            !string.Equals(action.ExpectedChecksum, outcome.Hash, StringComparison.OrdinalIgnoreCase))
+        var stagedHash = await _hashCalculator.ComputeAsync(stagingPath, ct);
+        if (stagedHash.Status != FileStatus.Ok || string.IsNullOrWhiteSpace(stagedHash.Hash))
         {
             TryDelete(stagingPath);
             await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying,
                 ActionState.DestinationVerificationFailed,
-                $"Hash mismatch: expected {action.ExpectedChecksum}, got {outcome.Hash}.",
-                HashDetails(action, outcome), recordState, ct);
+                "Staged payload changed during destination verification.",
+                new() { ["stagingPath"] = stagingPath }, recordState, ct);
+            return;
+        }
+
+        var expectedHash = action.ExpectedChecksum ?? outcome.Hash;
+        if (string.IsNullOrWhiteSpace(expectedHash) ||
+            !string.Equals(expectedHash, stagedHash.Hash, StringComparison.OrdinalIgnoreCase))
+        {
+            TryDelete(stagingPath);
+            await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying,
+                ActionState.DestinationVerificationFailed,
+                $"Hash mismatch: expected {expectedHash ?? ""}, got {stagedHash.Hash}.",
+                HashDetails(action, stagedHash.Hash, expectedHash), recordState, ct);
             return;
         }
 
@@ -171,8 +182,8 @@ public sealed class LocalSyncExecutor
         _fs.Move(stagingPath, destinationPath, overwrite);
 
         await EmitAndTrackAsync(job, action, ActionState.Finalizing, ActionState.Finalized,
-            $"Finalized; hash={outcome.Hash}.",
-            HashDetails(action, outcome), recordState, ct);
+            $"Finalized; hash={stagedHash.Hash}.",
+            HashDetails(action, stagedHash.Hash, expectedHash), recordState, ct);
     }
 
     private async Task ExecuteVerifyAsync(
@@ -279,10 +290,10 @@ public sealed class LocalSyncExecutor
         try { _fs.Delete(path); } catch { /* best-effort cleanup */ }
     }
 
-    private static Dictionary<string, string> HashDetails(SyncAction action, CopyOutcome outcome) =>
+    private static Dictionary<string, string> HashDetails(SyncAction action, string? actualHash, string? expectedHash) =>
         new()
         {
-            ["actualHash"] = outcome.Hash ?? "",
-            ["expectedHash"] = action.ExpectedChecksum ?? ""
+            ["actualHash"] = actualHash ?? "",
+            ["expectedHash"] = expectedHash ?? action.ExpectedChecksum ?? ""
         };
 }

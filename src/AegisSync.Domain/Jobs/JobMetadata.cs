@@ -1,7 +1,7 @@
 namespace AegisSync.Domain;
 
-// Phase 7: schemaVersion bumped to "2" with Status + LastUpdatedAt. Older v1 metadata is no
-// longer read (ADR-013; backwards compatibility intentionally not preserved at this stage).
+// schemaVersion "2" includes Status + LastUpdatedAt. Older v1 metadata is no longer read
+// (ADR-013; backwards compatibility intentionally not preserved at this stage).
 public sealed record JobMetadata
 {
     public required string RunId { get; init; }

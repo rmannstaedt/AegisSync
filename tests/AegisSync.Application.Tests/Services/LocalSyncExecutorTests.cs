@@ -18,7 +18,9 @@ public class LocalSyncExecutorTests
         seed?.Invoke(fs);
 
         var log = new FakeActionEventLog();
-        var hasher = new FakeHashCalculator();
+        var hasher = new FakeHashCalculator(path => fs.HasFile(path)
+            ? new HashOutcome("SHA-256", ExpectedSha(fs.GetContent(path)), FileStatus.Ok)
+            : new HashOutcome("SHA-256", null, FileStatus.Error));
         var job = new JobHandle
         {
             RunId = "run-1",
@@ -242,6 +244,38 @@ public class LocalSyncExecutorTests
         Assert.False(fs.HasFile(@"C:\Right\a.txt.aegissync-part"));
         var last = log.Events[^1];
         Assert.Equal(ActionState.DestinationVerificationFailed, last.ToState);
+    }
+
+    [Fact]
+    public async Task Execute_CopyNew_UsesStagedPayloadHashBeforeFinalizing()
+    {
+        var bytes = "hello"u8.ToArray();
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.OnlyInLeft,
+            ExpectedSizeBytes = bytes.Length,
+            ExpectedLastModifiedUtc = T1,
+            ExpectedChecksum = ExpectedSha(bytes),
+            ExpectedChecksumAlgorithm = "SHA-256"
+        };
+
+        var (executor, fs, log, job, hasher) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
+        {
+            seed.AddFile(@"C:\Left\a.txt", bytes, T1);
+        });
+        hasher.FixedOutcome = new HashOutcome("SHA-256", "bad-destination-hash", FileStatus.Ok);
+
+        await executor.ExecuteAsync(job);
+
+        Assert.Contains(@"C:\Right\a.txt.aegissync-part", hasher.RequestedPaths);
+        Assert.False(fs.HasFile(@"C:\Right\a.txt"));
+        Assert.False(fs.HasFile(@"C:\Right\a.txt.aegissync-part"));
+        var last = log.Events[^1];
+        Assert.Equal(ActionState.DestinationVerificationFailed, last.ToState);
+        Assert.Contains("bad-destination-hash", last.Message);
     }
 
     [Fact]

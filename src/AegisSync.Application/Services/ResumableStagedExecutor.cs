@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-// Phase 7 wrapper around an inner IStagedPlanExecutor. On entry:
+// Resume wrapper around an inner IStagedPlanExecutor. On entry:
 //   1. Replays the event log via CurrentStateReplay to derive per-action current state.
 //   2. Skips actions whose state is terminal (Finalized / Failed / Skipped /
 //      DestinationVerificationFailed). No new events are emitted for them.

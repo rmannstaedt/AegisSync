@@ -1,6 +1,6 @@
 namespace AegisSync.Presentation;
 
-// Phase 8.1: minimal but functional profile editor.
+// Minimal but functional profile editor.
 // Talks to the orchestrator through IOrchestratorControlClient (/profiles surface). The actual
 // JsonProfileRepository implementation is on the server; this VM only manipulates DTOs.
 public partial class ProfileEditorViewModel : ObservableObject

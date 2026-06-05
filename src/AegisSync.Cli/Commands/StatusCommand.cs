@@ -18,7 +18,7 @@ public static class StatusCommand
             DefaultValueFactory = _ => "text"
         };
 
-        var cmd = new Command("status", "Print a Phase 6 orchestrator job status snapshot.");
+        var cmd = new Command("status", "Print an orchestrator job status snapshot.");
         cmd.Add(jobsRootOption);
         cmd.Add(jobOption);
         cmd.Add(formatOption);

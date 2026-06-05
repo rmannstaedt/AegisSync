@@ -1,11 +1,11 @@
 namespace AegisSync.Application;
 
-// Phase 8 (ADR-014) + Phase 8.1 (ADR-017): UI-side abstraction over the orchestrator HTTP
-// control channel. ViewModels and Presentation.Tests talk to this; the concrete HTTP client
-// lives in Infrastructure. Test fakes implement this directly.
+// ADR-014 + ADR-017: UI-side abstraction over the orchestrator HTTP control channel.
+// ViewModels and Presentation.Tests talk to this; the concrete HTTP client lives in
+// Infrastructure. Test fakes implement this directly.
 public interface IOrchestratorControlClient
 {
-    // Job lifecycle (Phase 8).
+    // Job lifecycle.
     Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default);
     Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default);
@@ -36,7 +36,7 @@ public interface IOrchestratorControlClient
         IReadOnlyList<string> targetKinds,
         CancellationToken cancellationToken = default);
 
-    // Engine operations (Phase 8.1, ADR-017). The orchestrator service coordinates endpoint-owned
+    // Engine operations (ADR-017). The orchestrator service coordinates endpoint-owned
     // preparation and runs plan/preflight work on behalf of the UI.
     Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default);
     Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default);
@@ -53,7 +53,7 @@ public interface IOrchestratorControlClient
     Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default);
     Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default);
 
-    // Profile management (Phase 8.1).
+    // Profile management.
     Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default);
     Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default);
     Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default);
@@ -235,7 +235,7 @@ public sealed record ClearDataPathResultDto(
     string Status = "Cleared",
     string? Reason = null);
 
-// ── Phase 8.1 DTOs ───────────────────────────────────────────────────────────
+// ── Wizard and profile DTOs ──────────────────────────────────────────────────
 
 public sealed record WizardTaskDto(
     string TaskId,

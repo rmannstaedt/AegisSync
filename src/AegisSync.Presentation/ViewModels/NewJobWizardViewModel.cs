@@ -38,8 +38,8 @@ internal sealed record RetainedReviewLiveChild(
     string RunId);
 
 // Run-preparation flow (UIConcept §5).
-// Phase 8.1 wires real per-step ViewModels so the UI drives the engine end-to-end
-// through the orchestrator service's HTTP control channel — no CLI fallback.
+// Per-step ViewModels drive the engine end-to-end through the orchestrator service's HTTP
+// control channel — no CLI fallback.
 //
 // Step transitions:
 //   Pairs       — collect or load the named job definition         → prepare all enabled folder pairs

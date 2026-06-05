@@ -152,6 +152,28 @@ public sealed class OrchestratorJobRecoveryServiceTests
     }
 
     [Fact]
+    public async Task RecoverAsync_ExecutionException_MarksJobFailedAndWritesFailureArtifacts()
+    {
+        var store = new InMemoryJobStore();
+        var job = await store.SeedJobAsync("run-execute-failed", JobStatus.Running, "act-0001");
+        var executor = new ThrowingExecutor("executor failed during recovery");
+        var svc = BuildRecovery(store, executor);
+
+        var report = await svc.RecoverAsync(Jobs);
+
+        var recovered = Assert.Single(report.Jobs);
+        Assert.Equal("run-execute-failed", recovered.RunId);
+        Assert.Equal(RecoveryOutcome.ExecuteFailed, recovered.Outcome);
+        Assert.Equal([JobStatus.Failed], store.StatusTransitionsFor(job.RunId));
+        Assert.Contains("report.md", store.ReportsFor(job.RunId).Keys);
+        Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
+        Assert.Contains(((FakeActionEventLog)job.EventLog).Events, e =>
+            e.ActionId == "act-0001" &&
+            e.ToState == ActionState.Failed &&
+            (e.Message ?? "").Contains("executor failed during recovery"));
+    }
+
+    [Fact]
     public async Task RecoverAsync_PreconditionedExecutorWithDurableDispatchProof_UsesProofOverload()
     {
         var store = new InMemoryJobStore();
@@ -228,6 +250,12 @@ public sealed class OrchestratorJobRecoveryServiceTests
     {
         public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default) =>
             throw new OperationCanceledException("Cancelled via control channel.");
+    }
+
+    private sealed class ThrowingExecutor(string message) : IStagedPlanExecutor
+    {
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(message);
     }
 
     private sealed class PreconditionedRecoveryExecutor : IEndpointPreconditionedStagedPlanExecutor

@@ -2,7 +2,7 @@ namespace AegisSync.Presentation;
 
 // Reports page (UIConcept §7.3). Lists per-job report.json artifacts via the orchestrator control
 // channel — there is no separate report-history API surface yet, so we list all jobs and
-// fetch each report. Phase 8.1 wires Open-file / Open-folder.
+// fetch each report. Open-file / Open-folder are handled through IFileOpener.
 public partial class ReportsListViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;

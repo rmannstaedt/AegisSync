@@ -39,6 +39,26 @@ public sealed class OrchestratorJobReconciliationServiceTests
     }
 
     [Fact]
+    public async Task Reconcile_DestinationCompletedResultForDifferentOperation_SynthesizesNothing()
+    {
+        var log = new FakeActionEventLog();
+        await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.DestinationVerifying));
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddResult(artifacts, Jobs, "run-1", "act-0001", "destination", EndpointOperationStatus.Succeeded);
+        var path = EndpointJobLayout.CompletedEndpointWorkResultPath(Jobs, "run-1-act-0001-destination");
+        artifacts.Results[path] = artifacts.Results[path] with
+        {
+            OperationId = EndpointOperationId.Parse("run-1-act-9999-destination")
+        };
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(0, outcome.SynthesizedEventCount);
+        Assert.Single(log.Events);
+    }
+
+    [Fact]
     public async Task Reconcile_MultipleEndpointRoots_AppendsCompletedResultFromSecondRoot()
     {
         var log = new FakeActionEventLog();

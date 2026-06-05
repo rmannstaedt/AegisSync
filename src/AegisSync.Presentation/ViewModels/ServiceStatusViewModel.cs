@@ -1,7 +1,7 @@
 namespace AegisSync.Presentation;
 
 // Backs the always-visible service status banner (UI-STATUS-003).
-// Polls IOrchestratorControlClient.GetHealthAsync. For Phase 8 we only check orchestrator reachability;
+// Polls IOrchestratorControlClient.GetHealthAsync. Currently only checks orchestrator reachability;
 // endpoint reachability is reported via job activity (we don't yet have an HTTP endpoint role).
 public partial class ServiceStatusViewModel : ObservableObject
 {

@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-// Phase 8 (ADR-016): in-process pause/cancel state for a running job. Not durable.
+// ADR-016: in-process pause/cancel state for a running job. Not durable.
 // The staged executor consults this between actions; the HTTP control channel toggles it.
 public interface IJobPauseController
 {

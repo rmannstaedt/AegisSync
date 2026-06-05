@@ -13,6 +13,8 @@ public sealed class FakeHashCalculator : IHashCalculator
 
     public string AlgorithmName => "FAKE";
 
+    public HashOutcome? FixedOutcome { get; set; }
+
     public List<string> RequestedPaths { get; } = [];
 
     public Action<string, IProgress<HashProgress>?>? OnCompute { get; set; }
@@ -25,6 +27,6 @@ public sealed class FakeHashCalculator : IHashCalculator
         cancellationToken.ThrowIfCancellationRequested();
         RequestedPaths.Add(absolutePath);
         OnCompute?.Invoke(absolutePath, progress);
-        return Task.FromResult(_factory(absolutePath));
+        return Task.FromResult(FixedOutcome ?? _factory(absolutePath));
     }
 }

@@ -91,6 +91,79 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task GetExecutionStatusAsync_RejectsResultForDifferentOperation()
+    {
+        var client = BuildClient();
+        await client.SubmitSourcePushAsync(SourceRequest());
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = EndpointOperationId.Parse("other-operation"),
+            EndpointId = EndpointIdentity.Parse("firebird"),
+            Status = EndpointOperationStatus.Succeeded,
+            CompletedAt = Now,
+            ExpectedChecksum = "abc",
+            ActualChecksum = "abc",
+            FinalSizeBytes = 123
+        }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
+
+        var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
+
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, status.Failure?.Kind);
+        Assert.Contains("other-operation", status.Failure?.Message);
+    }
+
+    [Fact]
+    public async Task GetExecutionStatusAsync_RejectsResultForDifferentEndpoint()
+    {
+        var client = BuildClient();
+        await client.SubmitSourcePushAsync(SourceRequest());
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = EndpointOperationId.Parse("op-source"),
+            EndpointId = EndpointIdentity.Parse("aegis"),
+            Status = EndpointOperationStatus.Succeeded,
+            CompletedAt = Now,
+            ExpectedChecksum = "abc",
+            ActualChecksum = "abc",
+            FinalSizeBytes = 123
+        }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
+
+        var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
+
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, status.Failure?.Kind);
+        Assert.Contains("aegis", status.Failure?.Message);
+    }
+
+    [Fact]
+    public async Task GetExecutionStatusAsync_RejectsProgressForDifferentEndpoint()
+    {
+        var client = BuildClient();
+        await client.SubmitSourcePushAsync(SourceRequest());
+        var progressPath = Path.Combine(
+            EndpointJobLayout.Working(FirebirdRoot),
+            EndpointJobLayout.EndpointWorkProgressFileName("op-source"));
+        Directory.CreateDirectory(Path.GetDirectoryName(progressPath)!);
+        await _store.WriteProgressAsync(new EndpointWorkProgress
+        {
+            OperationId = EndpointOperationId.Parse("op-source"),
+            EndpointId = EndpointIdentity.Parse("aegis"),
+            Status = EndpointOperationStatus.Running,
+            SequenceNumber = 1,
+            UpdatedAt = Now
+        }, progressPath);
+
+        var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
+
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, status.Failure?.Kind);
+    }
+
+    [Fact]
     public async Task SubmitSourcePushAsync_DoesNotOverwriteExistingTerminalResult()
     {
         var client = BuildClient();

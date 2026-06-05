@@ -130,7 +130,11 @@ public class OrchestratorJobRecoveryService
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                recovered.Add(new RecoveredJob(summary.RunId, RecoveryOutcome.ExecuteFailed, ex.Message));
+                var message = await FailRecoveredJobAfterExecutionExceptionAsync(
+                    job,
+                    $"Recovered execution failed: {ex.Message}",
+                    CancellationToken.None);
+                recovered.Add(new RecoveredJob(summary.RunId, RecoveryOutcome.ExecuteFailed, message));
             }
         }
 
@@ -209,6 +213,70 @@ public class OrchestratorJobRecoveryService
 
         await WriteCurrentStateAndReportsAsync(job, cancellationToken);
         await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, cancellationToken);
+    }
+
+    private async Task<string> FailRecoveredJobAfterExecutionExceptionAsync(
+        JobHandle job,
+        string message,
+        CancellationToken cancellationToken)
+    {
+        var resultMessage = message;
+        try
+        {
+            await AppendFailedEventsForNonTerminalActionsAsync(
+                job,
+                message,
+                "ExecutionException",
+                cancellationToken);
+            await WriteCurrentStateAndReportsAsync(job, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            resultMessage =
+                $"{message} Additionally, AegisSync could not write complete failure artifacts: {ex.Message}";
+        }
+        finally
+        {
+            await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, CancellationToken.None);
+        }
+
+        return resultMessage;
+    }
+
+    private async Task AppendFailedEventsForNonTerminalActionsAsync(
+        JobHandle job,
+        string message,
+        string failureKind,
+        CancellationToken cancellationToken)
+    {
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
+        var stateByActionId = states.ToDictionary(s => s.ActionId);
+
+        foreach (var action in job.Plan.Actions)
+        {
+            var fromState = stateByActionId.TryGetValue(action.ActionId, out var current)
+                ? current.State
+                : ActionState.Approved;
+            if (ActionStates.IsTerminal(fromState))
+                continue;
+
+            await job.EventLog.AppendAsync(new ActionEvent
+            {
+                ActionId = action.ActionId,
+                Timestamp = _clock.UtcNow,
+                FromState = fromState,
+                ToState = ActionState.Failed,
+                Message = message,
+                Details = new Dictionary<string, string>
+                {
+                    ["failureKind"] = failureKind
+                }
+            }, cancellationToken);
+        }
     }
 }
 

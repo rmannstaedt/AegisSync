@@ -1,7 +1,7 @@
 namespace AegisSync.Presentation;
 
 // Lists profile files via the orchestrator service's /profiles endpoint.
-// Phase 8.1 adds an editor (`ProfileEditorViewModel`) for create / edit / save.
+// ProfileEditorViewModel handles create / edit / save.
 public partial class ProfilesViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;

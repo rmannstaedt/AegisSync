@@ -38,7 +38,7 @@ public sealed class SequentialStagedExecutionScheduler : IStagedExecutionSchedul
 
     private async Task WaitForControlGateAsync(string runId, CancellationToken cancellationToken)
     {
-        // Phase 8 (ADR-016): honor soft pause/cancel between actions.
+        // ADR-016: honor soft pause/cancel between actions.
         if (_pauseController is null)
             return;
 

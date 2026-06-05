@@ -2,7 +2,7 @@ using System.Reflection;
 
 namespace AegisSync.Service.Http;
 
-// Phase 8 (ADR-014): minimal-API surface for the orchestrator service's loopback HTTP control channel.
+// ADR-014: minimal-API surface for the orchestrator service's loopback HTTP control channel.
 // Endpoints are pure thin handlers around Application services and the file-based submit queue.
 public static class OrchestratorHttpEndpoints
 {

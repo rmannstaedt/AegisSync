@@ -72,6 +72,74 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
     }
 
     [Fact]
+    public async Task PrepareAsync_RejectsTerminalResultForDifferentOperation()
+    {
+        var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
+        var worker = BuildWorker(
+            endpointRoot,
+            new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"),
+            pickupTimeout: TimeSpan.FromMilliseconds(200),
+            pollInterval: TimeSpan.FromMilliseconds(5));
+        var endpoint = Task.Run(async () =>
+        {
+            var requestPath = await WaitForIncomingRequestAsync(endpointRoot, "prep-run-aegis-right-0001");
+            var request = await _store.ReadRequestAsync(requestPath);
+            await _store.WriteResultAsync(new EndpointWorkResult
+            {
+                OperationId = EndpointOperationId.Parse("different-prep-operation"),
+                EndpointId = request.EndpointId,
+                Status = EndpointOperationStatus.Succeeded,
+                CompletedAt = Now.AddSeconds(1),
+                ManifestPath = "manifest.jsonl",
+                FileCount = 1,
+                ErrorCount = 0,
+                TotalBytes = 12
+            }, EndpointJobLayout.CompletedEndpointWorkResultPath(endpointRoot, request.OperationId.Value));
+        });
+
+        var result = await worker.PrepareAsync(Request());
+        await endpoint;
+
+        Assert.Equal(EndpointOperationStatus.Failed, result.Status);
+        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, result.Failure?.Kind);
+        Assert.Empty(result.Manifests);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_RejectsTerminalResultForDifferentEndpoint()
+    {
+        var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
+        var worker = BuildWorker(
+            endpointRoot,
+            new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"),
+            pickupTimeout: TimeSpan.FromMilliseconds(200),
+            pollInterval: TimeSpan.FromMilliseconds(5));
+        var endpoint = Task.Run(async () =>
+        {
+            var requestPath = await WaitForIncomingRequestAsync(endpointRoot, "prep-run-aegis-right-0001");
+            var request = await _store.ReadRequestAsync(requestPath);
+            await _store.WriteResultAsync(new EndpointWorkResult
+            {
+                OperationId = request.OperationId,
+                EndpointId = EndpointIdentity.Parse("firebird"),
+                Status = EndpointOperationStatus.Succeeded,
+                CompletedAt = Now.AddSeconds(1),
+                ManifestPath = "manifest.jsonl",
+                FileCount = 1,
+                ErrorCount = 0,
+                TotalBytes = 12
+            }, EndpointJobLayout.CompletedEndpointWorkResultPath(endpointRoot, request.OperationId.Value));
+        });
+
+        var result = await worker.PrepareAsync(Request());
+        await endpoint;
+
+        Assert.Equal(EndpointOperationStatus.Failed, result.Status);
+        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, result.Failure?.Kind);
+        Assert.Empty(result.Manifests);
+    }
+
+    [Fact]
     public async Task PrepareAsync_PublishesAllRootPreparationWorkBeforeWaitingForResults()
     {
         var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");

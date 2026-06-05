@@ -370,6 +370,32 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         Assert.Contains("planned=2", store.Reports["report.json"]);
     }
 
+    [Fact]
+    public async Task ProcessAsync_ExecutionException_MarksJobFailedAndWritesFailureArtifacts()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(Plan()), new ThrowingExecutor("executor failed"));
+
+        var result = await service.ProcessAsync(
+            new OrchestratorPlanSubmissionRequest
+            {
+                RunId = "run-execute-failed",
+                PlanPath = "plan.json",
+                SubmittedAt = Now
+            });
+
+        Assert.False(result.Succeeded);
+        Assert.NotNull(result.JobFolder);
+        Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
+        Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Failed);
+        Assert.Contains("report.md", store.Reports.Keys);
+        Assert.Contains("report.json", store.Reports.Keys);
+        Assert.Contains(((FakeActionEventLog)store.CreatedJob!.EventLog).Events, e =>
+            e.ActionId == "act-0001" &&
+            e.ToState == ActionState.Failed &&
+            (e.Message ?? "").Contains("executor failed"));
+    }
+
     private static OrchestratorPlanSubmissionService BuildService(
         FakeJobStore store,
         ISyncPlanReader planReader,
@@ -470,6 +496,15 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             string endpointJobsFolder,
             CancellationToken cancellationToken = default) =>
             throw new OperationCanceledException("Cancelled via control channel.");
+    }
+
+    private sealed class ThrowingExecutor(string message) : IStagedPlanExecutor
+    {
+        public Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(message);
     }
 
     private sealed class ProofRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor

@@ -1,7 +1,7 @@
 namespace AegisSync.Presentation;
 
-// Phase 8.1: each wizard step gets its own ViewModel. NewJobWizardViewModel coordinates step
-// transitions and shares per-pair state (left/right path, sync/compare mode) across steps.
+// Each wizard step gets its own ViewModel. NewJobWizardViewModel coordinates step transitions
+// and shares per-pair state (left/right path, sync/compare mode) across steps.
 
 public sealed class WizardPair
 {

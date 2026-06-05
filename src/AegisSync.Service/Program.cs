@@ -68,7 +68,7 @@ var keyIdOption = new Option<string?>("--key-id", [])
 
 var consoleOption = new Option<bool>("--console", [])
 {
-    Description = "Run as a console host. Accepted for Phase 6; this is the default behaviour."
+    Description = "Run as a console host. This is the default behaviour."
 };
 
 var httpPortOption = new Option<int?>("--http-port", [])

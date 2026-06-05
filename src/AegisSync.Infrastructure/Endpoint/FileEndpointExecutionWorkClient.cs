@@ -128,6 +128,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         if (File.Exists(completedPath))
         {
             var result = await _artifactStore.ReadResultAsync(completedPath, cancellationToken);
+            if (!MatchesOperation(operation, result, out var message))
+                return InvalidArtifact(operation, result.CompletedAt, message);
             return MapResult(operation, result);
         }
 
@@ -135,6 +137,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         if (File.Exists(failedPath))
         {
             var result = await _artifactStore.ReadResultAsync(failedPath, cancellationToken);
+            if (!MatchesOperation(operation, result, out var message))
+                return InvalidArtifact(operation, result.CompletedAt, message);
             return MapResult(operation, result);
         }
 
@@ -144,6 +148,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         if (File.Exists(progressPath))
         {
             var progress = await _artifactStore.ReadProgressAsync(progressPath, cancellationToken);
+            if (!MatchesOperation(operation, progress, out var message))
+                return InvalidArtifact(operation, progress.UpdatedAt, message);
             return MapProgress(operation, progress);
         }
 
@@ -256,6 +262,74 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             ChecksumAlgorithm: operation.ExpectedChecksumAlgorithm,
             FinalSizeBytes: operation.ExpectedSizeBytes);
     }
+
+    private static bool MatchesOperation(
+        OperationRecord operation,
+        EndpointWorkProgress progress,
+        out string message)
+    {
+        if (!string.Equals(progress.OperationId.Value, operation.OperationId.Value, StringComparison.Ordinal))
+        {
+            message =
+                $"Endpoint progress operation id '{progress.OperationId.Value}' does not match expected operation '{operation.OperationId.Value}'.";
+            return false;
+        }
+
+        if (!string.Equals(progress.EndpointId.Value, operation.TargetEndpointId.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            message =
+                $"Endpoint progress endpoint id '{progress.EndpointId.Value}' does not match expected endpoint '{operation.TargetEndpointId.Value}'.";
+            return false;
+        }
+
+        message = "";
+        return true;
+    }
+
+    private static bool MatchesOperation(
+        OperationRecord operation,
+        EndpointWorkResult result,
+        out string message)
+    {
+        if (!string.Equals(result.OperationId.Value, operation.OperationId.Value, StringComparison.Ordinal))
+        {
+            message =
+                $"Endpoint result operation id '{result.OperationId.Value}' does not match expected operation '{operation.OperationId.Value}'.";
+            return false;
+        }
+
+        if (!string.Equals(result.EndpointId.Value, operation.TargetEndpointId.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            message =
+                $"Endpoint result endpoint id '{result.EndpointId.Value}' does not match expected endpoint '{operation.TargetEndpointId.Value}'.";
+            return false;
+        }
+
+        message = "";
+        return true;
+    }
+
+    private static EndpointExecutionStatusSnapshot InvalidArtifact(
+        OperationRecord operation,
+        DateTimeOffset updatedAt,
+        string message) =>
+        new(
+            operation.OperationId,
+            operation.SourceEndpointId,
+            operation.DestinationEndpointId,
+            operation.RunId,
+            operation.ActionId,
+            EndpointExecutionStatus.Failed,
+            operation.CreatedAt,
+            updatedAt,
+            new EndpointFailureClassification(
+                EndpointFailureKind.InvalidOrUntrustedResponse,
+                message),
+            operation.StagedPayloadPath,
+            operation.FinalDestinationPath,
+            operation.ExpectedChecksum,
+            ChecksumAlgorithm: operation.ExpectedChecksumAlgorithm,
+            FinalSizeBytes: operation.ExpectedSizeBytes);
 
     private static EndpointExecutionStatusSnapshot MapResult(
         OperationRecord operation,

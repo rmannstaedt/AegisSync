@@ -228,13 +228,26 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             cancellationToken.ThrowIfCancellationRequested();
 
             if (File.Exists(completedPath))
-                return await _artifactStore.ReadResultAsync(completedPath, cancellationToken);
+            {
+                var result = await _artifactStore.ReadResultAsync(completedPath, cancellationToken);
+                return MatchesRequest(request, result, out var message)
+                    ? result
+                    : InvalidResult(request, message);
+            }
             if (File.Exists(failedPath))
-                return await _artifactStore.ReadResultAsync(failedPath, cancellationToken);
+            {
+                var result = await _artifactStore.ReadResultAsync(failedPath, cancellationToken);
+                return MatchesRequest(request, result, out var message)
+                    ? result
+                    : InvalidResult(request, message);
+            }
 
             if (File.Exists(progressPath))
             {
                 var current = await _artifactStore.ReadProgressAsync(progressPath, cancellationToken);
+                if (!MatchesRequest(request, current, out var message))
+                    return InvalidResult(request, message);
+
                 if (current.SequenceNumber != lastProgressSequence)
                 {
                     lastProgressSequence = current.SequenceNumber;
@@ -291,6 +304,63 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
 
             await Task.Delay(_pollInterval, cancellationToken);
         }
+    }
+
+    private EndpointWorkResult InvalidResult(EndpointWorkRequest request, string message) =>
+        new()
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.EndpointId,
+            Status = EndpointOperationStatus.Failed,
+            CompletedAt = _clock.UtcNow,
+            FailureKind = EndpointFailureKind.InvalidOrUntrustedResponse,
+            Message = message
+        };
+
+    private static bool MatchesRequest(
+        EndpointWorkRequest request,
+        EndpointWorkProgress progress,
+        out string message)
+    {
+        if (!string.Equals(progress.OperationId.Value, request.OperationId.Value, StringComparison.Ordinal))
+        {
+            message =
+                $"Endpoint progress operation id '{progress.OperationId.Value}' does not match expected operation '{request.OperationId.Value}'.";
+            return false;
+        }
+
+        if (!string.Equals(progress.EndpointId.Value, request.EndpointId.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            message =
+                $"Endpoint progress endpoint id '{progress.EndpointId.Value}' does not match expected endpoint '{request.EndpointId.Value}'.";
+            return false;
+        }
+
+        message = "";
+        return true;
+    }
+
+    private static bool MatchesRequest(
+        EndpointWorkRequest request,
+        EndpointWorkResult result,
+        out string message)
+    {
+        if (!string.Equals(result.OperationId.Value, request.OperationId.Value, StringComparison.Ordinal))
+        {
+            message =
+                $"Endpoint result operation id '{result.OperationId.Value}' does not match expected operation '{request.OperationId.Value}'.";
+            return false;
+        }
+
+        if (!string.Equals(result.EndpointId.Value, request.EndpointId.Value, StringComparison.OrdinalIgnoreCase))
+        {
+            message =
+                $"Endpoint result endpoint id '{result.EndpointId.Value}' does not match expected endpoint '{request.EndpointId.Value}'.";
+            return false;
+        }
+
+        message = "";
+        return true;
     }
 
     private static EndpointOperationId RootOperationId(EndpointOperationId baseOperationId, int index) =>

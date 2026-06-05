@@ -13,8 +13,8 @@ public enum JobStatus
     Running,
     Completed,
     Failed,
-    // Phase 8: user cancelled the job via the control channel. Terminal — recovery
-    // does not re-run cancelled jobs.
+    // User cancelled the job via the control channel. Terminal — recovery does not re-run
+    // cancelled jobs.
     Cancelled
 }
 

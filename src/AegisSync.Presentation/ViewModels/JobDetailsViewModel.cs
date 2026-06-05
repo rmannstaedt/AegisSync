@@ -2,7 +2,7 @@ namespace AegisSync.Presentation;
 
 // One job's detail view. Holds the current status snapshot and exposes pause/resume/cancel
 // commands. Tabs (summary / actions / events / report) are projected through the same view
-// model by the WPF view; for Phase 8 first cut we keep everything flat on this single VM.
+// model by the WPF view.
 public partial class JobDetailsViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;

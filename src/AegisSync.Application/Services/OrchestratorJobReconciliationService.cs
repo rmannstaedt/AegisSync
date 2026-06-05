@@ -134,6 +134,9 @@ public class OrchestratorJobReconciliationService
             try
             {
                 var result = await _artifacts.ReadResultAsync(path, cancellationToken);
+                if (!string.Equals(result.OperationId.Value, operationId.Value, StringComparison.Ordinal))
+                    continue;
+
                 return new EndpointWorkResultArtifact(root, operationId, result);
             }
             catch (OperationCanceledException)

@@ -10,13 +10,13 @@ public sealed class OrchestratorServiceOptions
     public EndpointJobRootMap EndpointJobRoots { get; init; } = EndpointJobRootMap.Empty;
 
     /// <summary>
-    /// Phase 8.1: folder containing *.profile.json files the UI can list / read / write.
+    /// Folder containing *.profile.json files the UI can list / read / write.
     /// Empty disables the /profiles endpoints.
     /// </summary>
     public string ProfilesFolder { get; init; } = "";
 
     /// <summary>
-    /// Phase 8.1: scratch folder where imported endpoint manifests and plans land.
+    /// Scratch folder where imported endpoint manifests and plans land.
     /// Defaults to &lt;JobsRoot&gt;/WizardScratch if empty.
     /// </summary>
     public string ScratchFolder { get; init; } = "";
@@ -244,8 +244,8 @@ public sealed class OrchestratorHostedService : BackgroundService
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // Phase 8: user cancelled THIS job via the control channel. Complete the submit
-            // file after the submission service has persisted the Cancelled job status.
+            // User cancelled this job via the control channel. Complete the submit file after
+            // the submission service has persisted the Cancelled job status.
             Console.WriteLine($"[orchestrator] Job cancelled by user: runId={request.RunId}");
             _submitQueue.Complete(claim);
         }
