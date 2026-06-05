@@ -1,4 +1,4 @@
-# Code Review Checklists
+# Code Review Checks
 
 Use these checklists as prompts, not as mandatory output sections. Apply only the parts relevant
 to the project, changed code, and review scope.

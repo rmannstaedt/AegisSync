@@ -74,7 +74,7 @@
     <File Path=".ai/skills/plan-runner.md" />
   </Folder>
   <Folder Name="/.ai/skills/references/">
-    <File Path="code-review-checklists.md" />
+    <File Path=".ai/skills/references/code-review-checks.md" />
   </Folder>
 
   <Folder Name="/.ai/standards/">
