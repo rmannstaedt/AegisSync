@@ -191,6 +191,13 @@ Run tests:
 dotnet test AegisSync.slnx -nodeReuse:false
 ```
 
+Run CLI tests explicitly when CLI behavior changes, because the solution file keeps that project out
+of the normal solution test build:
+
+```powershell
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
+```
+
 WPF UI automation tests live in `tests\AegisSync.Presentation.Wpf.Tests`. They launch the real WPF
 executable plus orchestrator/endpoint service-host processes, so they are opt-in and skipped by the
 normal solution test run unless explicitly enabled:

@@ -40,7 +40,7 @@ local filesystem work. The orchestrator owns policy and coordination.
 ## Execution design
 
 The orchestrator turns approved actions into endpoint-work operations. It signs each endpoint-work
-request and writes it into the destination endpoint root for the target endpoint id.
+request and writes it into the target endpoint-work root for the addressed endpoint id.
 
 Endpoint services:
 

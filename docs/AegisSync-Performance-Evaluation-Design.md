@@ -198,7 +198,7 @@ EndpointVerificationStarted
 EndpointVerificationCompleted
 FinalizationStarted
 FinalizationCompleted
-ResultObservedByMaster
+ResultObservedByOrchestrator
 ActionCompleted
 ```
 
