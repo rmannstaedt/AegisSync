@@ -54,6 +54,179 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void CompareStep_RunPreparationProgress_ShowsQueuedEndpointInsteadOfEstimatingEta()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(12);
+        var task = new WizardTaskDto(
+            TaskId: "prep-1",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 207,
+                ErrorCount: 0,
+                BytesProcessed: 14L * 1024 * 1024 * 1024,
+                CurrentPath: null),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: new RunPreparationSnapshotDto(
+                RunId: "run-1",
+                Status: "Running",
+                TotalPairs: 2,
+                PlansPrepared: 0,
+                FilesHashed: 207,
+                BytesHashed: 14L * 1024 * 1024 * 1024,
+                Endpoints:
+                [
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "firebird",
+                        Side: "Left",
+                        Status: "Succeeded",
+                        RootCount: 2,
+                        ManifestCount: 2,
+                        FilesDiscovered: 207,
+                        FilesHashed: 207,
+                        BytesHashed: 14L * 1024 * 1024 * 1024),
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "aegis",
+                        Side: "Right",
+                        Status: "Queued",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 0,
+                        FilesHashed: 0,
+                        BytesHashed: 0)
+                ]));
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Contains("Waiting for endpoint: aegis (Right)", vm.StatusMessage);
+        Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void CompareStep_RunPreparationProgress_ShowsRunningEndpointsInsteadOfEstimatingEta()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(30);
+        var task = new WizardTaskDto(
+            TaskId: "prep-2",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 2,
+                ErrorCount: 0,
+                BytesProcessed: 24L * 1024 * 1024 * 1024,
+                CurrentPath: null,
+                TotalBytesExpected: 28L * 1024 * 1024 * 1024,
+                TotalFilesExpected: 4),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: new RunPreparationSnapshotDto(
+                RunId: "run-2",
+                Status: "Running",
+                TotalPairs: 2,
+                PlansPrepared: 0,
+                FilesHashed: 2,
+                BytesHashed: 24L * 1024 * 1024 * 1024,
+                Endpoints:
+                [
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "firebird",
+                        Side: "Left",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 2,
+                        FilesHashed: 1,
+                        BytesHashed: 12L * 1024 * 1024 * 1024),
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "aegis",
+                        Side: "Right",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 2,
+                        FilesHashed: 1,
+                        BytesHashed: 12L * 1024 * 1024 * 1024)
+                ]));
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Contains("Read: 24 GB of 28 GB", vm.StatusMessage);
+        Assert.Contains("Found: 4 files, 28 GB total", vm.StatusMessage);
+        Assert.Contains("Preparing endpoints: firebird (Left), aegis (Right)", vm.StatusMessage);
+        Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void CompareStep_RunPreparationProgress_WithoutCountersShowsEndpointDiscoveryStatus()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3);
+        var task = new WizardTaskDto(
+            TaskId: "prep-early",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 0,
+                CurrentPath: null),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: new RunPreparationSnapshotDto(
+                RunId: "run-early",
+                Status: "Running",
+                TotalPairs: 2,
+                PlansPrepared: 0,
+                FilesHashed: 0,
+                BytesHashed: 0,
+                Endpoints:
+                [
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "firebird",
+                        Side: "Left",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 0,
+                        FilesHashed: 0,
+                        BytesHashed: 0),
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "aegis",
+                        Side: "Right",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 0,
+                        FilesHashed: 0,
+                        BytesHashed: 0)
+                ]));
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Contains("Discovering endpoint file totals...", vm.StatusMessage);
+        Assert.Contains("Preparing endpoints: firebird (Left), aegis (Right)", vm.StatusMessage);
+        Assert.DoesNotContain("Preparing run...", vm.StatusMessage);
+    }
+
+    [Fact]
     public void CompareStep_LiveScanProgress_SpeedUsesRecentDeltaNotStartupAverage()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());

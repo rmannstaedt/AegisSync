@@ -36,14 +36,19 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         request = request.Validate();
 
         var root = _endpointJobRoots.GetRequired(request.EndpointId);
-        var manifests = new List<EndpointManifestResult>(request.Roots.Count);
+        var workItems = new List<RootPreparationWork>(request.Roots.Count);
+        var progressAggregator = new RootProgressAggregator(
+            request.OperationId,
+            request.EndpointId,
+            request.Side,
+            request.Roots.Count);
         for (var index = 0; index < request.Roots.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var preparationRoot = request.Roots[index];
             var operationId = RootOperationId(request.OperationId, index);
             var startedAt = _clock.UtcNow;
-            progress?.Report(new EndpointPreparationProgress(
+            progressAggregator.Update(new EndpointPreparationProgress(
                 operationId,
                 request.EndpointId,
                 request.Side,
@@ -53,6 +58,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 0,
                 startedAt,
                 startedAt));
+            progress?.Report(progressAggregator.Build());
 
             var work = new EndpointWorkRequest
             {
@@ -68,13 +74,22 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             };
 
             await PublishAsync(root, work, cancellationToken);
-            var result = await WaitForResultAsync(
+            workItems.Add(new RootPreparationWork(preparationRoot, work, startedAt));
+        }
+
+        var completedRoots = await Task.WhenAll(workItems.Select(work =>
+            WaitForRootResultAsync(
                 root,
                 work,
-                startedAt,
+                progressAggregator,
                 progress,
-                cancellationToken);
+                cancellationToken)));
 
+        var manifests = new List<EndpointManifestResult>(completedRoots.Length);
+        foreach (var completedRoot in completedRoots)
+        {
+            var preparationRoot = completedRoot.Root;
+            var result = completedRoot.Result;
             if (result.Status != EndpointOperationStatus.Succeeded)
             {
                 var failure = new EndpointFailureClassification(
@@ -124,6 +139,46 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             request.Side,
             EndpointOperationStatus.Succeeded,
             manifests);
+    }
+
+    private async Task<RootPreparationResult> WaitForRootResultAsync(
+        string endpointJobsRoot,
+        RootPreparationWork work,
+        RootProgressAggregator progressAggregator,
+        IProgress<EndpointPreparationProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        var rootProgress = new ActionProgress<EndpointPreparationProgress>(value =>
+        {
+            progressAggregator.Update(value);
+            progress?.Report(progressAggregator.Build());
+        });
+        var result = await WaitForResultAsync(
+            endpointJobsRoot,
+            work.Request,
+            work.StartedAt,
+            rootProgress,
+            cancellationToken);
+
+        if (result.Status == EndpointOperationStatus.Succeeded &&
+            result.FileCount is not null &&
+            result.TotalBytes is not null)
+        {
+            progressAggregator.Update(new EndpointPreparationProgress(
+                work.Request.OperationId,
+                work.Request.EndpointId,
+                work.Request.Side!.Value,
+                EndpointOperationStatus.Succeeded,
+                result.FileCount.Value,
+                result.FileCount.Value,
+                result.TotalBytes.Value,
+                work.StartedAt,
+                result.CompletedAt,
+                BytesDiscovered: result.TotalBytes.Value));
+            progress?.Report(progressAggregator.Build());
+        }
+
+        return new RootPreparationResult(work.Root, result);
     }
 
     private async Task PublishAsync(
@@ -192,7 +247,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                         current.FilesProcessed,
                         current.BytesProcessed,
                         startedAt,
-                        current.UpdatedAt));
+                        current.UpdatedAt,
+                        BytesDiscovered: current.TotalBytesExpected));
                 }
             }
             else if (File.Exists(workingPath))
@@ -247,5 +303,72 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                File.Exists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value)) ||
                File.Exists(Path.Combine(EndpointJobLayout.Working(root), requestFileName)) ||
                File.Exists(Path.Combine(EndpointJobLayout.Incoming(root), requestFileName));
+    }
+
+    private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
+
+    private sealed record RootPreparationWork(
+        EndpointPreparationRoot Root,
+        EndpointWorkRequest Request,
+        DateTimeOffset StartedAt);
+
+    private sealed record RootPreparationResult(
+        EndpointPreparationRoot Root,
+        EndpointWorkResult Result);
+
+    private sealed class RootProgressAggregator(
+        EndpointOperationId operationId,
+        EndpointIdentity endpointId,
+        EndpointSide side,
+        int rootCount)
+    {
+        private readonly object _gate = new();
+        private readonly Dictionary<string, EndpointPreparationProgress> _roots = new(StringComparer.Ordinal);
+
+        public void Update(EndpointPreparationProgress progress)
+        {
+            lock (_gate)
+                _roots[progress.OperationId.Value] = progress;
+        }
+
+        public EndpointPreparationProgress Build()
+        {
+            lock (_gate)
+            {
+                var roots = _roots.Values.ToArray();
+                var status = roots.Length == rootCount &&
+                             roots.All(root => root.Status == EndpointOperationStatus.Succeeded)
+                    ? EndpointOperationStatus.Succeeded
+                    : roots.Any(root => root.Status == EndpointOperationStatus.Failed)
+                        ? EndpointOperationStatus.Failed
+                        : roots.Any(root => root.Status == EndpointOperationStatus.Running)
+                            ? EndpointOperationStatus.Running
+                            : EndpointOperationStatus.Queued;
+                var startedAt = roots.Length == 0
+                    ? DateTimeOffset.UtcNow
+                    : roots.Min(root => root.StartedAt);
+                var updatedAt = roots.Length == 0
+                    ? startedAt
+                    : roots.Max(root => root.UpdatedAt);
+                var bytesDiscovered = roots.Any(root => root.BytesDiscovered is not null)
+                    ? roots.Sum(root => root.BytesDiscovered ?? 0)
+                    : (long?)null;
+
+                return new EndpointPreparationProgress(
+                    operationId,
+                    endpointId,
+                    side,
+                    status,
+                    roots.Sum(root => root.FilesDiscovered),
+                    roots.Sum(root => root.FilesHashed),
+                    roots.Sum(root => root.BytesHashed),
+                    startedAt,
+                    updatedAt,
+                    BytesDiscovered: bytesDiscovered);
+            }
+        }
     }
 }

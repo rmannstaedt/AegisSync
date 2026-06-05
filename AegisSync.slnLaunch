@@ -10,12 +10,7 @@
       {
         "Path": "src\\AegisSync.Service.Endpoint\\AegisSync.Service.Endpoint.csproj",
         "Action": "Start",
-        "DebugTarget": "AegisSync.Endpoint.Firebird"
-      },
-      {
-        "Path": "src\\AegisSync.Service.Endpoint.Aegis\\AegisSync.Service.Endpoint.Aegis.csproj",
-        "Action": "Start",
-        "DebugTarget": "AegisSync.Endpoint.Aegis"
+        "DebugTarget": "AegisSync.Endpoint.LocalPair"
       },
       {
         "Path": "src\\AegisSync.Presentation.Wpf\\AegisSync.Presentation.Wpf.csproj",

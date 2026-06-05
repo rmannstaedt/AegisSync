@@ -655,14 +655,20 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public async Task StartRunFromProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
     {
-        BeginFreshDefinition();
-        await ClearCompletedWizardTasksBestEffortAsync(ct);
-        _backFromFirstPrepareReturnsToJobs = true;
-        CurrentStep = WizardStep.Preflight;
-        WizardStatusText = $"Loading job '{summary.DisplayName}'...";
-        NotifyAllCanExecute();
+        var displayName = string.IsNullOrWhiteSpace(summary.DisplayName)
+            ? summary.Name
+            : summary.DisplayName;
 
-        await RefreshProfilesAsync(ct);
+        BeginFreshDefinition();
+        _backFromFirstPrepareReturnsToJobs = true;
+        JobName = displayName;
+        CurrentStep = WizardStep.Compare;
+        WizardStatusText = $"Loading job '{displayName}'...";
+        CompareStep.BeginRunPreparationStartup("Loading job definition...");
+        NotifyAllCanExecute();
+        await Task.Yield();
+
+        await ClearCompletedWizardTasksBestEffortAsync(ct);
         await ApplyProfileAsync(summary, ct);
         if (PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName))
         {
@@ -670,8 +676,12 @@ public partial class NewJobWizardViewModel : ObservableObject
             return;
         }
 
+        CompareStep.IsRunning = false;
+        CompareStep.IsLiveProgressIndeterminate = false;
+        CompareStep.ActivitySummaryText = null;
         WizardStatusText = PairsStep.ProfileErrorMessage ??
-            $"Could not load job '{summary.DisplayName}' for run.";
+            $"Could not load job '{displayName}' for run.";
+        CompareStep.StatusMessage = WizardStatusText;
     }
 
     private async Task ClearCompletedWizardTasksBestEffortAsync(CancellationToken ct)

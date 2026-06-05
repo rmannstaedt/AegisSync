@@ -63,10 +63,19 @@ public sealed class ScanService
         var errorCount = 0;
         var totalBytes = 0L;
         var progressState = new ScanProgressState(progress);
+        Task<ScanSummary>? estimateTask = null;
         if (request.ComputeHash && progress is not null)
         {
-            var estimate = await EstimateWorkAsync(request.RootPath, cancellationToken);
-            progressState.ReportEstimate(estimate.FileCount, estimate.TotalBytes);
+            estimateTask = EstimateWorkAsync(request.RootPath, cancellationToken);
+            _ = estimateTask.ContinueWith(
+                task =>
+                {
+                    if (task.Status == TaskStatus.RanToCompletion)
+                        progressState.ReportEstimate(task.Result.FileCount, task.Result.TotalBytes);
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
         }
 
         await using var session = _writer.Open(request.OutputPath);
@@ -166,6 +175,12 @@ public sealed class ScanService
             TotalErrors = errorCount,
             CompletedAt = _clock.UtcNow
         }, cancellationToken);
+        if (estimateTask is not null)
+        {
+            var estimate = await estimateTask;
+            progressState.ReportEstimate(estimate.FileCount, estimate.TotalBytes);
+        }
+
         progressState.ReportEstimate(fileCount, totalBytes);
 
         return new ScanSummary(fileCount, errorCount, totalBytes);

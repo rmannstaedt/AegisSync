@@ -3,6 +3,7 @@
 // Usage:
 //   AegisSync.Service [--config <path>] --role orchestrator --pairing-key <key> [--submit-folder <path>] [--endpoint-job-root <endpointId=path> ...] [--http-port <port>]
 //   AegisSync.Service [--config <path>] --role endpoint     --pairing-key <key> --jobs <folder> [--allowlist <root> ...]
+//   AegisSync.Service [--config <path>] --role endpoint     --pairing-key <key> --endpoint-job-root <endpointId=path> ... [--allowlist <root> ...]
 
 var roleOption = new Option<string>("--role", [])
 {
@@ -23,7 +24,7 @@ var submitFolderOption = new Option<string?>("--submit-folder", [])
 
 var endpointJobRootOption = new Option<string[]?>("--endpoint-job-root", [])
 {
-    Description = "Endpoint job-root mapping (orchestrator role). Repeat as endpointId=path.",
+    Description = "Endpoint job-root mapping. Repeat as endpointId=path for orchestrator routing or local endpoint-pair hosting.",
     Arity = ArgumentArity.ZeroOrMore,
     AllowMultipleArgumentsPerToken = false
 };
@@ -157,6 +158,8 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 
         "endpoint" => await RunEndpointAsync(
             jobsFolder: pr.GetValue(jobsFolderOption) ?? config?.Jobs,
+            endpointJobRootAssignments: pr.GetValue(endpointJobRootOption),
+            configuredEndpointJobRoots: config?.EndpointJobRoots,
             allowlistRoots: UseConfiguredAllowlist(pr.GetValue(allowlistOption), config),
             destinationStagingRoot: pr.GetValue(destinationStagingRootOption) ?? config?.DestinationStagingRoot ?? "",
             pairingKey: pr.GetValue(pairingKeyOption) ?? config?.PairingKey,
@@ -413,6 +416,8 @@ static async Task<int> RunOrchestratorAsync(
 
 static async Task<int> RunEndpointAsync(
     string? jobsFolder,
+    string[]? endpointJobRootAssignments,
+    IReadOnlyDictionary<string, string>? configuredEndpointJobRoots,
     string[]? allowlistRoots,
     string destinationStagingRoot,
     string? pairingKey,
@@ -421,9 +426,20 @@ static async Task<int> RunEndpointAsync(
     string keyId,
     CancellationToken ct)
 {
-    if (string.IsNullOrWhiteSpace(jobsFolder))
+    EndpointJobRootMap? localEndpointRoots = null;
+    if (endpointJobRootAssignments is { Length: > 0 } || configuredEndpointJobRoots is { Count: > 0 })
     {
-        Console.Error.WriteLine("--jobs is required for the endpoint role.");
+        localEndpointRoots = SelectEndpointJobRootMap(endpointJobRootAssignments, configuredEndpointJobRoots);
+    }
+
+    if (string.IsNullOrWhiteSpace(jobsFolder) && localEndpointRoots is null)
+    {
+        Console.Error.WriteLine("--jobs or --endpoint-job-root is required for the endpoint role.");
+        return 1;
+    }
+    if (!string.IsNullOrWhiteSpace(jobsFolder) && localEndpointRoots is not null)
+    {
+        Console.Error.WriteLine("Use either --jobs for one endpoint or --endpoint-job-root for a local endpoint pair, not both.");
         return 1;
     }
     if (string.IsNullOrWhiteSpace(pairingKey))
@@ -436,9 +452,16 @@ static async Task<int> RunEndpointAsync(
 
     try
     {
-        jobsFolder = DirectoryPathInput.Normalize(jobsFolder);
         for (var i = 0; i < roots.Length; i++)
             roots[i] = DirectoryPathInput.Normalize(roots[i]);
+        if (localEndpointRoots is not null)
+        {
+            localEndpointRoots = localEndpointRoots.NormalizePaths(DirectoryPathInput.Normalize);
+        }
+        else
+        {
+            jobsFolder = DirectoryPathInput.Normalize(jobsFolder!);
+        }
         if (!string.IsNullOrWhiteSpace(destinationStagingRoot))
             destinationStagingRoot = DirectoryPathInput.Normalize(destinationStagingRoot);
     }
@@ -448,21 +471,62 @@ static async Task<int> RunEndpointAsync(
         return 1;
     }
 
+    var endpoints = localEndpointRoots is not null
+        ? localEndpointRoots.RootsByEndpointId
+            .Select(kvp => new LocalEndpointHostInput(kvp.Key, kvp.Value))
+            .ToArray()
+        : [new LocalEndpointHostInput(endpointId, jobsFolder!)];
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
-    FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
-        jobsFolder,
-        SetupDataResetTargetKind.EndpointJobsRoot,
-        "Endpoint job exchange root.",
-        clock.UtcNow);
+    var builder = new HostApplicationBuilder();
+    foreach (var endpoint in endpoints)
+    {
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            endpoint.JobsFolder,
+            SetupDataResetTargetKind.EndpointJobsRoot,
+            "Endpoint job exchange root.",
+            clock.UtcNow);
+
+        builder.Services.AddSingleton<IHostedService>(_ => BuildEndpointHostedService(
+            fs,
+            clock,
+            endpoint,
+            roots,
+            destinationStagingRoot,
+            pairingKey,
+            orchestratorId,
+            keyId));
+    }
+
+    using var host = builder.Build();
+    await host.RunAsync(ct);
+    return 0;
+}
+
+// ── helpers ───────────────────────────────────────────────────────────────────
+
+static EndpointHostedService BuildEndpointHostedService(
+    IFileSystem fs,
+    IClock clock,
+    LocalEndpointHostInput endpoint,
+    string[] allowlistRoots,
+    string destinationStagingRoot,
+    string pairingKey,
+    string orchestratorId,
+    string keyId)
+{
     var hashCalculator = new StreamingSha256HashCalculator();
     var scanService = new ScanService(
         new FileSystemReader(),
         hashCalculator,
         new JsonlManifestWriter(),
         clock);
-    var endpointWorkTrust = new HmacEndpointWorkTrustService(orchestratorId, endpointId, keyId, pairingKey);
     var endpointWorkArtifactStore = new JsonEndpointWorkArtifactStore();
+    var endpointWorkTrust = new HmacEndpointWorkTrustService(
+        orchestratorId,
+        endpoint.EndpointId,
+        keyId,
+        pairingKey);
     var endpointWorkService = new EndpointWorkService(
         fs,
         hashCalculator,
@@ -476,28 +540,17 @@ static async Task<int> RunEndpointAsync(
                 ? null
                 : destinationStagingRoot
         });
-    var endpointWorkRecoveryService = new EndpointWorkRecoveryService(fs, endpointWorkArtifactStore, clock);
-    var workRunner = new EndpointWorkRunner(endpointWorkService);
 
-    var options = new EndpointServiceOptions
-    {
-        JobsFolder = jobsFolder,
-        EndpointId = endpointId,
-        AllowlistRoots = roots
-    };
-
-    var builder = new HostApplicationBuilder();
-    builder.Services.AddSingleton(options);
-    builder.Services.AddSingleton(workRunner);
-    builder.Services.AddSingleton(endpointWorkRecoveryService);
-    builder.Services.AddHostedService<EndpointHostedService>();
-
-    using var host = builder.Build();
-    await host.RunAsync(ct);
-    return 0;
+    return new EndpointHostedService(
+        new EndpointServiceOptions
+        {
+            JobsFolder = endpoint.JobsFolder,
+            EndpointId = endpoint.EndpointId,
+            AllowlistRoots = allowlistRoots
+        },
+        new EndpointWorkRunner(endpointWorkService),
+        new EndpointWorkRecoveryService(fs, endpointWorkArtifactStore, clock));
 }
-
-// ── helpers ───────────────────────────────────────────────────────────────────
 
 static int ReportUnknownRole(string role)
 {
@@ -548,6 +601,8 @@ static string FormatCommandLineArgument(string value)
     var escaped = value.Replace("\"", "\\\"", StringComparison.Ordinal);
     return escaped.Any(char.IsWhiteSpace) ? $"\"{escaped}\"" : escaped;
 }
+
+readonly record struct LocalEndpointHostInput(string EndpointId, string JobsFolder);
 
 public sealed class ServiceHostConfig
 {

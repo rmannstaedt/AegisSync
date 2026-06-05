@@ -70,6 +70,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             FilesDiscovered = ReadNullableLong(root, "filesDiscovered") ?? 0,
             FilesProcessed = ReadNullableLong(root, "filesProcessed") ?? 0,
             BytesProcessed = ReadNullableLong(root, "bytesProcessed") ?? 0,
+            TotalBytesExpected = ReadNullableLong(root, "totalBytesExpected"),
             Message = ReadNullableString(root, "message"),
             UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset()
         }.Validate();
@@ -267,6 +268,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         filesDiscovered = progress.FilesDiscovered,
         filesProcessed = progress.FilesProcessed,
         bytesProcessed = progress.BytesProcessed,
+        totalBytesExpected = progress.TotalBytesExpected,
         message = progress.Message,
         updatedAt = progress.UpdatedAt
     };

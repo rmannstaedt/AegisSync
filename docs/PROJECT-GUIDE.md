@@ -85,8 +85,8 @@ src/
   AegisSync.Infrastructure/
   AegisSync.Cli/
   AegisSync.Service/
-  AegisSync.Service.Endpoint/
-  AegisSync.Service.Endpoint.Aegis/
+  AegisSync.Service.Endpoint/       # VS local endpoint-pair helper
+  AegisSync.Service.Endpoint.Aegis/ # manual AEGIS-only endpoint helper
   AegisSync.Presentation/
   AegisSync.Presentation.Wpf/
 

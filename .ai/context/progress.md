@@ -28,7 +28,8 @@ Implemented for the current product surface:
 - destination-space proof before copy-action execution;
 - suspicious-plan guards and explicit reviewed approval for suspicious batches;
 - fail-closed profile/plan parsing and terminal `Failed` job state;
-- Visual Studio launch profiles for Orchestrator, Endpoint.Firebird, and Endpoint.Aegis.
+- Visual Studio launch profiles for Orchestrator plus a local endpoint-pair helper that hosts both
+  Endpoint.Firebird and Endpoint.Aegis in one endpoint console.
 
 ## Recent cleanup progress
 

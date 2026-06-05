@@ -643,8 +643,12 @@ public sealed class WizardTaskService
     private static string FormatCount(long count, string singular, string plural) =>
         $"{count:N0} {(count == 1 ? singular : plural)}";
 
-    private static WizardTaskProgressDto BuildRunPreparationProgress(RunPreparationSnapshotDto snapshot) =>
-        new(
+    private static WizardTaskProgressDto BuildRunPreparationProgress(RunPreparationSnapshotDto snapshot)
+    {
+        var totalFilesExpected = snapshot.Endpoints.Sum(endpoint => endpoint.FilesDiscovered);
+        var totalBytesExpected = snapshot.Endpoints.Sum(endpoint => endpoint.BytesDiscovered ?? 0);
+
+        return new(
             snapshot.Status switch
             {
                 "Succeeded" => "Preparation complete.",
@@ -658,7 +662,12 @@ public sealed class WizardTaskService
                 string.Equals(endpoint.Status, EndpointOperationStatus.Failed.ToString(), StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(endpoint.Status, EndpointOperationStatus.Rejected.ToString(), StringComparison.OrdinalIgnoreCase)),
             snapshot.BytesHashed,
-            null);
+            null,
+            TotalBytesExpected: totalBytesExpected > 0 ? totalBytesExpected : null,
+            TotalFilesExpected: totalFilesExpected > 0
+                ? (int)Math.Min(int.MaxValue, totalFilesExpected)
+                : null);
+    }
 
     private static DeepVerificationResultDto ToDeepVerificationResult(
         DeepVerificationReport report,

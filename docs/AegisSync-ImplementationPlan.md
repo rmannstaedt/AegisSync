@@ -29,7 +29,8 @@ Implemented for the current product surface:
 - destination-space proof for copy actions;
 - suspicious-plan guards;
 - setup cleanup preview/clear for owned artifacts;
-- Visual Studio launch profiles for Orchestrator, Endpoint.Firebird, and Endpoint.Aegis.
+- Visual Studio launch profiles for Orchestrator plus a local endpoint-pair helper that hosts both
+  Endpoint.Firebird and Endpoint.Aegis in one endpoint console.
 
 ## Guiding strategy
 

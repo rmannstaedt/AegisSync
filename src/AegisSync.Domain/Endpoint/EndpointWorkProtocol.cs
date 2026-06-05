@@ -105,6 +105,7 @@ public sealed record EndpointWorkProgress
     public long FilesDiscovered { get; init; }
     public long FilesProcessed { get; init; }
     public long BytesProcessed { get; init; }
+    public long? TotalBytesExpected { get; init; }
     public string? Message { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
 
@@ -116,7 +117,7 @@ public sealed record EndpointWorkProgress
         EndpointWorkRequest.ValidateEnum(Status, nameof(Status));
         if (SequenceNumber < 0)
             throw new ArgumentOutOfRangeException(nameof(SequenceNumber), SequenceNumber, "Progress sequence cannot be negative.");
-        if (FilesDiscovered < 0 || FilesProcessed < 0 || BytesProcessed < 0)
+        if (FilesDiscovered < 0 || FilesProcessed < 0 || BytesProcessed < 0 || TotalBytesExpected is < 0)
             throw new ArgumentOutOfRangeException(nameof(BytesProcessed), "Progress counters cannot be negative.");
         return this;
     }

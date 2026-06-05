@@ -539,6 +539,27 @@ public partial class CompareStepViewModel : ObservableObject
 
     private bool _hasShownLiveProgressDetails;
 
+    public void BeginRunPreparationStartup(string activitySummaryText)
+    {
+        IsRunning = true;
+        ErrorMessage = null;
+        PlanResult = null;
+        PreparationResult = null;
+        CurrentItemText = null;
+        CurrentItemProgressText = null;
+        ShowPreparationWorkloadGrowthHint = false;
+        SetHasShownLiveProgressDetails(false);
+        ResetLiveProgress();
+        IsLiveProgressIndeterminate = true;
+        StatusMessage = "Preparing run...";
+        ActivitySummaryText = activitySummaryText;
+        OnPropertyChanged(nameof(HasResult));
+        OnPropertyChanged(nameof(HasNoActions));
+        OnPropertyChanged(nameof(HasPlannedActions));
+        OnPropertyChanged(nameof(PlanStatusText));
+        OnPropertyChanged(nameof(PlanGuidanceText));
+    }
+
     private int ActiveTaskCount
     {
         get
@@ -811,10 +832,13 @@ public partial class CompareStepViewModel : ObservableObject
             ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond);
             CurrentItemText = null;
             CurrentItemProgressText = null;
-            StatusMessage =
-                $"Read: {FormatBytes(progress.BytesProcessed)}" +
-                $"{Environment.NewLine}Errors: {progress.ErrorCount:N0}" +
-                $"{Environment.NewLine}{BuildEtaStatusLine(etaText)}";
+            var endpointStatusText = BuildEndpointPreparationStatus(task.PreparationSnapshot);
+            var statusLines = new List<string> { BuildReadStatusLine(progress) };
+            if (BuildDiscoveredTotalStatusLine(progress) is { } discoveredTotalStatus)
+                statusLines.Add(discoveredTotalStatus);
+            statusLines.Add($"Errors: {progress.ErrorCount:N0}");
+            statusLines.Add(endpointStatusText ?? BuildEtaStatusLine(etaText));
+            StatusMessage = string.Join(Environment.NewLine, statusLines);
             SetHasShownLiveProgressDetails(true);
         }
         else
@@ -822,7 +846,7 @@ public partial class CompareStepViewModel : ObservableObject
             ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond);
             CurrentItemText = null;
             CurrentItemProgressText = null;
-            StatusMessage = stage;
+            StatusMessage = BuildEndpointDiscoveryStatus(task.PreparationSnapshot) ?? stage;
         }
     }
 
@@ -830,6 +854,43 @@ public partial class CompareStepViewModel : ObservableObject
     {
         var speedText = BuildSpeedText(rollingBytesPerSecond);
         return string.IsNullOrWhiteSpace(speedText) ? null : speedText;
+    }
+
+    private static string BuildReadStatusLine(WizardTaskProgressDto progress) =>
+        progress.TotalBytesExpected is > 0
+            ? $"Read: {FormatBytes(progress.BytesProcessed)} of {FormatBytes(progress.TotalBytesExpected.Value)}"
+            : $"Read: {FormatBytes(progress.BytesProcessed)}";
+
+    private static string? BuildDiscoveredTotalStatusLine(WizardTaskProgressDto progress)
+    {
+        var hasFiles = progress.TotalFilesExpected is > 0;
+        var hasBytes = progress.TotalBytesExpected is > 0;
+        if (!hasFiles && !hasBytes)
+            return null;
+
+        if (hasFiles && hasBytes)
+        {
+            return $"Found: {FormatCount(progress.TotalFilesExpected!.Value, "file", "files")}, " +
+                   $"{FormatBytes(progress.TotalBytesExpected!.Value)} total";
+        }
+
+        return hasFiles
+            ? $"Found: {FormatCount(progress.TotalFilesExpected!.Value, "file", "files")}"
+            : $"Found: {FormatBytes(progress.TotalBytesExpected!.Value)} total";
+    }
+
+    private static string? BuildEndpointDiscoveryStatus(RunPreparationSnapshotDto? snapshot)
+    {
+        if (snapshot is null ||
+            !string.Equals(snapshot.Status, "Running", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var statusLines = new List<string> { "Discovering endpoint file totals..." };
+        if (BuildEndpointPreparationStatus(snapshot) is { } endpointStatus)
+            statusLines.Add(endpointStatus);
+        return string.Join(Environment.NewLine, statusLines);
     }
 
     private static string? BuildSpeedText(double? bytesPerSecond)
@@ -880,6 +941,42 @@ public partial class CompareStepViewModel : ObservableObject
                !etaText.StartsWith(aboutPrefix, StringComparison.Ordinal)
             ? "ETA: estimating"
             : $"ETA: ~{etaText[aboutPrefix.Length..]}";
+    }
+
+    private static string? BuildEndpointPreparationStatus(RunPreparationSnapshotDto? snapshot)
+    {
+        if (snapshot is null ||
+            !string.Equals(snapshot.Status, "Running", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var waitingEndpoints = snapshot.Endpoints
+            .Where(endpoint =>
+                string.Equals(endpoint.Status, "Queued", StringComparison.OrdinalIgnoreCase) &&
+                endpoint.FilesHashed == 0 &&
+                endpoint.BytesHashed == 0)
+            .Select(endpoint => $"{endpoint.EndpointId} ({endpoint.Side})")
+            .ToArray();
+
+        if (waitingEndpoints.Length > 0)
+        {
+            return waitingEndpoints.Length == 1
+                ? $"Waiting for endpoint: {waitingEndpoints[0]}"
+                : $"Waiting for endpoints: {string.Join(", ", waitingEndpoints)}";
+        }
+
+        var runningEndpoints = snapshot.Endpoints
+            .Where(endpoint => string.Equals(endpoint.Status, "Running", StringComparison.OrdinalIgnoreCase))
+            .Select(endpoint => $"{endpoint.EndpointId} ({endpoint.Side})")
+            .ToArray();
+
+        return runningEndpoints.Length switch
+        {
+            0 => null,
+            1 => $"Preparing endpoint: {runningEndpoints[0]}",
+            _ => $"Preparing endpoints: {string.Join(", ", runningEndpoints)}"
+        };
     }
 
     private double? RecordProgressSample(

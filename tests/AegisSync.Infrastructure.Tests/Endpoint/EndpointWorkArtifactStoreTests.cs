@@ -37,6 +37,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
             FilesDiscovered = 20,
             FilesProcessed = 8,
             BytesProcessed = 4096,
+            TotalBytesExpected = 8192,
             UpdatedAt = Now
         };
         var result = new EndpointWorkResult
@@ -60,6 +61,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
 
         Assert.Equal(3, readProgress.SequenceNumber);
         Assert.Equal(EndpointOperationStatus.Running, readProgress.Status);
+        Assert.Equal(8192, readProgress.TotalBytesExpected);
         Assert.Equal(EndpointOperationStatus.Succeeded, readResult.Status);
         Assert.Equal(20, readResult.FileCount);
     }

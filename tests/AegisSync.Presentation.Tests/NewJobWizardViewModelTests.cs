@@ -748,6 +748,48 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task StartRunFromProfile_ShowsPrepareScreenBeforeStartupCleanupCompletes()
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            ClearCompletedWizardTasksDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            ClearCompletedWizardTasksRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
+        client.Profiles.Add(summary);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "First", true,
+                    @"D:\Photos", @"H:\Backup\Photos",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+        var vm = new NewJobWizardViewModel(client);
+
+        var startTask = vm.StartRunFromProfileAsync(summary);
+        await client.ClearCompletedWizardTasksRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Equal("Backup", vm.JobName);
+        Assert.Equal("Run: Backup", vm.PageTitle);
+        Assert.True(vm.ShowBuildReviewPlanPanel);
+        Assert.True(vm.CompareStep.IsRunning);
+        Assert.True(vm.CompareStep.IsLiveProgressIndeterminate);
+        Assert.Equal("Preparing run...", vm.CompareStep.DisplayStatusText);
+        Assert.Equal("Loading job definition...", vm.CompareStep.ActivitySummaryText);
+        Assert.Contains("Loading job 'Backup'", vm.WizardStatusText);
+        Assert.False(startTask.IsCompleted);
+
+        client.ClearCompletedWizardTasksDelayGate.SetResult();
+        await startTask;
+    }
+
+    [Fact]
     public async Task NextAfterApplyProfile_PreparesRunWithoutSavingDuplicateDefinition()
     {
         var client = new FakeOrchestratorControlClient();

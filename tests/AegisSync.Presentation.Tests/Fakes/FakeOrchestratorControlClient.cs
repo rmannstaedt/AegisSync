@@ -266,6 +266,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public List<string> WizardTaskCancelCalls { get; } = [];
     public int ClearWizardTaskCalls { get; private set; }
     public int ClearCompletedWizardTaskCalls { get; private set; }
+    public TaskCompletionSource? ClearCompletedWizardTasksDelayGate { get; set; }
+    public TaskCompletionSource? ClearCompletedWizardTasksRequestedSignal { get; set; }
 
     public List<ProfileSummaryDto> Profiles { get; } = [];
     public Dictionary<string, ProfileDto> ProfilesByName { get; } = new(StringComparer.Ordinal);
@@ -273,6 +275,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public List<string> DeleteProfileCalls { get; } = [];
     public TaskCompletionSource? ListProfilesDelayGate { get; set; }
     public TaskCompletionSource? ListProfilesRequestedSignal { get; set; }
+    public TaskCompletionSource? GetProfileDelayGate { get; set; }
+    public TaskCompletionSource? GetProfileRequestedSignal { get; set; }
 
     public Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
     {
@@ -523,11 +527,15 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return Task.FromResult(cancelled);
     }
 
-    public Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default)
+    public async Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default)
     {
+        ClearCompletedWizardTasksRequestedSignal?.TrySetResult();
+        if (ClearCompletedWizardTasksDelayGate is not null)
+            await ClearCompletedWizardTasksDelayGate.Task.WaitAsync(cancellationToken);
+
         ClearCompletedWizardTaskCalls++;
         var deleted = WizardTasks.RemoveAll(t => t.Status is "Succeeded" or "Failed" or "Cancelled");
-        return Task.FromResult(deleted);
+        return deleted;
     }
 
     public Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
@@ -568,8 +576,14 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return Profiles.ToList();
     }
 
-    public Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default) =>
-        Task.FromResult(ProfilesByName.TryGetValue(name, out var p) ? p : null);
+    public async Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        GetProfileRequestedSignal?.TrySetResult();
+        if (GetProfileDelayGate is not null)
+            await GetProfileDelayGate.Task.WaitAsync(cancellationToken);
+
+        return ProfilesByName.TryGetValue(name, out var p) ? p : null;
+    }
 
     public Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
     {

@@ -152,11 +152,12 @@ a console process.
 
 ### `AegisSync.Service.Endpoint` and `AegisSync.Service.Endpoint.Aegis`
 
-Visual Studio launch helpers used by `AegisSync.slnLaunch` to start endpoint service processes while
-`AegisSync.Service` starts the orchestrator role. The Firebird helper starts the `firebird` endpoint
-and the Aegis helper starts the `aegis` endpoint, giving Visual Studio distinct projects to launch
-for the local full-stack topology. They link the shared service-host sources and are not separate
-production endpoint architecture.
+Visual Studio launch helpers for endpoint service roles. `AegisSync.slnLaunch` starts
+`AegisSync.Service.Endpoint` with the `AegisSync.Endpoint.LocalPair` profile so one endpoint console
+hosts both local endpoint services: `firebird` drains `C:\Tmp\AegisSync\FirebirdEndpointJobs`, and
+`aegis` drains `C:\Tmp\AegisSync\AegisEndpointJobs`. `AegisSync.Service.Endpoint.Aegis` remains a
+manual convenience helper for launching only the AEGIS endpoint when needed. Both helpers link the
+shared service-host sources and are not separate production endpoint architecture.
 
 ### `AegisSync.Cli`
 

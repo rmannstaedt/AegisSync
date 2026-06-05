@@ -362,7 +362,8 @@ public sealed class RunPreparationDirector
                     FilesDiscovered: 0,
                     FilesHashed: 0,
                     BytesHashed: 0,
-                    now,
+                    BytesDiscovered: null,
+                    UpdatedAt: now,
                     Failure: null),
                 StringComparer.Ordinal);
         }
@@ -380,6 +381,7 @@ public sealed class RunPreparationDirector
                     progress.FilesDiscovered,
                     progress.FilesHashed,
                     progress.BytesHashed,
+                    progress.BytesDiscovered,
                     progress.UpdatedAt,
                     progress.Failure);
             }
@@ -398,6 +400,7 @@ public sealed class RunPreparationDirector
                     FilesDiscovered = result.Manifests.Sum(manifest => manifest.FileCount),
                     FilesHashed = result.Manifests.Sum(manifest => manifest.FileCount),
                     BytesHashed = result.Manifests.Sum(manifest => manifest.TotalBytes),
+                    BytesDiscovered = result.Manifests.Sum(manifest => manifest.TotalBytes),
                     UpdatedAt = result.Manifests.Count == 0
                         ? existing.UpdatedAt
                         : result.Manifests.Max(manifest => manifest.CompletedAt),
@@ -448,7 +451,8 @@ public sealed class RunPreparationDirector
                         endpoint.FilesHashed,
                         endpoint.BytesHashed,
                         endpoint.Failure?.Kind.ToString(),
-                        endpoint.Failure?.Message))
+                        endpoint.Failure?.Message,
+                        endpoint.BytesDiscovered))
                     .ToArray();
 
                 return new RunPreparationSnapshotDto(
@@ -489,6 +493,7 @@ public sealed class RunPreparationDirector
         long FilesDiscovered,
         long FilesHashed,
         long BytesHashed,
+        long? BytesDiscovered,
         DateTimeOffset UpdatedAt,
         EndpointFailureClassification? Failure);
 }

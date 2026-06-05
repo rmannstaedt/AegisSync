@@ -74,6 +74,10 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.DoesNotContain("--endpoint-" + "jobs", serviceLaunch);
         Assert.DoesNotContain(legacyIdOption, serviceLaunch);
 
+        Assert.Contains("\"AegisSync.Endpoint.LocalPair\"", endpointLaunch);
+        Assert.Contains("--role endpoint", endpointLaunch);
+        Assert.Contains(@"--endpoint-job-root firebird=C:\\Tmp\\AegisSync\\FirebirdEndpointJobs", endpointLaunch);
+        Assert.Contains(@"--endpoint-job-root aegis=C:\\Tmp\\AegisSync\\AegisEndpointJobs", endpointLaunch);
         Assert.Contains("\"AegisSync.Endpoint.Firebird\"", endpointLaunch);
         Assert.Contains("--endpoint-id firebird", endpointLaunch);
         Assert.Contains(@"--jobs C:\\Tmp\\AegisSync\\FirebirdEndpointJobs", endpointLaunch);
@@ -92,9 +96,9 @@ public sealed class CurrentServiceTopologyCharacterizationTests
 
         Assert.Contains("\"DebugTarget\": \"AegisSync.Orchestrator\"", solutionLaunch);
         Assert.Contains("\"Path\": \"src\\\\AegisSync.Service.Endpoint\\\\AegisSync.Service.Endpoint.csproj\"", solutionLaunch);
-        Assert.Contains("\"DebugTarget\": \"AegisSync.Endpoint.Firebird\"", solutionLaunch);
-        Assert.Contains("\"Path\": \"src\\\\AegisSync.Service.Endpoint.Aegis\\\\AegisSync.Service.Endpoint.Aegis.csproj\"", solutionLaunch);
-        Assert.Contains("\"DebugTarget\": \"AegisSync.Endpoint.Aegis\"", solutionLaunch);
+        Assert.Contains("\"DebugTarget\": \"AegisSync.Endpoint.LocalPair\"", solutionLaunch);
+        Assert.DoesNotContain("\"DebugTarget\": \"AegisSync.Endpoint.Firebird\"", solutionLaunch);
+        Assert.DoesNotContain("\"DebugTarget\": \"AegisSync.Endpoint.Aegis\"", solutionLaunch);
     }
 
     [Fact]
@@ -138,7 +142,8 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Contains("new EndpointWorkService(", program);
         Assert.Contains("new EndpointWorkRecoveryService(", program);
         Assert.Contains("new EndpointWorkRunner(", program);
-        Assert.Contains("builder.Services.AddHostedService<EndpointHostedService>()", program);
+        Assert.Contains("builder.Services.AddSingleton<IHostedService>(_ => BuildEndpointHostedService(", program);
+        Assert.Contains("new EndpointHostedService(", program);
         Assert.Contains("EndpointWorkRunner workRunner", ReadRepoFile("src/AegisSync.Service/Roles/EndpointHostedService.cs"));
         Assert.Contains("UseConfiguredAllowlist", program);
         Assert.DoesNotContain("new Endpoint" + "Service(", program);

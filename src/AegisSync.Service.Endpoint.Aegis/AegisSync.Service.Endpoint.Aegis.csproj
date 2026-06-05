@@ -8,9 +8,9 @@
 
   <!--
     Visual Studio full-stack launch convenience only.
-    This project links the shared AegisSync.Service host sources so AegisSync.slnLaunch can start
-    an AEGIS endpoint process as a distinct project while the Firebird helper starts the FIREBIRD endpoint.
-    It is not a separate production endpoint architecture.
+    This project links the shared AegisSync.Service host sources so an AEGIS-only endpoint process
+    can be launched manually when useful. AegisSync.slnLaunch normally uses the local-pair helper
+    in AegisSync.Service.Endpoint instead. It is not a separate production endpoint architecture.
   -->
   <ItemGroup>
     <Compile Include="..\AegisSync.Service\GlobalUsings.cs" Link="GlobalUsings.cs" />

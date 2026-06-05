@@ -349,10 +349,46 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(12, result.TotalBytes);
         Assert.Equal(2, writer.WrittenEntries.Count);
         Assert.Equal("pair-1", writer.WrittenHeader?.FolderPairId);
-        Assert.True(artifacts.Progress.ContainsKey(Path.Combine(
+        var progressPath = Path.Combine(
             JobsRoot,
             "working",
-            EndpointJobLayout.EndpointWorkProgressFileName("op-prep-success"))));
+            EndpointJobLayout.EndpointWorkProgressFileName("op-prep-success"));
+        Assert.True(artifacts.Progress.ContainsKey(progressPath));
+        Assert.Equal(12, artifacts.Progress[progressPath].TotalBytesExpected);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_ConcurrentCallsClaimDifferentIncomingRequestsBeforeAwaitedRead()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore
+        {
+            ReadRequestDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            ReadRequestStartedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-1") with
+        {
+            AllowMissingAsEmpty = true,
+            RootPath = @"H:\Missing1"
+        }));
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-2") with
+        {
+            AllowMissingAsEmpty = true,
+            RootPath = @"H:\Missing2"
+        }));
+        var service = BuildService(fs, artifacts, scanService: BuildScanService());
+
+        var first = service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+        await artifacts.ReadRequestStartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        artifacts.ReadRequestDelayGate.SetResult();
+        var outcomes = await Task.WhenAll(first, second);
+
+        Assert.Contains(outcomes, outcome => outcome?.ActionId == "op-prep-1");
+        Assert.Contains(outcomes, outcome => outcome?.ActionId == "op-prep-2");
+        Assert.True(artifacts.Results.ContainsKey(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-prep-1")));
+        Assert.True(artifacts.Results.ContainsKey(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-prep-2")));
     }
 
     [Fact]
@@ -579,22 +615,41 @@ public sealed class EndpointWorkServiceTests
 
     private sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     {
+        private readonly object _gate = new();
         public Dictionary<string, EndpointWorkRequest> Requests { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, EndpointWorkProgress> Progress { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, EndpointWorkResult> Results { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> ThrowOnRead { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool ThrowOnProgressWrite { get; init; }
+        public TaskCompletionSource? ReadRequestDelayGate { get; init; }
+        public TaskCompletionSource? ReadRequestStartedSignal { get; init; }
 
-        public Task<EndpointWorkRequest> ReadRequestAsync(string path, CancellationToken cancellationToken = default)
+        public async Task<EndpointWorkRequest> ReadRequestAsync(string path, CancellationToken cancellationToken = default)
         {
+            ReadRequestStartedSignal?.TrySetResult();
+            if (ReadRequestDelayGate is not null)
+                await ReadRequestDelayGate.Task.WaitAsync(cancellationToken);
             if (ThrowOnRead.Contains(path))
                 throw new InvalidDataException("bad endpoint work request");
-            return Task.FromResult(Requests[path]);
+            lock (_gate)
+            {
+                if (Requests.TryGetValue(path, out var request))
+                    return request;
+
+                var fileName = Path.GetFileName(path);
+                var movedRequest = Requests.First(pair =>
+                    string.Equals(Path.GetFileName(pair.Key), fileName, StringComparison.OrdinalIgnoreCase));
+                Requests[path] = movedRequest.Value;
+                return movedRequest.Value;
+            }
         }
 
         public Task WriteRequestAsync(EndpointWorkRequest request, string path, CancellationToken cancellationToken = default)
         {
-            Requests[path] = request;
+            lock (_gate)
+            {
+                Requests[path] = request;
+            }
             return Task.CompletedTask;
         }
 
@@ -602,23 +657,45 @@ public sealed class EndpointWorkServiceTests
         {
             if (ThrowOnProgressWrite)
                 throw new UnauthorizedAccessException("Access to the path is denied.");
-            Progress[path] = progress;
+            lock (_gate)
+            {
+                Progress[path] = progress;
+            }
             return Task.CompletedTask;
         }
 
-        public Task<EndpointWorkProgress> ReadProgressAsync(string path, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Progress[path]);
+        public Task<EndpointWorkProgress> ReadProgressAsync(string path, CancellationToken cancellationToken = default)
+        {
+            lock (_gate)
+            {
+                return Task.FromResult(Progress[path]);
+            }
+        }
 
         public Task WriteResultAsync(EndpointWorkResult result, string path, CancellationToken cancellationToken = default)
         {
-            Results[path] = result;
+            lock (_gate)
+            {
+                Results[path] = result;
+            }
             return Task.CompletedTask;
         }
 
-        public Task<EndpointWorkResult> ReadResultAsync(string path, CancellationToken cancellationToken = default) =>
-            Task.FromResult(Results[path]);
+        public Task<EndpointWorkResult> ReadResultAsync(string path, CancellationToken cancellationToken = default)
+        {
+            lock (_gate)
+            {
+                return Task.FromResult(Results[path]);
+            }
+        }
 
-        public EndpointWorkResult ResultAt(string path) => Results[path];
+        public EndpointWorkResult ResultAt(string path)
+        {
+            lock (_gate)
+            {
+                return Results[path];
+            }
+        }
     }
 
     private sealed class FakeEndpointWorkTrustService : IEndpointWorkTrustService

@@ -71,6 +71,43 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         Assert.Empty(result.Manifests);
     }
 
+    [Fact]
+    public async Task PrepareAsync_PublishesAllRootPreparationWorkBeforeWaitingForResults()
+    {
+        var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret");
+        var worker = BuildWorker(
+            endpointRoot,
+            trust,
+            pickupTimeout: TimeSpan.FromMilliseconds(200),
+            pollInterval: TimeSpan.FromMilliseconds(5));
+        var progress = new List<EndpointPreparationProgress>();
+        var endpoint = Task.Run(async () =>
+        {
+            var hash1 = await ReadIncomingRequestAsync(endpointRoot, "prep-run-aegis-right-0001");
+            Assert.Equal(EndpointOperationKind.EnumerateAndHash, hash1.OperationKind);
+
+            var hash2 = await ReadIncomingRequestAsync(endpointRoot, "prep-run-aegis-right-0002");
+            Assert.Equal(EndpointOperationKind.EnumerateAndHash, hash2.OperationKind);
+
+            await WriteEndpointResultAsync(endpointRoot, hash1, fileCount: 4, totalBytes: 25_000);
+            await WriteEndpointResultAsync(endpointRoot, hash2, fileCount: 205, totalBytes: 1_000);
+        });
+
+        var result = await worker.PrepareAsync(
+            TwoRootRequest(),
+            new Progress<EndpointPreparationProgress>(p => progress.Add(p)));
+        await endpoint;
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
+        Assert.Equal(2, result.Manifests.Count);
+        Assert.Contains(progress, p =>
+            p.FilesDiscovered == 209 &&
+            p.BytesDiscovered == 26_000 &&
+            p.FilesHashed == 209 &&
+            p.BytesHashed == 26_000);
+    }
+
     private FileEndpointRunPreparationWorker BuildWorker(
         string endpointRoot,
         IEndpointWorkTrustService trust,
@@ -102,6 +139,25 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
             ],
             Hash: true);
 
+    private static EndpointRunPreparationRequest TwoRootRequest() =>
+        new(
+            EndpointOperationId.Parse("prep-run-aegis-right"),
+            EndpointIdentity.Parse("aegis"),
+            EndpointSide.Right,
+            [
+                new EndpointPreparationRoot(
+                    "pair-large",
+                    @"H:\Large",
+                    "ignored-large.manifest.jsonl",
+                    AllowMissingAsEmpty: true),
+                new EndpointPreparationRoot(
+                    "pair-small",
+                    @"H:\Small",
+                    "ignored-small.manifest.jsonl",
+                    AllowMissingAsEmpty: true)
+            ],
+            Hash: true);
+
     private static async Task<string> WaitForIncomingRequestAsync(string endpointRoot, string operationId)
     {
         var path = Path.Combine(
@@ -115,6 +171,42 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         }
 
         return path;
+    }
+
+    private async Task<EndpointWorkRequest> ReadIncomingRequestAsync(string endpointRoot, string operationId)
+    {
+        var path = await WaitForIncomingRequestAsync(endpointRoot, operationId);
+        return await _store.ReadRequestAsync(path);
+    }
+
+    private async Task WriteEndpointResultAsync(
+        string endpointRoot,
+        EndpointWorkRequest request,
+        int fileCount,
+        long totalBytes)
+    {
+        if (request.OperationKind == EndpointOperationKind.EnumerateAndHash)
+        {
+            var manifestPath = EndpointJobLayout.CompletedEndpointWorkManifestPath(
+                endpointRoot,
+                request.OperationId.Value);
+            Directory.CreateDirectory(Path.GetDirectoryName(manifestPath)!);
+            await File.WriteAllTextAsync(manifestPath, "{}");
+        }
+
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.EndpointId,
+            Status = EndpointOperationStatus.Succeeded,
+            CompletedAt = Now.AddSeconds(1),
+            ManifestPath = request.OperationKind == EndpointOperationKind.EnumerateAndHash
+                ? EndpointJobLayout.CompletedEndpointWorkManifestPath(endpointRoot, request.OperationId.Value)
+                : null,
+            FileCount = fileCount,
+            ErrorCount = 0,
+            TotalBytes = totalBytes
+        }, EndpointJobLayout.CompletedEndpointWorkResultPath(endpointRoot, request.OperationId.Value));
     }
 
     private sealed class FakeClock(DateTimeOffset now) : IClock

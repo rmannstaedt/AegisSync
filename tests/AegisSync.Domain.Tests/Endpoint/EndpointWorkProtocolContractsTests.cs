@@ -58,11 +58,13 @@ public sealed class EndpointWorkProtocolContractsTests
             FilesDiscovered = 10,
             FilesProcessed = 4,
             BytesProcessed = 1024,
+            TotalBytesExpected = 2048,
             UpdatedAt = Now
         }.Validate();
 
         Assert.Equal(7, progress.SequenceNumber);
         Assert.Equal(EndpointOperationStatus.Running, progress.Status);
+        Assert.Equal(2048, progress.TotalBytesExpected);
     }
 
     [Fact]

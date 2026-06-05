@@ -49,7 +49,8 @@ public sealed record EndpointPreparationProgress(
     long BytesHashed,
     DateTimeOffset StartedAt,
     DateTimeOffset UpdatedAt,
-    EndpointFailureClassification? Failure = null);
+    EndpointFailureClassification? Failure = null,
+    long? BytesDiscovered = null);
 
 public sealed record EndpointManifestResult(
     EndpointOperationId OperationId,
@@ -130,7 +131,8 @@ public sealed record RunPreparationEndpointSnapshotDto(
     long FilesHashed,
     long BytesHashed,
     string? FailureKind = null,
-    string? FailureMessage = null);
+    string? FailureMessage = null,
+    long? BytesDiscovered = null);
 
 public sealed class RunPreparationException : Exception
 {

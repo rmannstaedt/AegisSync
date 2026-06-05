@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-public sealed class EndpointWorkService
+public sealed class EndpointWorkService : IEndpointWorkProcessor
 {
     private readonly IFileSystem _fs;
     private readonly IHashCalculator _hashCalculator;
@@ -43,10 +43,20 @@ public sealed class EndpointWorkService
             return null;
 
         var operationId = OperationIdFromRequestPath(requestPath);
+        string workingPath;
+        try
+        {
+            workingPath = ClaimRequest(endpointJobsFolder, requestPath, operationId);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+
         EndpointWorkRequest request;
         try
         {
-            request = (await _artifacts.ReadRequestAsync(requestPath, cancellationToken)).Validate();
+            request = (await _artifacts.ReadRequestAsync(workingPath, cancellationToken)).Validate();
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -60,7 +70,7 @@ public sealed class EndpointWorkService
                 failed: true,
                 failureKind: EndpointFailureKind.InvalidOrUntrustedResponse,
                 cancellationToken: cancellationToken);
-            MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, operationId, failed: true);
+            MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, operationId, failed: true);
             return new ProcessOutcome(EndpointOperationStatus.Failed, null, operationId.Value, ex.Message);
         }
 
@@ -76,7 +86,7 @@ public sealed class EndpointWorkService
                 failed: true,
                 failureKind: EndpointFailureKind.InvalidOrUntrustedResponse,
                 cancellationToken: cancellationToken);
-            MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, request.OperationId, failed: true);
+            MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: true);
             return new ProcessOutcome(EndpointOperationStatus.Rejected, null, request.OperationId.Value, message);
         }
 
@@ -93,11 +103,10 @@ public sealed class EndpointWorkService
                 failed: true,
                 failureKind: EndpointFailureKind.InvalidOrUntrustedResponse,
                 cancellationToken: cancellationToken);
-            MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, request.OperationId, failed: true);
+            MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: true);
             return new ProcessOutcome(EndpointOperationStatus.Rejected, null, request.OperationId.Value, message);
         }
 
-        var workingPath = ClaimRequest(endpointJobsFolder, requestPath, request.OperationId);
         await WriteProgressAsync(
             endpointJobsFolder,
             request,
@@ -698,6 +707,7 @@ public sealed class EndpointWorkService
         long filesDiscovered = 0,
         long filesProcessed = 0,
         long bytesProcessed = 0,
+        long? totalBytesExpected = null,
         string? message = null)
     {
         var path = Path.Combine(
@@ -714,6 +724,7 @@ public sealed class EndpointWorkService
                 FilesDiscovered = filesDiscovered,
                 FilesProcessed = filesProcessed,
                 BytesProcessed = bytesProcessed,
+                TotalBytesExpected = totalBytesExpected,
                 Message = message,
                 UpdatedAt = _clock.UtcNow
             }, path, cancellationToken);
@@ -865,6 +876,7 @@ public sealed class EndpointWorkService
                     FilesDiscovered = value.TotalFilesExpected ?? value.FilesProcessed,
                     FilesProcessed = value.FilesProcessed,
                     BytesProcessed = value.BytesProcessed,
+                    TotalBytesExpected = value.TotalBytesExpected,
                     Message = value.Stage,
                     UpdatedAt = _clock.UtcNow
                 }, path).GetAwaiter().GetResult();

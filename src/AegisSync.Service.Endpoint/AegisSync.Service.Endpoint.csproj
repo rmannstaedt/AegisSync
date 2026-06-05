@@ -9,7 +9,7 @@
   <!--
     Visual Studio full-stack launch convenience only.
     This project links the shared AegisSync.Service host sources so the .slnLaunch profile can start
-    endpoint service processes while the main service project runs the orchestrator profile. It is
+    a local endpoint-pair host while the main service project runs the orchestrator profile. It is
     not a separate production endpoint architecture.
   -->
   <ItemGroup>
