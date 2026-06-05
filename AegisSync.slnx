@@ -73,12 +73,16 @@
     <File Path=".ai/skills/refactor-planning.md" />
     <File Path=".ai/skills/plan-runner.md" />
   </Folder>
+  <Folder Name="/.ai/skills/references/">
+    <File Path="code-review-checklists.md" />
+  </Folder>
 
   <Folder Name="/.ai/standards/">
     <File Path=".ai/standards/architecture-principles.md" />
     <File Path=".ai/standards/coding-standards.md" />
     <File Path=".ai/standards/persistence-and-artifacts.md" />
     <File Path=".ai/standards/service-and-job-design.md" />
+    <File Path=".ai/standards/ui-design-standards.md" />
     <File Path=".ai/standards/ui-mechanics.md" />
   </Folder>
   <Project Path="src/AegisSync.Application/AegisSync.Application.csproj" />

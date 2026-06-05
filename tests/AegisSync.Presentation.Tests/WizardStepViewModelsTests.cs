@@ -227,6 +227,193 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void CompareStep_BeginRunPreparationStartup_ShowsStableEndpointPreparationStatus()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+
+        vm.BeginRunPreparationStartup("Loading job definition...");
+
+        Assert.Equal("Starting endpoint preparation...", vm.DisplayStatusText);
+        Assert.Equal("Waiting for first endpoint progress...", vm.ActivitySummaryText);
+        Assert.True(vm.IsLiveProgressIndeterminate);
+        Assert.True(vm.ShowPreparationWorkloadGrowthHint);
+    }
+
+    [Fact]
+    public void CompareStep_QueuedRunPreparationTask_DoesNotReplaceStableStartupStatus()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        vm.BeginRunPreparationStartup("Loading job definition...");
+        var startedAt = DateTimeOffset.UtcNow;
+        var task = new WizardTaskDto(
+            TaskId: "prep-queued",
+            Kind: "RunPreparation",
+            Status: "Queued",
+            CreatedAt: startedAt,
+            StartedAt: null,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Queued preparation.",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 0,
+                CurrentPath: null),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: null);
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Equal("Starting endpoint preparation...", vm.DisplayStatusText);
+        Assert.Equal("Waiting for first endpoint progress...", vm.ActivitySummaryText);
+        Assert.DoesNotContain("Queued preparation.", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void CompareStep_EarlyPartialPreparationProgress_DoesNotReplaceStableStartupStatus()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        vm.BeginRunPreparationStartup("Loading job definition...");
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1);
+        var task = new WizardTaskDto(
+            TaskId: "prep-partial",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 32 * 1024 * 1024,
+                CurrentPath: null,
+                CurrentItemBytesProcessed: 32 * 1024 * 1024,
+                CurrentItemTotalBytes: null,
+                TotalBytesExpected: 28L * 1024 * 1024 * 1024,
+                TotalFilesExpected: 414),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: null);
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Equal("Starting endpoint preparation...", vm.DisplayStatusText);
+        Assert.Equal("Waiting for first endpoint progress...", vm.ActivitySummaryText);
+        Assert.DoesNotContain("Preparing run...", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void CompareStep_EarlyPartialPreparationProgress_DoesNotCollapseStartupDetails()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        vm.BeginRunPreparationStartup("Loading job definition...");
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1);
+        var task = new WizardTaskDto(
+            TaskId: "prep-partial",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 32 * 1024 * 1024,
+                CurrentPath: null,
+                CurrentItemBytesProcessed: 32 * 1024 * 1024,
+                CurrentItemTotalBytes: null,
+                TotalBytesExpected: 28L * 1024 * 1024 * 1024,
+                TotalFilesExpected: 414),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: null);
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+        SetPrivateField(vm, "_lastProgressRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1));
+        SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
+        InvokeUpdateFromTask(
+            vm,
+            task with
+            {
+                Progress = task.Progress with
+                {
+                    BytesProcessed = 64 * 1024 * 1024,
+                    CurrentItemBytesProcessed = 64 * 1024 * 1024
+                }
+            },
+            "Preparing run...");
+
+        Assert.Equal("Starting endpoint preparation...", vm.DisplayStatusText);
+        Assert.Equal("Waiting for first endpoint progress...", vm.ActivitySummaryText);
+        Assert.True(vm.ShowLiveProgressDetails);
+        Assert.True(vm.IsLiveProgressIndeterminate);
+        Assert.Equal(0, vm.LiveProgressValue);
+    }
+
+    [Fact]
+    public void CompareStep_RunPreparationProgress_WithCountersButNoSpeedKeepsSpeedLineReserved()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow;
+        var task = new WizardTaskDto(
+            TaskId: "prep-counts",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 1,
+                ErrorCount: 0,
+                BytesProcessed: 211 * 1024 * 1024,
+                CurrentPath: null,
+                TotalBytesExpected: 28L * 1024 * 1024 * 1024,
+                TotalFilesExpected: 414),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: new RunPreparationSnapshotDto(
+                RunId: "run-early",
+                Status: "Running",
+                TotalPairs: 2,
+                PlansPrepared: 0,
+                FilesHashed: 1,
+                BytesHashed: 211 * 1024 * 1024,
+                Endpoints:
+                [
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "firebird",
+                        Side: "Left",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 207,
+                        FilesHashed: 1,
+                        BytesHashed: 211 * 1024 * 1024),
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "aegis",
+                        Side: "Right",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 207,
+                        FilesHashed: 0,
+                        BytesHashed: 0)
+                ]));
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Contains("Read:", vm.StatusMessage);
+        Assert.Equal("Preparation speed: measuring recent average...", vm.ActivitySummaryText);
+    }
+
+    [Fact]
     public void CompareStep_LiveScanProgress_SpeedUsesRecentDeltaNotStartupAverage()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
@@ -528,6 +715,65 @@ public sealed class WizardStepViewModelsTests
 
         Assert.Equal(status, vm.StatusMessage);
         Assert.Equal(currentItem, vm.CurrentItemText);
+        Assert.Equal(progressValue, vm.LiveProgressValue);
+        Assert.True(vm.ShowLiveProgressDetails);
+    }
+
+    [Fact]
+    public void CompareStep_LiveScanProgress_RetainsVisibleFrameWhenLaterSnapshotHasNoProgress()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient()) { IsRunning = true };
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
+        var stableTask = new WizardTaskDto(
+            TaskId: "scan-left",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Scanning...",
+                FilesProcessed: 1,
+                ErrorCount: 0,
+                BytesProcessed: 211 * 1024 * 1024,
+                CurrentPath: null,
+                TotalBytesExpected: 28L * 1024 * 1024 * 1024,
+                TotalFilesExpected: 414),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+
+        InvokeUpdateFromTask(vm, stableTask, "Scanning files...");
+
+        var status = vm.StatusMessage;
+        var activity = vm.ActivitySummaryText;
+        var progressValue = vm.LiveProgressValue;
+        Assert.True(vm.ShowLiveProgressDetails);
+        Assert.StartsWith("Read:", status);
+
+        SetPrivateField(vm, "_lastProgressRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1));
+        SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
+        var noProgressTask = new WizardTaskDto(
+            TaskId: "scan-left",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 0,
+                CurrentPath: null),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+
+        InvokeUpdateFromTask(vm, noProgressTask, "Scanning files...");
+
+        Assert.Equal(status, vm.StatusMessage);
+        Assert.Equal(activity, vm.ActivitySummaryText);
         Assert.Equal(progressValue, vm.LiveProgressValue);
         Assert.True(vm.ShowLiveProgressDetails);
     }

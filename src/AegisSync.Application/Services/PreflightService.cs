@@ -87,14 +87,6 @@ public sealed class PreflightService
             }
         }
 
-        if (!_fileSystem.DirectoryExists(jobRootPath))
-        {
-            results.Add(new PreflightCheckResult(
-                PreflightSeverity.Info, "PREFLIGHT_JOB_ROOT_WILL_BE_CREATED",
-                "Job root will be created on first execute.",
-                Subject: jobRootPath));
-        }
-
         if (profile.Endpoints.Count > 0)
         {
             var roots = endpointJobRoots ?? EndpointJobRootMap.Empty;

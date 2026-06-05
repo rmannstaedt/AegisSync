@@ -104,7 +104,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task NextAsync_FirstCompareStartup_KeepsBuildReviewPanelVisibleWhileProgressDetailsWait()
+    public async Task NextAsync_FirstCompareStartup_ShowsIndeterminatePreparationProgress()
     {
         NewJobWizardViewModel? vm = null;
         var preparationStartObserved = false;
@@ -116,7 +116,11 @@ public sealed class NewJobWizardViewModelTests
                 Assert.NotNull(vm);
                 Assert.Equal(WizardStep.Compare, vm.CurrentStep);
                 Assert.True(vm.ShowBuildReviewPlanPanel);
-                Assert.False(vm.CompareStep.ShowLiveProgressDetails);
+                Assert.False(vm.ShowPreflightChecksPanel);
+                Assert.True(vm.CompareStep.ShowLiveProgressDetails);
+                Assert.True(vm.CompareStep.IsLiveProgressIndeterminate);
+                Assert.Equal("Starting endpoint preparation...", vm.CompareStep.DisplayStatusText);
+                Assert.Equal("Waiting for first endpoint progress...", vm.CompareStep.ActivitySummaryText);
                 preparationStartObserved = true;
                 return PreparationResult(request);
             }
@@ -134,6 +138,19 @@ public sealed class NewJobWizardViewModelTests
         await vm.NextAsync();
 
         Assert.True(preparationStartObserved);
+    }
+
+    [Fact]
+    public void PreflightPanel_IsHiddenDuringNormalRunningPreparation()
+    {
+        var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient())
+        {
+            CurrentStep = WizardStep.Compare
+        };
+
+        vm.PreflightStep.BeginRunPreparation();
+
+        Assert.False(vm.ShowPreflightChecksPanel);
     }
 
     [Fact]
@@ -780,8 +797,10 @@ public sealed class NewJobWizardViewModelTests
         Assert.True(vm.ShowBuildReviewPlanPanel);
         Assert.True(vm.CompareStep.IsRunning);
         Assert.True(vm.CompareStep.IsLiveProgressIndeterminate);
-        Assert.Equal("Preparing run...", vm.CompareStep.DisplayStatusText);
-        Assert.Equal("Loading job definition...", vm.CompareStep.ActivitySummaryText);
+        Assert.Equal("Running preflight checks...", vm.PreflightStep.PreflightStatusText);
+        Assert.Equal("AegisSync is checking paths and safety rules before building the review plan.", vm.PreflightStep.PreflightGuidanceText);
+        Assert.Equal("Starting endpoint preparation...", vm.CompareStep.DisplayStatusText);
+        Assert.Equal("Waiting for first endpoint progress...", vm.CompareStep.ActivitySummaryText);
         Assert.Contains("Loading job 'Backup'", vm.WizardStatusText);
         Assert.False(startTask.IsCompleted);
 
@@ -850,6 +869,57 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
         Assert.Null(vm.JobName);
         Assert.Null(vm.WizardStatusText);
+    }
+
+    [Fact]
+    public async Task BackFromProfileRunPrepare_StopsLocalPollingWhenRemoteCancellationIsStillPending()
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            CancelWizardTaskLeavesTaskCancelling = true,
+            RunPreparationTaskStartedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            StartRunPreparationTaskFactory = _ => Task.FromResult(new WizardTaskDto(
+                TaskId: "prep-still-cancelling",
+                Kind: "RunPreparation",
+                Status: "Running",
+                CreatedAt: DateTimeOffset.UtcNow,
+                StartedAt: DateTimeOffset.UtcNow,
+                CompletedAt: null,
+                Progress: new WizardTaskProgressDto("Preparing run...", 0, 0, 0, null),
+                PlanResult: null,
+                PreflightResult: null,
+                ErrorMessage: null,
+                PreparationSnapshot: null))
+        };
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
+        client.Profiles.Add(summary);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "First", true,
+                    @"D:\Photos", @"H:\Backup\Photos",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+        var returnedToJobs = false;
+        var vm = new NewJobWizardViewModel(client);
+        vm.ReturnToJobsRequested += (_, _) => returnedToJobs = true;
+
+        var startTask = vm.StartRunFromProfileAsync(summary);
+        await client.RunPreparationTaskStartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Assert.True(vm.ShouldConfirmBackFromRunningPreparation);
+
+        await vm.BackFromUserAsync();
+        await startTask.WaitAsync(TimeSpan.FromSeconds(1));
+
+        Assert.True(returnedToJobs);
+        Assert.Equal(["prep-still-cancelling"], client.WizardTaskCancelCalls);
+        Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
     }
 
     [Fact]

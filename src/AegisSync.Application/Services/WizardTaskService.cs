@@ -63,10 +63,22 @@ public sealed class WizardTaskService
 
     public WizardTaskDto StartRunPreparation(RunPreparationRequestDto request)
     {
+        var jobDefinitionName = NormalizeJobDefinitionName(request);
+        if (!string.IsNullOrWhiteSpace(jobDefinitionName) &&
+            FindActiveRunPreparationTask(jobDefinitionName) is { } activeTask)
+        {
+            var status = ToJobPreparationStatus(activeTask.Status);
+            throw new WizardTaskStartBlockedException(
+                "job-not-ready",
+                status,
+                activeTask.TaskId,
+                $"Job '{jobDefinitionName}' is {status.ToLowerInvariant()} and cannot start yet.");
+        }
+
         var task = NewTask(
             "RunPreparation",
             "Queued preparation.",
-            jobDefinitionName: request.JobDefinitionName);
+            jobDefinitionName: jobDefinitionName);
         StartBackgroundTask(task.TaskId, ct => RunRunPreparationAsync(task.TaskId, request, ct));
         return task;
     }
@@ -84,6 +96,16 @@ public sealed class WizardTaskService
     public WizardTaskDto? Get(string taskId) => _store.Read(taskId);
 
     public IReadOnlyList<WizardTaskDto> List() => _store.List();
+
+    public string? GetRunPreparationJobStatus(string? jobDefinitionName)
+    {
+        if (string.IsNullOrWhiteSpace(jobDefinitionName))
+            return null;
+
+        return FindActiveRunPreparationTask(jobDefinitionName) is { } task
+            ? ToJobPreparationStatus(task.Status)
+            : null;
+    }
 
     public int ClearTerminal()
     {
@@ -206,6 +228,26 @@ public sealed class WizardTaskService
         Save(task);
         return task;
     }
+
+    private WizardTaskDto? FindActiveRunPreparationTask(string jobDefinitionName) =>
+        _store.List()
+            .Where(task =>
+                string.Equals(task.Kind, "RunPreparation", StringComparison.OrdinalIgnoreCase) &&
+                !IsTerminal(task.Status) &&
+                string.Equals(task.JobDefinitionName, jobDefinitionName, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(task => string.Equals(task.Status, "Cancelling", StringComparison.OrdinalIgnoreCase))
+            .ThenByDescending(task => task.CreatedAt)
+            .FirstOrDefault();
+
+    private static string NormalizeJobDefinitionName(RunPreparationRequestDto request) =>
+        string.IsNullOrWhiteSpace(request.JobDefinitionName)
+            ? (request.JobName ?? "").Trim()
+            : request.JobDefinitionName.Trim();
+
+    private static string ToJobPreparationStatus(string status) =>
+        string.Equals(status, "Cancelling", StringComparison.OrdinalIgnoreCase)
+            ? "Shutting down"
+            : "Preparing";
 
     private void StartBackgroundTask(
         string taskId,

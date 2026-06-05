@@ -12,7 +12,7 @@ public static class OrchestratorHttpEndpoints
     {
         app.MapGet("/health", GetHealth);
 
-        app.MapGet("/jobs", async (IJobStore jobStore, CancellationToken ct) =>
+        app.MapGet("/jobs", async (IJobStore jobStore, IJobPauseController pause, CancellationToken ct) =>
         {
             try
             {
@@ -30,7 +30,8 @@ public static class OrchestratorHttpEndpoints
                         Status: s.Status,
                         JobFolder: s.JobFolder,
                         DisplayName: job.Metadata.DisplayName,
-                        JobDefinitionName: job.Metadata.ProfileId));
+                        JobDefinitionName: job.Metadata.ProfileId,
+                        IsPaused: pause.IsPaused(s.RunId)));
                 }
                 return Results.Ok(dtos);
             }
@@ -44,6 +45,7 @@ public static class OrchestratorHttpEndpoints
             IJobGroupStore groupStore,
             IJobStore jobStore,
             IClock clock,
+            IJobPauseController pause,
             CancellationToken ct) =>
         {
             try
@@ -51,7 +53,7 @@ public static class OrchestratorHttpEndpoints
                 var groups = await groupStore.ListAsync(ct);
                 var dtos = new List<JobGroupSummaryDto>(groups.Count);
                 foreach (var group in groups.OrderByDescending(g => g.CreatedAt))
-                    dtos.Add(await ToGroupDtoAsync(group, jobStore, clock, includeExecutionProgress: false, ct));
+                    dtos.Add(await ToGroupDtoAsync(group, jobStore, clock, pause, includeExecutionProgress: false, ct));
                 return Results.Ok(dtos);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -65,6 +67,7 @@ public static class OrchestratorHttpEndpoints
             IJobGroupStore groupStore,
             IJobStore jobStore,
             IClock clock,
+            IJobPauseController pause,
             CancellationToken ct) =>
         {
             JobGroupRecord group;
@@ -74,7 +77,7 @@ public static class OrchestratorHttpEndpoints
 
             try
             {
-                return Results.Ok(await ToGroupDtoAsync(group, jobStore, clock, includeExecutionProgress: true, ct));
+                return Results.Ok(await ToGroupDtoAsync(group, jobStore, clock, pause, includeExecutionProgress: true, ct));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -719,6 +722,7 @@ public static class OrchestratorHttpEndpoints
         JobGroupRecord group,
         IJobStore jobStore,
         IClock clock,
+        IJobPauseController pause,
         bool includeExecutionProgress,
         CancellationToken ct)
     {
@@ -759,7 +763,8 @@ public static class OrchestratorHttpEndpoints
                 DisplayName: child.DisplayName,
                 Status: status,
                 JobFolder: jobFolder,
-                LastUpdatedAt: lastUpdatedAt));
+                LastUpdatedAt: lastUpdatedAt,
+                IsPaused: pause.IsPaused(child.RunId)));
         }
 
         return new JobGroupSummaryDto(
@@ -773,6 +778,7 @@ public static class OrchestratorHttpEndpoints
             JobDefinitionName: jobDefinitionName,
             ExecutionProgress: includeExecutionProgress
                 ? JobExecutionProgressAggregator.Aggregate(progressSnapshots)
-                : null);
+                : null,
+            IsPaused: children.Count > 0 && children.All(c => c.IsPaused));
     }
 }

@@ -100,4 +100,5 @@ internal sealed class JobsLayoutState
     public double? RecentWeight { get; set; }
     public List<string>? LeftPanes { get; set; }
     public List<string>? RightPanes { get; set; }
+    public List<string>? JobDefinitionColumns { get; set; }
 }

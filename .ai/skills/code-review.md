@@ -4,6 +4,7 @@ Use this skill to review the codebase for bugs, regressions, unsafe edge cases, 
 coding-standard violations, SOLID/design problems, verification gaps, and local structural issues.
 
 This is a code-level and code-structure review skill.
+
 It is not a full architecture review, but it should catch architectural pressure when it appears locally in code,
 such as unclear ownership, dependency-direction problems, responsibilities drifting into the wrong layer,
 overly broad contracts, unsafe abstractions, or SOLID violations.
@@ -150,145 +151,8 @@ Do not inflate minor style issues above correctness or safety.
 
 ## General Code Review Checks
 
-Check for:
-
-* null handling, invalid-input behavior, and missing guard clauses;
-* mismatches between method names, contracts, return values, and actual behavior;
-* unclear preconditions, postconditions, invariants, or ownership expectations;
-* off-by-one, empty collection, missing file, missing directory, permission-denied, and already-exists cases;
-* incorrect state transitions, missing state validation, or invalid repeated execution;
-* idempotency problems where an operation may be retried, resumed, repeated, or partially completed;
-* logic that depends on fragile ordering, timing, path casing, culture, current directory, environment, or machine-specific assumptions;
-* time, date, timezone, clock, timeout, and duration mistakes;
-* equality, comparison, sorting, hashing, or dictionary/set-key problems;
-* boundary conversion mistakes between UI, application, domain, infrastructure, persistence, serialization, CLI, or external API models;
-* configuration/default-value mistakes, especially where missing configuration silently produces unsafe or misleading behavior;
-* serialization/deserialization, file format, schema, or version-tolerance problems;
-* exception handling that hides failures, reports success incorrectly, loses diagnostic context, or catches too broadly;
-* async/await misuse, blocking waits, unobserved tasks, fire-and-forget work, or cancellation-token neglect;
-* resource lifetime, disposal, stream ownership, database context, file handle, lock, timer, or event-subscription leaks;
-* dependency lifetime problems, especially captive scoped services, unintended singletons, or services holding mutable operation state;
-* unnecessary buffering of large data;
-* non-streaming file or network operations where streaming is required;
-* race conditions around shared state, files, directories, markers, manifests, persistence, background jobs, or finalization;
-* concurrency issues, including unsafe shared mutable state, missing synchronization, deadlocks, and assumptions that code is
-  single-threaded when it may not be;
-* mutable shared state that can leak across operations, requests, sessions, tests, or users;
-* missing validation before irreversible, destructive, externally visible, or expensive work;
-* logging, diagnostics, or reporting that omit enough context to diagnose failures;
-* tests that assert implementation details rather than observable behavior;
-* tests that miss important edge cases, failure paths, cancellation paths, retry paths, or boundary conditions;
-* dead code, duplicated logic, confusing control flow, or unnecessary complexity when it affects correctness, readability, maintainability,
-  or change safety;
-* code that is hard to read, hard to reason about, or hard to change correctly;
-* code logic that happens to work now but is brittle, under-specified, or likely to cause bugs when the next feature is added;
-* patterns that commonly lead to logic errors, such as duplicated conditionals, inverted boolean meaning, mixed inclusive/exclusive bounds,
-  fall-through defaults, hidden side effects, or partially updated state.
-* compiler, analyzer, nullable, or code-style warnings that indicate real correctness, contract, maintainability, or safety issues;
-
-## Contract and API Checks
-
-Pay special attention to contracts.
-
-A contract is not only the formal interface or method signature. It also includes method names, return types, nullability
-annotations, exceptions, result models, comments, XML documentation, tests, and the assumptions callers are expected to rely on.
-
-Check whether:
-
-* interface names, method names, parameter names, and result names accurately describe their behavior and guarantees;
-* method signatures make invalid or unsafe use difficult;
-* preconditions, postconditions, invariants, and ownership expectations are clear;
-* return values distinguish success, partial success, failure, cancellation, skipped work, validation failure, and not-found cases where
-  those states matter;
-* failure information is durable and detailed enough for later diagnosis;
-* error handling is consistent across related APIs;
-* exceptions versus result objects are used deliberately rather than inconsistently;
-* cancellation behavior is explicit: whether cancellation is best-effort, immediate, leaves partial state, or produces durable
-  failure/cancellation records;
-* retry and idempotency behavior is clear for operations that may be repeated, resumed, or partially completed;
-* contracts define what happens for null, empty, missing, duplicate, malformed, unsupported, or unknown values;
-* nullable values, empty values, and missing values are handled explicitly;
-* enum values have safe handling for unknown, default, invalid, or future values;
-* DTOs and result models preserve the information needed by later stages;
-* abstractions hide implementation details without hiding necessary guarantees;
-* contracts are too loose for safe implementation;
-* contracts are too narrow or over-specific in ways that force callers to know implementation details;
-* callers rely on assumptions not expressed in the interface;
-* implementations fulfill the documented and implied contract;
-* multiple implementations of the same interface provide compatible behavior;
-* method names do not overpromise, such as `Verify`, `Ensure`, `Commit`, `Finalize`, `Atomic`, `Safe`, or `Complete` when the
-  implementation only performs a weaker operation;
-* boolean return values are not hiding important result states;
-* optional parameters, default values, and overloads cannot accidentally select unsafe behavior;
-* ownership and lifetime of returned streams, buffers, contexts, handles, entities, or disposable objects is clear;
-* mutable returned objects cannot be modified in ways that break later assumptions;
-* collections are clearly live views, snapshots, ordered, unordered, distinct, mutable, immutable, or caller-owned where that matters;
-* async methods do not hide fire-and-forget work behind a completed task;
-* synchronous APIs do not secretly block on asynchronous work in risky ways;
-* API boundaries do not leak infrastructure concerns into higher layers or force higher layers to compensate for lower-layer ambiguity;
-* serialization, persistence, CLI, UI, or external API models are not mistaken for domain contracts unless that is intentional;
-* versioning, compatibility, and future extension have been considered where the contract is durable or externally visible.
-
-If a contract permits unsafe, ambiguous, misleading, or under-specified implementation, report that even if the current
-implementation happens to work.
-
-If the implementation relies on a guarantee that is not expressed by the contract, report that as a contract weakness.
-
-If the contract is sound but the implementation violates it, report that as an implementation bug.
-
-## SOLID and Local Design Checks
-
-This skill should catch local SOLID, code-structure, and design-standard problems.
-
-This is not a full architecture review. It may report local architecture pressure, ownership drift, or
-dependency-direction problems, but it should not propose broad architectural rewrites. If the issue is larger than a
-local code review finding, recommend running the `architecture-review` or `refactor-planning` skill.
-
-Check whether:
-
-* classes, methods, and modules have focused responsibilities;
-* a class or service has become a junk drawer for unrelated behavior;
-* methods are doing orchestration, validation, persistence, transformation, reporting, and side effects in one place;
-* dependencies are stable, purposeful, and aligned with the class’s responsibility;
-* dependencies are at the appropriate abstraction level for the class’s layer and responsibility;
-* large DI constructors are treated as design signals, not automatic findings; report them only when the dependency set suggests mixed
-  responsibilities, unclear ownership, hidden orchestration, missing intermediate collaborators, or difficult testing;
-* interfaces are narrow, meaningful, and named after the role they provide;
-* abstractions clarify ownership, seams, or substitution needs rather than adding ceremony;
-* abstractions are not created only to satisfy a pattern or make everything mockable;
-* callers depend on abstractions where useful, but not on vague abstractions that hide important behavior or guarantees;
-* high-level policy is not depending on low-level implementation details;
-* low-level infrastructure is not making application policy decisions;
-* domain or application code is not forced to understand infrastructure, UI, serialization, persistence, CLI, or framework concerns;
-* UI code is not performing backend execution work;
-* ViewModels do not accumulate unrelated backend, persistence, orchestration, or infrastructure responsibilities;
-* repositories remain persistence-focused and do not become policy or workflow coordinators;
-* services remain cohesive and do not become broad “manager” or “helper” objects;
-* validators, projectors, planners, executors, reporters, repositories, and adapters keep distinct responsibilities;
-* inheritance represents a valid “is-a” relationship;
-* composition would be safer, clearer, or more flexible than inheritance;
-* base classes are not hiding important control flow, state, or lifecycle assumptions;
-* shared helpers do not obscure domain meaning or merge unrelated use cases;
-* boolean flags, optional parameters, or mode arguments are not causing one method to perform several different jobs;
-* public methods do not require callers to know a hidden call order or lifecycle sequence;
-* mutable state is not retained in services that should be stateless;
-* operation-specific state does not leak between calls, sessions, requests, jobs, tests, or users;
-* side effects are explicit and occur at the expected layer;
-* command/query separation is respected where it matters for clarity and safety;
-* result models and DTOs are not being used as dumping grounds for unrelated concerns;
-* domain models are neither anemic data bags when behavior belongs with them, nor overstuffed objects that know about infrastructure
-  or UI concerns;
-* code duplication is not encoding subtly different business rules in multiple places;
-* local design makes the next likely change easier and safer rather than harder;
-* code style follows the repository standards.
-
-Prefer findings that affect correctness, maintainability, testability, change safety, or clarity of ownership.
-
-Do not report purely subjective design preferences as findings.
-
-Do not recommend broad architecture rewrites from this skill. For larger boundary, topology, layering, or ownership issues,
-recommend the `architecture-review` skill. For justified structural changes, recommend the `refactor-planning` skill before
-editing.
+Read `.ai/skills/references/code-review-checks.md` for a comprehensive checklist of general code review checks to apply
+when using this skill.
 
 ## Solution-Specific Safety Checks
 
@@ -369,27 +233,6 @@ Do not report purely subjective style preferences as findings.
 * If documentation claims appear inconsistent with code, recommend the documentation-refresh skill.
 * If no important issues are found, say so clearly and mention remaining verification gaps.
 * Do not report the same root cause repeatedly across many files; group related symptoms under one finding when they share the same cause.
-
-## Verification Expectations
-
-Check whether appropriate verification was run or should be run.
-
-When practical, recommend or run relevant commands such as:
-
-* build;
-* unit tests;
-* integration tests;
-* focused test filters;
-* static analysis, analyzers, nullable warnings, code-style checks, or compiler warnings;
-* formatting checks;
-* manual scenario checks.
-
-Do not claim verification passed unless it was actually run.
-
-If tests cannot be run, explain why and state what remains unverified.
-
-For code changes involving safety, verification, persistence, artifacts, services, or jobs, ordinary build success is not enough.
-Identify the behavioral tests or scenario checks needed.
 
 ## Output Format
 

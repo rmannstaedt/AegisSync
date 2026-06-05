@@ -49,6 +49,48 @@ public sealed class OrchestratorEngineHttpContractTests
     }
 
     [Fact]
+    public async Task WizardTask_RunPreparation_RejectsStartWhileSameJobIsShuttingDown()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        host.WizardTaskStore.Save(new WizardTaskDto(
+            TaskId: "wiz-cancelling",
+            Kind: "RunPreparation",
+            Status: "Cancelling",
+            CreatedAt: DateTimeOffset.UtcNow,
+            StartedAt: DateTimeOffset.UtcNow,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto("Cancelling...", 0, 0, 0, null),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            JobDefinitionName: "prepare"));
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.StartRunPreparationTaskAsync(
+            new RunPreparationRequestDto(
+                JobName: "Prepare",
+                FolderPairs:
+                [
+                    new RunPreparationFolderPairDto(
+                        "pair-1",
+                        "Pair 1",
+                        IsEnabled: true,
+                        @"C:\Left",
+                        @"C:\Right",
+                        LeftEndpointId: null,
+                        RightEndpointId: null,
+                        "OneWayLeftToRight",
+                        "Checksum")
+                ],
+                JobDefinitionName: "prepare")));
+
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, ex.StatusCode);
+        Assert.Contains("job-not-ready", ex.Message);
+        Assert.Contains("shutting down", ex.Message);
+    }
+
+    [Fact]
     public async Task WizardTask_DeepVerification_WritesReportsAndResultPaths()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();

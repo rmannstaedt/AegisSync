@@ -264,6 +264,9 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
     public List<WizardTaskDto> WizardTasks { get; } = [];
     public List<string> WizardTaskCancelCalls { get; } = [];
+    public Func<RunPreparationRequestDto, Task<WizardTaskDto>>? StartRunPreparationTaskFactory { get; set; }
+    public TaskCompletionSource? RunPreparationTaskStartedSignal { get; set; }
+    public bool CancelWizardTaskLeavesTaskCancelling { get; set; }
     public int ClearWizardTaskCalls { get; private set; }
     public int ClearCompletedWizardTaskCalls { get; private set; }
     public TaskCompletionSource? ClearCompletedWizardTasksDelayGate { get; set; }
@@ -463,6 +466,15 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         RunPreparationRequestDto request,
         CancellationToken cancellationToken = default)
     {
+        if (StartRunPreparationTaskFactory is not null)
+        {
+            RunPreparationCalls.Add(request);
+            var startedTask = await StartRunPreparationTaskFactory(request);
+            WizardTasks.Insert(0, startedTask);
+            RunPreparationTaskStartedSignal?.TrySetResult();
+            return startedTask;
+        }
+
         var result = await PrepareRunAsync(request, cancellationToken);
         var task = CompletedTask("RunPreparation", runPreparationResult: result) with
         {
@@ -510,16 +522,20 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     {
         WizardTaskCancelCalls.Add(taskId);
         var existing = WizardTasks.FirstOrDefault(t => t.TaskId == taskId);
+        var existingIsActive = existing?.Status is "Queued" or "Running" or "Cancelling";
+        var status = CancelWizardTaskLeavesTaskCancelling && existingIsActive
+            ? "Cancelling"
+            : "Cancelled";
         var cancelled = (existing ?? new WizardTaskDto(
             taskId, "Unknown", "Cancelled", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
             new WizardTaskProgressDto("Cancelled.", 0, 0, 0, null),
             null, null, null, null)) with
         {
-            Status = "Cancelled",
-            CompletedAt = DateTimeOffset.UtcNow,
+            Status = status,
+            CompletedAt = status == "Cancelled" ? DateTimeOffset.UtcNow : null,
             Progress = (existing?.Progress ?? new WizardTaskProgressDto(null, 0, 0, 0, null)) with
             {
-                Stage = "Cancelled."
+                Stage = status == "Cancelled" ? "Cancelled." : "Cancelling..."
             }
         };
         WizardTasks.RemoveAll(t => t.TaskId == taskId);

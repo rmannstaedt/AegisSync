@@ -18,6 +18,8 @@ public partial class JobsView : UserControl
     private const double PaneTitleDragHeight = 30;
     private static readonly PaneId[] DefaultLeftPaneOrder = [PaneId.NamedJobs];
     private static readonly PaneId[] DefaultRightPaneOrder = [PaneId.SelectedJob, PaneId.Runs, PaneId.RunDetails];
+    private static readonly string[] DefaultJobDefinitionColumnOrder =
+        ["Name", "Kind", "Pairs", "Status", "LastRun", "TotalRuns"];
     private readonly DispatcherTimer _timer;
     private bool _layoutApplied;
     private bool _isRefreshing;
@@ -31,6 +33,7 @@ public partial class JobsView : UserControl
     private EditableFolderPair? _draggedFolderPair;
     private Point? _paneDragStart;
     private PaneId? _draggedPane;
+    private bool _isApplyingJobDefinitionColumnOrder;
 
     public JobsView()
     {
@@ -106,6 +109,14 @@ public partial class JobsView : UserControl
     }
 
     private void OnSplitterDragCompleted(object sender, DragCompletedEventArgs e) => SaveLayout();
+
+    private void OnJobDefinitionsGridColumnReordered(object sender, DataGridColumnEventArgs e)
+    {
+        if (_isApplyingJobDefinitionColumnOrder)
+            return;
+
+        SaveLayout();
+    }
 
     private void OnPaneHeaderPreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
@@ -923,6 +934,7 @@ public partial class JobsView : UserControl
         var leftOrder = ParsePaneOrder(layout.LeftPanes, DefaultLeftPaneOrder);
         var rightOrder = ParsePaneOrder(layout.RightPanes, DefaultRightPaneOrder);
         ApplyPaneLayout(leftOrder, rightOrder);
+        ApplyJobDefinitionColumnOrder(layout.JobDefinitionColumns);
 
         _layoutApplied = true;
     }
@@ -941,7 +953,75 @@ public partial class JobsView : UserControl
             state.Jobs.DetailsWeight = JobDetailsColumn.ActualWidth;
             state.Jobs.LeftPanes = GetPaneOrder(LeftPaneHost).Select(pane => pane.ToString()).ToList();
             state.Jobs.RightPanes = GetPaneOrder(RightPaneHost).Select(pane => pane.ToString()).ToList();
+            state.Jobs.JobDefinitionColumns = GetJobDefinitionColumnOrder();
         });
+    }
+
+    private void ApplyJobDefinitionColumnOrder(IReadOnlyList<string>? savedOrder)
+    {
+        var order = NormalizeJobDefinitionColumnOrder(savedOrder);
+        var columnsById = JobDefinitionsGrid.Columns
+            .Select(column => new { Column = column, Id = GetJobDefinitionColumnId(column) })
+            .Where(item => item.Id is not null)
+            .ToDictionary(item => item.Id!, item => item.Column, StringComparer.OrdinalIgnoreCase);
+
+        _isApplyingJobDefinitionColumnOrder = true;
+        try
+        {
+            for (var i = 0; i < order.Count; i++)
+            {
+                if (columnsById.TryGetValue(order[i], out var column))
+                    column.DisplayIndex = i;
+            }
+        }
+        finally
+        {
+            _isApplyingJobDefinitionColumnOrder = false;
+        }
+    }
+
+    private List<string> GetJobDefinitionColumnOrder() =>
+        JobDefinitionsGrid.Columns
+            .OrderBy(column => column.DisplayIndex)
+            .Select(GetJobDefinitionColumnId)
+            .Where(id => id is not null)
+            .Select(id => id!)
+            .ToList();
+
+    private static IReadOnlyList<string> NormalizeJobDefinitionColumnOrder(IReadOnlyList<string>? savedOrder)
+    {
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<string>();
+        if (savedOrder is not null)
+        {
+            foreach (var id in savedOrder)
+            {
+                if (DefaultJobDefinitionColumnOrder.Contains(id, StringComparer.OrdinalIgnoreCase) &&
+                    known.Add(id))
+                {
+                    result.Add(id);
+                }
+            }
+        }
+
+        foreach (var id in DefaultJobDefinitionColumnOrder)
+        {
+            if (known.Add(id))
+                result.Add(id);
+        }
+
+        return result;
+    }
+
+    private string? GetJobDefinitionColumnId(DataGridColumn column)
+    {
+        if (ReferenceEquals(column, JobDefinitionNameColumn)) return "Name";
+        if (ReferenceEquals(column, JobDefinitionKindColumn)) return "Kind";
+        if (ReferenceEquals(column, JobDefinitionPairsColumn)) return "Pairs";
+        if (ReferenceEquals(column, JobDefinitionStatusColumn)) return "Status";
+        if (ReferenceEquals(column, JobDefinitionLastRunColumn)) return "LastRun";
+        if (ReferenceEquals(column, JobDefinitionTotalRunsColumn)) return "TotalRuns";
+        return null;
     }
 
     private static IReadOnlyList<PaneId> ParsePaneOrder(IReadOnlyList<string>? values, IReadOnlyList<PaneId> fallback)

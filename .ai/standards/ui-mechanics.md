@@ -1,7 +1,9 @@
-# AegisSync UI Mechanics Standards
+# UI Mechanics Standards
 
-Use this file for WPF/MVVM changes involving profile editing, folder-pair editing, plan review, filtering, action approval/skipping,
-progress display, report viewing, or UI state.
+Use this file for WPF/MVVM changes involving profile editing, folder-pair editing, plan review, filtering, action
+approval/skipping, progress display, report viewing, or UI state.
+
+Also check `.ai/standards/ui-design-standards.md`.
 
 ## UI role
 

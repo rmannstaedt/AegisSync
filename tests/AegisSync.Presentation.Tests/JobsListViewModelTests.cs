@@ -102,15 +102,43 @@ public sealed class JobsListViewModelTests
         Assert.Equal("Photos backup", definition.Name);
         Assert.Equal("One-way", definition.Kind);
         Assert.Equal(1, definition.Pairs);
-        Assert.Equal("Running", definition.Status);
         Assert.Equal(2, definition.TotalRuns);
+        Assert.Equal(NamedJobStatus.Running, definition.Status);
+        Assert.Equal("Running", definition.StatusText);
         Assert.Equal("group-1", definition.Runs.First().RunId);
         Assert.Equal(definition, vm.SelectedDefinition);
         Assert.Equal("group-1", vm.SelectedRun?.RunId);
     }
 
     [Fact]
-    public async Task Refresh_ShowsNeverRunDefinitionWithEmptyStatus()
+    public void JobDefinitionRow_ActiveRunStatusIsRunning()
+    {
+        var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
+        var run = new JobRunRowViewModel(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+
+        var row = new JobDefinitionRowViewModel(summary, detail: null, [run]);
+
+        Assert.Equal(1, row.TotalRuns);
+        Assert.Equal(NamedJobStatus.Running, row.Status);
+    }
+
+    [Fact]
+    public void JobDefinitionRow_UpdateFromNewToActiveRunChangesStatus()
+    {
+        var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
+        var row = new JobDefinitionRowViewModel(summary, detail: null, []);
+        var run = new JobRunRowViewModel(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+
+        row.Update(summary, detail: null, [run]);
+
+        Assert.Equal(1, row.TotalRuns);
+        Assert.Equal(NamedJobStatus.Running, row.Status);
+    }
+
+    [Fact]
+    public async Task Refresh_ShowsNeverRunDefinitionAsNew()
     {
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
@@ -119,10 +147,47 @@ public sealed class JobsListViewModelTests
         await vm.RefreshAsync();
 
         var definition = Assert.Single(vm.JobDefinitions);
-        Assert.Equal("", definition.Status);
+        Assert.Equal(NamedJobStatus.New, definition.Status);
+        Assert.Equal("New", definition.StatusText);
+        Assert.True(definition.IsReadyToRun);
+        Assert.True(vm.CanRun);
         Assert.Equal(0, definition.TotalRuns);
         Assert.Null(definition.LastRun);
         Assert.Null(vm.SelectedRun);
+    }
+
+    [Fact]
+    public async Task Refresh_ShowsCancellingRunPreparationAsPreparingAndDisablesRun()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(RunPreparationTask("prep-1", "photos", "Cancelling"));
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal(NamedJobStatus.Preparing, definition.Status);
+        Assert.Equal("Preparing", definition.StatusText);
+        Assert.False(definition.IsReadyToRun);
+        Assert.False(vm.CanRun);
+    }
+
+    [Fact]
+    public async Task RunAsync_DoesNotRaiseRunRequestWhenSelectedJobIsNotReady()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(RunPreparationTask("prep-1", "photos", "Cancelling"));
+        var vm = new JobsListViewModel(client);
+        var runRequested = false;
+        vm.RunRequested += (_, _) => runRequested = true;
+        await vm.RefreshAsync();
+
+        await vm.RunAsync();
+
+        Assert.False(runRequested);
+        Assert.Contains("cannot start yet", vm.CurrentJobActionErrorMessage);
     }
 
     [Fact]
@@ -168,7 +233,8 @@ public sealed class JobsListViewModelTests
         await vm.RefreshAsync();
 
         var definition = Assert.Single(vm.JobDefinitions);
-        Assert.Equal("Verified", definition.Status);
+        Assert.Equal(NamedJobStatus.Succeeded, definition.Status);
+        Assert.Equal("Succeeded", definition.StatusText);
         var row = Assert.Single(definition.Runs);
         Assert.Equal("verify-1", row.RunId);
         Assert.Equal("Deep verify", row.Kind);
@@ -191,9 +257,29 @@ public sealed class JobsListViewModelTests
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
 
+        Assert.Null(vm.ErrorMessage);
         var definition = Assert.Single(vm.JobDefinitions);
-        Assert.Equal("Failed", definition.Status);
+        Assert.Equal(NamedJobStatus.Failed, definition.Status);
+        Assert.Equal("Failed", definition.StatusText);
         Assert.Equal("Failed", Assert.Single(definition.Runs).StatusText);
+    }
+
+    [Fact]
+    public async Task Refresh_ShowsPausedActiveRunAsPaused()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", IsPaused: true));
+
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal(NamedJobStatus.Paused, definition.Status);
+        Assert.Equal("Paused", definition.StatusText);
+        Assert.False(definition.IsReadyToRun);
+        Assert.False(vm.CanRun);
     }
 
     [Fact]
@@ -914,7 +1000,8 @@ public sealed class JobsListViewModelTests
 
         await vm.RefreshAsync();
 
-        Assert.Equal("Problems found", vm.SelectedDefinition!.Status);
+        Assert.Equal(NamedJobStatus.Failed, vm.SelectedDefinition!.Status);
+        Assert.Equal("Failed", vm.SelectedDefinition.StatusText);
         await WaitUntilAsync(() => details.IsDeepVerification && details.DeepVerificationTask is not null);
         Assert.Equal("verify-1", details.RunId);
         Assert.Equal("Status: Problems found", details.StatusText);
@@ -1007,6 +1094,28 @@ public sealed class JobsListViewModelTests
                     Errors: 1,
                     Problems: problems)
                 : null,
+            JobDefinitionName: jobDefinitionName);
+
+    private static WizardTaskDto RunPreparationTask(
+        string taskId,
+        string jobDefinitionName,
+        string status) =>
+        new(
+            TaskId: taskId,
+            Kind: "RunPreparation",
+            Status: status,
+            CreatedAt: Now,
+            StartedAt: Now,
+            CompletedAt: status is "Queued" or "Running" or "Cancelling" ? null : Now.AddMinutes(1),
+            Progress: new WizardTaskProgressDto(
+                status == "Cancelling" ? "Cancelling..." : "Preparing run...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 0,
+                CurrentPath: null),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
             JobDefinitionName: jobDefinitionName);
 
     private static async Task WaitUntilAsync(Func<bool> condition)

@@ -42,7 +42,20 @@ public static class OrchestratorEngineEndpoints
                     return Results.BadRequest(new { error = "right-path-required", folderPairId = pair.Id });
             }
 
-            return Results.Ok(tasks.StartRunPreparation(request));
+            try
+            {
+                return Results.Ok(tasks.StartRunPreparation(request));
+            }
+            catch (WizardTaskStartBlockedException ex)
+            {
+                return Results.Conflict(new
+                {
+                    error = ex.ErrorCode,
+                    status = ex.JobStatus,
+                    taskId = ex.TaskId,
+                    detail = ex.Message
+                });
+            }
         });
 
         app.MapPost("/wizard/tasks/deep-verification", (

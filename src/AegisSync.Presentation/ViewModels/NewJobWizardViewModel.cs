@@ -55,6 +55,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     private int _currentPairIndex;
     private string? _currentJobDefinitionName;
     private bool _backFromFirstPrepareReturnsToJobs;
+    private CancellationTokenSource? _activePreparationCts;
+    private int _activePreparationGeneration;
     private CancellationTokenSource? _destinationSpaceCheckCts;
     private int _destinationSpaceCheckVersion;
     private RetainedReviewLiveRun? _retainedReviewLiveRun;
@@ -175,7 +177,11 @@ public partial class NewJobWizardViewModel : ObservableObject
     public bool ShowRunButton => IsFinalPlanReview && PlanReviewStep.HasActions && !_definitionSubmitted;
     public bool ShowBuildReviewPlanPanel => IsPrepareStep;
     public bool ShowPreflightChecksPanel =>
-        IsPrepareStep;
+        IsPrepareStep &&
+        (PreflightStep.HasErrorMessage ||
+         PreflightStep.HasIssues ||
+         PreflightStep.ErrorCount > 0 ||
+         PreflightStep.WarningCount > 0);
     public bool ShowPrepareWizardStatusPanel =>
         HasWizardStatus && IsPrepareStep;
     public bool HasPreparedPlanResult =>
@@ -260,6 +266,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         switch (CurrentStep)
         {
             case WizardStep.Preflight:
+                CancelActivePreparation();
                 PreflightStep.Reset();
                 CompareStep.Reset();
                 PlanReviewStep.Reset();
@@ -267,6 +274,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 ReturnToJobsOrPairs();
                 break;
             case WizardStep.Compare:
+                CancelActivePreparation();
                 PreflightStep.Reset();
                 CompareStep.Reset();
                 PlanReviewStep.Reset();
@@ -288,6 +296,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         if (ShouldConfirmBackFromRunningPreparation && CompareStep.CanCancel)
             await CompareStep.CancelAsync(ct);
 
+        CancelActivePreparation();
         Back();
     }
 
@@ -664,6 +673,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         JobName = displayName;
         CurrentStep = WizardStep.Compare;
         WizardStatusText = $"Loading job '{displayName}'...";
+        PreflightStep.BeginRunPreparation();
         CompareStep.BeginRunPreparationStartup("Loading job definition...");
         NotifyAllCanExecute();
         await Task.Yield();
@@ -949,6 +959,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     private async Task RunPrepareForAllPairsAsync(CancellationToken ct)
     {
+        var activePreparation = BeginActivePreparation(ct);
         _reviewedPlans.Clear();
         PlanReviewStep.Reset();
         PreflightStep.Reset();
@@ -956,7 +967,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         PlanPath = null;
         SubmitMessage = null;
         CurrentStep = WizardStep.Compare;
-        CompareStep.StatusMessage = "Preparing run...";
+        PreflightStep.BeginRunPreparation();
+        CompareStep.BeginRunPreparationStartup("Starting endpoint preparation...");
         AppendWizardStatus("Preparation started.");
         NotifyAllCanExecute();
 
@@ -967,7 +979,10 @@ public partial class NewJobWizardViewModel : ObservableObject
                     JobName,
                     _jobPairs.Select(ToRunPreparationPair).ToArray(),
                     _currentJobDefinitionName),
-                ct);
+                activePreparation.Cts.Token);
+            if (!IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
+                return;
+
             PreflightStep.LoadResult(result.Preflight.Issues);
             AppendWizardStatus(
                 $"Preflight complete: {FormatCount(PreflightStep.ErrorCount, "error", "errors")}, " +
@@ -1016,6 +1031,14 @@ public partial class NewJobWizardViewModel : ObservableObject
             NotifyAllCanExecute();
             PreparationCompleted?.Invoke(this, EventArgs.Empty);
         }
+        catch (OperationCanceledException) when (activePreparation.Cts.IsCancellationRequested)
+        {
+            if (IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
+            {
+                CompareStep.StatusMessage = "Preparation stopped.";
+                NotifyAllCanExecute();
+            }
+        }
         catch (OperationCanceledException)
         {
             throw;
@@ -1027,6 +1050,37 @@ public partial class NewJobWizardViewModel : ObservableObject
             AppendWizardStatus($"Preparation failed: {ex.Message}");
             NotifyAllCanExecute();
         }
+        finally
+        {
+            EndActivePreparation(activePreparation.Cts);
+        }
+    }
+
+    private (int Generation, CancellationTokenSource Cts) BeginActivePreparation(CancellationToken outerToken)
+    {
+        CancelActivePreparation();
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(outerToken);
+        unchecked { _activePreparationGeneration++; }
+        _activePreparationCts = cts;
+        return (_activePreparationGeneration, cts);
+    }
+
+    private void CancelActivePreparation()
+    {
+        try { _activePreparationCts?.Cancel(); }
+        catch (ObjectDisposedException) { }
+        unchecked { _activePreparationGeneration++; }
+    }
+
+    private bool IsActivePreparation(int generation, CancellationTokenSource cts) =>
+        generation == _activePreparationGeneration &&
+        ReferenceEquals(_activePreparationCts, cts);
+
+    private void EndActivePreparation(CancellationTokenSource cts)
+    {
+        if (ReferenceEquals(_activePreparationCts, cts))
+            _activePreparationCts = null;
+        cts.Dispose();
     }
 
     private async Task<bool> SaveCurrentJobDefinitionAsync(CancellationToken ct)
@@ -1265,6 +1319,10 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         if (e.PropertyName is nameof(PreflightStepViewModel.HasIssues)
             or nameof(PreflightStepViewModel.HasErrorMessage)
+            or nameof(PreflightStepViewModel.IsRunning)
+            or nameof(PreflightStepViewModel.HasRun)
+            or nameof(PreflightStepViewModel.ErrorCount)
+            or nameof(PreflightStepViewModel.WarningCount)
             or nameof(PreflightStepViewModel.Issues)
             or nameof(PreflightStepViewModel.ErrorMessage))
         {

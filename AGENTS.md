@@ -52,6 +52,7 @@ If referenced `.ai/` files do not exist, do not block. Use the repository docs a
 If the task touches WPF profile editing, folder-pair editing, plan-review grids, filtering, action approval/skipping, progress display,
 report viewing, or UI state, also read:
 
+- `.ai/standards/ui-design-standards.md`, if it exists
 - `.ai/standards/ui-mechanics.md`, if it exists
 - the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`,
   `docs/AegisSync-UIBehaviour.md`, and `docs/AegisSync-UIConcept.md`

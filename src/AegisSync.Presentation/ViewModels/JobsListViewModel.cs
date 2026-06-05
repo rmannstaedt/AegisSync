@@ -96,14 +96,15 @@ public partial class JobsListViewModel : ObservableObject
                     refreshStartedSelectedDefinitionKey,
                     refreshStartedSelectedRunId,
                     refreshStartedSelectedRunIsGroup);
-                ApplyRefreshSnapshot(
-                    profiles,
-                    profileDetails: new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase),
-                    runs: [],
-                    selection.DefinitionKey,
-                    selection.RunId,
-                    selection.RunIsGroup,
-                    allowDefaultRunSelection: false);
+            ApplyRefreshSnapshot(
+                profiles,
+                profileDetails: new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase),
+                runs: [],
+                preparationStatuses: new Dictionary<string, NamedJobStatus>(StringComparer.OrdinalIgnoreCase),
+                selection.DefinitionKey,
+                selection.RunId,
+                selection.RunIsGroup,
+                allowDefaultRunSelection: false);
                 IsLoading = false;
             }
 
@@ -123,6 +124,7 @@ public partial class JobsListViewModel : ObservableObject
                 groupedRunIds,
                 statusHints: new Dictionary<string, JobStatusDto>(StringComparer.Ordinal),
                 wizardTasks);
+            var preparationStatuses = BuildPreparationStatusMap(wizardTasks);
 
             var fullSelection = ResolveRefreshSelection(
                 refreshStartedSelectionVersion,
@@ -133,6 +135,7 @@ public partial class JobsListViewModel : ObservableObject
                 profiles,
                 profileDetails,
                 runs,
+                preparationStatuses,
                 fullSelection.DefinitionKey,
                 fullSelection.RunId,
                 fullSelection.RunIsGroup,
@@ -150,6 +153,7 @@ public partial class JobsListViewModel : ObservableObject
                     profiles,
                     profileDetails,
                     runs,
+                    preparationStatuses,
                     statusSelection.DefinitionKey,
                     statusSelection.RunId,
                     statusSelection.RunIsGroup,
@@ -176,13 +180,19 @@ public partial class JobsListViewModel : ObservableObject
         if (SelectedDefinition is null)
             return;
 
+        if (!SelectedDefinition.IsReadyToRun)
+        {
+            CurrentJobActionErrorMessage = $"Job '{SelectedDefinition.Name}' is {SelectedDefinition.StatusText.ToLowerInvariant()} and cannot start yet.";
+            return;
+        }
+
         if (!await SaveInlineDefinitionEditsIfNeededAsync(ct))
             return;
 
         RunRequested?.Invoke(this, SelectedDefinition.ToProfileSummary());
     }
 
-    public bool CanRun => SelectedDefinition is not null;
+    public bool CanRun => SelectedDefinition?.IsReadyToRun == true;
     public bool CanEditDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanDeleteDefinition => SelectedDefinition is not null;
@@ -721,6 +731,7 @@ public partial class JobsListViewModel : ObservableObject
         IReadOnlyList<ProfileSummaryDto> profiles,
         IReadOnlyDictionary<string, ProfileDto> profileDetails,
         IReadOnlyList<JobRunRowViewModel> runs,
+        IReadOnlyDictionary<string, NamedJobStatus> preparationStatuses,
         string? desiredDefinitionKey,
         string? desiredRunId,
         bool? desiredRunIsGroup,
@@ -738,7 +749,10 @@ public partial class JobsListViewModel : ObservableObject
                         .Where(r => string.Equals(r.JobDefinitionName, profile.Name, StringComparison.OrdinalIgnoreCase))
                         .OrderByDescending(r => r.CreatedAt)
                         .ToArray();
-                    return new JobDefinitionSnapshot(profile, detail, definitionRuns);
+                    NamedJobStatus? preparationStatus = preparationStatuses.TryGetValue(profile.Name, out var matchedPreparationStatus)
+                        ? matchedPreparationStatus
+                        : null;
+                    return new JobDefinitionSnapshot(profile, detail, definitionRuns, preparationStatus);
                 })
                 .ToArray();
             ApplyDefinitionRows(definitions);
@@ -775,6 +789,7 @@ public partial class JobsListViewModel : ObservableObject
             }
 
             SyncInlineDefinitionEditorFromSnapshot(profileDetails);
+            NotifyJobDefinitionCommandState();
         }
         finally
         {
@@ -829,11 +844,15 @@ public partial class JobsListViewModel : ObservableObject
         {
             if (existing.TryGetValue(definition.Summary.Name, out var row))
             {
-                row.Update(definition.Summary, definition.Detail, definition.Runs);
+                row.Update(definition.Summary, definition.Detail, definition.Runs, definition.PreparationStatus);
                 return row;
             }
 
-            return new JobDefinitionRowViewModel(definition.Summary, definition.Detail, definition.Runs);
+            return new JobDefinitionRowViewModel(
+                definition.Summary,
+                definition.Detail,
+                definition.Runs,
+                definition.PreparationStatus);
         }).ToArray();
 
         for (var i = 0; i < ordered.Length; i++)
@@ -847,6 +866,12 @@ public partial class JobsListViewModel : ObservableObject
 
         while (JobDefinitions.Count > ordered.Length)
             JobDefinitions.RemoveAt(JobDefinitions.Count - 1);
+    }
+
+    private void NotifyJobDefinitionCommandState()
+    {
+        RunCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanRun));
     }
 
     private static IReadOnlyList<JobRunRowViewModel> BuildRunRows(
@@ -871,10 +896,29 @@ public partial class JobsListViewModel : ObservableObject
         return runs;
     }
 
+    private static IReadOnlyDictionary<string, NamedJobStatus> BuildPreparationStatusMap(IReadOnlyList<WizardTaskDto> wizardTasks)
+    {
+        var result = new Dictionary<string, NamedJobStatus>(StringComparer.OrdinalIgnoreCase);
+        foreach (var task in wizardTasks
+                     .Where(task =>
+                         string.Equals(task.Kind, "RunPreparation", StringComparison.OrdinalIgnoreCase) &&
+                         !string.IsNullOrWhiteSpace(task.JobDefinitionName) &&
+                         !IsTerminalWizardTask(task.Status)))
+        {
+            result.TryAdd(task.JobDefinitionName!, NamedJobStatus.Preparing);
+        }
+
+        return result;
+    }
+
+    private static bool IsTerminalWizardTask(string status) =>
+        status is "Succeeded" or "Failed" or "Cancelled";
+
     private sealed record JobDefinitionSnapshot(
         ProfileSummaryDto Summary,
         ProfileDto? Detail,
-        IReadOnlyList<JobRunRowViewModel> Runs);
+        IReadOnlyList<JobRunRowViewModel> Runs,
+        NamedJobStatus? PreparationStatus);
 
     private sealed record PendingRunSelection(
         string RunId,
@@ -898,18 +942,19 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
     private string _kind = "";
     private int _pairs;
     private DateTimeOffset? _lastRun;
-    private string _status = "";
+    private NamedJobStatus _status;
     private int _totalRuns;
 
     public JobDefinitionRowViewModel(
         ProfileSummaryDto summary,
         ProfileDto? detail,
-        IReadOnlyList<JobRunRowViewModel> runs)
+        IReadOnlyList<JobRunRowViewModel> runs,
+        NamedJobStatus? preparationStatus = null)
     {
         FolderPairs = [];
         Runs = [];
         _summary = summary;
-        Update(summary, detail, runs);
+        Update(summary, detail, runs, preparationStatus);
     }
 
     public string Key
@@ -954,17 +999,30 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
         private set => SetProperty(ref _lastRun, value);
     }
 
-    public string Status
+    public NamedJobStatus Status
     {
         get => _status;
-        private set => SetProperty(ref _status, value);
+        private set
+        {
+            if (SetProperty(ref _status, value))
+            {
+                OnPropertyChanged(nameof(StatusText));
+                OnPropertyChanged(nameof(IsReadyToRun));
+            }
+        }
     }
+
+    public string StatusText => Status.ToString();
 
     public int TotalRuns
     {
         get => _totalRuns;
         private set => SetProperty(ref _totalRuns, value);
     }
+
+    public bool IsReadyToRun => Status is not NamedJobStatus.Preparing
+        and not NamedJobStatus.Running
+        and not NamedJobStatus.Paused;
 
     public ObservableCollection<JobFolderPairRowViewModel> FolderPairs { get; }
     public ObservableCollection<JobRunRowViewModel> Runs { get; }
@@ -974,7 +1032,8 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
     public void Update(
         ProfileSummaryDto summary,
         ProfileDto? detail,
-        IReadOnlyList<JobRunRowViewModel> runs)
+        IReadOnlyList<JobRunRowViewModel> runs,
+        NamedJobStatus? preparationStatus = null)
     {
         _summary = summary;
         Key = summary.Name;
@@ -985,7 +1044,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
         Kind = DetermineKind(detail?.FolderPairs);
         TotalRuns = runs.Count;
         LastRun = runs.OrderByDescending(r => r.CreatedAt).FirstOrDefault()?.CreatedAt;
-        Status = DetermineStatus(runs);
+        Status = DetermineStatus(runs, preparationStatus);
 
         ApplyFolderPairs(detail?.FolderPairs ?? []);
         ApplyRuns(runs);
@@ -1079,10 +1138,15 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             _ => string.IsNullOrWhiteSpace(pair.SyncMode) ? "" : pair.SyncMode
         };
 
-    private static string DetermineStatus(IReadOnlyList<JobRunRowViewModel> runs)
+    private static NamedJobStatus DetermineStatus(
+        IReadOnlyList<JobRunRowViewModel> runs,
+        NamedJobStatus? preparationStatus)
     {
+        if (preparationStatus is { } status)
+            return status;
+
         if (runs.Count == 0)
-            return "";
+            return NamedJobStatus.New;
 
         var active = runs
             .Where(r => !JobStatuses.IsTerminal(r.Status))
@@ -1090,24 +1154,23 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             .FirstOrDefault();
         if (active is not null)
         {
-            if (active.IsDeepVerification)
-                return active.StatusText;
+            if (active.IsPaused)
+                return NamedJobStatus.Paused;
 
-            return active.Status == JobStatus.Running ? "Running" : active.Status.ToString();
+            return NamedJobStatus.Running;
         }
 
         var latest = runs.OrderByDescending(r => r.CreatedAt).First();
-        if (latest.IsDeepVerification)
-            return latest.StatusText;
 
         if (latest.HasFailures)
-            return "Failed";
+            return NamedJobStatus.Failed;
 
         return latest.Status switch
         {
-            JobStatus.Completed => "Succeeded",
-            JobStatus.Cancelled => "Cancelled",
-            var status => status.ToString()
+            JobStatus.Completed => NamedJobStatus.Succeeded,
+            JobStatus.Cancelled => NamedJobStatus.Cancelled,
+            JobStatus.Failed => NamedJobStatus.Failed,
+            _ => NamedJobStatus.Failed
         };
     }
 }
@@ -1202,6 +1265,7 @@ public sealed class JobRunRowViewModel : ObservableObject
     private bool _isDeepVerification;
     private int _childCount;
     private bool _hasFailures;
+    private bool _isPaused;
     private string? _statusTextOverride;
 
     public JobRunRowViewModel(JobSummaryDto summary, JobStatusDto? statusHint = null)
@@ -1307,6 +1371,12 @@ public sealed class JobRunRowViewModel : ObservableObject
         }
     }
 
+    public bool IsPaused
+    {
+        get => _isPaused;
+        private set => SetProperty(ref _isPaused, value);
+    }
+
     public string Kind => IsDeepVerification ? "Deep verify" : IsGroup ? $"Group ({ChildCount})" : "Run";
     public string StatusText => _statusTextOverride ?? (HasFailures ? "Failed" : Status.ToString());
 
@@ -1323,6 +1393,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsDeepVerification = source.IsDeepVerification;
         ChildCount = source.ChildCount;
         HasFailures = source.HasFailures;
+        IsPaused = source.IsPaused;
         _statusTextOverride = source._statusTextOverride;
         OnPropertyChanged(nameof(Kind));
         OnPropertyChanged(nameof(StatusText));
@@ -1341,6 +1412,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsDeepVerification = false;
         ChildCount = 0;
         HasFailures = HasFailureCounts(statusHint);
+        IsPaused = summary.IsPaused || statusHint is { IsPaused: true };
         _statusTextOverride = null;
     }
 
@@ -1364,6 +1436,11 @@ public sealed class JobRunRowViewModel : ObservableObject
             statusHints is not null &&
             statusHints.TryGetValue(c.RunId, out var hint) &&
             HasFailureCounts(hint));
+        IsPaused = summary.IsPaused || summary.Children.Any(c =>
+            c.IsPaused ||
+            statusHints is not null &&
+            statusHints.TryGetValue(c.RunId, out var hint) &&
+            hint.IsPaused);
         _statusTextOverride = null;
     }
 
@@ -1381,6 +1458,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         ChildCount = 0;
         HasFailures = string.Equals(task.Status, "Failed", StringComparison.OrdinalIgnoreCase) ||
             task.DeepVerificationResult is { Problems: > 0 };
+        IsPaused = false;
         _statusTextOverride = ToDeepVerificationStatusText(task);
         OnPropertyChanged(nameof(StatusText));
     }

@@ -301,7 +301,7 @@ public partial class PreflightStepViewModel : ObservableObject
         get
         {
             if (IsRunning)
-                return "Checking whether this run can be prepared...";
+                return "Running preflight checks...";
 
             if (!string.IsNullOrWhiteSpace(ErrorMessage))
                 return "Sorry, AegisSync could not complete the preflight checks.";
@@ -328,7 +328,7 @@ public partial class PreflightStepViewModel : ObservableObject
         get
         {
             if (IsRunning)
-                return "AegisSync is checking paths and safety rules for this folder pair.";
+                return "AegisSync is checking paths and safety rules before building the review plan.";
 
             if (!string.IsNullOrWhiteSpace(ErrorMessage))
                 return "Please try again. If the problem repeats, check that the orchestrator service is running and reachable.";
@@ -354,6 +354,19 @@ public partial class PreflightStepViewModel : ObservableObject
 
     public Task RunAsync(WizardPair pair, CancellationToken ct = default) =>
         RunAsync(pair, retainedIssues: null, ct: ct);
+
+    public void BeginRunPreparation()
+    {
+        Issues.Clear();
+        ErrorMessage = null;
+        HasRun = false;
+        IsRunning = true;
+        OnPropertyChanged(nameof(ErrorCount));
+        OnPropertyChanged(nameof(WarningCount));
+        OnPropertyChanged(nameof(InfoCount));
+        OnPropertyChanged(nameof(CanAdvance));
+        NotifyPreflightSummaryChanged();
+    }
 
     public async Task RunAsync(
         WizardPair pair,
@@ -420,6 +433,7 @@ public partial class PreflightStepViewModel : ObservableObject
             Issues.Add(issue);
         ErrorMessage = errorMessage;
         HasRun = hasRun;
+        IsRunning = false;
         OnPropertyChanged(nameof(ErrorCount));
         OnPropertyChanged(nameof(WarningCount));
         OnPropertyChanged(nameof(InfoCount));
@@ -431,6 +445,7 @@ public partial class PreflightStepViewModel : ObservableObject
     {
         Issues.Clear();
         HasRun = false;
+        IsRunning = false;
         ErrorMessage = null;
         OnPropertyChanged(nameof(ErrorCount));
         OnPropertyChanged(nameof(WarningCount));
@@ -460,6 +475,8 @@ public partial class CompareStepViewModel : ObservableObject
     private static readonly TimeSpan ProgressRenderInterval = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan TextRenderInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan MinimumIndeterminateProgressDuration = TimeSpan.FromSeconds(2);
+    private const string StartupStatusText = "Starting endpoint preparation...";
+    private const string StartupActivityText = "Waiting for first endpoint progress...";
 
     private readonly IOrchestratorControlClient _client;
     private readonly object _activeTaskGate = new();
@@ -469,6 +486,7 @@ public partial class CompareStepViewModel : ObservableObject
     private DateTimeOffset? _lastProgressRenderAt;
     private DateTimeOffset? _lastTextRenderAt;
     private DateTimeOffset? _indeterminateProgressStartedAt;
+    private long _runPreparationSessionId;
 
     private readonly record struct ProgressSample(DateTimeOffset RecordedAt, long BytesProcessed);
 
@@ -541,18 +559,19 @@ public partial class CompareStepViewModel : ObservableObject
 
     public void BeginRunPreparationStartup(string activitySummaryText)
     {
+        BeginRunPreparationSession();
         IsRunning = true;
         ErrorMessage = null;
         PlanResult = null;
         PreparationResult = null;
         CurrentItemText = null;
         CurrentItemProgressText = null;
-        ShowPreparationWorkloadGrowthHint = false;
+        ShowPreparationWorkloadGrowthHint = true;
         SetHasShownLiveProgressDetails(false);
         ResetLiveProgress();
         IsLiveProgressIndeterminate = true;
-        StatusMessage = "Preparing run...";
-        ActivitySummaryText = activitySummaryText;
+        StatusMessage = StartupStatusText;
+        ActivitySummaryText = StartupActivityText;
         OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(HasNoActions));
         OnPropertyChanged(nameof(HasPlannedActions));
@@ -602,22 +621,28 @@ public partial class CompareStepViewModel : ObservableObject
         RunPreparationRequestDto request,
         CancellationToken ct = default)
     {
+        var sessionId = BeginRunPreparationSession();
         IsRunning = true;
         ErrorMessage = null;
         CurrentItemText = null;
         CurrentItemProgressText = null;
-        ShowPreparationWorkloadGrowthHint = false;
-        ActivitySummaryText = null;
+        ShowPreparationWorkloadGrowthHint = true;
+        ActivitySummaryText = StartupActivityText;
+        StatusMessage = StartupStatusText;
         SetHasShownLiveProgressDetails(false);
         ResetLiveProgress();
+        IsLiveProgressIndeterminate = true;
         PlanResult = null;
         PreparationResult = null;
         try
         {
             var task = await _client.StartRunPreparationTaskAsync(request, ct);
-            var completedTask = await WaitForTaskAsync(task, "Preparing run...", ct);
+            var completedTask = await WaitForTaskAsync(task, "Preparing run...", sessionId, ct);
             var result = completedTask.RunPreparationResult
                 ?? throw new InvalidOperationException("Run preparation task completed without a preparation result.");
+            if (!IsCurrentRunPreparationSession(sessionId))
+                throw new OperationCanceledException("Run preparation was superseded.");
+
             PreparationResult = result;
             PlanResult = result.Plans.Count == 1 ? result.Plans[0] : null;
             StatusMessage = result.Snapshot.Status switch
@@ -642,17 +667,20 @@ public partial class CompareStepViewModel : ObservableObject
         }
         finally
         {
-            IsRunning = false;
-            IsLiveProgressIndeterminate = false;
-            ShowPreparationWorkloadGrowthHint = false;
-            ClearActiveTasks();
-            OnPropertyChanged(nameof(HasResult));
-            OnPropertyChanged(nameof(HasNoActions));
-            OnPropertyChanged(nameof(HasPlannedActions));
-            OnPropertyChanged(nameof(PlanStatusText));
-            OnPropertyChanged(nameof(PlanGuidanceText));
-            OnPropertyChanged(nameof(CanCancel));
-            CancelCommand.NotifyCanExecuteChanged();
+            if (IsCurrentRunPreparationSession(sessionId))
+            {
+                IsRunning = false;
+                IsLiveProgressIndeterminate = false;
+                ShowPreparationWorkloadGrowthHint = false;
+                ClearActiveTasks();
+                OnPropertyChanged(nameof(HasResult));
+                OnPropertyChanged(nameof(HasNoActions));
+                OnPropertyChanged(nameof(HasPlannedActions));
+                OnPropertyChanged(nameof(PlanStatusText));
+                OnPropertyChanged(nameof(PlanGuidanceText));
+                OnPropertyChanged(nameof(CanCancel));
+                CancelCommand.NotifyCanExecuteChanged();
+            }
         }
     }
 
@@ -711,19 +739,20 @@ public partial class CompareStepViewModel : ObservableObject
     private async Task<WizardTaskDto> WaitForTaskAsync(
         WizardTaskDto task,
         string fallbackStage,
+        long sessionId,
         CancellationToken ct)
     {
         AddActiveTask(task.TaskId);
         try
         {
-            UpdateFromTask(task, fallbackStage);
+            UpdateFromTaskForSession(task, fallbackStage, sessionId);
 
             while (task.Status is "Queued" or "Running" or "Cancelling")
             {
                 await Task.Delay(TimeSpan.FromMilliseconds(300), ct);
                 task = await _client.GetWizardTaskAsync(task.TaskId, ct)
                     ?? throw new InvalidOperationException($"Wizard task '{task.TaskId}' was not found.");
-                UpdateFromTask(task, fallbackStage);
+                UpdateFromTaskForSession(task, fallbackStage, sessionId);
             }
 
             return task.Status switch
@@ -766,8 +795,16 @@ public partial class CompareStepViewModel : ObservableObject
 
     private void UpdateFromTask(WizardTaskDto task, string fallbackStage)
     {
+        UpdateFromTaskForSession(task, fallbackStage, _runPreparationSessionId);
+    }
+
+    private void UpdateFromTaskForSession(WizardTaskDto task, string fallbackStage, long sessionId)
+    {
         lock (_progressUpdateGate)
         {
+            if (!IsCurrentRunPreparationSession(sessionId))
+                return;
+
             UpdateFromTaskCore(task, fallbackStage);
         }
     }
@@ -789,7 +826,9 @@ public partial class CompareStepViewModel : ObservableObject
         {
             if (hasVisibleProgress && !CanShowProgressFrame(progress))
             {
-                if (!ShowLiveProgressDetails)
+                if (!HasShownLiveProgressDetails && IsEarlyRunPreparationStage(stage))
+                    PreserveEarlyPreparationStartup();
+                else if (!ShowLiveProgressDetails)
                     ResetDeterminateProgressTarget();
             }
             else if (!HasShownLiveProgressDetails &&
@@ -820,6 +859,12 @@ public partial class CompareStepViewModel : ObservableObject
                 if (HasShownLiveProgressDetails)
                     return;
 
+                if (IsEarlyRunPreparationStage(stage))
+                {
+                    PreserveEarlyPreparationStartup();
+                    return;
+                }
+
                 ResetDeterminateProgressTarget();
                 ActivitySummaryText = null;
                 CurrentItemText = null;
@@ -829,7 +874,8 @@ public partial class CompareStepViewModel : ObservableObject
             }
 
             UpdateLiveProgress(progress, isActiveTask, rollingBytesPerSecond, now);
-            ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond);
+            ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond) ??
+                "Preparation speed: measuring recent average...";
             CurrentItemText = null;
             CurrentItemProgressText = null;
             var endpointStatusText = BuildEndpointPreparationStatus(task.PreparationSnapshot);
@@ -843,10 +889,15 @@ public partial class CompareStepViewModel : ObservableObject
         }
         else
         {
-            ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond);
+            if (HasShownLiveProgressDetails && isActiveTask)
+                return;
+
+            ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond) ??
+                (IsEarlyRunPreparationStage(stage) ? StartupActivityText : null);
             CurrentItemText = null;
             CurrentItemProgressText = null;
-            StatusMessage = BuildEndpointDiscoveryStatus(task.PreparationSnapshot) ?? stage;
+            StatusMessage = BuildEndpointDiscoveryStatus(task.PreparationSnapshot) ??
+                (IsEarlyRunPreparationStage(stage) ? StartupStatusText : stage);
         }
     }
 
@@ -942,6 +993,11 @@ public partial class CompareStepViewModel : ObservableObject
             ? "ETA: estimating"
             : $"ETA: ~{etaText[aboutPrefix.Length..]}";
     }
+
+    private static bool IsEarlyRunPreparationStage(string? stage) =>
+        string.Equals(stage, "Preparing run...", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(stage, "Queued preparation.", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(stage, "Loading job definition...", StringComparison.OrdinalIgnoreCase);
 
     private static string? BuildEndpointPreparationStatus(RunPreparationSnapshotDto? snapshot)
     {
@@ -1084,6 +1140,18 @@ public partial class CompareStepViewModel : ObservableObject
         IsLiveProgressIndeterminate = false;
     }
 
+    private void PreserveEarlyPreparationStartup()
+    {
+        _indeterminateProgressStartedAt ??= DateTimeOffset.UtcNow;
+        LiveProgressValue = 0;
+        IsLiveProgressIndeterminate = true;
+        ShowPreparationWorkloadGrowthHint = true;
+        ActivitySummaryText = StartupActivityText;
+        CurrentItemText = null;
+        CurrentItemProgressText = null;
+        StatusMessage = StartupStatusText;
+    }
+
     private static long CalculateProgressTotalBytes(WizardTaskProgressDto progress)
     {
         var totalBytes = progress.TotalBytesExpected!.Value;
@@ -1208,6 +1276,7 @@ public partial class CompareStepViewModel : ObservableObject
 
     public void Reset()
     {
+        BeginRunPreparationSession();
         PlanResult = null;
         PreparationResult = null;
         StatusMessage = null;
@@ -1216,6 +1285,8 @@ public partial class CompareStepViewModel : ObservableObject
         CurrentItemText = null;
         CurrentItemProgressText = null;
         ShowPreparationWorkloadGrowthHint = false;
+        ResetLiveProgress();
+        ClearActiveTasks();
         SetHasShownLiveProgressDetails(false);
         OnPropertyChanged(nameof(HasResult));
         OnPropertyChanged(nameof(HasNoActions));
@@ -1224,6 +1295,11 @@ public partial class CompareStepViewModel : ObservableObject
         OnPropertyChanged(nameof(PlanGuidanceText));
         OnPropertyChanged(nameof(ShowLiveProgress));
     }
+
+    private long BeginRunPreparationSession() => ++_runPreparationSessionId;
+
+    private bool IsCurrentRunPreparationSession(long sessionId) =>
+        sessionId == _runPreparationSessionId;
 }
 
 public partial class PlanReviewStepViewModel : ObservableObject
