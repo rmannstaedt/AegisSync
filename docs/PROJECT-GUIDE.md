@@ -86,6 +86,7 @@ src/
   AegisSync.Cli/
   AegisSync.Service/
   AegisSync.Service.Endpoint/
+  AegisSync.Service.Endpoint.Aegis/
   AegisSync.Presentation/
   AegisSync.Presentation.Wpf/
 

@@ -56,6 +56,7 @@ public sealed class CurrentServiceTopologyCharacterizationTests
     {
         var serviceLaunch = ReadRepoFile("src/AegisSync.Service/Properties/launchSettings.json");
         var endpointLaunch = ReadRepoFile("src/AegisSync.Service.Endpoint/Properties/launchSettings.json");
+        var aegisEndpointLaunch = ReadRepoFile("src/AegisSync.Service.Endpoint.Aegis/Properties/launchSettings.json");
         var solutionLaunch = ReadRepoFile("AegisSync.slnLaunch");
         var program = ReadRepoFile("src/AegisSync.Service/Program.cs");
         var legacyRole = "mas" + "ter";
@@ -75,14 +76,24 @@ public sealed class CurrentServiceTopologyCharacterizationTests
 
         Assert.Contains("\"AegisSync.Endpoint.Firebird\"", endpointLaunch);
         Assert.Contains("--endpoint-id firebird", endpointLaunch);
+        Assert.Contains(@"--jobs C:\\Tmp\\AegisSync\\FirebirdEndpointJobs", endpointLaunch);
         Assert.Contains("--orchestrator-id local-orchestrator", endpointLaunch);
-        Assert.Contains("\"AegisSync.Endpoint.Aegis\"", endpointLaunch);
-        Assert.Contains("--endpoint-id aegis", endpointLaunch);
+        Assert.DoesNotContain("\"AegisSync.Endpoint.Aegis\"", endpointLaunch);
         Assert.DoesNotContain("\"AegisSync.Endpoint\"", endpointLaunch);
         Assert.DoesNotContain(legacyIdOption, endpointLaunch);
 
+        Assert.Contains("\"AegisSync.Endpoint.Aegis\"", aegisEndpointLaunch);
+        Assert.Contains("--endpoint-id aegis", aegisEndpointLaunch);
+        Assert.Contains(@"--jobs C:\\Tmp\\AegisSync\\AegisEndpointJobs", aegisEndpointLaunch);
+        Assert.Contains("--orchestrator-id local-orchestrator", aegisEndpointLaunch);
+        Assert.DoesNotContain("\"AegisSync.Endpoint.Firebird\"", aegisEndpointLaunch);
+        Assert.DoesNotContain("\"AegisSync.Endpoint\"", aegisEndpointLaunch);
+        Assert.DoesNotContain(legacyIdOption, aegisEndpointLaunch);
+
         Assert.Contains("\"DebugTarget\": \"AegisSync.Orchestrator\"", solutionLaunch);
+        Assert.Contains("\"Path\": \"src\\\\AegisSync.Service.Endpoint\\\\AegisSync.Service.Endpoint.csproj\"", solutionLaunch);
         Assert.Contains("\"DebugTarget\": \"AegisSync.Endpoint.Firebird\"", solutionLaunch);
+        Assert.Contains("\"Path\": \"src\\\\AegisSync.Service.Endpoint.Aegis\\\\AegisSync.Service.Endpoint.Aegis.csproj\"", solutionLaunch);
         Assert.Contains("\"DebugTarget\": \"AegisSync.Endpoint.Aegis\"", solutionLaunch);
     }
 

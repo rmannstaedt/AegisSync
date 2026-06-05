@@ -83,7 +83,9 @@ src/
   AegisSync.Infrastructure/
   AegisSync.Cli/
   AegisSync.Service/             (console-runnable orchestrator/endpoint host)
-  AegisSync.Service.Endpoint/    (Visual Studio endpoint launch helper)
+  AegisSync.Service.Endpoint/    (Visual Studio FIREBIRD endpoint launch helper)
+  AegisSync.Service.Endpoint.Aegis/
+                                  (Visual Studio AEGIS endpoint launch helper)
   AegisSync.Presentation/        (ViewModels, no WPF dependency)
   AegisSync.Presentation.Wpf/    (WPF executable and composition root)
 
@@ -148,12 +150,13 @@ must not own sync policy.
 Windows service host for orchestrator and endpoint roles. During development it is also runnable as
 a console process.
 
-### `AegisSync.Service.Endpoint`
+### `AegisSync.Service.Endpoint` and `AegisSync.Service.Endpoint.Aegis`
 
-Visual Studio launch helper used by `AegisSync.slnLaunch` to start extra endpoint service processes
-while `AegisSync.Service` starts the orchestrator role. Current launch profiles include FIREBIRD and
-AEGIS endpoint instances so the three-process topology can be smoke-tested from Visual Studio. It
-links the shared service-host sources and is not a separate production endpoint architecture.
+Visual Studio launch helpers used by `AegisSync.slnLaunch` to start endpoint service processes while
+`AegisSync.Service` starts the orchestrator role. The Firebird helper starts the `firebird` endpoint
+and the Aegis helper starts the `aegis` endpoint, giving Visual Studio distinct projects to launch
+for the local full-stack topology. They link the shared service-host sources and are not separate
+production endpoint architecture.
 
 ### `AegisSync.Cli`
 

@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>AegisSync.Service.Endpoint.Aegis</AssemblyName>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <!--
+    Visual Studio full-stack launch convenience only.
+    This project links the shared AegisSync.Service host sources so AegisSync.slnLaunch can start
+    an AEGIS endpoint process as a distinct project while the Firebird helper starts the FIREBIRD endpoint.
+    It is not a separate production endpoint architecture.
+  -->
+  <ItemGroup>
+    <Compile Include="..\AegisSync.Service\GlobalUsings.cs" Link="GlobalUsings.cs" />
+    <Compile Include="..\AegisSync.Service\Program.cs" Link="Program.cs" />
+    <Compile Include="..\AegisSync.Service\Configuration\*.cs" Link="Configuration\%(Filename)%(Extension)" />
+    <Compile Include="..\AegisSync.Service\Http\*.cs" Link="Http\%(Filename)%(Extension)" />
+    <Compile Include="..\AegisSync.Service\Roles\*.cs" Link="Roles\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\AegisSync.Application\AegisSync.Application.csproj" />
+    <ProjectReference Include="..\..\src\AegisSync.Infrastructure\AegisSync.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0-preview.4.26230.115" />
+    <PackageReference Include="System.CommandLine" Version="3.0.0-preview.4.26230.115" />
+  </ItemGroup>
+</Project>

@@ -460,10 +460,6 @@
                                                 <DataTrigger Binding="{Binding ShowLiveProgressDetails}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible" />
                                                 </DataTrigger>
-                                                <DataTrigger Binding="{Binding IsLiveProgressIndeterminate}" Value="True">
-                                                    <Setter Property="Width" Value="160" />
-                                                    <Setter Property="HorizontalAlignment" Value="Left" />
-                                                </DataTrigger>
                                             </Style.Triggers>
                                         </Style>
                                     </ProgressBar.Style>

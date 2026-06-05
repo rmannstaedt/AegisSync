@@ -366,7 +366,7 @@
                         </DataTemplate>
                     </DataGridTemplateColumn.CellTemplate>
                 </DataGridTemplateColumn>
-                <DataGridTemplateColumn Header="Compare" Width="120">
+                <DataGridTemplateColumn Header="Compare" Width="95">
                     <DataGridTemplateColumn.CellTemplate>
                         <DataTemplate>
                             <ComboBox ItemsSource="{Binding DataContext.CompareModeOptions, RelativeSource={RelativeSource AncestorType=DataGrid}}"
