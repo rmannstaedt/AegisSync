@@ -1467,7 +1467,11 @@
                                          Minimum="0"
                                          Maximum="100"
                                          Height="12"
-                                         Value="{Binding ProgressPercent, Mode=OneWay}"
+                                         Value="0"
+                                         behaviors:AnimatedProgressBar.TargetValue="{Binding ProgressPercent, Mode=OneWay}"
+                                         behaviors:AnimatedProgressBar.AnimationDurationMilliseconds="1200"
+                                         behaviors:AnimatedProgressBar.ResetToMinimumWhenHidden="True"
+                                         IsIndeterminate="{Binding IsProgressIndeterminate}"
                                          Margin="0,8,0,6">
                                 <ProgressBar.Style>
                                     <Style TargetType="ProgressBar">
@@ -1578,7 +1582,7 @@
 
                 <StackPanel Grid.Column="0" Orientation="Horizontal">
                     <Button AutomationProperties.AutomationId="NewJob.Back"
-                            Content="Back"
+                            Content="{Binding BackButtonText}"
                             IsEnabled="{Binding CanGoBack}"
                             Click="OnBackClick"
                             Margin="0,0,8,0"

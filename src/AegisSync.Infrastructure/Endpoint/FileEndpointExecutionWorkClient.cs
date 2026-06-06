@@ -260,7 +260,9 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             FinalDestinationPath: operation.FinalDestinationPath,
             ExpectedChecksum: operation.ExpectedChecksum,
             ChecksumAlgorithm: operation.ExpectedChecksumAlgorithm,
-            FinalSizeBytes: operation.ExpectedSizeBytes);
+            FinalSizeBytes: operation.ExpectedSizeBytes,
+            BytesProcessed: progress.BytesProcessed,
+            TotalBytesExpected: progress.TotalBytesExpected);
     }
 
     private static bool MatchesOperation(

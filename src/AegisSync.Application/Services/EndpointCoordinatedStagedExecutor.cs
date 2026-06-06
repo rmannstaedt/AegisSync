@@ -199,7 +199,10 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         EndpointExecutionStatusSnapshot? sourceStatus;
         try
         {
-            sourceStatus = await AwaitTerminalStatusAsync(sourceOperationId, cancellationToken);
+            sourceStatus = await AwaitTerminalStatusAsync(
+                sourceOperationId,
+                status => EmitSourceProgressAsync(job, action, status, cancellationToken),
+                cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -326,7 +329,10 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         EndpointExecutionStatusSnapshot? destinationStatus;
         try
         {
-            destinationStatus = await AwaitTerminalStatusAsync(destinationOperationId, cancellationToken);
+            destinationStatus = await AwaitTerminalStatusAsync(
+                destinationOperationId,
+                status => EmitDestinationProgressAsync(job, action, status, cancellationToken),
+                cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -411,17 +417,27 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
 
     private async Task<EndpointExecutionStatusSnapshot?> AwaitTerminalStatusAsync(
         EndpointOperationId operationId,
+        Func<EndpointExecutionStatusSnapshot, Task>? observeProgressAsync,
         CancellationToken cancellationToken)
     {
         try
         {
             var deadline = _clock.UtcNow + _options.PerActionTimeout;
+            var lastObservedBytes = 0L;
             while (_clock.UtcNow < deadline)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var status = await _endpointClient.GetExecutionStatusAsync(operationId, cancellationToken);
                 if (status is not null && EndpointExecutionStatusRules.IsTerminal(status.Status))
                     return status;
+
+                if (status is { BytesProcessed: > 0 } &&
+                    status.BytesProcessed > lastObservedBytes &&
+                    observeProgressAsync is not null)
+                {
+                    await observeProgressAsync(status);
+                    lastObservedBytes = status.BytesProcessed;
+                }
 
                 await Task.Delay(_options.PollInterval, cancellationToken);
             }
@@ -434,6 +450,60 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             catch { /* cancellation must keep propagating even if the endpoint is already gone */ }
             throw;
         }
+    }
+
+    private Task EmitSourceProgressAsync(
+        JobHandle job,
+        SyncAction action,
+        EndpointExecutionStatusSnapshot status,
+        CancellationToken cancellationToken) =>
+        EmitAsync(
+            job,
+            action,
+            ActionState.CopyingToStaging,
+            ActionState.CopyingToStaging,
+            "Source endpoint hashed payload while staging.",
+            ProgressDetails(
+                status,
+                bytesKey: "bytesCopied",
+                totalKey: "totalBytes",
+                operationKey: "sourceOperationId"),
+            cancellationToken);
+
+    private Task EmitDestinationProgressAsync(
+        JobHandle job,
+        SyncAction action,
+        EndpointExecutionStatusSnapshot status,
+        CancellationToken cancellationToken) =>
+        EmitAsync(
+            job,
+            action,
+            ActionState.DestinationVerifying,
+            ActionState.DestinationVerifying,
+            "Destination endpoint hashed staged payload for verification.",
+            ProgressDetails(
+                status,
+                bytesKey: "verifyBytes",
+                totalKey: "verifyTotalBytes",
+                operationKey: "destinationOperationId"),
+            cancellationToken);
+
+    private static Dictionary<string, string> ProgressDetails(
+        EndpointExecutionStatusSnapshot status,
+        string bytesKey,
+        string totalKey,
+        string operationKey)
+    {
+        var details = new Dictionary<string, string>
+        {
+            [operationKey] = status.OperationId.Value,
+            [bytesKey] = status.BytesProcessed.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        };
+
+        if (status.TotalBytesExpected is { } totalBytes && totalBytes > 0)
+            details[totalKey] = totalBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        return details;
     }
 
     private Task EmitCancellationRequestedAsync(

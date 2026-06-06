@@ -213,7 +213,9 @@ public sealed record EndpointExecutionStatusSnapshot(
     string? ExpectedChecksum = null,
     string? ActualChecksum = null,
     string? ChecksumAlgorithm = null,
-    long? FinalSizeBytes = null)
+    long? FinalSizeBytes = null,
+    long BytesProcessed = 0,
+    long? TotalBytesExpected = null)
 {
     public static EndpointExecutionStatusSnapshot Queued(
         EndpointOperationId OperationId,

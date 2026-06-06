@@ -294,6 +294,11 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool HasProgress => IsDeepVerification
         ? DeepVerificationTask is not null
         : Status is { TotalActions: > 0 };
+    public bool IsProgressIndeterminate => !IsDeepVerification &&
+        IsRunning &&
+        HasProgress &&
+        ProgressPercent <= 0 &&
+        ActiveActions > 0;
     public bool HasTransferProgress => !IsDeepVerification && Status?.ExecutionProgress is { TotalCopyBytes: > 0 };
     public bool HasEvents => Events.Count > 0;
     public bool HasLiveFileEvents => LiveFileEvents.Count > 0;
@@ -316,6 +321,8 @@ public partial class JobDetailsViewModel : ObservableObject
         ? DeepVerificationTask is { Status: "Succeeded" or "Failed" or "Cancelled" } ? 100.0 : 0.0
         : Status is not { TotalActions: > 0 } status
         ? 0
+        : HashProofProgressPercent(status) is { } hashProgress
+        ? hashProgress
         : Math.Clamp(CompletedActions / (double)status.TotalActions * 100.0, 0.0, 100.0);
     public string StatusText => IsDeepVerification
         ? $"Status: {DisplayDeepVerificationStatus(DeepVerificationTask)}"
@@ -350,9 +357,9 @@ public partial class JobDetailsViewModel : ObservableObject
         ? RunId is null ? "" : "Waiting for live run status..."
         : IsGroup
             ? HasGroupActionProgress
-                ? $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "action", "actions")} complete across {FormatCount(GroupChildren.Count, "folder-pair run", "folder-pair runs")}"
+                ? $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "job action", "job actions")} complete"
                 : $"{Status.Finalized:N0} of {FormatCount(Status.TotalActions, "folder-pair run", "folder-pair runs")} complete"
-            : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "action", "actions")} complete ({ProgressPercent:N0}%)";
+            : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "job action", "job actions")} complete ({ProgressPercent:N0}%)";
     public string PipelineText => IsDeepVerification
         ? DeepVerificationStageText()
         : Status is null
@@ -372,7 +379,7 @@ public partial class JobDetailsViewModel : ObservableObject
         : Events.LastOrDefault() is { } latest
         ? $"Latest: #{latest.Index:N0} {DisplayEventSubject(latest)} {DisplayState(latest.ToState)} - {DisplayMessage(latest.ToState, latest.Message)}"
         : IsGroup
-            ? "Latest: folder-pair status is shown below."
+            ? "Latest: waiting for job activity..."
             : RunId is null
                 ? "Latest: no action events yet."
                 : "Latest: waiting for file activity...";
@@ -393,6 +400,22 @@ public partial class JobDetailsViewModel : ObservableObject
         GroupChildren.Count > 0 &&
         Status is { TotalActions: > 0 } &&
         Status.TotalActions != GroupChildren.Count;
+
+    private static double? HashProofProgressPercent(JobStatusDto status)
+    {
+        if (status.ExecutionProgress is not { } progress)
+            return null;
+
+        var totalCopyBytes = Math.Max(0, progress.TotalCopyBytes);
+        var totalVerifyBytes = Math.Max(0, progress.TotalVerifyBytes);
+        var totalBytes = totalCopyBytes + totalVerifyBytes;
+        if (totalBytes <= 0)
+            return null;
+
+        var hashedBytes = Math.Clamp(progress.CopiedBytes, 0, totalCopyBytes) +
+            Math.Clamp(progress.VerifiedBytes, 0, totalVerifyBytes);
+        return Math.Clamp(hashedBytes / (double)totalBytes * 100.0, 0.0, 100.0);
+    }
 
     private static string DisplayDeepVerificationStatus(WizardTaskDto? task)
     {
@@ -824,6 +847,7 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(ActiveActions));
         OnPropertyChanged(nameof(PendingActions));
         OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(IsProgressIndeterminate));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(DisplayNameText));
         OnPropertyChanged(nameof(RunIdText));

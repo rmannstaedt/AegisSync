@@ -40,6 +40,18 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public void BackButtonText_IsCloseOnSubmitRunStep()
+    {
+        var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient());
+
+        Assert.Equal("Back", vm.BackButtonText);
+
+        vm.CurrentStep = WizardStep.Submit;
+
+        Assert.Equal("Close", vm.BackButtonText);
+    }
+
+    [Fact]
     public void BuildReviewPlanPanel_ShowsInitialPreflightPlaceholderOnlyBeforeAnyPlanIsPrepared()
     {
         var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient());

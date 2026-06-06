@@ -164,6 +164,64 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task GetExecutionStatusAsync_RunningSourceProgressMapsHashedBytes()
+    {
+        var client = BuildClient();
+        await client.SubmitSourcePushAsync(SourceRequest());
+        var progressPath = Path.Combine(
+            EndpointJobLayout.Working(FirebirdRoot),
+            EndpointJobLayout.EndpointWorkProgressFileName("op-source"));
+        Directory.CreateDirectory(Path.GetDirectoryName(progressPath)!);
+        await _store.WriteProgressAsync(new EndpointWorkProgress
+        {
+            OperationId = EndpointOperationId.Parse("op-source"),
+            EndpointId = EndpointIdentity.Parse("firebird"),
+            Status = EndpointOperationStatus.Running,
+            SequenceNumber = 2,
+            BytesProcessed = 45,
+            TotalBytesExpected = 123,
+            Message = "Source payload hashed while staging.",
+            UpdatedAt = Now
+        }, progressPath);
+
+        var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
+
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.SourceProving, status.Status);
+        Assert.Equal(45, status.BytesProcessed);
+        Assert.Equal(123, status.TotalBytesExpected);
+    }
+
+    [Fact]
+    public async Task GetExecutionStatusAsync_RunningDestinationProgressMapsVerifiedBytes()
+    {
+        var client = BuildClient();
+        await client.SubmitDestinationVerifyFinalizeAsync(DestinationRequest());
+        var progressPath = Path.Combine(
+            EndpointJobLayout.Working(AegisRoot),
+            EndpointJobLayout.EndpointWorkProgressFileName("op-destination"));
+        Directory.CreateDirectory(Path.GetDirectoryName(progressPath)!);
+        await _store.WriteProgressAsync(new EndpointWorkProgress
+        {
+            OperationId = EndpointOperationId.Parse("op-destination"),
+            EndpointId = EndpointIdentity.Parse("aegis"),
+            Status = EndpointOperationStatus.Running,
+            SequenceNumber = 2,
+            BytesProcessed = 67,
+            TotalBytesExpected = 123,
+            Message = "Destination payload verified locally.",
+            UpdatedAt = Now
+        }, progressPath);
+
+        var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-destination"));
+
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.DestinationVerifying, status.Status);
+        Assert.Equal(67, status.BytesProcessed);
+        Assert.Equal(123, status.TotalBytesExpected);
+    }
+
+    [Fact]
     public async Task SubmitSourcePushAsync_DoesNotOverwriteExistingTerminalResult()
     {
         var client = BuildClient();

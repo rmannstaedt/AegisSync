@@ -352,10 +352,23 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         }
 
         _fs.EnsureDirectoryFor(request.StagedPayloadPath!);
+        var copyProgress = new EndpointByteProgressPublisher<CopyProgress>(
+            snapshot => WriteProgressAsync(
+                endpointJobsFolder,
+                request,
+                EndpointOperationStatus.Running,
+                snapshot.Sequence,
+                cancellationToken,
+                filesDiscovered: 1,
+                filesProcessed: 0,
+                bytesProcessed: snapshot.BytesProcessed,
+                totalBytesExpected: snapshot.TotalBytesExpected,
+                message: "Source payload hashed while staging."));
         var copy = await _fs.CopyWithHashAsync(
             request.SourcePath!,
             request.StagedPayloadPath!,
-            cancellationToken);
+            cancellationToken,
+            copyProgress);
 
         if (copy.Status != FileStatus.Ok ||
             string.IsNullOrWhiteSpace(copy.Hash) ||
@@ -471,7 +484,22 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 cancellationToken);
         }
 
-        var hash = await _hashCalculator.ComputeAsync(request.StagedPayloadPath!, cancellationToken);
+        var hashProgress = new EndpointByteProgressPublisher<HashProgress>(
+            snapshot => WriteProgressAsync(
+                endpointJobsFolder,
+                request,
+                EndpointOperationStatus.Running,
+                snapshot.Sequence,
+                cancellationToken,
+                filesDiscovered: 1,
+                filesProcessed: 0,
+                bytesProcessed: snapshot.BytesProcessed,
+                totalBytesExpected: snapshot.TotalBytesExpected,
+                message: "Destination payload verified locally."));
+        var hash = await _hashCalculator.ComputeAsync(
+            request.StagedPayloadPath!,
+            cancellationToken,
+            hashProgress);
         cancellationToken.ThrowIfCancellationRequested();
         if (hash.Status != FileStatus.Ok ||
             string.IsNullOrWhiteSpace(hash.Hash) ||
@@ -772,6 +800,45 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             FinalSizeBytes = finalSizeBytes
         }, path, cancellationToken);
     }
+
+    private sealed class EndpointByteProgressPublisher<T>(
+        Func<EndpointByteProgressSnapshot, Task> writeAsync) : IProgress<T>
+    {
+        private const long MinimumByteDelta = 64L * 1024L * 1024L;
+        private long _lastReportedBytes;
+        private long _sequence = 1;
+
+        public void Report(T value)
+        {
+            var (bytesProcessed, totalBytesExpected) = value switch
+            {
+                CopyProgress copy => (copy.BytesCopied, copy.TotalBytes),
+                HashProgress hash => (hash.BytesHashed, hash.TotalBytes),
+                _ => (0L, null)
+            };
+
+            if (bytesProcessed <= 0)
+                return;
+
+            if (bytesProcessed != totalBytesExpected &&
+                _lastReportedBytes > 0 &&
+                bytesProcessed - _lastReportedBytes < MinimumByteDelta)
+            {
+                return;
+            }
+
+            _lastReportedBytes = bytesProcessed;
+            var sequence = Interlocked.Increment(ref _sequence);
+            writeAsync(new EndpointByteProgressSnapshot(sequence, bytesProcessed, totalBytesExpected))
+                .GetAwaiter()
+                .GetResult();
+        }
+    }
+
+    private sealed record EndpointByteProgressSnapshot(
+        long Sequence,
+        long BytesProcessed,
+        long? TotalBytesExpected);
 
     private string ClaimRequest(string endpointJobsFolder, string requestPath, EndpointOperationId operationId)
     {

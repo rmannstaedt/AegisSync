@@ -216,6 +216,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         !CompareStep.IsRunning &&
         HasReviewedPlansToSubmit &&
         PlanReviewStep.HasActions;
+    public string BackButtonText => CurrentStep == WizardStep.Submit ? "Close" : "Back";
 
     public NewJobWizardViewModel(
         IOrchestratorControlClient client,
@@ -575,6 +576,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(PlanReviewTitle));
         OnPropertyChanged(nameof(RunProgressTitle));
         OnPropertyChanged(nameof(UseFocusedRunShell));
+        OnPropertyChanged(nameof(BackButtonText));
         NotifyDefinitionStateChanged();
     }
 
@@ -623,6 +625,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPrepareWizardStatusPanel));
         OnPropertyChanged(nameof(RunProgressTitle));
         OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
+        OnPropertyChanged(nameof(BackButtonText));
     }
 
     /// <summary>Refreshes service-derived defaults needed while preparing a run.</summary>

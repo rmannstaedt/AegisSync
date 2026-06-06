@@ -84,7 +84,15 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
         var copy = await _fs.CopyWithHashAsync(
             request.SourcePath,
             request.DestinationStagedPayloadPath,
-            cancellationToken);
+            cancellationToken,
+            new ImmediateProgress<CopyProgress>(progress =>
+            {
+                _statuses[request.OperationId] = _statuses[request.OperationId] with
+                {
+                    BytesProcessed = progress.BytesCopied,
+                    TotalBytesExpected = progress.TotalBytes
+                };
+            }));
 
         if (copy.Status != FileStatus.Ok || string.IsNullOrWhiteSpace(copy.Hash))
         {
@@ -197,7 +205,17 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
 
         _statuses[request.OperationId] = _statuses[request.OperationId]
             .TransitionTo(EndpointExecutionStatus.DestinationVerifying, _clock.UtcNow);
-        var hash = await _hashCalculator.ComputeAsync(request.StagedPayloadPath, cancellationToken);
+        var hash = await _hashCalculator.ComputeAsync(
+            request.StagedPayloadPath,
+            cancellationToken,
+            new ImmediateProgress<HashProgress>(progress =>
+            {
+                _statuses[request.OperationId] = _statuses[request.OperationId] with
+                {
+                    BytesProcessed = progress.BytesHashed,
+                    TotalBytesExpected = progress.TotalBytes
+                };
+            }));
         if (hash.Status != FileStatus.Ok ||
             string.IsNullOrWhiteSpace(hash.Hash) ||
             !string.Equals(hash.Hash, request.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
@@ -373,5 +391,10 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
     {
         try { _fs.Delete(path); }
         catch { /* best-effort cleanup for failed local endpoint work */ }
+    }
+
+    private sealed class ImmediateProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
     }
 }

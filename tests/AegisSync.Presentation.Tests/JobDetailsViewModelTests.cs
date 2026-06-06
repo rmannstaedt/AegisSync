@@ -403,6 +403,73 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_UsesHashProofProgressForProgressPercent()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 2,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100,
+                CopiedBytes: 50,
+                RemainingCopyBytes: 50,
+                CurrentMegabytesPerSecond: 1,
+                OneMinuteAverageMegabytesPerSecond: 1,
+                CautiousEtaSeconds: 10,
+                LastSampleAt: Now,
+                TotalVerifyBytes: 100,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 100));
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal(25, vm.ProgressPercent, precision: 3);
+        Assert.False(vm.IsProgressIndeterminate);
+        Assert.Contains("0 of 2", vm.ProgressText);
+    }
+
+    [Fact]
+    public async Task Load_ShowsIndeterminateProgressForRunningJobBeforeMeasuredHashProgress()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 1,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.True(vm.HasProgress);
+        Assert.True(vm.IsProgressIndeterminate);
+        Assert.Equal(0, vm.ProgressPercent);
+    }
+
+    [Fact]
     public async Task LoadGroup_AggregatesChildProgressAndEvents()
     {
         var client = new FakeOrchestratorControlClient();
@@ -462,7 +529,8 @@ public sealed class JobDetailsViewModelTests
         Assert.Equal(10, vm.Status?.TotalActions);
         Assert.Equal(4, vm.CompletedActions);
         Assert.Equal(2, vm.ActiveActions);
-        Assert.Contains("4 of 10", vm.ProgressText);
+        Assert.Equal("4 of 10 job actions complete", vm.ProgressText);
+        Assert.DoesNotContain("folder-pair", vm.ProgressText);
         Assert.Contains("Copying=1", vm.PipelineText);
         Assert.True(vm.HasTransferProgress);
         Assert.Contains("Transfer:", vm.TransferProgressText);

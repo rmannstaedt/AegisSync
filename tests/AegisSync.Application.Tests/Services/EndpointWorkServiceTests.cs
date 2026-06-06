@@ -89,6 +89,24 @@ public sealed class EndpointWorkServiceTests
     }
 
     [Fact]
+    public async Task ProcessOneAsync_SourceTransferReportsHashedStagingProgress()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        fs.AddFile(@"C:\Left\file.bin", "payload"u8.ToArray(), Now);
+        Queue(artifacts, fs, Sign(SourceRequest("op-source-progress")));
+        var service = BuildService(fs, artifacts);
+
+        await service.ProcessOneAsync(JobsRoot, EndpointIdentity.Parse("firebird"), UnrestrictedEndpointPathPolicy.Instance);
+
+        var progress = artifacts.ProgressAt(EndpointWorkProgressPath("op-source-progress"));
+        Assert.Equal(EndpointOperationStatus.Running, progress.Status);
+        Assert.Equal(7, progress.BytesProcessed);
+        Assert.Equal(7, progress.TotalBytesExpected);
+        Assert.Contains("hashed", progress.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
     public async Task ProcessOneAsync_SourceStagedPayloadOutsideDestinationStagingRootIsRejectedBeforeCopy()
     {
         var fs = new FakeFileSystem();
@@ -203,6 +221,34 @@ public sealed class EndpointWorkServiceTests
         var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-dest-hash"));
         Assert.Equal(EndpointOperationStatus.Failed, result.Status);
         Assert.Equal("def", result.ActualChecksum);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_DestinationVerifyReportsEndpointLocalHashProgress()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var staged = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin";
+        fs.AddFile(staged, "payload"u8.ToArray(), Now);
+        Queue(artifacts, fs, Sign(DestinationRequest("op-dest-progress") with
+        {
+            StagedPayloadPath = staged,
+            ExpectedSizeBytes = 7,
+            ExpectedChecksum = "abc"
+        }));
+        var hash = new FakeHashCalculator("abc")
+        {
+            OnCompute = (_, progress) => progress?.Report(new HashProgress(7, 7))
+        };
+        var service = BuildService(fs, artifacts, hash);
+
+        await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        var progressSnapshot = artifacts.ProgressAt(EndpointWorkProgressPath("op-dest-progress"));
+        Assert.Equal(EndpointOperationStatus.Running, progressSnapshot.Status);
+        Assert.Equal(7, progressSnapshot.BytesProcessed);
+        Assert.Equal(7, progressSnapshot.TotalBytesExpected);
+        Assert.Contains("verified", progressSnapshot.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -610,6 +656,9 @@ public sealed class EndpointWorkServiceTests
     private static string IncomingPath(string operationId) =>
         Path.Combine(JobsRoot, "incoming", EndpointJobLayout.EndpointWorkRequestFileName(operationId));
 
+    private static string EndpointWorkProgressPath(string operationId) =>
+        Path.Combine(JobsRoot, "working", EndpointJobLayout.EndpointWorkProgressFileName(operationId));
+
     private static string ExpectedSourceStagedPath() =>
         Path.Combine(DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin"), "incoming", "file.bin");
 
@@ -694,6 +743,14 @@ public sealed class EndpointWorkServiceTests
             lock (_gate)
             {
                 return Results[path];
+            }
+        }
+
+        public EndpointWorkProgress ProgressAt(string path)
+        {
+            lock (_gate)
+            {
+                return Progress[path];
             }
         }
     }

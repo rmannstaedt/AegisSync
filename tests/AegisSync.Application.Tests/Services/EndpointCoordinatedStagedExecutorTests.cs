@@ -127,6 +127,89 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_RecordsEndpointHashProgressAsJobProgressEvents()
+    {
+        var bytes = "payload"u8.ToArray();
+        var checksum = Sha256Hex(bytes);
+        var client = new RecordingEndpointExecutionWorkClient
+        {
+            SourceStatusSequenceFactory = request =>
+            [
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.ActionId,
+                    EndpointExecutionStatus.SourceProving,
+                    Now,
+                    Now.AddSeconds(1),
+                    StagedPayloadPath: request.DestinationStagedPayloadPath,
+                    FinalDestinationPath: request.FinalDestinationPath,
+                    ExpectedChecksum: request.PlanProof.ExpectedChecksum,
+                    ChecksumAlgorithm: request.PlanProof.ExpectedChecksumAlgorithm,
+                    BytesProcessed: 3,
+                    TotalBytesExpected: bytes.LongLength),
+                SuccessfulSourceStatus(request, checksum)
+            ],
+            DestinationStatusSequenceFactory = request =>
+            [
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    EndpointIdentity.Parse("firebird"),
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.ActionId,
+                    EndpointExecutionStatus.DestinationVerifying,
+                    Now,
+                    Now.AddSeconds(2),
+                    StagedPayloadPath: request.StagedPayloadPath,
+                    FinalDestinationPath: request.FinalDestinationPath,
+                    ExpectedChecksum: request.ExpectedChecksum,
+                    ChecksumAlgorithm: request.ExpectedChecksumAlgorithm,
+                    BytesProcessed: 4,
+                    TotalBytesExpected: bytes.LongLength),
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    EndpointIdentity.Parse("firebird"),
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.ActionId,
+                    EndpointExecutionStatus.Succeeded,
+                    Now,
+                    Now.AddSeconds(3),
+                    StagedPayloadPath: request.StagedPayloadPath,
+                    FinalDestinationPath: request.FinalDestinationPath,
+                    ExpectedChecksum: request.ExpectedChecksum,
+                    ActualChecksum: request.ExpectedChecksum,
+                    ChecksumAlgorithm: request.ExpectedChecksumAlgorithm,
+                    FinalSizeBytes: request.ExpectedSizeBytes)
+            ]
+        };
+        var executor = BuildExecutor(client);
+        var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        var events = Events(job);
+        Assert.Contains(events, e =>
+            e.ToState == ActionState.CopyingToStaging &&
+            e.Details?.TryGetValue("bytesCopied", out var copied) == true &&
+            copied == "3" &&
+            e.Details?.TryGetValue("totalBytes", out var copyTotal) == true &&
+            copyTotal == bytes.LongLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Contains(events, e =>
+            e.ToState == ActionState.DestinationVerifying &&
+            e.Details?.TryGetValue("verifyBytes", out var verified) == true &&
+            verified == "4" &&
+            e.Details?.TryGetValue("verifyTotalBytes", out var verifyTotal) == true &&
+            verifyTotal == bytes.LongLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WhenCancelledDuringEndpointWait_CancelsEndpointOperationAndLogsDurableEvent()
     {
         var bytes = "cancel-me"u8.ToArray();
@@ -251,20 +334,26 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     private sealed class RecordingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
     {
         private readonly Dictionary<EndpointOperationId, EndpointExecutionStatusSnapshot> _statuses = [];
+        private readonly Dictionary<EndpointOperationId, Queue<EndpointExecutionStatusSnapshot>> _statusSequences = [];
 
         public List<EndpointSourcePushRequest> SourceRequests { get; } = [];
         public List<EndpointDestinationVerifyFinalizeRequest> DestinationRequests { get; } = [];
 
         public Func<EndpointSourcePushRequest, EndpointExecutionStatusSnapshot>? SourceStatusFactory { get; init; }
         public Func<EndpointDestinationVerifyFinalizeRequest, EndpointExecutionStatusSnapshot>? DestinationStatusFactory { get; init; }
+        public Func<EndpointSourcePushRequest, IReadOnlyList<EndpointExecutionStatusSnapshot>>? SourceStatusSequenceFactory { get; init; }
+        public Func<EndpointDestinationVerifyFinalizeRequest, IReadOnlyList<EndpointExecutionStatusSnapshot>>? DestinationStatusSequenceFactory { get; init; }
 
         public Task<EndpointOperationSubmission> SubmitSourcePushAsync(
             EndpointSourcePushRequest request,
             CancellationToken cancellationToken = default)
         {
             SourceRequests.Add(request);
-            _statuses[request.OperationId] = SourceStatusFactory?.Invoke(request) ??
-                SuccessfulSourceStatus(request, request.PlanProof.ExpectedChecksum ?? "source-hash");
+            if (SourceStatusSequenceFactory?.Invoke(request) is { } sourceSequence)
+                _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(sourceSequence);
+            else
+                _statuses[request.OperationId] = SourceStatusFactory?.Invoke(request) ??
+                    SuccessfulSourceStatus(request, request.PlanProof.ExpectedChecksum ?? "source-hash");
             return Task.FromResult(new EndpointOperationSubmission(
                 request.OperationId,
                 request.SourceEndpointId,
@@ -278,22 +367,25 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             CancellationToken cancellationToken = default)
         {
             DestinationRequests.Add(request);
-            _statuses[request.OperationId] = DestinationStatusFactory?.Invoke(request) ??
-                new EndpointExecutionStatusSnapshot(
-                    request.OperationId,
-                    EndpointIdentity.Parse("firebird"),
-                    request.DestinationEndpointId,
-                    request.RunId,
-                    request.ActionId,
-                    EndpointExecutionStatus.Succeeded,
-                    Now,
-                    Now,
-                    StagedPayloadPath: request.StagedPayloadPath,
-                    FinalDestinationPath: request.FinalDestinationPath,
-                    ExpectedChecksum: request.ExpectedChecksum,
-                    ActualChecksum: request.ExpectedChecksum,
-                    ChecksumAlgorithm: request.ExpectedChecksumAlgorithm,
-                    FinalSizeBytes: request.ExpectedSizeBytes);
+            if (DestinationStatusSequenceFactory?.Invoke(request) is { } destinationSequence)
+                _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(destinationSequence);
+            else
+                _statuses[request.OperationId] = DestinationStatusFactory?.Invoke(request) ??
+                    new EndpointExecutionStatusSnapshot(
+                        request.OperationId,
+                        EndpointIdentity.Parse("firebird"),
+                        request.DestinationEndpointId,
+                        request.RunId,
+                        request.ActionId,
+                        EndpointExecutionStatus.Succeeded,
+                        Now,
+                        Now,
+                        StagedPayloadPath: request.StagedPayloadPath,
+                        FinalDestinationPath: request.FinalDestinationPath,
+                        ExpectedChecksum: request.ExpectedChecksum,
+                        ActualChecksum: request.ExpectedChecksum,
+                        ChecksumAlgorithm: request.ExpectedChecksumAlgorithm,
+                        FinalSizeBytes: request.ExpectedSizeBytes);
             return Task.FromResult(new EndpointOperationSubmission(
                 request.OperationId,
                 request.DestinationEndpointId,
@@ -306,6 +398,13 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             EndpointOperationId operationId,
             CancellationToken cancellationToken = default)
         {
+            if (_statusSequences.TryGetValue(operationId, out var sequence) && sequence.Count > 0)
+            {
+                var next = sequence.Dequeue();
+                _statuses[operationId] = next;
+                return Task.FromResult<EndpointExecutionStatusSnapshot?>(next);
+            }
+
             _statuses.TryGetValue(operationId, out var status);
             return Task.FromResult<EndpointExecutionStatusSnapshot?>(status);
         }
