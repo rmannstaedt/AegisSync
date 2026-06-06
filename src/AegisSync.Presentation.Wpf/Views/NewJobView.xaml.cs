@@ -215,8 +215,7 @@ public partial class NewJobView : UserControl
             {
                 DataContext: SyncPlanRowViewModel clickedRow,
                 Tag: string approval
-            } ||
-            clickedRow.Action is null)
+            })
         {
             if (FindVisualAncestor<DataGridRow>(source) is { DataContext: SyncPlanRowViewModel row } &&
                 ReferenceEquals(vm.PlanReviewStep.SelectedReviewRow, row) &&
@@ -240,8 +239,7 @@ public partial class NewJobView : UserControl
     private void OnPlanReviewDecisionClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is not NewJobWizardViewModel vm ||
-            sender is not FrameworkElement { DataContext: SyncPlanRowViewModel clickedRow, Tag: string approval } ||
-            clickedRow.Action is null)
+            sender is not FrameworkElement { DataContext: SyncPlanRowViewModel clickedRow, Tag: string approval })
         {
             return;
         }
@@ -269,7 +267,6 @@ public partial class NewJobView : UserControl
                 .Where(cell => cell.IsSelected)
                 .Select(cell => cell.DataContext)
                 .OfType<SyncPlanRowViewModel>())
-            .Where(row => row.Action is not null)
             .Distinct()
             .ToArray();
 

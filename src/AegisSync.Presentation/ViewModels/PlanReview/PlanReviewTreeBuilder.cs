@@ -88,4 +88,13 @@ internal sealed class PlanReviewTreeFolderNode
                 yield return action;
         }
     }
+
+    public int DescendantFolderCount()
+    {
+        var count = Children.Count;
+        foreach (var child in Children)
+            count += child.DescendantFolderCount();
+
+        return count;
+    }
 }

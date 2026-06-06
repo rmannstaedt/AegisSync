@@ -1167,9 +1167,6 @@
                                             </StackPanel>
                                         </Grid>
                                         <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
-                                                <Setter TargetName="ActionPanel" Property="Visibility" Value="Collapsed" />
-                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding HasExecutionState}" Value="True">
                                                 <Setter TargetName="ActionPanel" Property="Visibility" Value="Collapsed" />
                                                 <Setter TargetName="ExecutionStatePanel" Property="Visibility" Value="Visible" />

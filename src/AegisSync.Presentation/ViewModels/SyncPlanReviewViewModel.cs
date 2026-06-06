@@ -206,6 +206,19 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public override string FullReviewRightFolderPathText { get; }
     public override string GroupSummaryText => Summary.ToDisplayText();
     public override string ReasonLabel => GroupSummaryText;
+    public override string Type => "CopyNew";
+    public override string OperationToolTip =>
+        "Apply this decision to every planned action currently shown in this folder.";
+    public override bool IsIncluded
+    {
+        get => Summary.TotalFiles > 0 && Summary.IncludedFiles == Summary.TotalFiles;
+        set { }
+    }
+    public override bool IsSkipped
+    {
+        get => Summary.TotalFiles > 0 && Summary.SkippedFiles == Summary.TotalFiles;
+        set { }
+    }
     public override bool IsFolderMissingOnRight => Summary.TotalFiles > 0 && !Summary.HasRightSideEntries;
     public override string TreePrefix => BuildTreePrefix(Depth);
     public override string TreeToggleGlyph => IsExpanded ? "v" : ">";

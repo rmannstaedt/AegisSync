@@ -1591,9 +1591,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
             ? "Ignore"
             : "Process";
         var actions = rows
-            .Select(row => row.Action)
-            .Where(action => action is not null)
-            .Cast<PlanActionReviewViewModel>()
+            .SelectMany(GetActionsForReviewRow)
             .Distinct()
             .ToArray();
 
@@ -1613,6 +1611,33 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
         ApplyFilters();
         NotifyApprovalsChanged();
+    }
+
+    private IEnumerable<PlanActionReviewViewModel> GetActionsForReviewRow(SyncPlanRowViewModel row)
+    {
+        if (row.Action is not null)
+        {
+            yield return row.Action;
+            yield break;
+        }
+
+        if (row is not FolderTreeHeaderRowViewModel folder)
+            yield break;
+
+        foreach (var action in FilteredActions.Where(action => IsInFolder(folder.RelativeFolderPath, action.ParentPath)))
+            yield return action;
+    }
+
+    private static bool IsInFolder(string folderPath, string actionParentPath)
+    {
+        var folder = NormalizeReviewFolderPath(folderPath);
+        var parent = NormalizeReviewFolderPath(actionParentPath);
+
+        if (string.IsNullOrWhiteSpace(folder))
+            return true;
+
+        return string.Equals(parent, folder, StringComparison.OrdinalIgnoreCase) ||
+            parent.StartsWith(folder + "/", StringComparison.OrdinalIgnoreCase);
     }
 
     partial void OnFilterTextChanged(string? value) => ApplyFilters();
@@ -1814,7 +1839,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
             PlanReviewDisplayFormatter.FormatFullFolderPathText(node.PlanKey.RightRoot, node.RelativeFolderPath),
             node.Depth,
             isExpanded,
-            new FolderSummary(node.DirectActions, descendants, node.Children.Count),
+            new FolderSummary(node.DirectActions, descendants, node.DescendantFolderCount()),
             ToggleTreeFolder));
 
         if (!isExpanded)
@@ -1866,6 +1891,11 @@ public partial class PlanReviewStepViewModel : ObservableObject
         string.IsNullOrWhiteSpace(relativeFolderPath)
             ? "Root folder"
             : relativeFolderPath.Replace('/', Path.DirectorySeparatorChar);
+
+    private static string NormalizeReviewFolderPath(string folderPath) =>
+        string.IsNullOrWhiteSpace(folderPath)
+            ? ""
+            : folderPath.Replace('\\', '/').Trim('/');
 
     private static string BuildExecutionKey(int planIndex, string actionId) =>
         $"{planIndex}\u001F{actionId}";

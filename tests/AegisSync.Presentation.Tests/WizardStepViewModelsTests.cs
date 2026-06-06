@@ -1279,6 +1279,43 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void PlanReviewStep_Load_FolderSummaryCountsAllDescendantFolders()
+    {
+        var vm = new PlanReviewStepViewModel();
+
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 3, CopyNew: 3, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 600,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "Brugge/root.jpg", "CopyNew", "MissingRight", 100),
+                new PlanActionDto("act-0002", "Brugge/upload/direct.jpg", "CopyNew", "MissingRight", 200),
+                new PlanActionDto("act-0003", "Brugge/upload/org/nested.jpg", "CopyNew", "MissingRight", 300)
+            ]));
+
+        var root = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.FolderDisplayName == "Source");
+        var bruges = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.FolderDisplayName == "Brugge");
+        var upload = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.FolderDisplayName == "upload");
+        var org = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.FolderDisplayName == "org");
+
+        Assert.Equal(3, root.Summary.ChildFolders);
+        Assert.Equal(2, bruges.Summary.ChildFolders);
+        Assert.Equal(1, upload.Summary.ChildFolders);
+        Assert.Equal(0, org.Summary.ChildFolders);
+        Assert.Contains("2 folders", bruges.GroupSummaryText);
+    }
+
+    [Fact]
     public void PlanReviewStep_ApprovalChanges_RebuildFolderTreeRows()
     {
         var vm = new PlanReviewStepViewModel();
@@ -1343,6 +1380,53 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal("Process", vm.Actions.Single(action => action.ActionId == "act-0003").Approval);
         Assert.DoesNotContain("skipped", vm.Summary);
         Assert.Contains("Copy new=3", vm.Summary);
+    }
+
+    [Fact]
+    public void PlanReviewStep_ApplyApprovalToRows_UpdatesFolderDescendantRowsAsBatch()
+    {
+        var vm = new PlanReviewStepViewModel();
+
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 4, CopyNew: 4, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 1_000,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "Brugge/root.jpg", "CopyNew", "MissingRight", 100),
+                new PlanActionDto("act-0002", "Brugge/upload/direct.jpg", "CopyNew", "MissingRight", 200),
+                new PlanActionDto("act-0003", "Brugge/upload/org/nested.jpg", "CopyNew", "MissingRight", 300),
+                new PlanActionDto("act-0004", "Other/keep.jpg", "CopyNew", "MissingRight", 400)
+            ]));
+
+        var folder = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.RelativePath == "Brugge");
+
+        vm.ApplyApprovalToRows([folder], "Ignore");
+
+        Assert.Equal("Ignore", vm.Actions.Single(action => action.ActionId == "act-0001").Approval);
+        Assert.Equal("Ignore", vm.Actions.Single(action => action.ActionId == "act-0002").Approval);
+        Assert.Equal("Ignore", vm.Actions.Single(action => action.ActionId == "act-0003").Approval);
+        Assert.Equal("Process", vm.Actions.Single(action => action.ActionId == "act-0004").Approval);
+        Assert.Equal(1, vm.IncludedActionCount);
+        Assert.Equal(3, vm.SkippedActionCount);
+
+        folder = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.RelativePath == "Brugge");
+        Assert.True(folder.IsSkipped);
+        Assert.False(folder.IsIncluded);
+
+        vm.ApplyApprovalToRows([folder], "Process");
+
+        Assert.All(vm.Actions, action => Assert.Equal("Process", action.Approval));
+        folder = vm.ReviewRows
+            .OfType<FolderTreeHeaderRowViewModel>()
+            .Single(row => row.RelativePath == "Brugge");
+        Assert.True(folder.IsIncluded);
+        Assert.False(folder.IsSkipped);
     }
 
     [Fact]
