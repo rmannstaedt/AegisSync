@@ -612,7 +612,10 @@ public sealed class SyncDecisionDetailsViewModel
         string reasonText,
         string contextText,
         string sourceText,
-        string targetText)
+        string targetText,
+        string leftMetadataText,
+        string rightMetadataText,
+        string differenceText)
     {
         Title = title;
         DecisionText = decisionText;
@@ -621,6 +624,9 @@ public sealed class SyncDecisionDetailsViewModel
         ContextText = contextText;
         SourceText = sourceText;
         TargetText = targetText;
+        LeftMetadataText = leftMetadataText;
+        RightMetadataText = rightMetadataText;
+        DifferenceText = differenceText;
     }
 
     public string Title { get; }
@@ -630,8 +636,14 @@ public sealed class SyncDecisionDetailsViewModel
     public string ContextText { get; }
     public string SourceText { get; }
     public string TargetText { get; }
+    public string LeftMetadataText { get; }
+    public string RightMetadataText { get; }
+    public string DifferenceText { get; }
     public bool HasSourceTarget =>
         !string.IsNullOrWhiteSpace(SourceText) || !string.IsNullOrWhiteSpace(TargetText);
+    public bool HasMetadata =>
+        !string.IsNullOrWhiteSpace(LeftMetadataText) || !string.IsNullOrWhiteSpace(RightMetadataText);
+    public bool HasDifferenceText => !string.IsNullOrWhiteSpace(DifferenceText);
 
     public static SyncDecisionDetailsViewModel? FromRow(SyncPlanRowViewModel? row)
     {
@@ -650,7 +662,10 @@ public sealed class SyncDecisionDetailsViewModel
                     ? (string.IsNullOrWhiteSpace(action.ParentPath) ? "Root folder" : action.ParentPath)
                     : fileRow.ContainingFolderDisplayName,
                 FormatDecisionPath(action.PlannedLeftFullPath, action.LeftFileExists),
-                FormatDecisionPath(action.PlannedRightFullPath, action.RightFileExists));
+                FormatDecisionPath(action.PlannedRightFullPath, action.RightFileExists),
+                action.LeftMetadataText,
+                action.RightMetadataText,
+                action.DifferenceText);
         }
 
         var title = string.IsNullOrWhiteSpace(row.FolderDisplayName)
@@ -666,6 +681,9 @@ public sealed class SyncDecisionDetailsViewModel
             "Folder-level review",
             row.GroupSummaryText,
             context,
+            "",
+            "",
+            "",
             "",
             "");
     }

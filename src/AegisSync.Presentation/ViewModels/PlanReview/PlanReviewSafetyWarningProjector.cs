@@ -57,7 +57,13 @@ internal static class PlanReviewSafetyWarningProjector
         Type = ParseOrDefault(action.Type, SyncActionType.Report),
         Reason = ParseOrDefault(action.Reason, ActionReason.Different),
         ExpectedSizeBytes = action.ExpectedSizeBytes,
+        ExpectedLastModifiedUtc = action.ExpectedLastModifiedUtc,
+        ExpectedChecksum = action.ExpectedChecksum,
+        ExpectedChecksumAlgorithm = action.ExpectedChecksumAlgorithm,
         ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes,
+        ExpectedDestinationLastModifiedUtc = action.ExpectedDestinationLastModifiedUtc,
+        ExpectedDestinationChecksum = action.ExpectedDestinationChecksum,
+        ExpectedDestinationChecksumAlgorithm = action.ExpectedDestinationChecksumAlgorithm,
         Approval = ParseOrDefault(action.Approval, PlanActionApproval.Process),
         Message = action.Message
     };

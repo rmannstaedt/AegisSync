@@ -302,7 +302,13 @@ public sealed record PlanActionDto(
     long? ExpectedSizeBytes,
     string Approval = "Process",
     long? ExpectedDestinationSizeBytes = null,
-    string? Message = null);
+    string? Message = null,
+    DateTimeOffset? ExpectedLastModifiedUtc = null,
+    string? ExpectedChecksum = null,
+    string? ExpectedChecksumAlgorithm = null,
+    DateTimeOffset? ExpectedDestinationLastModifiedUtc = null,
+    string? ExpectedDestinationChecksum = null,
+    string? ExpectedDestinationChecksumAlgorithm = null);
 
 public sealed record PlanApprovalRequestDto(
     string PlanPath,

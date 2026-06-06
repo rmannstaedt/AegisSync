@@ -64,6 +64,8 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
                     ExpectedChecksumAlgorithm = "SHA-256",
                     ExpectedDestinationSizeBytes = 2048,
                     ExpectedDestinationLastModifiedUtc = new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero),
+                    ExpectedDestinationChecksum = "def456",
+                    ExpectedDestinationChecksumAlgorithm = "SHA-256",
                     Message = "Review message."
                 },
                 new SyncAction
@@ -93,6 +95,8 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Equal("SHA-256", a.ExpectedChecksumAlgorithm);
         Assert.Equal(2048, a.ExpectedDestinationSizeBytes);
         Assert.Equal(new DateTimeOffset(2025, 1, 10, 0, 0, 0, TimeSpan.Zero), a.ExpectedDestinationLastModifiedUtc);
+        Assert.Equal("def456", a.ExpectedDestinationChecksum);
+        Assert.Equal("SHA-256", a.ExpectedDestinationChecksumAlgorithm);
         Assert.Equal("Review message.", a.Message);
 
         var c = read.Actions.Single(x => x.RelativePath.Value == "sub/c.txt");
@@ -102,6 +106,8 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         Assert.Null(c.ExpectedLastModifiedUtc);
         Assert.Null(c.ExpectedChecksum);
         Assert.Null(c.ExpectedChecksumAlgorithm);
+        Assert.Null(c.ExpectedDestinationChecksum);
+        Assert.Null(c.ExpectedDestinationChecksumAlgorithm);
         Assert.Null(c.Message);
     }
 

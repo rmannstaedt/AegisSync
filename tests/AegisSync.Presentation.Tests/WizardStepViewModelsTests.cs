@@ -1582,6 +1582,43 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void PlanReviewStep_DifferentFileRow_ExplainsMetadataDifferences()
+    {
+        var vm = new PlanReviewStepViewModel();
+        var leftModified = new DateTimeOffset(2025, 1, 15, 12, 30, 0, TimeSpan.Zero);
+        var rightModified = new DateTimeOffset(2025, 1, 10, 8, 0, 0, TimeSpan.Zero);
+
+        vm.Load(new PlanResultDto(
+            PlanPath: "p", LeftRoot: @"D:\Source", RightRoot: @"H:\Target",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Fast",
+            TotalActions: 1, CopyNew: 0, CopyOverwrite: 1, Verify: 0, Report: 0,
+            TotalCopyBytes: 1_048_576,
+            Actions:
+            [
+                new PlanActionDto(
+                    "act-0001",
+                    "docs/manual.pdf",
+                    "CopyOverwrite",
+                    "Different",
+                    1_048_576,
+                    ExpectedDestinationSizeBytes: 1_048_576,
+                    ExpectedLastModifiedUtc: leftModified,
+                    ExpectedDestinationLastModifiedUtc: rightModified)
+            ]));
+
+        var file = vm.ReviewRows.OfType<FileSyncRowViewModel>().Single();
+        vm.SelectedReviewRow = file;
+
+        Assert.Contains("Modified time differs", file.Action.ReasonHoverInfoText);
+        Assert.Contains("2025-01-15 12:30:00 UTC", file.Action.ReasonHoverInfoText);
+        Assert.Contains("2025-01-10 08:00:00 UTC", file.Action.ReasonHoverInfoText);
+        Assert.Contains("Hash: not calculated", vm.SelectedDetails!.LeftMetadataText);
+        Assert.Contains("Modified: 2025-01-15 12:30:00 UTC", vm.SelectedDetails.LeftMetadataText);
+        Assert.Contains("Modified: 2025-01-10 08:00:00 UTC", vm.SelectedDetails.RightMetadataText);
+        Assert.Equal("Modified time differs.", vm.SelectedDetails.DifferenceText);
+    }
+
+    [Fact]
     public void PlanReviewStep_Load_ZeroActionPlan_AllowsAdvanceWithoutApproval()
     {
         var vm = new PlanReviewStepViewModel();

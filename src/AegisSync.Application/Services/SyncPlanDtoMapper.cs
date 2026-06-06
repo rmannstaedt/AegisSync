@@ -29,6 +29,12 @@ public static class SyncPlanDtoMapper
                 a.ExpectedSizeBytes,
                 a.Approval.ToString(),
                 a.ExpectedDestinationSizeBytes,
-                a.Message)).ToArray());
+                a.Message,
+                a.ExpectedLastModifiedUtc,
+                a.ExpectedChecksum,
+                a.ExpectedChecksumAlgorithm,
+                a.ExpectedDestinationLastModifiedUtc,
+                a.ExpectedDestinationChecksum,
+                a.ExpectedDestinationChecksumAlgorithm)).ToArray());
     }
 }

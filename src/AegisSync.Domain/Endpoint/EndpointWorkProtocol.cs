@@ -170,6 +170,7 @@ public sealed record EndpointWorkResult
     public long? TotalBytes { get; init; }
     public string? ExpectedChecksum { get; init; }
     public string? ActualChecksum { get; init; }
+    public string? ChecksumAlgorithm { get; init; }
     public long? FinalSizeBytes { get; init; }
 
     public EndpointWorkResult Validate()

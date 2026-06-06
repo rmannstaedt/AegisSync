@@ -206,6 +206,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             TotalBytes = ReadNullableLong(root, "totalBytes"),
             ExpectedChecksum = ReadNullableString(root, "expectedChecksum"),
             ActualChecksum = ReadNullableString(root, "actualChecksum"),
+            ChecksumAlgorithm = ReadNullableString(root, "checksumAlgorithm"),
             FinalSizeBytes = ReadNullableLong(root, "finalSizeBytes")
         }.Validate();
     }
@@ -416,6 +417,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         totalBytes = result.TotalBytes,
         expectedChecksum = result.ExpectedChecksum,
         actualChecksum = result.ActualChecksum,
+        checksumAlgorithm = result.ChecksumAlgorithm,
         finalSizeBytes = result.FinalSizeBytes
     };
 

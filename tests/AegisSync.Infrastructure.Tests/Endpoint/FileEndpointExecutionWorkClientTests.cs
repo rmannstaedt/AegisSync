@@ -91,6 +91,28 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task GetExecutionStatusAsync_SourcePushWithoutPlanChecksumKeepsEffectiveHashAlgorithm()
+    {
+        var client = BuildClient();
+        await client.SubmitSourcePushAsync(SourceRequestWithoutPlanChecksum());
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = EndpointOperationId.Parse("op-source"),
+            EndpointId = EndpointIdentity.Parse("firebird"),
+            Status = EndpointOperationStatus.Succeeded,
+            CompletedAt = Now,
+            ActualChecksum = "actual-hash",
+            FinalSizeBytes = 123
+        }, EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, "op-source"));
+
+        var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-source"));
+
+        Assert.NotNull(status);
+        Assert.Equal("actual-hash", status.ActualChecksum);
+        Assert.Equal("SHA-256", status.ChecksumAlgorithm);
+    }
+
+    [Fact]
     public async Task GetExecutionStatusAsync_RejectsResultForDifferentOperation()
     {
         var client = BuildClient();
@@ -321,6 +343,24 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             Now.AddMinutes(-1),
             "abc",
             "SHA-256"),
+        new EndpointExecutionDispatchPreconditions(true, true, "proof-1"));
+
+    private static EndpointSourcePushRequest SourceRequestWithoutPlanChecksum() => new(
+        EndpointOperationId.Parse("op-source"),
+        EndpointIdentity.Parse("firebird"),
+        EndpointIdentity.Parse("aegis"),
+        "run-1",
+        "act-0001",
+        RelativeFilePath.Parse("file.bin"),
+        @"C:\Left\file.bin",
+        @"H:\.aegissync-staging\file.bin",
+        @"H:\Right\file.bin",
+        FinalizationMode.CreateNew,
+        new EndpointSourcePlanProof(
+            123,
+            Now.AddMinutes(-1),
+            null,
+            null),
         new EndpointExecutionDispatchPreconditions(true, true, "proof-1"));
 
     private static EndpointDestinationVerifyFinalizeRequest DestinationRequest() => new(

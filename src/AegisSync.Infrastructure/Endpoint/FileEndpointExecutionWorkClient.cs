@@ -57,7 +57,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             request.DestinationStagedPayloadPath,
             request.FinalDestinationPath,
             request.PlanProof.ExpectedChecksum,
-            request.PlanProof.ExpectedChecksumAlgorithm,
+            work.ExpectedChecksumAlgorithm,
             request.PlanProof.ExpectedSizeBytes,
             submittedAt);
 
@@ -368,7 +368,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             operation.FinalDestinationPath,
             result.ExpectedChecksum ?? operation.ExpectedChecksum,
             result.ActualChecksum,
-            operation.ExpectedChecksumAlgorithm,
+            result.ChecksumAlgorithm ?? operation.ExpectedChecksumAlgorithm,
             result.FinalSizeBytes ?? operation.ExpectedSizeBytes);
     }
 

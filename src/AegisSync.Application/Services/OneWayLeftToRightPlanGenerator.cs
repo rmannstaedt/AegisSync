@@ -99,7 +99,9 @@ public sealed class OneWayLeftToRightPlanGenerator
             ExpectedChecksum = l.Checksum,
             ExpectedChecksumAlgorithm = l.ChecksumAlgorithm,
             ExpectedDestinationSizeBytes = entry.Right?.SizeBytes,
-            ExpectedDestinationLastModifiedUtc = entry.Right?.LastModifiedUtc
+            ExpectedDestinationLastModifiedUtc = entry.Right?.LastModifiedUtc,
+            ExpectedDestinationChecksum = entry.Right?.Checksum,
+            ExpectedDestinationChecksumAlgorithm = entry.Right?.ChecksumAlgorithm
         };
     }
 

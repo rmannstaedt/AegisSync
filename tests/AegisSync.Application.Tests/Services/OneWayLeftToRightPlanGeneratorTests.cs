@@ -157,6 +157,24 @@ public class OneWayLeftToRightPlanGeneratorTests
     }
 
     [Fact]
+    public void Generate_OneWayLeftToRight_OverwriteAction_CarriesRightSideMetadata()
+    {
+        var leftEntry = Entry("a.txt", 10, T2, checksum: "abc");
+        var rightEntry = Entry("a.txt", 20, T1, checksum: "def");
+        var diff = BuildDiff(CompareMode.Checksum,
+            new DiffEntry(leftEntry.RelativePath, DiffKind.Different, leftEntry, rightEntry));
+
+        var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
+        var action = Assert.Single(plan.Actions);
+
+        Assert.Equal(SyncActionType.CopyOverwrite, action.Type);
+        Assert.Equal(20, action.ExpectedDestinationSizeBytes);
+        Assert.Equal(T1, action.ExpectedDestinationLastModifiedUtc);
+        Assert.Equal("def", action.ExpectedDestinationChecksum);
+        Assert.Equal("SHA-256", action.ExpectedDestinationChecksumAlgorithm);
+    }
+
+    [Fact]
     public void Generate_ActionCarriesReason_AlwaysSet()
     {
         // BR-PLAN-002: every action must include a reason.

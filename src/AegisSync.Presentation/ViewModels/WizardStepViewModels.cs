@@ -1928,6 +1928,12 @@ public partial class PlanActionReviewViewModel : ObservableObject
         Message = action.Message;
         ExpectedSizeBytes = action.ExpectedSizeBytes;
         ExpectedDestinationSizeBytes = action.ExpectedDestinationSizeBytes;
+        ExpectedLastModifiedUtc = action.ExpectedLastModifiedUtc;
+        ExpectedChecksum = action.ExpectedChecksum;
+        ExpectedChecksumAlgorithm = action.ExpectedChecksumAlgorithm;
+        ExpectedDestinationLastModifiedUtc = action.ExpectedDestinationLastModifiedUtc;
+        ExpectedDestinationChecksum = action.ExpectedDestinationChecksum;
+        ExpectedDestinationChecksumAlgorithm = action.ExpectedDestinationChecksumAlgorithm;
         PlanIndex = identity?.PlanIndex ?? 0;
         PlanPath = identity?.PlanPath ?? "";
         FolderPairId = identity?.FolderPairId;
@@ -1946,6 +1952,12 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string? Message { get; }
     public long? ExpectedSizeBytes { get; }
     public long? ExpectedDestinationSizeBytes { get; }
+    public DateTimeOffset? ExpectedLastModifiedUtc { get; }
+    public string? ExpectedChecksum { get; }
+    public string? ExpectedChecksumAlgorithm { get; }
+    public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; }
+    public string? ExpectedDestinationChecksum { get; }
+    public string? ExpectedDestinationChecksumAlgorithm { get; }
     public int PlanIndex { get; }
     public string PlanPath { get; }
     public string? FolderPairId { get; }
@@ -1979,6 +1991,27 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string RightSubtext => BuildSideSubtext(RightDetail, RightSizeBytes);
     public string LeftSizeText => FormatDisplayBytes(LeftSizeBytes);
     public string RightSizeText => FormatDisplayBytes(RightSizeBytes);
+    public DateTimeOffset? LeftLastModifiedUtc => LeftFileExists ? ExpectedLastModifiedUtc : null;
+    public DateTimeOffset? RightLastModifiedUtc => !RightFileExists
+        ? null
+        : !LeftFileExists
+            ? ExpectedLastModifiedUtc
+            : ExpectedDestinationLastModifiedUtc;
+    public string? LeftChecksum => LeftFileExists ? ExpectedChecksum : null;
+    public string? RightChecksum => !RightFileExists
+        ? null
+        : !LeftFileExists
+            ? ExpectedChecksum
+            : ExpectedDestinationChecksum;
+    public string? LeftChecksumAlgorithm => LeftFileExists ? ExpectedChecksumAlgorithm : null;
+    public string? RightChecksumAlgorithm => !RightFileExists
+        ? null
+        : !LeftFileExists
+            ? ExpectedChecksumAlgorithm
+            : ExpectedDestinationChecksumAlgorithm;
+    public string LeftMetadataText => BuildMetadataText(LeftSizeBytes, LeftLastModifiedUtc, LeftChecksum, LeftChecksumAlgorithm);
+    public string RightMetadataText => BuildMetadataText(RightSizeBytes, RightLastModifiedUtc, RightChecksum, RightChecksumAlgorithm);
+    public string DifferenceText => BuildDifferenceText(includeValues: false);
     public string ReasonLabel => ToReasonLabel(Reason);
     public string ReasonHoverInfoText => BuildReasonHoverInfoText();
     public string OperationGlyph => Type switch
@@ -2005,8 +2038,18 @@ public partial class PlanActionReviewViewModel : ObservableObject
             ? (string.IsNullOrWhiteSpace(ParentPath) ? "Root folder" : ParentPath)
             : containingFolderDisplayName;
 
-        var sourceStatus = LeftFileExists ? "" : $"{Environment.NewLine}Source status: not present";
-        var targetStatus = RightFileExists ? "" : $"{Environment.NewLine}Target status: not present";
+        var sourceMetadata = BuildHoverSideDetails(
+            LeftFileExists,
+            LeftMetadataText,
+            "Source");
+        var targetMetadata = BuildHoverSideDetails(
+            RightFileExists,
+            RightMetadataText,
+            "Target");
+        var differences = BuildDifferenceText(includeValues: true);
+        var differenceBlock = string.IsNullOrWhiteSpace(differences)
+            ? ""
+            : $"{Environment.NewLine}{Environment.NewLine}Differences found: {differences}";
 
         return
             $"{FileName}{Environment.NewLine}" +
@@ -2014,8 +2057,9 @@ public partial class PlanActionReviewViewModel : ObservableObject
             $"Decision: {decision}{Environment.NewLine}" +
             $"Planned action: {OperationLabel}{Environment.NewLine}" +
             $"Reason: {ReasonLabel}{Environment.NewLine}{Environment.NewLine}" +
-            $"Source: {PlannedLeftFullPath}{sourceStatus}{Environment.NewLine}" +
-            $"Target: {PlannedRightFullPath}{targetStatus}";
+            $"Source: {PlannedLeftFullPath}{sourceMetadata}{Environment.NewLine}" +
+            $"Target: {PlannedRightFullPath}{targetMetadata}" +
+            differenceBlock;
     }
 
     private string BuildReasonHoverInfoText()
@@ -2027,7 +2071,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
             "OnlyInRight" =>
                 "This file exists on the right/destination side, but no matching file was found on the left/source side.",
             "Different" =>
-                "This file exists on both sides, but the compare step found that the two versions are different.",
+                BuildDifferentReasonExplanation(),
             "Unstable" =>
                 "This file changed while AegisSync was scanning it, so it is not safe to treat the scan result as stable.",
             "NameConflict" =>
@@ -2069,7 +2113,13 @@ public partial class PlanActionReviewViewModel : ObservableObject
             ExpectedSizeBytes,
             Approval,
             ExpectedDestinationSizeBytes,
-            Message);
+            Message,
+            ExpectedLastModifiedUtc,
+            ExpectedChecksum,
+            ExpectedChecksumAlgorithm,
+            ExpectedDestinationLastModifiedUtc,
+            ExpectedDestinationChecksum,
+            ExpectedDestinationChecksumAlgorithm);
 
     public bool IsIncluded
     {
@@ -2161,6 +2211,92 @@ public partial class PlanActionReviewViewModel : ObservableObject
         OnPropertyChanged(nameof(ExecutionStateTone));
         OnPropertyChanged(nameof(ExecutionToolTip));
     }
+
+    private string BuildDifferentReasonExplanation()
+    {
+        var differences = BuildDifferenceText(includeValues: true);
+        return string.IsNullOrWhiteSpace(differences)
+            ? "This file exists on both sides, but the compare step found that the two versions are different. The retained plan does not include enough metadata to name the exact differing field."
+            : $"This file exists on both sides, but the compare step found that the two versions are different. Differences found: {differences}";
+    }
+
+    private string BuildDifferenceText(bool includeValues)
+    {
+        if (!LeftFileExists || !RightFileExists)
+            return "";
+
+        var differences = new List<string>();
+        if (LeftSizeBytes is { } leftSize &&
+            RightSizeBytes is { } rightSize &&
+            leftSize != rightSize)
+        {
+            differences.Add(includeValues
+                ? $"Size differs (left {FormatDisplayBytes(leftSize)}, right {FormatDisplayBytes(rightSize)})"
+                : "Size differs");
+        }
+
+        if (LeftLastModifiedUtc is { } leftModified &&
+            RightLastModifiedUtc is { } rightModified &&
+            leftModified.ToUniversalTime() != rightModified.ToUniversalTime())
+        {
+            differences.Add(includeValues
+                ? $"Modified time differs (left {FormatTimestamp(leftModified)}, right {FormatTimestamp(rightModified)})"
+                : "Modified time differs");
+        }
+
+        if (!string.IsNullOrWhiteSpace(LeftChecksum) &&
+            !string.IsNullOrWhiteSpace(RightChecksum) &&
+            !string.Equals(LeftChecksum, RightChecksum, StringComparison.OrdinalIgnoreCase))
+        {
+            differences.Add(includeValues
+                ? $"Hash differs (left {FormatHash(LeftChecksum)}, right {FormatHash(RightChecksum)})"
+                : "Hash differs");
+        }
+
+        return differences.Count == 0
+            ? ""
+            : $"{string.Join("; ", differences)}.";
+    }
+
+    private static string BuildMetadataText(
+        long? sizeBytes,
+        DateTimeOffset? lastModifiedUtc,
+        string? checksum,
+        string? checksumAlgorithm)
+    {
+        var parts = new List<string>();
+        if (sizeBytes is { } size)
+            parts.Add($"Size: {FormatDisplayBytes(size)}");
+        if (lastModifiedUtc is { } modified)
+            parts.Add($"Modified: {FormatTimestamp(modified)}");
+
+        parts.Add(string.IsNullOrWhiteSpace(checksum)
+            ? "Hash: not calculated"
+            : $"{FormatChecksumAlgorithm(checksumAlgorithm)}: {FormatHash(checksum)}");
+
+        return string.Join("; ", parts);
+    }
+
+    private static string BuildHoverSideDetails(bool exists, string metadataText, string sideLabel)
+    {
+        if (!exists)
+            return $"{Environment.NewLine}{sideLabel} status: not present";
+
+        return string.IsNullOrWhiteSpace(metadataText)
+            ? ""
+            : $"{Environment.NewLine}{metadataText}";
+    }
+
+    private static string FormatTimestamp(DateTimeOffset value) =>
+        value.ToUniversalTime().ToString(
+            "yyyy-MM-dd HH:mm:ss 'UTC'",
+            System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string FormatChecksumAlgorithm(string? algorithm) =>
+        string.IsNullOrWhiteSpace(algorithm) ? "Hash" : algorithm!;
+
+    private static string FormatHash(string value) =>
+        string.IsNullOrWhiteSpace(value) ? "" : value;
 
     private static string GetFileName(string relativePath)
     {

@@ -69,7 +69,10 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
             CompletedAt = Now,
             ManifestPath = @"C:\EndpointJobs\completed\op-1\manifest.jsonl",
             FileCount = 20,
-            TotalBytes = 4096
+            TotalBytes = 4096,
+            ExpectedChecksum = "expected-hash",
+            ActualChecksum = "actual-hash",
+            ChecksumAlgorithm = "SHA-256"
         };
 
         var progressPath = Path.Combine(_dir.Root, EndpointJobLayout.EndpointWorkProgressFileName("op-1"));
@@ -85,6 +88,9 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Assert.Equal(8192, readProgress.TotalBytesExpected);
         Assert.Equal(EndpointOperationStatus.Succeeded, readResult.Status);
         Assert.Equal(20, readResult.FileCount);
+        Assert.Equal("expected-hash", readResult.ExpectedChecksum);
+        Assert.Equal("actual-hash", readResult.ActualChecksum);
+        Assert.Equal("SHA-256", readResult.ChecksumAlgorithm);
     }
 
     [Fact]

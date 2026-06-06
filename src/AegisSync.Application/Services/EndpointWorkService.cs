@@ -401,6 +401,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             cancellationToken: cancellationToken,
             expectedChecksum: request.ExpectedChecksum,
             actualChecksum: copy.Hash,
+            checksumAlgorithm: request.ExpectedChecksumAlgorithm,
             finalSizeBytes: copy.SizeBytes);
         MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
         return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Source payload staged.");
@@ -561,6 +562,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             cancellationToken: cancellationToken,
             expectedChecksum: request.ExpectedChecksum,
             actualChecksum: hash.Hash,
+            checksumAlgorithm: request.ExpectedChecksumAlgorithm,
             finalSizeBytes: stagedMeta.SizeBytes);
         MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
         return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Finalized.");
@@ -691,6 +693,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             cancellationToken: cancellationToken,
             expectedChecksum: request.ExpectedChecksum,
             actualChecksum: actualChecksum,
+            checksumAlgorithm: request.ExpectedChecksumAlgorithm,
             finalSizeBytes: actualSize);
 
         if (movePayload && _fs.FileExists(request.StagedPayloadPath!))
@@ -775,6 +778,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         CancellationToken cancellationToken,
         string? expectedChecksum = null,
         string? actualChecksum = null,
+        string? checksumAlgorithm = null,
         long? finalSizeBytes = null,
         string? manifestPath = null,
         int? fileCount = null,
@@ -798,6 +802,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             TotalBytes = totalBytes,
             ExpectedChecksum = expectedChecksum,
             ActualChecksum = actualChecksum,
+            ChecksumAlgorithm = checksumAlgorithm,
             FinalSizeBytes = finalSizeBytes
         }, path, cancellationToken);
     }
