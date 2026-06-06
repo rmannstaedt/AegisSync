@@ -38,6 +38,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             FolderPairId = ReadNullableString(root, "folderPairId"),
             RootPath = ReadNullableString(root, "rootPath"),
             AllowMissingAsEmpty = ReadNullableBool(root, "allowMissingAsEmpty") ?? false,
+            ComputeHash = ReadNullableBool(root, "computeHash") ?? true,
+            HashRelativePaths = ReadNullableStringArray(root, "hashRelativePaths"),
             SourcePath = ReadNullableString(root, "sourcePath"),
             DestinationPath = ReadNullableString(root, "destinationPath"),
             StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
@@ -299,6 +301,16 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ? el.GetString()
             : null;
 
+    private static IReadOnlyList<string>? ReadNullableStringArray(JsonElement parent, string name)
+    {
+        if (!parent.TryGetProperty(name, out var el) || el.ValueKind == JsonValueKind.Null)
+            return null;
+
+        return el.EnumerateArray()
+            .Select(item => item.GetString() ?? "")
+            .ToArray();
+    }
+
     private static long? ReadNullableLong(JsonElement parent, string name) =>
         parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
             ? el.GetInt64()
@@ -336,6 +348,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         folderPairId = request.FolderPairId,
         rootPath = request.RootPath,
         allowMissingAsEmpty = request.AllowMissingAsEmpty,
+        computeHash = request.ComputeHash,
+        hashRelativePaths = request.HashRelativePaths,
         sourcePath = request.SourcePath,
         destinationPath = request.DestinationPath,
         stagedPayloadPath = request.StagedPayloadPath,

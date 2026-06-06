@@ -36,6 +36,8 @@ public static class EndpointWorkTrustCanonicalizer
         static string Text(string? value) => value ?? "";
         static string Number(long? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
         static string Instant(DateTimeOffset? value) => value?.ToUniversalTime().ToString("O") ?? "";
+        static string StringList(IReadOnlyList<string>? values) =>
+            values is null ? "" : string.Join("\u001F", values);
 
         return string.Join("\n",
             request.SchemaVersion,
@@ -47,6 +49,8 @@ public static class EndpointWorkTrustCanonicalizer
             Text(request.FolderPairId),
             Text(request.RootPath),
             request.AllowMissingAsEmpty ? "true" : "false",
+            request.ComputeHash ? "true" : "false",
+            StringList(request.HashRelativePaths),
             Text(request.SourcePath),
             Text(request.DestinationPath),
             Text(request.StagedPayloadPath),

@@ -26,6 +26,27 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task Request_RoundTripsHashIntentAndRejectsHashIntentTampering()
+    {
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "firebird", "k1", "shared-test-secret");
+        var request = trust.Sign(SampleRequest() with
+        {
+            ComputeHash = false,
+            HashRelativePaths = ["folder/a.txt", "folder/b.txt"]
+        });
+        var path = Path.Combine(_dir.Root, EndpointJobLayout.EndpointWorkRequestFileName(request.OperationId.Value));
+
+        await _store.WriteRequestAsync(request, path);
+        var read = await _store.ReadRequestAsync(path);
+
+        Assert.False(read.ComputeHash);
+        Assert.Equal(["folder/a.txt", "folder/b.txt"], read.HashRelativePaths);
+        Assert.True(trust.Validate(read).IsAuthorized);
+        Assert.False(trust.Validate(read with { ComputeHash = true }).IsAuthorized);
+        Assert.False(trust.Validate(read with { HashRelativePaths = ["folder/a.txt"] }).IsAuthorized);
+    }
+
+    [Fact]
     public async Task ProgressAndResult_RoundTrip()
     {
         var progress = new EndpointWorkProgress
