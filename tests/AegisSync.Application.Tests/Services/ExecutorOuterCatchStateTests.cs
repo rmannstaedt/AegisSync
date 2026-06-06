@@ -29,6 +29,7 @@ public class ExecutorOuterCatchStateTests
             return _inner.CopyWithHashAsync(src, dest, ct, progress);
         }
         public void Move(string a, string b, bool o) => _inner.Move(a, b, o);
+        public void SetLastModifiedUtc(string p, DateTimeOffset m) => _inner.SetLastModifiedUtc(p, m);
         public void Delete(string p) => _inner.Delete(p);
         public void EnsureDirectoryFor(string p) => _inner.EnsureDirectoryFor(p);
         public void EnsureDirectory(string p) => _inner.EnsureDirectory(p);

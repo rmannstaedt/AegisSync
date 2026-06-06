@@ -73,6 +73,7 @@ public class LocalSyncExecutorTests
         await executor.ExecuteAsync(job);
 
         Assert.True(fs.HasFile(@"C:\Right\a.txt"));
+        Assert.Equal(T1, fs.TryGetMetadata(@"C:\Right\a.txt")?.LastModifiedUtc);
         Assert.False(fs.HasFile(@"C:\Right\a.txt.aegissync-part"));
         // BR-FILE-001: left is unchanged.
         Assert.Equal(bytes, fs.GetContent(@"C:\Left\a.txt"));

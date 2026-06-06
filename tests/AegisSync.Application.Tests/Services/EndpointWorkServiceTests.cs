@@ -289,7 +289,8 @@ public sealed class EndpointWorkServiceTests
         {
             StagedPayloadPath = staged,
             ExpectedSizeBytes = 7,
-            ExpectedChecksum = "abc"
+            ExpectedChecksum = "abc",
+            ExpectedLastModifiedUtc = Now.AddHours(-4)
         }));
         var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
 
@@ -298,6 +299,7 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
         Assert.False(fs.HasFile(staged));
         Assert.Equal("payload"u8.ToArray(), fs.GetContent(@"H:\Right\file.bin"));
+        Assert.Equal(Now.AddHours(-4), fs.TryGetMetadata(@"H:\Right\file.bin")?.LastModifiedUtc);
         Assert.Equal(
             EndpointOperationStatus.Succeeded,
             artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-dest-success")).Status);
@@ -655,6 +657,7 @@ public sealed class EndpointWorkServiceTests
         DestinationPath = @"H:\Right\file.bin",
         StagedPayloadPath = DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin") + @"\incoming\file.bin",
         ExpectedSizeBytes = 7,
+        ExpectedLastModifiedUtc = Now,
         ExpectedChecksum = "abc",
         ExpectedChecksumAlgorithm = "SHA-256",
         RequestedAt = Now,

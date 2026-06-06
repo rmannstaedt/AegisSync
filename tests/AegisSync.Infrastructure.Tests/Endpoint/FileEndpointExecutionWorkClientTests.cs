@@ -375,7 +375,8 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         123,
         "abc",
         "SHA-256",
-        FinalizationMode.CreateNew);
+        FinalizationMode.CreateNew,
+        ExpectedLastModifiedUtc: Now.AddMinutes(-1));
 
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {

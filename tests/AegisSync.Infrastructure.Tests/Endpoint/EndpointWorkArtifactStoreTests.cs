@@ -226,6 +226,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         DestinationPath = @"D:\Target\file.bin",
         StagedPayloadPath = @"D:\.aegissync-staging\file.bin",
         ExpectedSizeBytes = 12,
+        ExpectedLastModifiedUtc = Now,
         ExpectedChecksum = "abc",
         FinalizationMode = FinalizationMode.Overwrite,
         ExpectedDestinationSizeBytes = 11,

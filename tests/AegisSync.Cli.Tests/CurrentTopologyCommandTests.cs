@@ -143,6 +143,8 @@ public sealed class CurrentTopologyCommandTests
             IProgress<CopyProgress>? progress = null) =>
             throw new NotSupportedException();
         public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
+        public void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc) =>
+            throw new NotSupportedException();
         public void Delete(string absolutePath) => throw new NotSupportedException();
         public void EnsureDirectoryFor(string filePath) => throw new NotSupportedException();
         public void EnsureDirectory(string directoryPath) => throw new NotSupportedException();

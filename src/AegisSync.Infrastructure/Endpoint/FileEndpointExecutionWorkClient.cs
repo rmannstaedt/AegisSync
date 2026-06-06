@@ -84,6 +84,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             DestinationPath = request.FinalDestinationPath,
             StagedPayloadPath = request.StagedPayloadPath,
             ExpectedSizeBytes = request.ExpectedSizeBytes,
+            ExpectedLastModifiedUtc = request.ExpectedLastModifiedUtc,
             ExpectedChecksum = request.ExpectedChecksum,
             ExpectedChecksumAlgorithm = request.ExpectedChecksumAlgorithm,
             FinalizationMode = request.FinalizationMode,

@@ -550,6 +550,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             request.StagedPayloadPath!,
             request.DestinationPath!,
             overwrite: request.FinalizationMode == FinalizationMode.Overwrite);
+        _fs.SetLastModifiedUtc(request.DestinationPath!, request.ExpectedLastModifiedUtc!.Value);
 
         await RecordResultAsync(
             endpointJobsFolder,

@@ -64,6 +64,8 @@ public sealed record EndpointWorkRequest
                 ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksum);
+                if (ExpectedLastModifiedUtc is null)
+                    throw new ArgumentException("ExpectedLastModifiedUtc is required for destination finalization.", nameof(ExpectedLastModifiedUtc));
                 if (ExpectedSizeBytes is null or < 0)
                     throw new ArgumentException("ExpectedSizeBytes is required for destination verification.", nameof(ExpectedSizeBytes));
                 if (FinalizationMode is null)

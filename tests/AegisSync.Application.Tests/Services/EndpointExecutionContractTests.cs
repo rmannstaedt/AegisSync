@@ -177,7 +177,8 @@ public sealed class EndpointExecutionContractTests
         ExpectedSizeBytes: 100,
         ExpectedChecksum: "abc123",
         ExpectedChecksumAlgorithm: "SHA-256",
-        FinalizationMode: FinalizationMode.CreateNew);
+        FinalizationMode: FinalizationMode.CreateNew,
+        ExpectedLastModifiedUtc: PlannedAt);
 
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {

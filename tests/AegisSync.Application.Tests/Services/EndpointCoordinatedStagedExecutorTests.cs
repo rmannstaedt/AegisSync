@@ -29,6 +29,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var destinationPath = Path.Combine(RightRoot, "file.bin");
         Assert.True(fs.HasFile(destinationPath));
         Assert.Equal(bytes, fs.GetContent(destinationPath));
+        Assert.Equal(PlannedAt, fs.TryGetMetadata(destinationPath)?.LastModifiedUtc);
 
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
         Assert.Equal(ActionState.Finalized, Assert.Single(states).State);

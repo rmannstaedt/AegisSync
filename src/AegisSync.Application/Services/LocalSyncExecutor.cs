@@ -180,6 +180,7 @@ public sealed class LocalSyncExecutor
 
         var overwrite = action.Type == SyncActionType.CopyOverwrite;
         _fs.Move(stagingPath, destinationPath, overwrite);
+        _fs.SetLastModifiedUtc(destinationPath, action.ExpectedLastModifiedUtc!.Value);
 
         await EmitAndTrackAsync(job, action, ActionState.Finalizing, ActionState.Finalized,
             $"Finalized; hash={stagedHash.Hash}.",

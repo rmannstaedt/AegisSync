@@ -94,7 +94,8 @@ public sealed record EndpointDestinationVerifyFinalizeRequest(
     string ExpectedChecksumAlgorithm,
     FinalizationMode FinalizationMode,
     long? ExpectedDestinationSizeBytes = null,
-    DateTimeOffset? ExpectedDestinationLastModifiedUtc = null)
+    DateTimeOffset? ExpectedDestinationLastModifiedUtc = null,
+    DateTimeOffset? ExpectedLastModifiedUtc = null)
 {
     public EndpointOperationKind OperationKind => EndpointOperationKind.DestinationVerifyFinalize;
 
@@ -116,6 +117,10 @@ public sealed record EndpointDestinationVerifyFinalizeRequest(
                 nameof(ExpectedSizeBytes),
                 ExpectedSizeBytes,
                 "Expected staged payload size cannot be negative.");
+        if (ExpectedLastModifiedUtc is null)
+            throw new ArgumentException(
+                "Expected source modified timestamp is required for destination finalization.",
+                nameof(ExpectedLastModifiedUtc));
 
         return this;
     }

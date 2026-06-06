@@ -14,6 +14,7 @@ public interface IFileSystem
         CancellationToken cancellationToken = default,
         IProgress<CopyProgress>? progress = null);
     void Move(string fromPath, string toPath, bool overwrite);
+    void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc);
     void Delete(string absolutePath);
     void EnsureDirectoryFor(string filePath);
     void EnsureDirectory(string directoryPath);

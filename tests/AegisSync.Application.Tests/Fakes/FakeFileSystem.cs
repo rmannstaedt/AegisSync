@@ -105,6 +105,16 @@ public sealed class FakeFileSystem : IFileSystem
         }
     }
 
+    public void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc)
+    {
+        lock (_lock)
+        {
+            if (!_files.TryGetValue(absolutePath, out var f))
+                throw new FileNotFoundException(absolutePath);
+            f.Mtime = lastModifiedUtc;
+        }
+    }
+
     public void Delete(string absolutePath)
     {
         lock (_lock) _files.Remove(absolutePath);

@@ -323,7 +323,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             checksumAlgorithm,
             finalizationMode,
             action.ExpectedDestinationSizeBytes,
-            action.ExpectedDestinationLastModifiedUtc);
+            action.ExpectedDestinationLastModifiedUtc,
+            action.ExpectedLastModifiedUtc.Value);
 
         await _endpointClient.SubmitDestinationVerifyFinalizeAsync(destinationRequest, cancellationToken);
         EndpointExecutionStatusSnapshot? destinationStatus;

@@ -249,6 +249,7 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
             request.StagedPayloadPath,
             request.FinalDestinationPath,
             overwrite: request.FinalizationMode == FinalizationMode.Overwrite);
+        _fs.SetLastModifiedUtc(request.FinalDestinationPath, request.ExpectedLastModifiedUtc!.Value);
 
         _statuses[request.OperationId] = new EndpointExecutionStatusSnapshot(
             request.OperationId,

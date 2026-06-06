@@ -68,6 +68,11 @@ public sealed class SystemFileSystem : IFileSystem
         File.Move(fromPath, toPath, overwrite);
     }
 
+    public void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc)
+    {
+        File.SetLastWriteTimeUtc(absolutePath, lastModifiedUtc.UtcDateTime);
+    }
+
     public void Delete(string absolutePath)
     {
         if (File.Exists(absolutePath))
