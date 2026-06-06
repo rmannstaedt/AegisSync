@@ -74,7 +74,7 @@ public sealed class RunPreparationDirector
         var scratch = workspace.ResolveScratchFolder();
         _fileSystem.EnsureDirectory(scratch);
 
-        var endpointRequests = BuildEndpointRequests(runId, pairs, scratch, hash: false);
+        var endpointRequests = BuildEndpointRequests(runId, "metadata", pairs, scratch, hash: false);
         var snapshot = new SnapshotTracker(runId, pairs.Length, _clock.UtcNow, endpointRequests);
         progress?.Report(snapshot.Build("Running"));
 
@@ -288,6 +288,7 @@ public sealed class RunPreparationDirector
 
         return BuildEndpointRequests(
             runId,
+            "selective-hash",
             roots,
             scratch,
             hash: false);
@@ -381,6 +382,7 @@ public sealed class RunPreparationDirector
 
     private IReadOnlyList<EndpointRunPreparationRequest> BuildEndpointRequests(
         string runId,
+        string phase,
         IReadOnlyList<FolderPair> pairs,
         string scratch,
         bool hash)
@@ -393,11 +395,12 @@ public sealed class RunPreparationDirector
             })
             .ToArray();
 
-        return BuildEndpointRequests(runId, roots, scratch, hash);
+        return BuildEndpointRequests(runId, phase, roots, scratch, hash);
     }
 
     private IReadOnlyList<EndpointRunPreparationRequest> BuildEndpointRequests(
         string runId,
+        string phase,
         IReadOnlyList<EndpointHashRootSelection> roots,
         string scratch,
         bool hash)
@@ -414,13 +417,14 @@ public sealed class RunPreparationDirector
             StringComparer.Ordinal);
 
         return leftGroups
-            .Select(group => BuildEndpointRequest(runId, group.Key, EndpointSide.Left, group, scratch, hash))
-            .Concat(rightGroups.Select(group => BuildEndpointRequest(runId, group.Key, EndpointSide.Right, group, scratch, hash)))
+            .Select(group => BuildEndpointRequest(runId, phase, group.Key, EndpointSide.Left, group, scratch, hash))
+            .Concat(rightGroups.Select(group => BuildEndpointRequest(runId, phase, group.Key, EndpointSide.Right, group, scratch, hash)))
             .ToArray();
     }
 
     private EndpointRunPreparationRequest BuildEndpointRequest(
         string runId,
+        string phase,
         string endpointId,
         EndpointSide side,
         IEnumerable<EndpointHashRootSelection> rootsToPrepare,
@@ -428,7 +432,7 @@ public sealed class RunPreparationDirector
         bool hash)
     {
         var operationId = EndpointOperationId.Parse(
-            $"prep-{runId}-{endpointId}-{side.ToString().ToLowerInvariant()}");
+            $"prep-{runId}-{phase}-{endpointId}-{side.ToString().ToLowerInvariant()}");
         var identity = EndpointIdentity.Parse(endpointId);
         var roots = rootsToPrepare
             .Select(root => new EndpointPreparationRoot(

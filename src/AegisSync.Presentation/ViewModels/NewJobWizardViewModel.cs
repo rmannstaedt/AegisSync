@@ -117,8 +117,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         : $"Run: {JobName}";
 
     public string PlanReviewTitle => string.IsNullOrWhiteSpace(JobName)
-        ? "Step 2 - Plan review"
-        : $"Step 2 - Plan review: {JobName}";
+        ? "Review"
+        : $"Review: {JobName}";
 
     public string RunProgressTitle => string.IsNullOrWhiteSpace(JobName)
         ? RunDetails.IsDeepVerification ? "Step 3 - Deep verify" : "Step 3 - Run"

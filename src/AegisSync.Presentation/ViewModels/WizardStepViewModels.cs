@@ -470,8 +470,10 @@ public partial class PreflightStepViewModel : ObservableObject
 
 public partial class CompareStepViewModel : ObservableObject
 {
-    private const double SpeedSampleRetentionSeconds = 10;
-    private const double MinimumRollingSpeedSampleSeconds = 2;
+    private const double SpeedSampleRetentionSeconds = 60;
+    private const double MinimumRollingSpeedWindowSeconds = 10;
+    private const double MaximumRollingSpeedWindowSeconds = 60;
+    private const double RollingSpeedRecalculationSeconds = 5;
     private static readonly TimeSpan ProgressRenderInterval = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan TextRenderInterval = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan MinimumIndeterminateProgressDuration = TimeSpan.FromSeconds(2);
@@ -486,6 +488,11 @@ public partial class CompareStepViewModel : ObservableObject
     private DateTimeOffset? _lastProgressRenderAt;
     private DateTimeOffset? _lastTextRenderAt;
     private DateTimeOffset? _indeterminateProgressStartedAt;
+    private long? _lastLiveProgressBytesProcessed;
+    private long? _lastLiveProgressTotalBytes;
+    private double? _lastRollingBytesPerSecond;
+    private int? _lastRollingAverageWindowSeconds;
+    private DateTimeOffset? _lastRollingSpeedCalculatedAt;
     private long _runPreparationSessionId;
 
     private readonly record struct ProgressSample(DateTimeOffset RecordedAt, long BytesProcessed);
@@ -883,7 +890,16 @@ public partial class CompareStepViewModel : ObservableObject
             if (BuildDiscoveredTotalStatusLine(progress) is { } discoveredTotalStatus)
                 statusLines.Add(discoveredTotalStatus);
             statusLines.Add($"Errors: {progress.ErrorCount:N0}");
-            statusLines.Add(endpointStatusText ?? BuildEtaStatusLine(etaText));
+            if (endpointStatusText is not null)
+            {
+                statusLines.Add(endpointStatusText);
+                if (HasCalculatedEta(etaText))
+                    statusLines.Add(BuildEtaStatusLine(etaText));
+            }
+            else
+            {
+                statusLines.Add(BuildEtaStatusLine(etaText));
+            }
             StatusMessage = string.Join(Environment.NewLine, statusLines);
             SetHasShownLiveProgressDetails(true);
         }
@@ -901,7 +917,7 @@ public partial class CompareStepViewModel : ObservableObject
         }
     }
 
-    private static string? BuildActivitySummary(double? rollingBytesPerSecond)
+    private string? BuildActivitySummary(double? rollingBytesPerSecond)
     {
         var speedText = BuildSpeedText(rollingBytesPerSecond);
         return string.IsNullOrWhiteSpace(speedText) ? null : speedText;
@@ -944,12 +960,17 @@ public partial class CompareStepViewModel : ObservableObject
         return string.Join(Environment.NewLine, statusLines);
     }
 
-    private static string? BuildSpeedText(double? bytesPerSecond)
+    private string? BuildSpeedText(double? bytesPerSecond)
     {
         if (bytesPerSecond is null or <= 0)
             return null;
 
-        return $"Preparation speed: {FormatBytes((long)bytesPerSecond.Value)}/s recent average";
+        var windowText = _lastRollingAverageWindowSeconds is >= 60
+            ? "1-minute average"
+            : _lastRollingAverageWindowSeconds is { } seconds
+                ? $"{seconds}-sec average"
+                : "recent average";
+        return $"Preparation speed: {FormatBytes((long)bytesPerSecond.Value)}/s {windowText}";
     }
 
     private static bool HasKnownPreparationWorkload(WizardTaskProgressDto progress) =>
@@ -993,6 +1014,9 @@ public partial class CompareStepViewModel : ObservableObject
             ? "ETA: estimating"
             : $"ETA: ~{etaText[aboutPrefix.Length..]}";
     }
+
+    private static bool HasCalculatedEta(string? etaText) =>
+        etaText?.StartsWith("ETA for discovered preparation work: about ", StringComparison.Ordinal) == true;
 
     private static bool IsEarlyRunPreparationStage(string? stage) =>
         string.Equals(stage, "Preparing run...", StringComparison.OrdinalIgnoreCase) ||
@@ -1058,7 +1082,18 @@ public partial class CompareStepViewModel : ObservableObject
         DateTimeOffset now)
     {
         if (progress.BytesProcessed <= 0)
-            return null;
+            return _lastRollingBytesPerSecond;
+
+        var resetSamples = _progressSamples.Count > 0 &&
+            (now < _progressSamples.Last().RecordedAt ||
+             progress.BytesProcessed < _progressSamples.Last().BytesProcessed);
+        if (resetSamples)
+        {
+            _progressSamples.Clear();
+            _lastRollingBytesPerSecond = null;
+            _lastRollingAverageWindowSeconds = null;
+            _lastRollingSpeedCalculatedAt = null;
+        }
 
         if (_progressSamples.Count == 0 ||
             progress.BytesProcessed >= _progressSamples.Last().BytesProcessed)
@@ -1068,6 +1103,9 @@ public partial class CompareStepViewModel : ObservableObject
         else
         {
             _progressSamples.Clear();
+            _lastRollingBytesPerSecond = null;
+            _lastRollingAverageWindowSeconds = null;
+            _lastRollingSpeedCalculatedAt = null;
             _progressSamples.Enqueue(new ProgressSample(now, progress.BytesProcessed));
         }
 
@@ -1078,13 +1116,28 @@ public partial class CompareStepViewModel : ObservableObject
         }
 
         if (_progressSamples.Count < 2)
-            return null;
+            return _lastRollingBytesPerSecond;
 
         var last = _progressSamples.Last();
+        var observedWindowSeconds = Math.Max(0, (last.RecordedAt - _progressSamples.Peek().RecordedAt).TotalSeconds);
+        if (observedWindowSeconds < MinimumRollingSpeedWindowSeconds)
+            return _lastRollingBytesPerSecond;
+
+        if (_lastRollingSpeedCalculatedAt is { } calculatedAt &&
+            (now - calculatedAt).TotalSeconds < RollingSpeedRecalculationSeconds)
+        {
+            return _lastRollingBytesPerSecond;
+        }
+
+        var targetWindowSeconds = Math.Min(
+            MaximumRollingSpeedWindowSeconds,
+            Math.Max(
+                MinimumRollingSpeedWindowSeconds,
+                Math.Floor(observedWindowSeconds / RollingSpeedRecalculationSeconds) * RollingSpeedRecalculationSeconds));
         ProgressSample? reference = null;
         foreach (var sample in _progressSamples.Reverse())
         {
-            if ((last.RecordedAt - sample.RecordedAt).TotalSeconds >= MinimumRollingSpeedSampleSeconds)
+            if ((last.RecordedAt - sample.RecordedAt).TotalSeconds >= targetWindowSeconds)
             {
                 reference = sample;
                 break;
@@ -1092,11 +1145,17 @@ public partial class CompareStepViewModel : ObservableObject
         }
 
         if (reference is not { } first)
-            return null;
+            return _lastRollingBytesPerSecond;
 
         var sampleSeconds = (last.RecordedAt - first.RecordedAt).TotalSeconds;
         var sampleBytes = last.BytesProcessed - first.BytesProcessed;
-        return sampleBytes > 0 ? sampleBytes / sampleSeconds : null;
+        if (sampleBytes <= 0)
+            return _lastRollingBytesPerSecond;
+
+        _lastRollingBytesPerSecond = sampleBytes / sampleSeconds;
+        _lastRollingAverageWindowSeconds = (int)Math.Round(Math.Min(MaximumRollingSpeedWindowSeconds, sampleSeconds));
+        _lastRollingSpeedCalculatedAt = now;
+        return _lastRollingBytesPerSecond;
     }
 
     private void UpdateLiveProgress(
@@ -1143,16 +1202,25 @@ public partial class CompareStepViewModel : ObservableObject
             value = 99;
 
         var clampedValue = Math.Clamp(value, 0, 100);
-        if (HasShownLiveProgressDetails && clampedValue < LiveProgressValue)
+        var totalExpandedWithForwardProgress =
+            _lastLiveProgressTotalBytes is { } lastTotalBytes &&
+            _lastLiveProgressBytesProcessed is { } lastBytesProcessed &&
+            totalBytes > lastTotalBytes &&
+            progress.BytesProcessed >= lastBytesProcessed;
+        if (HasShownLiveProgressDetails && clampedValue < LiveProgressValue && !totalExpandedWithForwardProgress)
             clampedValue = LiveProgressValue;
 
         LiveProgressValue = clampedValue;
         IsLiveProgressIndeterminate = false;
+        _lastLiveProgressBytesProcessed = progress.BytesProcessed;
+        _lastLiveProgressTotalBytes = totalBytes;
     }
 
     private void ResetDeterminateProgressTarget()
     {
         _indeterminateProgressStartedAt = null;
+        _lastLiveProgressBytesProcessed = null;
+        _lastLiveProgressTotalBytes = null;
         LiveProgressValue = 0;
         IsLiveProgressIndeterminate = false;
     }
@@ -1191,6 +1259,11 @@ public partial class CompareStepViewModel : ObservableObject
         _lastProgressRenderAt = null;
         _lastTextRenderAt = null;
         _indeterminateProgressStartedAt = null;
+        _lastLiveProgressBytesProcessed = null;
+        _lastLiveProgressTotalBytes = null;
+        _lastRollingBytesPerSecond = null;
+        _lastRollingAverageWindowSeconds = null;
+        _lastRollingSpeedCalculatedAt = null;
         LiveProgressValue = 0;
         IsLiveProgressIndeterminate = false;
     }

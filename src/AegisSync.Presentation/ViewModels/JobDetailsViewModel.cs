@@ -381,7 +381,7 @@ public partial class JobDetailsViewModel : ObservableObject
         : Status is { } status && JobStatuses.IsTerminal(status.Status)
         ? ""
         : Events.LastOrDefault() is { } latest
-        ? $"Latest: #{latest.Index:N0} {DisplayEventSubject(latest)} {DisplayState(latest.ToState)} - {DisplayMessage(latest.ToState, latest.Message)}"
+        ? $"Latest: {DisplayEventSubject(latest)} {DisplayState(latest.ToState)} - {DisplayMessage(latest.ToState, latest.Message)}"
         : IsGroup
             ? "Latest: waiting for job activity..."
             : RunId is null

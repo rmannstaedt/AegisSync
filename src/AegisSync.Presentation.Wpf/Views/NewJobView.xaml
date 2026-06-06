@@ -193,11 +193,24 @@
                     <Setter Property="Background" Value="#F6F8FA" />
                     <Setter Property="FontWeight" Value="SemiBold" />
                 </DataTrigger>
-                <DataTrigger Binding="{Binding IsIncluded}" Value="False">
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsFolderTreeHeader}" Value="False" />
+                        <Condition Binding="{Binding IsIncluded}" Value="False" />
+                    </MultiDataTrigger.Conditions>
                     <Setter Property="Opacity" Value="0.52" />
                     <Setter Property="Foreground" Value="#6E7781" />
                     <Setter Property="Background" Value="#F6F8FA" />
-                </DataTrigger>
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsFolderTreeHeader}" Value="True" />
+                        <Condition Binding="{Binding IsSkipped}" Value="True" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Opacity" Value="0.52" />
+                    <Setter Property="Foreground" Value="#6E7781" />
+                    <Setter Property="Background" Value="#F6F8FA" />
+                </MultiDataTrigger>
             </Style.Triggers>
         </Style>
 
@@ -308,7 +321,7 @@
                         <RowDefinition Height="*" MinHeight="90" />
                     </Grid.RowDefinitions>
 
-                    <TextBlock Grid.Row="0" Text="Step 1 — Prepare run" FontWeight="Bold" Margin="0,0,0,10" />
+                    <TextBlock Grid.Row="0" Text="Prepare run" FontWeight="Bold" Margin="0,0,0,10" />
 
                     <GroupBox Grid.Row="1" Header="Preflight checks" Margin="0,0,0,12">
                         <GroupBox.Style>
@@ -428,7 +441,7 @@
                         </Grid>
                     </GroupBox>
 
-                    <GroupBox Grid.Row="2" Header="Build review plan" Margin="0,0,0,12" MinHeight="252">
+                    <GroupBox Grid.Row="2" Header="Build plan" Margin="0,0,0,12" MinHeight="252">
                         <GroupBox.Style>
                             <Style TargetType="GroupBox">
                                 <Setter Property="Visibility" Value="Collapsed" />

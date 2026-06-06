@@ -771,7 +771,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Empty(client.SaveProfileCalls);
         Assert.Equal("Backup", vm.JobName);
         Assert.Equal("Run: Backup", vm.PageTitle);
-        Assert.Equal("Step 2 - Plan review: Backup", vm.PlanReviewTitle);
+        Assert.Equal("Review: Backup", vm.PlanReviewTitle);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
     }
@@ -1168,7 +1168,7 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.Equal("Backup", vm.JobName);
-        Assert.Equal("Step 2 - Plan review: Backup", vm.PlanReviewTitle);
+        Assert.Equal("Review: Backup", vm.PlanReviewTitle);
         Assert.True(vm.PlanReviewStep.HasPlan);
         Assert.Single(vm.PlanReviewStep.Actions);
         Assert.Equal("Photos", vm.CurrentPairLabel);

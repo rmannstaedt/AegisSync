@@ -62,7 +62,7 @@ public sealed class JobDetailsViewModelTests
         Assert.Single(vm.LiveFileEvents);
 
         client.EventsByRun["run-1"].Add(
-            new ActionEventDto(1, "act-0001", Now, ActionState.CopyingToStaging, ActionState.Finalized, "b"));
+            new ActionEventDto(987, "act-0001", Now, ActionState.CopyingToStaging, ActionState.Finalized, "b"));
 
         await vm.RefreshAsync();
         Assert.Equal(2, vm.Events.Count);
@@ -70,6 +70,7 @@ public sealed class JobDetailsViewModelTests
         Assert.Equal(ActionState.Finalized, vm.LiveFileEvents[0].ToState);
         Assert.Equal("b", vm.LiveFileEvents[0].Message);
         Assert.Contains("Done", vm.LatestActivityText);
+        Assert.DoesNotContain("#987", vm.LatestActivityText);
     }
 
     [Fact]

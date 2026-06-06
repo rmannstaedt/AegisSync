@@ -32,7 +32,7 @@ public sealed class WizardStepViewModelsTests
             vm,
             task.Progress with { BytesProcessed = 10 * 1024 * 1024 },
             startedAt,
-            DateTimeOffset.UtcNow - TimeSpan.FromSeconds(2));
+            startedAt);
         InvokeUpdateFromTask(vm, task, "Scanning right side...");
 
         Assert.Contains("Preparation speed:", vm.ActivitySummaryText);
@@ -165,6 +165,11 @@ public sealed class WizardStepViewModelsTests
                         BytesDiscovered: 15L * 1024 * 1024 * 1024)
                 ]));
 
+        InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 20L * 1024 * 1024 * 1024 },
+            startedAt,
+            startedAt);
         InvokeUpdateFromTask(vm, task, "Preparing run...");
 
         Assert.Contains("Read: 24 GB of 28 GB", vm.StatusMessage);
@@ -172,6 +177,7 @@ public sealed class WizardStepViewModelsTests
         Assert.Contains("Endpoints:", vm.StatusMessage);
         Assert.Contains("- firebird (Left): 2 files, 13 GB total; read 12 GB", vm.StatusMessage);
         Assert.Contains("- aegis (Right): 2 files, 15 GB total; read 12 GB", vm.StatusMessage);
+        Assert.Contains("ETA: ~", vm.StatusMessage);
         Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
     }
 
@@ -422,12 +428,11 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
-    public void CompareStep_LiveScanProgress_SpeedUsesRecentDeltaNotStartupAverage()
+    public void CompareStep_LiveScanProgress_SpeedStartsAfterTenSecondsAndRecalculatesEveryFiveSeconds()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.Parse("2026-06-03T12:00:00Z");
-        var firstSampleAt = startedAt + TimeSpan.FromSeconds(10);
-        var secondSampleAt = firstSampleAt + TimeSpan.FromSeconds(2);
+        const long mib = 1024L * 1024;
         var task = new WizardTaskDto(
             TaskId: "scan-1",
             Kind: "RunPreparation",
@@ -441,28 +446,49 @@ public sealed class WizardStepViewModelsTests
                 ErrorCount: 0,
                 BytesProcessed: 100 * 1024 * 1024,
                 CurrentPath: "large.bin",
-                CurrentItemBytesProcessed: 100 * 1024 * 1024,
-                CurrentItemTotalBytes: 500 * 1024 * 1024,
-                TotalBytesExpected: 1_000 * 1024 * 1024,
+                CurrentItemBytesProcessed: 100 * mib,
+                CurrentItemTotalBytes: 500 * mib,
+                TotalBytesExpected: 1_000 * mib,
                 TotalFilesExpected: 2),
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
 
-        var firstSpeed = InvokeRecordProgressSample(vm, task.Progress, startedAt, firstSampleAt);
-        var secondProgress = task.Progress with { BytesProcessed = 300 * 1024 * 1024 };
-        var secondSpeed = InvokeRecordProgressSample(vm, secondProgress, startedAt, secondSampleAt);
+        var firstSpeed = InvokeRecordProgressSample(vm, task.Progress, startedAt, startedAt);
+        var earlySpeed = InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 900 * mib },
+            startedAt,
+            startedAt + TimeSpan.FromSeconds(9));
+        var firstAverage = InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 1_100 * mib },
+            startedAt,
+            startedAt + TimeSpan.FromSeconds(10));
+        var heldAverage = InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 2_100 * mib },
+            startedAt,
+            startedAt + TimeSpan.FromSeconds(12));
+        var expandedWindowAverage = InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 3_100 * mib },
+            startedAt,
+            startedAt + TimeSpan.FromSeconds(15));
 
         Assert.Null(firstSpeed);
-        Assert.Equal(100 * 1024 * 1024, secondSpeed!.Value, precision: 0);
+        Assert.Null(earlySpeed);
+        Assert.Equal(100 * mib, firstAverage!.Value, precision: 0);
+        Assert.Equal(firstAverage.Value, heldAverage!.Value, precision: 0);
+        Assert.Equal(200 * mib, expandedWindowAverage!.Value, precision: 0);
     }
 
     [Fact]
-    public void CompareStep_LiveScanProgress_SpeedDoesNotRampFromOldSlowSamples()
+    public void CompareStep_LiveScanProgress_SpeedStartsAfterTenObservedSecondsWhenFirstSampleIsLate()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.Parse("2026-06-03T12:00:00Z");
-        var firstSampleAt = startedAt + TimeSpan.FromSeconds(10);
+        const long mib = 1024L * 1024;
         var task = new WizardTaskDto(
             TaskId: "scan-1",
             Kind: "RunPreparation",
@@ -474,29 +500,75 @@ public sealed class WizardStepViewModelsTests
                 "Scanning...",
                 FilesProcessed: 0,
                 ErrorCount: 0,
-                BytesProcessed: 100 * 1024 * 1024,
+                BytesProcessed: 10_000 * mib,
+                CurrentPath: null,
+                TotalBytesExpected: 28_000 * mib,
+                TotalFilesExpected: 414),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+
+        var firstSpeed = InvokeRecordProgressSample(
+            vm,
+            task.Progress,
+            startedAt,
+            startedAt + TimeSpan.FromSeconds(20));
+        var observedTenSecondAverage = InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 20_000 * mib },
+            startedAt,
+            startedAt + TimeSpan.FromSeconds(30));
+
+        Assert.Null(firstSpeed);
+        Assert.Equal(1_000 * mib, observedTenSecondAverage!.Value, precision: 0);
+    }
+
+    [Fact]
+    public void CompareStep_LiveScanProgress_SpeedUsesRollingMinuteAfterWarmup()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.Parse("2026-06-03T12:00:00Z");
+        const long mib = 1024L * 1024;
+        var task = new WizardTaskDto(
+            TaskId: "scan-1",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Scanning...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 100 * mib,
                 CurrentPath: "large.bin",
-                CurrentItemBytesProcessed: 100 * 1024 * 1024,
-                CurrentItemTotalBytes: 2_000 * 1024 * 1024,
-                TotalBytesExpected: 4_000L * 1024 * 1024,
+                CurrentItemBytesProcessed: 100 * mib,
+                CurrentItemTotalBytes: 2_000 * mib,
+                TotalBytesExpected: 4_000 * mib,
                 TotalFilesExpected: 2),
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null);
 
-        _ = InvokeRecordProgressSample(vm, task.Progress, startedAt, firstSampleAt);
+        _ = InvokeRecordProgressSample(vm, task.Progress, startedAt, startedAt);
         _ = InvokeRecordProgressSample(
             vm,
-            task.Progress with { BytesProcessed = 500 * 1024 * 1024 },
+            task.Progress with { BytesProcessed = 600 * mib },
             startedAt,
-            firstSampleAt + TimeSpan.FromSeconds(2));
-        var recoveredSpeed = InvokeRecordProgressSample(
+            startedAt + TimeSpan.FromSeconds(5));
+        var minuteAverage = InvokeRecordProgressSample(
             vm,
-            task.Progress with { BytesProcessed = 1_300 * 1024 * 1024 },
+            task.Progress with { BytesProcessed = 6_100 * mib },
             startedAt,
-            firstSampleAt + TimeSpan.FromSeconds(4));
+            startedAt + TimeSpan.FromSeconds(60));
+        var rollingMinuteAverage = InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 12_600 * mib },
+            startedAt,
+            startedAt + TimeSpan.FromSeconds(65));
 
-        Assert.Equal(400 * 1024 * 1024, recoveredSpeed!.Value, precision: 0);
+        Assert.Equal(100 * mib, minuteAverage!.Value, precision: 0);
+        Assert.Equal(200 * mib, rollingMinuteAverage!.Value, precision: 0);
     }
 
     [Fact]
@@ -536,7 +608,7 @@ public sealed class WizardStepViewModelsTests
             vm,
             task.Progress,
             startedAt,
-            DateTimeOffset.UtcNow - TimeSpan.FromSeconds(2));
+            startedAt);
         SetPrivateField(vm, "_lastProgressRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1));
         SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
         var laterTask = task with
@@ -591,7 +663,7 @@ public sealed class WizardStepViewModelsTests
             vm,
             task.Progress,
             startedAt,
-            DateTimeOffset.UtcNow - TimeSpan.FromSeconds(2));
+            startedAt);
         SetPrivateField(vm, "_lastProgressRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1));
         SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
         InvokeUpdateFromTask(
@@ -655,7 +727,7 @@ public sealed class WizardStepViewModelsTests
                 CurrentItemBytesProcessed = 10 * 1024 * 1024
             },
             startedAt,
-            DateTimeOffset.UtcNow - TimeSpan.FromSeconds(2));
+            startedAt);
         SetPrivateField(vm, "_lastProgressRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1));
         SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
         InvokeUpdateFromTask(vm, secondTask, "Scanning files...");
@@ -725,6 +797,57 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(currentItem, vm.CurrentItemText);
         Assert.Equal(progressValue, vm.LiveProgressValue);
         Assert.True(vm.ShowLiveProgressDetails);
+    }
+
+    [Fact]
+    public void CompareStep_LiveScanProgress_RecalculatesPercentWhenDiscoveredTotalGrows()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient()) { IsRunning = true };
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
+        const long gib = 1024L * 1024 * 1024;
+        var firstTask = new WizardTaskDto(
+            TaskId: "scan-1",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Scanning...",
+                FilesProcessed: 100,
+                ErrorCount: 0,
+                BytesProcessed: 8 * gib,
+                CurrentPath: null,
+                TotalBytesExpected: 9 * gib,
+                TotalFilesExpected: 200),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+
+        InvokeRecordProgressSample(
+            vm,
+            firstTask.Progress with { BytesProcessed = 7 * gib },
+            startedAt,
+            startedAt);
+        InvokeUpdateFromTask(vm, firstTask, "Scanning files...");
+
+        Assert.InRange(vm.LiveProgressValue, 85, 90);
+
+        SetPrivateField(vm, "_lastProgressRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1));
+        SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
+        var expandedTotalTask = firstTask with
+        {
+            Progress = firstTask.Progress with
+            {
+                BytesProcessed = 8_250L * 1024 * 1024,
+                TotalBytesExpected = 28 * gib,
+                TotalFilesExpected = 414
+            }
+        };
+
+        InvokeUpdateFromTask(vm, expandedTotalTask, "Scanning files...");
+
+        Assert.InRange(vm.LiveProgressValue, 28, 31);
     }
 
     [Fact]

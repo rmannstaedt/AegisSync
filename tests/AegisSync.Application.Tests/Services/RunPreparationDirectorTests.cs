@@ -28,6 +28,9 @@ public sealed class RunPreparationDirectorTests
         Assert.Equal([@"D:\Photos", @"D:\Docs"], left.Roots.Select(r => r.RootPath).ToArray());
         Assert.Equal([@"H:\Photos", @"H:\Docs"], right.Roots.Select(r => r.RootPath).ToArray());
         Assert.Equal(["photos.txt"], Assert.Single(checksumLeftHash.Roots).HashRelativePaths);
+        Assert.Equal(
+            worker.Requests.Count,
+            worker.Requests.Select(request => request.OperationId.Value).Distinct(StringComparer.Ordinal).Count());
 
         Assert.Equal(2, result.Plans.Count);
         Assert.Equal([@"D:\Photos", @"D:\Docs"], result.Plans.Select(p => p.LeftRoot).ToArray());
