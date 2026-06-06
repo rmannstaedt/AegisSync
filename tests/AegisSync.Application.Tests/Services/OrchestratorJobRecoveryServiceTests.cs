@@ -337,7 +337,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
                     ActionId = id,
                     RelativePath = RelativeFilePath.Parse($"{id}.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft
+                    Reason = ActionReason.MissingRight
                 }).ToArray()
             };
             var handle = new JobHandle

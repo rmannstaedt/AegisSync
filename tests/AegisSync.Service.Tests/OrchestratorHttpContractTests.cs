@@ -458,7 +458,7 @@ public sealed class OrchestratorHttpContractTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft
+                    Reason = ActionReason.MissingRight
                 }
             ]
         };
@@ -494,7 +494,7 @@ public sealed class OrchestratorHttpContractTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft
+                    Reason = ActionReason.MissingRight
                 }
             ]
         };
@@ -539,7 +539,7 @@ public sealed class OrchestratorHttpContractTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = bytes
                 }
             ]
@@ -616,7 +616,7 @@ public sealed class OrchestratorHttpContractTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft
+                    Reason = ActionReason.MissingRight
                 }
             ]
         };
@@ -650,7 +650,7 @@ public sealed class OrchestratorHttpContractTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("folder/a.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft
+                    Reason = ActionReason.MissingRight
                 }
             ]
         };
@@ -778,7 +778,7 @@ public sealed class OrchestratorHttpContractTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("payload.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = bytes
                 }
             ]
@@ -799,7 +799,7 @@ public sealed class OrchestratorHttpContractTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse(relativePath),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 ExpectedSizeBytes = bytes
             }
         ]
@@ -868,7 +868,7 @@ public sealed class OrchestratorHttpContractTests
             ActionId = $"act-{i:0000}",
             RelativePath = RelativeFilePath.Parse($"photo-{i:0000}.jpg"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = 100
         }).ToArray()
     };

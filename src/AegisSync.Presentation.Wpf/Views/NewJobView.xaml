@@ -139,11 +139,52 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="PlanDetailsCloseButtonStyle" TargetType="Button">
+            <Setter Property="Width" Value="20" />
+            <Setter Property="Height" Value="20" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="#57606A" />
+            <Setter Property="ToolTip" Value="Close file details." />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Grid Background="{TemplateBinding Background}"
+                              SnapsToDevicePixels="True">
+                            <Canvas Width="20"
+                                    Height="20"
+                                    HorizontalAlignment="Center"
+                                    VerticalAlignment="Center">
+                                <Path x:Name="CloseGlyph"
+                                      Canvas.Left="6"
+                                      Canvas.Top="3"
+                                      Data="M 0 0 L 8 8 M 8 0 L 0 8"
+                                      Stroke="{TemplateBinding Foreground}"
+                                      StrokeThickness="1.4"
+                                      StrokeStartLineCap="Square"
+                                      StrokeEndLineCap="Square" />
+                            </Canvas>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="CloseGlyph" Property="Stroke" Value="#24292F" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="CloseGlyph" Property="Stroke" Value="#0969DA" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="PlanReviewRowStyle" TargetType="DataGridRow">
             <Setter Property="Height" Value="34" />
             <Setter Property="Opacity" Value="1" />
             <Setter Property="Foreground" Value="#24292F" />
             <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="#000000" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Style.Triggers>
                 <DataTrigger Binding="{Binding UseCompactPathRow}" Value="True">
                     <Setter Property="Height" Value="28" />
@@ -163,9 +204,51 @@
         <Style x:Key="PlanReviewFolderPathHeaderStyle" TargetType="DataGridColumnHeader">
             <Setter Property="Background" Value="#FFF7D6" />
             <Setter Property="BorderBrush" Value="#000000" />
-            <Setter Property="BorderThickness" Value="0,0,1,1" />
+            <Setter Property="BorderThickness" Value="0,1,1,1" />
             <Setter Property="Padding" Value="4,2" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style x:Key="PlanReviewCellStyle" TargetType="DataGridCell">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="#000000" />
+            <Setter Property="BorderThickness" Value="0,0,1,0" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type DataGridCell}">
+                        <Grid SnapsToDevicePixels="True">
+                            <Border Background="{TemplateBinding Background}" />
+                            <ContentPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}" />
+                            <Border BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    IsHitTestVisible="False" />
+                        </Grid>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsFolderTreeHeader}" Value="True">
+                    <Setter Property="Background" Value="#F6F8FA" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                    <Setter Property="Background" Value="#DDF4FF" />
+                </DataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True" />
+                        <Condition Binding="{Binding DataContext.PlanReviewStep.IsDetailsPaneVisible, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="Background" Value="#EEF6FF" />
+                </MultiDataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="PlanReviewFirstCellStyle" TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewCellStyle}">
+            <Setter Property="BorderThickness" Value="1,0,1,0" />
+        </Style>
+        <Style x:Key="PlanReviewFirstHeaderStyle"
+               TargetType="DataGridColumnHeader"
+               BasedOn="{StaticResource PlanReviewFolderPathHeaderStyle}">
+            <Setter Property="BorderThickness" Value="1,1,1,1" />
         </Style>
     </UserControl.Resources>
 
@@ -743,11 +826,15 @@
                                   SelectedItem="{Binding SelectedReviewRow, Mode=TwoWay}"
                                   AutoGenerateColumns="False"
                                   IsReadOnly="False" HeadersVisibility="Column"
+                                  RowHeaderWidth="0"
                                   SelectionMode="Extended"
                                   SelectionUnit="FullRow"
                                   EnableRowVirtualization="True"
                                   VirtualizingPanel.IsVirtualizing="True"
                                   VirtualizingPanel.VirtualizationMode="Recycling"
+                                  GridLinesVisibility="None"
+                                  BorderBrush="Transparent"
+                                  BorderThickness="0"
                                   MinHeight="220"
                                   RowStyle="{StaticResource PlanReviewRowStyle}"
                                   ColumnHeaderStyle="{StaticResource PlanReviewFolderPathHeaderStyle}"
@@ -773,10 +860,11 @@
                             <DataGrid.Columns>
                             <DataGridTemplateColumn Width="2*">
                                 <DataGridTemplateColumn.CellStyle>
-                                    <Style TargetType="DataGridCell">
-                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                    </Style>
+                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewFirstCellStyle}" />
                                 </DataGridTemplateColumn.CellStyle>
+                                <DataGridTemplateColumn.HeaderStyle>
+                                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource PlanReviewFirstHeaderStyle}" />
+                                </DataGridTemplateColumn.HeaderStyle>
                                 <DataGridTemplateColumn.Header>
                                     <Grid HorizontalAlignment="Stretch">
                                         <Grid.ColumnDefinitions>
@@ -906,6 +994,7 @@
                                                         </TextBlock>
                                                         <TextBlock x:Name="TreeFolderNameText"
                                                                    FontWeight="SemiBold"
+                                                                   Foreground="#24292F"
                                                                    TextTrimming="CharacterEllipsis"
                                                                    VerticalAlignment="Center">
                                                             <TextBlock.Text>
@@ -1007,6 +1096,9 @@
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
                             <DataGridTemplateColumn Header="Action" Width="106">
+                                <DataGridTemplateColumn.CellStyle>
+                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewCellStyle}" />
+                                </DataGridTemplateColumn.CellStyle>
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Grid>
@@ -1126,9 +1218,7 @@
                             </DataGridTemplateColumn>
                             <DataGridTemplateColumn Width="2*">
                                 <DataGridTemplateColumn.CellStyle>
-                                    <Style TargetType="DataGridCell">
-                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                        <Setter Property="Background" Value="Transparent" />
+                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewCellStyle}">
                                         <Setter Property="ToolTip" Value="{Binding RightFolderHoverInfoText}" />
                                     </Style>
                                 </DataGridTemplateColumn.CellStyle>
@@ -1292,12 +1382,22 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Reason" Width="150" IsReadOnly="True">
+                            <DataGridTemplateColumn Header="Reason"
+                                                    Width="Auto"
+                                                    MinWidth="92"
+                                                    IsReadOnly="True">
                                 <DataGridTemplateColumn.CellStyle>
-                                    <Style TargetType="DataGridCell">
-                                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                                        <Setter Property="Background" Value="Transparent" />
+                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewCellStyle}">
                                         <Setter Property="ToolTip" Value="{Binding ReasonHoverInfoText}" />
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True" />
+                                                    <Condition Binding="{Binding IsFolderTreeHeader}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="BorderThickness" Value="1,0,1,0" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
                                     </Style>
                                 </DataGridTemplateColumn.CellStyle>
                                 <DataGridTemplateColumn.CellTemplate>
@@ -1306,8 +1406,9 @@
                                                    Text="{Binding ReasonLabel}"
                                                    Margin="2,0"
                                                    VerticalAlignment="Center"
+                                                   Foreground="#24292F"
                                                    ToolTip="{Binding ReasonHoverInfoText}"
-                                                   TextWrapping="Wrap" />
+                                                   TextWrapping="NoWrap" />
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
                                                 <Setter TargetName="ReasonText" Property="Visibility" Value="Collapsed" />
@@ -1342,7 +1443,7 @@
                                     <DataTrigger Binding="{Binding HasActions}" Value="False">
                                         <Setter Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding SelectedDetails}" Value="{x:Null}">
+                                    <DataTrigger Binding="{Binding IsDetailsPaneVisible}" Value="False">
                                         <Setter Property="Visibility" Value="Collapsed" />
                                     </DataTrigger>
                                 </Style.Triggers>
@@ -1356,18 +1457,44 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
                             <TextBlock Grid.Row="0"
+                                       Grid.Column="0"
                                        Text="{Binding Title}"
                                        FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis" />
-                            <WrapPanel Grid.Row="1" Margin="0,4,0,0">
+                            <Button Grid.Row="0"
+                                    Grid.Column="1"
+                                    Margin="8,-5,-2,0"
+                                    VerticalAlignment="Top"
+                                    HorizontalAlignment="Right"
+                                    Command="{Binding DataContext.PlanReviewStep.CloseDetailsPaneCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    Style="{StaticResource PlanDetailsCloseButtonStyle}" />
+                            <WrapPanel Grid.Row="1" Grid.ColumnSpan="2" Margin="0,4,0,0">
                                 <TextBlock Text="{Binding DecisionText, StringFormat='Decision: {0}'}"
                                            FontWeight="SemiBold"
                                            Margin="0,0,16,0" />
-                                <TextBlock Text="{Binding PlannedActionText, StringFormat='Action: {0}'}" Margin="0,0,16,0" />
+                                <TextBlock Text="{Binding PlannedActionText, StringFormat='Action: {0}'}" Margin="0,0,16,0">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding PlannedActionText}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding PlannedActionText}" Value="{x:Null}">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
                                 <TextBlock Text="{Binding ReasonText, StringFormat='Reason: {0}'}" Foreground="#57606A" />
                             </WrapPanel>
-                            <Grid Grid.Row="2" Margin="0,6,0,0">
+                            <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="0,6,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
@@ -1392,7 +1519,7 @@
                                            Foreground="#57606A"
                                            TextTrimming="CharacterEllipsis" />
                             </Grid>
-                            <Grid Grid.Row="3" Margin="0,3,0,0">
+                            <Grid Grid.Row="3" Grid.ColumnSpan="2" Margin="0,3,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="*" />
@@ -1418,6 +1545,7 @@
                                            TextWrapping="Wrap" />
                             </Grid>
                             <TextBlock Grid.Row="4"
+                                       Grid.ColumnSpan="2"
                                        Text="{Binding DifferenceText, StringFormat='Differences: {0}'}"
                                        Foreground="#57606A"
                                        TextWrapping="Wrap"

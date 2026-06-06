@@ -63,7 +63,7 @@ public sealed class JobStatusServiceTests
         ActionId = id,
         RelativePath = RelativeFilePath.Parse($"{id}.txt"),
         Type = SyncActionType.CopyNew,
-        Reason = ActionReason.OnlyInLeft
+        Reason = ActionReason.MissingRight
     };
 
     private sealed class SingleJobStore(JobHandle job) : IJobStore

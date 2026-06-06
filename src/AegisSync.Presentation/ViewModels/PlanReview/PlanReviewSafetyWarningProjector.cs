@@ -55,7 +55,7 @@ internal static class PlanReviewSafetyWarningProjector
         ActionId = action.ActionId,
         RelativePath = RelativeFilePath.Parse(action.RelativePath),
         Type = ParseOrDefault(action.Type, SyncActionType.Report),
-        Reason = ParseOrDefault(action.Reason, ActionReason.Different),
+        Reason = ParseOrDefault(action.Reason, ActionReason.SizeDiffers),
         ExpectedSizeBytes = action.ExpectedSizeBytes,
         ExpectedLastModifiedUtc = action.ExpectedLastModifiedUtc,
         ExpectedChecksum = action.ExpectedChecksum,

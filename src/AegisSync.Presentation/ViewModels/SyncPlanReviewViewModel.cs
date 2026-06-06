@@ -678,7 +678,7 @@ public sealed class SyncDecisionDetailsViewModel
         return new SyncDecisionDetailsViewModel(
             title,
             "Folder-level review",
-            "Folder-level review",
+            "",
             row.GroupSummaryText,
             context,
             "",

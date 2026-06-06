@@ -24,7 +24,7 @@ public class PreflightFreeSpaceTests
                 ActionId = $"act-{nextId++:D4}",
                 RelativePath = RelativeFilePath.Parse(rel),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 ExpectedSizeBytes = bytes
             });
         }
@@ -242,7 +242,7 @@ public class PreflightFreeSpaceTests
                     ActionId = "copy",
                     RelativePath = RelativeFilePath.Parse("copy.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = 7L * 1024 * 1024
                 },
                 new SyncAction
@@ -250,7 +250,7 @@ public class PreflightFreeSpaceTests
                     ActionId = "shrink",
                     RelativePath = RelativeFilePath.Parse("old.bin"),
                     Type = SyncActionType.CopyOverwrite,
-                    Reason = ActionReason.Different,
+                    Reason = ActionReason.NewerLeft,
                     ExpectedSizeBytes = 4L * 1024 * 1024,
                     ExpectedDestinationSizeBytes = 10L * 1024 * 1024
                 }

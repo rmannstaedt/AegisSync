@@ -208,7 +208,7 @@ public sealed class DestinationSpaceSchedulerTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse(relativePath),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 ExpectedSizeBytes = bytes
             }
         ]

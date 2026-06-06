@@ -731,7 +731,7 @@ public sealed class OrchestratorEngineHttpContractTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("payload.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = bytes
                 }
             ]

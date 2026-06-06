@@ -30,7 +30,7 @@ public class ReportWriterTests
                 Timestamp = new DateTimeOffset(2025, 6, 1, 12, 5, 0, TimeSpan.Zero),
                 RelativePath = "a.txt",
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 FinalState = ActionState.Finalized,
                 Message = "Endpoint finalized.",
                 ExpectedChecksum = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",

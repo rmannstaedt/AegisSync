@@ -59,7 +59,7 @@ public sealed class LocalSyncExecutorIntegrationTests : IDisposable
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.txt"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = info.Length,
                     ExpectedLastModifiedUtc = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
                     ExpectedChecksum = ExpectedSha(bytes),
@@ -113,7 +113,7 @@ public sealed class LocalSyncExecutorIntegrationTests : IDisposable
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.txt"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = info.Length,
                     ExpectedLastModifiedUtc = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
                     ExpectedChecksum = "00deadbeefcafe"
@@ -159,7 +159,7 @@ public sealed class LocalSyncExecutorIntegrationTests : IDisposable
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("big.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = info.Length,
                     ExpectedLastModifiedUtc = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero),
                     ExpectedChecksum = ExpectedSha(bytes)

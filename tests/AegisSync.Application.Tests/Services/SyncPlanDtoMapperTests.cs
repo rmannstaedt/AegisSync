@@ -19,7 +19,7 @@ public sealed class SyncPlanDtoMapperTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("docs/manual.pdf"),
                     Type = SyncActionType.CopyOverwrite,
-                    Reason = ActionReason.Different,
+                    Reason = ActionReason.NewerLeft,
                     ExpectedSizeBytes = 100,
                     ExpectedLastModifiedUtc = leftModified,
                     ExpectedChecksum = "abc",

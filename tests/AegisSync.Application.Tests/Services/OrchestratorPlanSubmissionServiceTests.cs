@@ -144,7 +144,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 ActionId = $"act-{i:0000}",
                 RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
                 Type = SyncActionType.CopyOverwrite,
-                Reason = ActionReason.Different,
+                Reason = ActionReason.NewerLeft,
                 ExpectedSizeBytes = 100
             }).ToArray()
         };
@@ -180,7 +180,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("big.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = 10L * 1024 * 1024
                 }
             ]
@@ -310,7 +310,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 ActionId = $"act-{i:0000}",
                 RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
                 Type = SyncActionType.CopyOverwrite,
-                Reason = ActionReason.Different,
+                Reason = ActionReason.NewerLeft,
                 ExpectedSizeBytes = 100
             }).ToArray()
         };
@@ -424,7 +424,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("file.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 ExpectedSizeBytes = 100
             }
         ]
@@ -439,7 +439,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("done.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 ExpectedSizeBytes = 100
             },
             new SyncAction
@@ -447,7 +447,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 ActionId = "act-0002",
                 RelativePath = RelativeFilePath.Parse("not-started.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 ExpectedSizeBytes = 100
             }
         ]

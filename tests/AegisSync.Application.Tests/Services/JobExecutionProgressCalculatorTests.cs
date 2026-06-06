@@ -401,7 +401,7 @@ public sealed class JobExecutionProgressCalculatorTests
         ActionId = id,
         RelativePath = RelativeFilePath.Parse($"{id}.bin"),
         Type = SyncActionType.CopyNew,
-        Reason = ActionReason.OnlyInLeft,
+        Reason = ActionReason.MissingRight,
         ExpectedSizeBytes = bytes
     };
 

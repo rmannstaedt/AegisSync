@@ -172,7 +172,7 @@ public sealed class ExecuteCommandTests
                 ActionId = $"act-{i:0000}",
                 RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
                 Type = SyncActionType.CopyOverwrite,
-                Reason = ActionReason.Different,
+                Reason = ActionReason.NewerLeft,
                 ExpectedSizeBytes = 100
             })
             .ToArray()
@@ -197,7 +197,7 @@ public sealed class ExecuteCommandTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("file.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 ExpectedSizeBytes = 100
             }
         ]

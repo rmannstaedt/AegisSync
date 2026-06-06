@@ -63,7 +63,7 @@ public class ExecutorOuterCatchStateTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.txt"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = bytes.Length,
                     ExpectedLastModifiedUtc = Now
                 }

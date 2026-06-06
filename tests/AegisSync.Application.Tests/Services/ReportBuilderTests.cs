@@ -72,7 +72,7 @@ public sealed class ReportBuilderTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft
+                    Reason = ActionReason.MissingRight
                 }
             ]
         },

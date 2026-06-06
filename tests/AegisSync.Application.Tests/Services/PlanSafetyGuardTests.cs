@@ -178,7 +178,7 @@ public sealed class PlanSafetyGuardTests
         ActionId = $"act-{index:0000}",
         RelativePath = RelativeFilePath.Parse($"file-{index}.txt"),
         Type = actionType,
-        Reason = ActionReason.Different,
+        Reason = ActionReason.NewerLeft,
         ExpectedSizeBytes = 100
     };
 }

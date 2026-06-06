@@ -203,7 +203,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
                 ActionId = id,
                 RelativePath = RelativeFilePath.Parse($"{id}.bin"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft
+                Reason = ActionReason.MissingRight
             }).ToArray()
         },
         EventLog = log

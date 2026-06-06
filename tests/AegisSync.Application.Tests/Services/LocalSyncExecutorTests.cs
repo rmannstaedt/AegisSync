@@ -58,7 +58,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = hash,
@@ -90,7 +90,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             Approval = PlanActionApproval.Ignore,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1
@@ -120,7 +120,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyOverwrite,
-            Reason = ActionReason.Different,
+            Reason = ActionReason.NewerLeft,
             ExpectedSizeBytes = newBytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = hash
@@ -147,7 +147,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyOverwrite,
-            Reason = ActionReason.Different,
+            Reason = ActionReason.NewerLeft,
             ExpectedSizeBytes = newBytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(newBytes),
@@ -179,7 +179,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = 999,            // plan expects 999 bytes
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(bytes)
@@ -206,7 +206,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("ghost.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft
+            Reason = ActionReason.MissingRight
         };
 
         var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action));
@@ -228,7 +228,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = "deadbeef" // wrong on purpose
@@ -256,7 +256,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(bytes),
@@ -290,7 +290,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("bad.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = failBytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = "bad"
@@ -300,7 +300,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0002",
             RelativePath = RelativeFilePath.Parse("good.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = goodBytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(goodBytes)
@@ -333,7 +333,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("only-right.txt"),
             Type = SyncActionType.Report,
-            Reason = ActionReason.OnlyInRight
+            Reason = ActionReason.MissingLeft
         };
 
         var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
@@ -381,7 +381,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(bytes)

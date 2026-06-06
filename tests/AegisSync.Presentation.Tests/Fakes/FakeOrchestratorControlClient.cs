@@ -420,7 +420,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
             a.ActionId,
             a.ActionId + ".bin",
             "CopyNew",
-            "OnlyInLeft",
+            "MissingRight",
             1,
             a.Approval)).ToArray();
         return Task.FromResult(new PlanResultDto(

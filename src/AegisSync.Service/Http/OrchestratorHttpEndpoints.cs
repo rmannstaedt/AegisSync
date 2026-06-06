@@ -209,6 +209,10 @@ public static class OrchestratorHttpEndpoints
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             try
@@ -248,6 +252,10 @@ public static class OrchestratorHttpEndpoints
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var displayName = !string.IsNullOrWhiteSpace(job.Metadata.DisplayName)
@@ -268,6 +276,10 @@ public static class OrchestratorHttpEndpoints
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var displayName = !string.IsNullOrWhiteSpace(job.Metadata.DisplayName)
@@ -292,6 +304,10 @@ public static class OrchestratorHttpEndpoints
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var skip = since.GetValueOrDefault(0);
@@ -324,6 +340,10 @@ public static class OrchestratorHttpEndpoints
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var reportPath = Path.Combine(job.JobFolder, "reports", "report.json");
@@ -524,6 +544,10 @@ public static class OrchestratorHttpEndpoints
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
             if (JobStatuses.IsTerminal(job.Metadata.Status))
                 return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });
@@ -537,6 +561,10 @@ public static class OrchestratorHttpEndpoints
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
             if (JobStatuses.IsTerminal(job.Metadata.Status))
                 return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });
@@ -550,6 +578,10 @@ public static class OrchestratorHttpEndpoints
         {
             JobHandle job;
             try { job = await jobStore.LoadJobAsync(runId, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return Results.StatusCode(ClientClosedRequestStatusCode);
+            }
             catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
             if (JobStatuses.IsTerminal(job.Metadata.Status))
                 return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });

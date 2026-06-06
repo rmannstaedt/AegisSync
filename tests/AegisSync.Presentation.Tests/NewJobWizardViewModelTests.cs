@@ -255,9 +255,9 @@ public sealed class NewJobWizardViewModelTests
                 TotalCopyBytes: 1024,
                 Actions:
                 [
-                    new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 100),
-                    new PlanActionDto("act-0002", "b.bin", "CopyNew", "OnlyInLeft", 200),
-                    new PlanActionDto("act-0003", "c.bin", "CopyNew", "OnlyInLeft", 724)
+                    new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 100),
+                    new PlanActionDto("act-0002", "b.bin", "CopyNew", "MissingRight", 200),
+                    new PlanActionDto("act-0003", "c.bin", "CopyNew", "MissingRight", 724)
                 ])
         };
         var vm = new NewJobWizardViewModel(client);
@@ -300,7 +300,7 @@ public sealed class NewJobWizardViewModelTests
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
             TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
             TotalCopyBytes: 10,
-            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]));
 
         Assert.False(vm.CanGoNext);
         Assert.True(vm.CanSubmit);
@@ -350,7 +350,7 @@ public sealed class NewJobWizardViewModelTests
                     SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
                     TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
                     TotalCopyBytes: 10,
-                    Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]);
+                    Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]);
         };
         var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
         client.ProfilesByName["backup"] = new ProfileDto(
@@ -554,7 +554,7 @@ public sealed class NewJobWizardViewModelTests
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
             TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
             TotalCopyBytes: 10,
-            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "OnlyInLeft", 10)]));
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]));
         SubmittedRunEventArgs? submitted = null;
         vm.RunSubmitted += (_, run) => submitted = run;
 
@@ -653,7 +653,7 @@ public sealed class NewJobWizardViewModelTests
                     $"act-{i:0000}",
                     $"photos/photo-{i:0000}.jpg",
                     "CopyNew",
-                    "OnlyInLeft",
+                    "MissingRight",
                     100))
                 .ToArray()));
 
@@ -979,7 +979,7 @@ public sealed class NewJobWizardViewModelTests
                 TotalCopyBytes: 100,
                 Actions:
                 [
-                    new PlanActionDto($"act-{index:0000}", "a.bin", "CopyNew", "OnlyInLeft", 100)
+                    new PlanActionDto($"act-{index:0000}", "a.bin", "CopyNew", "MissingRight", 100)
                 ]);
         };
         var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
@@ -1073,7 +1073,7 @@ public sealed class NewJobWizardViewModelTests
                 TotalCopyBytes: 100,
                 Actions:
                 [
-                    new PlanActionDto($"act-{index:0000}", "a.bin", "CopyNew", "OnlyInLeft", 100)
+                    new PlanActionDto($"act-{index:0000}", "a.bin", "CopyNew", "MissingRight", 100)
                 ]);
         };
         var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
@@ -1158,7 +1158,7 @@ public sealed class NewJobWizardViewModelTests
                         TotalCopyBytes: 10,
                         Actions:
                         [
-                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "OnlyInLeft", 10)
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)
                         ]))
             ]);
 
@@ -1270,7 +1270,7 @@ public sealed class NewJobWizardViewModelTests
                         TotalCopyBytes: 10,
                         Actions:
                         [
-                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "OnlyInLeft", 10)
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)
                         ])),
                 new JobReviewPlanDto(
                     1,
@@ -1290,7 +1290,7 @@ public sealed class NewJobWizardViewModelTests
                         TotalCopyBytes: 10,
                         Actions:
                         [
-                            new PlanActionDto("act-0001", "doc.txt", "CopyNew", "OnlyInLeft", 10)
+                            new PlanActionDto("act-0001", "doc.txt", "CopyNew", "MissingRight", 10)
                         ]))
             ]);
         client.JobGroups.Add(new JobGroupSummaryDto(
@@ -1464,7 +1464,7 @@ public sealed class NewJobWizardViewModelTests
                         TotalCopyBytes: 10,
                         Actions:
                         [
-                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "OnlyInLeft", 10)
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)
                         ]))
             ]);
     }

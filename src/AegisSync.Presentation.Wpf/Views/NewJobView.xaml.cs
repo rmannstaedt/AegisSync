@@ -206,14 +206,25 @@ public partial class NewJobView : UserControl
         }
 
         if (e.OriginalSource is not DependencyObject source ||
-            FindVisualAncestor<ToggleButton>(source) is not ToggleButton
+            !IsVisualDescendantOf(source, PlanReviewGrid))
+        {
+            return;
+        }
+
+        if (FindVisualAncestor<ToggleButton>(source) is not ToggleButton
             {
                 DataContext: SyncPlanRowViewModel clickedRow,
                 Tag: string approval
             } ||
-            clickedRow.Action is null ||
-            !IsVisualDescendantOf(source, PlanReviewGrid))
+            clickedRow.Action is null)
         {
+            if (FindVisualAncestor<DataGridRow>(source) is { DataContext: SyncPlanRowViewModel row } &&
+                ReferenceEquals(vm.PlanReviewStep.SelectedReviewRow, row) &&
+                !vm.PlanReviewStep.IsDetailsPaneVisible)
+            {
+                vm.PlanReviewStep.ShowDetailsPane();
+            }
+
             return;
         }
 

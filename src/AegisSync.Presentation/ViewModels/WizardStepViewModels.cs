@@ -1366,6 +1366,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private SyncDecisionDetailsViewModel? _selectedDetails;
 
+    [ObservableProperty]
+    private bool _isDetailsPaneDismissed;
+
     public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } = PlanReviewFilterOptions.TypeFilters;
     public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } = PlanReviewFilterOptions.DecisionFilters;
     public ObservableCollection<PlanActionReasonFilterOption> ReasonFilters { get; } = [];
@@ -1627,9 +1630,27 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     partial void OnSelectedReviewRowChanged(SyncPlanRowViewModel? value)
     {
+        IsDetailsPaneDismissed = false;
         SelectedDetails = SyncDecisionDetailsViewModel.FromRow(value);
         OnPropertyChanged(nameof(CurrentReviewContextText));
         NotifyViewportHeaderPropertiesChanged();
+    }
+
+    partial void OnSelectedDetailsChanged(SyncDecisionDetailsViewModel? value) =>
+        OnPropertyChanged(nameof(IsDetailsPaneVisible));
+
+    partial void OnIsDetailsPaneDismissedChanged(bool value) =>
+        OnPropertyChanged(nameof(IsDetailsPaneVisible));
+
+    public bool IsDetailsPaneVisible => SelectedDetails is not null && !IsDetailsPaneDismissed;
+
+    [RelayCommand]
+    public void CloseDetailsPane() => IsDetailsPaneDismissed = true;
+
+    public void ShowDetailsPane()
+    {
+        if (SelectedDetails is not null)
+            IsDetailsPaneDismissed = false;
     }
 
     partial void OnViewportReviewRowChanged(SyncPlanRowViewModel? value)
@@ -1971,9 +1992,9 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string PlannedLeftFullPath => CombineForDisplay(LeftRoot, RelativePath);
     public string PlannedRightFullPath => CombineForDisplay(RightRoot, RelativePath);
     public string FileKindLabel => GetFileKindLabel(_fileName);
-    public bool LeftFileExists => !string.Equals(Reason, "OnlyInRight", StringComparison.OrdinalIgnoreCase) &&
+    public bool LeftFileExists => !string.Equals(Reason, "MissingLeft", StringComparison.OrdinalIgnoreCase) &&
         !IsNameConflictOnSide("right");
-    public bool RightFileExists => !string.Equals(Reason, "OnlyInLeft", StringComparison.OrdinalIgnoreCase) &&
+    public bool RightFileExists => !string.Equals(Reason, "MissingRight", StringComparison.OrdinalIgnoreCase) &&
         !IsNameConflictOnSide("left");
     public string LeftFileName => LeftFileExists ? _fileName : "";
     public string RightFileName => RightFileExists ? _fileName : "";
@@ -2066,12 +2087,20 @@ public partial class PlanActionReviewViewModel : ObservableObject
     {
         var explanation = Reason switch
         {
-            "OnlyInLeft" =>
+            "MissingRight" =>
                 "This file exists on the left/source side, but no matching file was found on the right/destination side.",
-            "OnlyInRight" =>
+            "MissingLeft" =>
                 "This file exists on the right/destination side, but no matching file was found on the left/source side.",
-            "Different" =>
-                BuildDifferentReasonExplanation(),
+            "NewerLeft" =>
+                BuildDifferentReasonExplanation("The left/source side has the newer modified timestamp."),
+            "NewerRight" =>
+                BuildDifferentReasonExplanation("The right/destination side has the newer modified timestamp."),
+            "SyncConflict" =>
+                "Both sides have changed since the last successful synchronization point.",
+            "SizeDiffers" =>
+                BuildDifferentReasonExplanation("The file sizes differ."),
+            "HashDiffers" =>
+                BuildDifferentReasonExplanation("The file hashes differ."),
             "Unstable" =>
                 "This file changed while AegisSync was scanning it, so it is not safe to treat the scan result as stable.",
             "NameConflict" =>
@@ -2086,10 +2115,12 @@ public partial class PlanActionReviewViewModel : ObservableObject
 
         var consequence = Reason switch
         {
-            "OnlyInRight" when string.Equals(Type, "Report", StringComparison.OrdinalIgnoreCase) =>
+            "MissingLeft" when string.Equals(Type, "Report", StringComparison.OrdinalIgnoreCase) =>
                 "In a left-to-right run, AegisSync does not delete destination-only files by default; this is reported for review.",
-            "OnlyInRight" =>
+            "MissingLeft" =>
                 "AegisSync will not modify the left/source side for this reason.",
+            "SyncConflict" =>
+                "Resolve the conflict before allowing AegisSync to choose a side automatically.",
             "Unstable" =>
                 "Review or rerun the plan after the file stops changing.",
             "NameConflict" =>
@@ -2212,12 +2243,12 @@ public partial class PlanActionReviewViewModel : ObservableObject
         OnPropertyChanged(nameof(ExecutionToolTip));
     }
 
-    private string BuildDifferentReasonExplanation()
+    private string BuildDifferentReasonExplanation(string summary)
     {
         var differences = BuildDifferenceText(includeValues: true);
         return string.IsNullOrWhiteSpace(differences)
-            ? "This file exists on both sides, but the compare step found that the two versions are different. The retained plan does not include enough metadata to name the exact differing field."
-            : $"This file exists on both sides, but the compare step found that the two versions are different. Differences found: {differences}";
+            ? $"This file exists on both sides. {summary}"
+            : $"This file exists on both sides. {summary} Differences found: {differences}";
     }
 
     private string BuildDifferenceText(bool includeValues)
@@ -2347,9 +2378,13 @@ public partial class PlanActionReviewViewModel : ObservableObject
 
     public static string ToReasonLabel(string value) => value switch
     {
-        "OnlyInLeft" => "Only on left",
-        "OnlyInRight" => "Only on right",
-        "Different" => "Files differ",
+        "MissingLeft" => "Missing: left",
+        "MissingRight" => "Missing: right",
+        "NewerLeft" => "Newer: left",
+        "NewerRight" => "Newer: right",
+        "SyncConflict" => "Sync conflict",
+        "SizeDiffers" => "Size differs",
+        "HashDiffers" => "Hash differs",
         "Unstable" => "Changed during scan",
         "NameConflict" => "Name conflict",
         "Same" => "Same file",

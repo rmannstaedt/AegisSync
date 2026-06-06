@@ -11,7 +11,7 @@ public class CurrentStateReplayTests
             ActionId = id,
             RelativePath = RelativeFilePath.Parse($"{id}.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft
+            Reason = ActionReason.MissingRight
         })]
     };
 

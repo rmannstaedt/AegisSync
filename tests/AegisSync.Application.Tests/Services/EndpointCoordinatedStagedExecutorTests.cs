@@ -289,7 +289,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         ActionId = actionId,
         RelativePath = RelativeFilePath.Parse(relativePath),
         Type = SyncActionType.CopyNew,
-        Reason = ActionReason.OnlyInLeft,
+        Reason = ActionReason.MissingRight,
         ExpectedSizeBytes = bytes.LongLength,
         ExpectedLastModifiedUtc = PlannedAt,
         ExpectedChecksum = Sha256Hex(bytes),

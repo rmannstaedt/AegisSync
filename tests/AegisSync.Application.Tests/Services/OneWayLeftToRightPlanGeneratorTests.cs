@@ -28,9 +28,9 @@ public class OneWayLeftToRightPlanGeneratorTests
     public void Generate_OneWayLeftToRight_ProducesFixtureExpectedActions()
     {
         // Mirrors the Phase 2 manual-test fixture from the implementation plan:
-        //   a.txt — present on both, different → CopyOverwrite (Different)
-        //   b.txt — only on left              → CopyNew (OnlyInLeft)
-        //   c.txt — only on right             → Report  (OnlyInRight)   (no delete)
+        //   a.txt — present on both, different → CopyOverwrite (NewerLeft)
+        //   b.txt — only on left              → CopyNew (MissingRight)
+        //   c.txt — only on right             → Report  (MissingLeft)   (no delete)
         var aLeft  = Entry("a.txt", 10, T2);
         var aRight = Entry("a.txt", 10, T1);
         var bLeft  = Entry("b.txt", 5,  T1);
@@ -49,15 +49,15 @@ public class OneWayLeftToRightPlanGeneratorTests
 
         var a = plan.Actions.Single(x => x.RelativePath.Value == "a.txt");
         Assert.Equal(SyncActionType.CopyOverwrite, a.Type);
-        Assert.Equal(ActionReason.Different, a.Reason);
+        Assert.Equal(ActionReason.NewerLeft, a.Reason);
 
         var b = plan.Actions.Single(x => x.RelativePath.Value == "b.txt");
         Assert.Equal(SyncActionType.CopyNew, b.Type);
-        Assert.Equal(ActionReason.OnlyInLeft, b.Reason);
+        Assert.Equal(ActionReason.MissingRight, b.Reason);
 
         var c = plan.Actions.Single(x => x.RelativePath.Value == "c.txt");
         Assert.Equal(SyncActionType.Report, c.Type);
-        Assert.Equal(ActionReason.OnlyInRight, c.Reason);
+        Assert.Equal(ActionReason.MissingLeft, c.Reason);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public class OneWayLeftToRightPlanGeneratorTests
 
         var action = Assert.Single(plan.Actions);
         Assert.Equal(SyncActionType.Report, action.Type);
-        Assert.Equal(ActionReason.OnlyInRight, action.Reason);
+        Assert.Equal(ActionReason.MissingLeft, action.Reason);
     }
 
     [Fact]
@@ -172,6 +172,48 @@ public class OneWayLeftToRightPlanGeneratorTests
         Assert.Equal(T1, action.ExpectedDestinationLastModifiedUtc);
         Assert.Equal("def", action.ExpectedDestinationChecksum);
         Assert.Equal("SHA-256", action.ExpectedDestinationChecksumAlgorithm);
+    }
+
+    [Fact]
+    public void Generate_DifferentFile_UsesPrioritizedSpecificReason()
+    {
+        var left = Entry("a.txt", 10, T2, checksum: "left");
+        var right = Entry("a.txt", 20, T1, checksum: "right");
+        var diff = BuildDiff(CompareMode.Checksum,
+            new DiffEntry(left.RelativePath, DiffKind.Different, left, right));
+
+        var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
+
+        var action = Assert.Single(plan.Actions);
+        Assert.Equal(ActionReason.NewerLeft, action.Reason);
+    }
+
+    [Fact]
+    public void Generate_DifferentFile_UsesSizeReason_WhenTimestampsMatch()
+    {
+        var left = Entry("a.txt", 10, T1, checksum: "left");
+        var right = Entry("a.txt", 20, T1, checksum: "right");
+        var diff = BuildDiff(CompareMode.Checksum,
+            new DiffEntry(left.RelativePath, DiffKind.Different, left, right));
+
+        var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
+
+        var action = Assert.Single(plan.Actions);
+        Assert.Equal(ActionReason.SizeDiffers, action.Reason);
+    }
+
+    [Fact]
+    public void Generate_DifferentFile_UsesHashReason_WhenMetadataMatches()
+    {
+        var left = Entry("a.txt", 10, T1, checksum: "left");
+        var right = Entry("a.txt", 10, T1, checksum: "right");
+        var diff = BuildDiff(CompareMode.Checksum,
+            new DiffEntry(left.RelativePath, DiffKind.Different, left, right));
+
+        var plan = BuildGenerator().Generate(diff, SyncMode.OneWayLeftToRight, "L", "R");
+
+        var action = Assert.Single(plan.Actions);
+        Assert.Equal(ActionReason.HashDiffers, action.Reason);
     }
 
     [Fact]

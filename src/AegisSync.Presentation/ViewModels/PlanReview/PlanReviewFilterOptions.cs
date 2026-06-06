@@ -30,11 +30,27 @@ internal static class PlanReviewFilterOptions
             .Select(a => a.Reason)
             .Where(r => !string.IsNullOrWhiteSpace(r))
             .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Order(StringComparer.OrdinalIgnoreCase)
+            .OrderBy(ReasonSortKey)
+            .ThenBy(reason => reason, StringComparer.OrdinalIgnoreCase)
             .Select(reason => new PlanActionReasonFilterOption(
                 reason,
                 PlanActionReviewViewModel.ToReasonLabel(reason))));
 
         return filters;
     }
+
+    private static int ReasonSortKey(string reason) => reason switch
+    {
+        "MissingLeft" => 10,
+        "MissingRight" => 20,
+        "NewerLeft" => 30,
+        "NewerRight" => 40,
+        "SyncConflict" => 50,
+        "SizeDiffers" => 60,
+        "HashDiffers" => 70,
+        "Unstable" => 80,
+        "NameConflict" => 90,
+        "Same" => 100,
+        _ => 1_000
+    };
 }
