@@ -4,6 +4,7 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 {
     public Dictionary<string, EndpointWorkRequest> Requests { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, EndpointWorkProgress> Progress { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, List<EndpointWorkActivity>> Activity { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, EndpointWorkResult> Results { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public Task WriteRequestAsync(
@@ -33,6 +34,30 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         string path,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(Progress[path]);
+
+    public Task AppendActivityAsync(
+        EndpointWorkActivity activity,
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Activity.TryGetValue(path, out var rows))
+        {
+            rows = [];
+            Activity[path] = rows;
+        }
+
+        rows.Add(activity);
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<EndpointWorkActivity>> ReadActivityAsync(
+        string path,
+        long afterSequenceNumber,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<EndpointWorkActivity>>(
+            Activity.TryGetValue(path, out var rows)
+                ? rows.Where(row => row.SequenceNumber > afterSequenceNumber).ToArray()
+                : []);
 
     public Task WriteResultAsync(
         EndpointWorkResult result,

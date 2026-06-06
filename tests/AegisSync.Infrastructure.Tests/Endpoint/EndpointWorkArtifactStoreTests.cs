@@ -67,6 +67,34 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ReadActivityAsync_AllowsConcurrentAppendHandle()
+    {
+        var path = Path.Combine(_dir.Root, "op-1.endpoint-activity.jsonl");
+        var first = new EndpointWorkActivity
+        {
+            OperationId = EndpointOperationId.Parse("op-1"),
+            EndpointId = EndpointIdentity.Parse("firebird"),
+            SequenceNumber = 1,
+            RelativePath = "a.txt",
+            State = "Hashing",
+            Timestamp = Now
+        };
+        await _store.AppendActivityAsync(first, path);
+
+        await using var appendHandle = new FileStream(
+            path,
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.ReadWrite | FileShare.Delete);
+
+        var rows = await _store.ReadActivityAsync(path, afterSequenceNumber: 0);
+
+        var row = Assert.Single(rows);
+        Assert.Equal("a.txt", row.RelativePath);
+        Assert.Equal("Hashing", row.State);
+    }
+
+    [Fact]
     public async Task OwnershipMarker_RoundTrips()
     {
         var marker = new EndpointWorkOwnershipMarker

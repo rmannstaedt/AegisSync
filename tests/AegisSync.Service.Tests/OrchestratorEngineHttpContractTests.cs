@@ -93,7 +93,7 @@ public sealed class OrchestratorEngineHttpContractTests
     [Fact]
     public async Task WizardTask_DeepVerification_WritesReportsAndResultPaths()
     {
-        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true);
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
         var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "VerifyLeft"));
@@ -128,7 +128,9 @@ public sealed class OrchestratorEngineHttpContractTests
 
         var completed = await WaitForWizardTaskAsync(client, started.TaskId);
 
-        Assert.Equal("Succeeded", completed.Status);
+        Assert.True(
+            string.Equals("Succeeded", completed.Status, StringComparison.Ordinal),
+            completed.ErrorMessage ?? $"Task status was {completed.Status}.");
         Assert.Equal("verify-profile", completed.JobDefinitionName);
         Assert.NotNull(completed.DeepVerificationResult);
         Assert.Equal(1, completed.DeepVerificationResult!.Problems);
@@ -157,7 +159,9 @@ public sealed class OrchestratorEngineHttpContractTests
             "OneWayLeftToRight",
             "Checksum"));
         completed = await WaitForWizardTaskAsync(client, completed.TaskId);
-        Assert.Equal("Succeeded", completed.Status);
+        Assert.True(
+            string.Equals("Succeeded", completed.Status, StringComparison.Ordinal),
+            completed.ErrorMessage ?? $"Task status was {completed.Status}.");
         Assert.NotNull(completed.PlanResult);
         Assert.True(File.Exists(completed.PlanResult!.PlanPath));
 
@@ -210,7 +214,9 @@ public sealed class OrchestratorEngineHttpContractTests
             "OneWayLeftToRight",
             "Checksum"));
         completed = await WaitForWizardTaskAsync(client, completed.TaskId);
-        Assert.Equal("Succeeded", completed.Status);
+        Assert.True(
+            string.Equals("Succeeded", completed.Status, StringComparison.Ordinal),
+            completed.ErrorMessage ?? $"Task status was {completed.Status}.");
         Assert.NotNull(completed.PlanResult);
         Assert.True(File.Exists(completed.PlanResult!.PlanPath));
 

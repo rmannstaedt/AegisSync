@@ -8,7 +8,7 @@ public sealed class WizardTaskService
     private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
     private readonly IProfileRepository _profiles;
-    private readonly DeepVerificationService _deepVerification;
+    private readonly EndpointDeepVerificationService _deepVerification;
     private readonly IDeepVerificationMarkdownReportWriter _deepMarkdownWriter;
     private readonly IDeepVerificationJsonReportWriter _deepJsonWriter;
     private readonly IDeepVerificationReportStore _deepReportStore;
@@ -26,7 +26,7 @@ public sealed class WizardTaskService
         IFileSystem fileSystem,
         IClock clock,
         IProfileRepository profiles,
-        DeepVerificationService deepVerification,
+        EndpointDeepVerificationService deepVerification,
         IDeepVerificationMarkdownReportWriter deepMarkdownWriter,
         IDeepVerificationJsonReportWriter deepJsonWriter,
         IDeepVerificationReportStore deepReportStore,
@@ -442,25 +442,54 @@ public sealed class WizardTaskService
                 "Profile validation failed: " + string.Join("; ", errors.Select(e => $"{e.Code}: {e.Message}")));
         }
 
+        var progressGate = new object();
+        var endpointProgress = new Dictionary<string, DeepVerificationProgress>(StringComparer.Ordinal);
         var progress = new ActionProgress<DeepVerificationProgress>(p =>
         {
-            var current = _store.Read(taskId);
-            if (current is null)
-                return;
-
-            Save(current with
+            lock (progressGate)
             {
-                Progress = new WizardTaskProgressDto(
-                    $"Deep verifying {p.PairId} {p.Side.ToString().ToLowerInvariant()} side...",
-                    p.FilesProcessed,
-                    p.Errors,
-                    p.BytesProcessed,
-                    p.CurrentPath)
-            });
+                endpointProgress[DeepVerificationProgressKey(p)] = p;
+                var current = _store.Read(taskId);
+                if (current is null)
+                    return;
+
+                var snapshots = endpointProgress.Values.ToArray();
+                var totalBytesExpected = snapshots.Any(snapshot => snapshot.TotalBytesExpected is not null)
+                    ? snapshots.Sum(snapshot => snapshot.TotalBytesExpected ?? 0)
+                    : (long?)null;
+                var totalFilesExpected = snapshots.Any(snapshot => snapshot.TotalFilesExpected is not null)
+                    ? snapshots.Max(snapshot => snapshot.TotalFilesExpected ?? 0)
+                    : (int?)null;
+                var filesProcessed = snapshots.Max(snapshot => snapshot.FilesProcessed);
+                var errors = snapshots.Sum(snapshot => snapshot.Errors);
+                var bytesProcessed = snapshots.Sum(snapshot => snapshot.BytesProcessed);
+                var stage = $"Deep verifying {p.PairId} {p.Side.ToString().ToLowerInvariant()} side...";
+                var updated = current with
+                {
+                    Progress = new WizardTaskProgressDto(
+                        stage,
+                        filesProcessed,
+                        errors,
+                        bytesProcessed,
+                        p.CurrentPath,
+                        TotalBytesExpected: totalBytesExpected,
+                        TotalFilesExpected: totalFilesExpected)
+                };
+
+                updated = ApplyDeepVerificationActivity(updated, p);
+                Save(updated with
+                {
+                    Progress = updated.Progress with
+                    {
+                        FilesProcessed = VisibleDeepVerificationFilesProcessed(updated, filesProcessed)
+                    }
+                });
+            }
         });
 
         var report = await _deepVerification.VerifyAsync(
             profile,
+            _workspace,
             taskId,
             cancellationToken,
             progress);
@@ -473,6 +502,7 @@ public sealed class WizardTaskService
             cancellationToken);
 
         var currentProgress = RequireTask(taskId).Progress;
+        var completedTask = CompleteDeepVerificationActivity(RequireTask(taskId));
         return RequireTask(taskId) with
         {
             Progress = new WizardTaskProgressDto(
@@ -482,10 +512,112 @@ public sealed class WizardTaskService
                 report.Summary.TotalEntries,
                 report.Summary.Errors,
                 currentProgress.BytesProcessed,
-                artifacts.MarkdownReportPath),
+                artifacts.MarkdownReportPath,
+                TotalBytesExpected: currentProgress.TotalBytesExpected,
+                TotalFilesExpected: report.Summary.TotalEntries),
+            Activity = completedTask.Activity,
             DeepVerificationResult = ToDeepVerificationResult(report, artifacts)
         };
     }
+
+    private WizardTaskDto ApplyDeepVerificationActivity(
+        WizardTaskDto task,
+        DeepVerificationProgress progress)
+    {
+        if (progress.Activities is not { Count: > 0 })
+            return task;
+
+        var activity = (task.Activity ?? []).ToList();
+        foreach (var item in progress.Activities)
+        {
+            var existingIndex = activity.FindIndex(existing =>
+                string.Equals(existing.RelativePath, item.RelativePath, StringComparison.OrdinalIgnoreCase));
+            var existing = existingIndex >= 0 ? activity[existingIndex] : null;
+            var completedSides = ParseDeepVerificationSides(existing?.CompletedSides);
+            if (IsDeepVerificationTerminalSideState(item.State))
+                completedSides.Add(item.Side);
+
+            var displayState = item.State;
+            if (string.Equals(item.State, "Checked", StringComparison.OrdinalIgnoreCase) &&
+                !DeepVerificationBothSidesCompleted(completedSides))
+            {
+                displayState = "Hashing";
+            }
+
+            var row = new WizardTaskActivityDto(
+                existing?.Index ?? activity.Count,
+                item.Timestamp,
+                item.RelativePath,
+                displayState,
+                item.Message,
+                item.Side.ToString(),
+                FormatDeepVerificationSides(completedSides));
+            if (existingIndex >= 0)
+                activity[existingIndex] = row;
+            else
+                activity.Add(row);
+        }
+
+        return task with { Activity = activity };
+    }
+
+    private static bool IsDeepVerificationTerminalSideState(string state) =>
+        string.Equals(state, "Checked", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(state, "Failed", StringComparison.OrdinalIgnoreCase);
+
+    private static bool DeepVerificationBothSidesCompleted(ISet<DeepVerificationSide> sides) =>
+        sides.Contains(DeepVerificationSide.Both) ||
+        (sides.Contains(DeepVerificationSide.Left) && sides.Contains(DeepVerificationSide.Right));
+
+    private static HashSet<DeepVerificationSide> ParseDeepVerificationSides(string? value)
+    {
+        var sides = new HashSet<DeepVerificationSide>();
+        if (string.IsNullOrWhiteSpace(value))
+            return sides;
+
+        foreach (var item in value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (Enum.TryParse<DeepVerificationSide>(item, ignoreCase: true, out var side))
+                sides.Add(side);
+        }
+
+        return sides;
+    }
+
+    private static string FormatDeepVerificationSides(ISet<DeepVerificationSide> sides) =>
+        string.Join(",", sides.OrderBy(side => side.ToString()));
+
+    private static int VisibleDeepVerificationFilesProcessed(WizardTaskDto task, int fallback)
+    {
+        var checkedRows = task.Activity?.Count(item =>
+            string.Equals(item.State, "Checked", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.State, "Failed", StringComparison.OrdinalIgnoreCase)) ?? 0;
+
+        return checkedRows > 0 ? checkedRows : fallback;
+    }
+
+    private static WizardTaskDto CompleteDeepVerificationActivity(WizardTaskDto task)
+    {
+        var activity = task.Activity;
+        if (activity is null || activity.Count == 0)
+            return task;
+
+        return task with
+        {
+            Activity = activity
+                .Select(item => string.Equals(item.State, "Hashing", StringComparison.OrdinalIgnoreCase)
+                    ? item with
+                    {
+                        State = "Checked",
+                        Message = item.Message.Replace(" hashing.", " checked.", StringComparison.Ordinal)
+                    }
+                    : item)
+                .ToArray()
+        };
+    }
+
+    private static string DeepVerificationProgressKey(DeepVerificationProgress progress) =>
+        $"{progress.PairId}\u001F{progress.Side}";
 
     private string ResolveProfilePath(string profileName)
     {

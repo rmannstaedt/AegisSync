@@ -209,6 +209,27 @@ public class ScanServiceTests
     }
 
     [Fact]
+    public async Task ScanAsync_WithHashRelativePaths_HashesOnlySelectedFiles()
+    {
+        var entries = new[]
+        {
+            MakeEntry("a.txt", 1, FixedTime),
+            MakeEntry("b.txt", 1, FixedTime)
+        };
+        var hasher = new FakeHashCalculator(path => new HashOutcome("FAKE", Path.GetFileName(path), FileStatus.Ok));
+        var (service, writer, _) = Build(entries, hasher);
+
+        await service.ScanAsync(new ScanRequest(
+            @"C:\left",
+            "manifest.jsonl",
+            HashRelativePaths: ["b.txt"]));
+
+        Assert.Equal([@"C:\left\b.txt"], hasher.RequestedPaths);
+        Assert.Null(writer.WrittenEntries[0].Checksum);
+        Assert.Equal("b.txt", writer.WrittenEntries[1].Checksum);
+    }
+
+    [Fact]
     public async Task ScanAsync_WithComputeHash_ReportsCurrentFileHashProgress()
     {
         var entries = new[] { MakeEntry("large.bin", 1024, FixedTime) };

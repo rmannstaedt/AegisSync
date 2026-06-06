@@ -176,6 +176,43 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
             p.BytesHashed == 26_000);
     }
 
+    [Fact]
+    public async Task PrepareAsync_DrainsAllEndpointActivityRows()
+    {
+        var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret");
+        var worker = BuildWorker(
+            endpointRoot,
+            trust,
+            pickupTimeout: TimeSpan.FromSeconds(2),
+            pollInterval: TimeSpan.FromMilliseconds(5));
+        var progress = new List<EndpointPreparationProgress>();
+        var endpoint = Task.Run(async () =>
+        {
+            var request = await ReadIncomingRequestAsync(endpointRoot, "prep-run-aegis-right-0001");
+            var activityPath = Path.Combine(
+                EndpointJobLayout.Working(endpointRoot),
+                EndpointJobLayout.EndpointWorkActivityFileName(request.OperationId.Value));
+            await _store.AppendActivityAsync(Activity(request, 1, "a.txt", "Hashing"), activityPath);
+            await _store.AppendActivityAsync(Activity(request, 2, "a.txt", "Checked"), activityPath);
+            await _store.AppendActivityAsync(Activity(request, 3, "b.txt", "Hashing"), activityPath);
+            await _store.AppendActivityAsync(Activity(request, 4, "b.txt", "Checked"), activityPath);
+            await WriteEndpointResultAsync(endpointRoot, request, fileCount: 2, totalBytes: 12);
+        });
+
+        await worker.PrepareAsync(
+            Request(),
+            new RecordingProgress<EndpointPreparationProgress>(p => progress.Add(p)));
+        await endpoint;
+
+        var activity = progress
+            .SelectMany(p => p.Activities ?? [])
+            .Where(row => row.State == "Checked")
+            .Select(row => row.RelativePath)
+            .ToArray();
+        Assert.Equal(["a.txt", "b.txt"], activity);
+    }
+
     private FileEndpointRunPreparationWorker BuildWorker(
         string endpointRoot,
         IEndpointWorkTrustService trust,
@@ -277,8 +314,29 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         }, EndpointJobLayout.CompletedEndpointWorkResultPath(endpointRoot, request.OperationId.Value));
     }
 
+    private static EndpointWorkActivity Activity(
+        EndpointWorkRequest request,
+        long sequence,
+        string relativePath,
+        string state) =>
+        new()
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.EndpointId,
+            SequenceNumber = sequence,
+            RelativePath = relativePath,
+            State = state,
+            Message = $"Endpoint-local deep verification {state.ToLowerInvariant()}.",
+            Timestamp = Now.AddMilliseconds(sequence)
+        };
+
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {
         public DateTimeOffset UtcNow { get; } = now;
+    }
+
+    private sealed class RecordingProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
     }
 }

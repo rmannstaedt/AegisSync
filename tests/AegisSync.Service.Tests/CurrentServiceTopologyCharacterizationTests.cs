@@ -130,6 +130,7 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Contains("builder.Services.AddHostedService(sp => sp.GetRequiredService<OrchestratorHostedService>())", program);
         Assert.Contains("new FileEndpointRunPreparationWorker(", program);
         Assert.Contains("builder.Services.AddSingleton<IEndpointRunPreparationWorker>(endpointPreparationWorker)", program);
+        Assert.Contains("builder.Services.AddSingleton<EndpointDeepVerificationService>()", program);
         Assert.DoesNotContain("LocalEndpoint" + "RunPreparationWorker", program);
         Assert.Contains("builder.Services.AddHostedService<WizardTaskHostedService>()", program);
     }

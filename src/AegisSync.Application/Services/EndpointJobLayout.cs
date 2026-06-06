@@ -20,6 +20,9 @@ public static class EndpointJobLayout
     public static string EndpointWorkProgressFileName(string operationId) =>
         $"{EnsureSafeSegment(operationId)}.endpoint-progress.json";
 
+    public static string EndpointWorkActivityFileName(string operationId) =>
+        $"{EnsureSafeSegment(operationId)}.endpoint-activity.jsonl";
+
     public static string CompletedEndpointWorkResultPath(string jobsRoot, string operationId) =>
         Path.Combine(jobsRoot, CompletedDir, EnsureSafeSegment(operationId), "result.json");
 

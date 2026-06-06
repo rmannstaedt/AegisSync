@@ -1179,6 +1179,71 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task CloseFocusedSurface_FromReviewedPlan_ReturnsToJobs()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "group-1");
+        var vm = new NewJobWizardViewModel(client);
+        var returned = false;
+        vm.ReturnToJobsRequested += (_, _) => returned = true;
+
+        await vm.LoadReviewedRunAsync("group-1");
+        vm.CloseFocusedSurface();
+
+        Assert.True(returned);
+        Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
+    }
+
+    [Fact]
+    public async Task OpenFocusedRunDetails_FromReviewedPlan_LoadsMatchingRunDetails()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "group-1");
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            now,
+            now,
+            JobStatus.Completed,
+            @"C:\Jobs\_groups\group-1",
+            [],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("group-1");
+        await vm.OpenFocusedRunDetailsAsync();
+
+        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
+        Assert.Equal("group-1", vm.RunDetails.RunId);
+    }
+
+    [Fact]
+    public async Task OpenFocusedReviewPlan_FromRunDetails_LoadsMatchingRetainedPlan()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "group-1");
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            now,
+            now,
+            JobStatus.Completed,
+            @"C:\Jobs\_groups\group-1",
+            [],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadRunDetailsAsync("group-1");
+        await vm.OpenFocusedReviewPlanAsync();
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal("group-1", vm.LastSubmittedRunId);
+        Assert.True(vm.PlanReviewStep.HasPlan);
+    }
+
+    [Fact]
     public async Task LoadReviewedRun_ForRunningGroup_AppliesLiveExecutionStatePerFolderPair()
     {
         var client = new FakeOrchestratorControlClient();
@@ -1324,6 +1389,84 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(JobStatus.Completed, vm.RunDetails.Status?.Status);
         Assert.False(vm.ShowRunButton);
         Assert.False(vm.CanSubmit);
+    }
+
+    [Fact]
+    public async Task LoadDeepVerificationDetails_LoadsFocusedDeepVerificationSurface()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        client.WizardTasks.Add(new WizardTaskDto(
+            TaskId: "verify-1",
+            Kind: "DeepVerification",
+            Status: "Running",
+            CreatedAt: now,
+            StartedAt: now,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Deep verifying firebird endpoint left side...",
+                FilesProcessed: 1,
+                ErrorCount: 0,
+                BytesProcessed: 1024,
+                CurrentPath: @"Brugge\photo.jpg",
+                TotalBytesExpected: 4096),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            DeepVerificationResult: null,
+            JobDefinitionName: "photos",
+            Activity:
+            [
+                new WizardTaskActivityDto(
+                    Index: 0,
+                    Timestamp: now,
+                    RelativePath: @"Brugge\photo.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing.")
+            ]));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadDeepVerificationDetailsAsync("verify-1", "Photos backup");
+
+        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
+        Assert.Equal("Photos backup", vm.JobName);
+        Assert.Equal("Step 3 - Deep verify: Photos backup", vm.RunProgressTitle);
+        Assert.True(vm.RunDetails.IsDeepVerification);
+        Assert.Equal("verify-1", vm.RunDetails.RunId);
+        Assert.Equal(25.0, vm.RunDetails.ProgressPercent);
+        Assert.Single(vm.RunDetails.LiveFileEvents);
+        Assert.False(vm.CanOpenFocusedReviewPlan);
+        Assert.False(vm.ShowFocusedReviewPlanButton);
+    }
+
+    private static void SeedReviewPlan(FakeOrchestratorControlClient client, string runId)
+    {
+        client.ReviewPlans[runId] = new JobReviewPlansDto(
+            runId,
+            "Backup",
+            "backup",
+            [
+                new JobReviewPlanDto(
+                    0,
+                    "photos",
+                    "Photos",
+                    new PlanResultDto(
+                        PlanPath: @"C:\Jobs\child-1\plan.json",
+                        LeftRoot: @"D:\Photos",
+                        RightRoot: @"H:\Photos",
+                        SyncMode: "OneWayLeftToRight",
+                        CompareMode: "Checksum",
+                        TotalActions: 1,
+                        CopyNew: 1,
+                        CopyOverwrite: 0,
+                        Verify: 0,
+                        Report: 0,
+                        TotalCopyBytes: 10,
+                        Actions:
+                        [
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "OnlyInLeft", 10)
+                        ]))
+            ]);
     }
 
     private static FolderPairDto Pair(string id, string display, string left, string right) =>

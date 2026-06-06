@@ -32,6 +32,7 @@ public sealed class CurrentTopologyOwnershipCharacterizationTests
         AssertConstructorContains<WizardTaskService, RunPreparationDirector>();
         AssertConstructorContains<RunPreparationDirector, IEndpointRunPreparationWorker>();
         AssertConstructorContains<RunPreparationDirector, IEndpointManifestImporter>();
+        AssertConstructorContains<RunPreparationDirector, IManifestReader>();
         AssertConstructorContains<RunPreparationDirector, WizardEngineService>();
         AssertConstructorContains<RunPreparationDirector, PreflightService>();
         AssertConstructorContains<WizardEngineService, PreflightService>();

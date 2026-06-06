@@ -294,11 +294,15 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool HasProgress => IsDeepVerification
         ? DeepVerificationTask is not null
         : Status is { TotalActions: > 0 };
-    public bool IsProgressIndeterminate => !IsDeepVerification &&
-        IsRunning &&
-        HasProgress &&
-        ProgressPercent <= 0 &&
-        ActiveActions > 0;
+    public bool IsProgressIndeterminate => IsDeepVerification
+        ? IsRunning &&
+          HasProgress &&
+          ProgressPercent <= 0 &&
+          DeepVerificationTask?.Progress.TotalBytesExpected is null or <= 0
+        : IsRunning &&
+          HasProgress &&
+          ProgressPercent <= 0 &&
+          ActiveActions > 0;
     public bool HasTransferProgress => !IsDeepVerification && Status?.ExecutionProgress is { TotalCopyBytes: > 0 };
     public bool HasEvents => Events.Count > 0;
     public bool HasLiveFileEvents => LiveFileEvents.Count > 0;
@@ -318,7 +322,7 @@ public partial class JobDetailsViewModel : ObservableObject
         ? 0
         : Math.Max(0, Status.TotalActions - CompletedActions - ActiveActions);
     public double ProgressPercent => IsDeepVerification
-        ? DeepVerificationTask is { Status: "Succeeded" or "Failed" or "Cancelled" } ? 100.0 : 0.0
+        ? DeepVerificationProgressPercent()
         : Status is not { TotalActions: > 0 } status
         ? 0
         : HashProofProgressPercent(status) is { } hashProgress
@@ -417,6 +421,21 @@ public partial class JobDetailsViewModel : ObservableObject
         return Math.Clamp(hashedBytes / (double)totalBytes * 100.0, 0.0, 100.0);
     }
 
+    private double DeepVerificationProgressPercent()
+    {
+        if (DeepVerificationTask is null)
+            return 0.0;
+
+        if (DeepVerificationTask.Status is "Succeeded" or "Failed" or "Cancelled")
+            return 100.0;
+
+        var totalBytes = DeepVerificationTask.Progress.TotalBytesExpected.GetValueOrDefault();
+        if (totalBytes <= 0)
+            return 0.0;
+
+        return Math.Clamp(DeepVerificationTask.Progress.BytesProcessed / (double)totalBytes * 100.0, 0.0, 100.0);
+    }
+
     private static string DisplayDeepVerificationStatus(WizardTaskDto? task)
     {
         if (task is null)
@@ -509,6 +528,7 @@ public partial class JobDetailsViewModel : ObservableObject
             DeepVerificationTask = null;
             JobFolder = null;
             ReportFilePath = null;
+            ClearLiveFileEvents();
             ErrorMessage = "Deep verification task was not found.";
             NotifyStatusProjectionChanged();
             return;
@@ -517,8 +537,47 @@ public partial class JobDetailsViewModel : ObservableObject
         DeepVerificationTask = task;
         JobFolder = task.DeepVerificationResult?.OutputFolder;
         ReportFilePath = task.DeepVerificationResult?.MarkdownReportPath;
+        ApplyDeepVerificationActivity(task);
         NotifyStatusProjectionChanged();
     }
+
+    private void ApplyDeepVerificationActivity(WizardTaskDto task)
+    {
+        foreach (var activity in task.Activity ?? [])
+        {
+            var ev = new ActionEventDto(
+                activity.Index,
+                $"deep-verify-{activity.Index:D8}",
+                activity.Timestamp,
+                ActionState.Approved,
+                DeepVerificationActivityState(activity.State),
+                activity.Message,
+                activity.RelativePath);
+            UpsertLiveFileEvent(
+                RunId ?? task.TaskId,
+                ev,
+                displayStateOverride: DeepVerificationActivityDisplayState(activity.State),
+                moveUpdatedRowToTail: false);
+        }
+    }
+
+    private static ActionState DeepVerificationActivityState(string state) =>
+        state switch
+        {
+            "Hashing" => ActionState.DestinationVerifying,
+            "Checked" => ActionState.Finalized,
+            "Failed" => ActionState.Failed,
+            _ => ActionState.DestinationVerifying
+        };
+
+    private static string? DeepVerificationActivityDisplayState(string state) =>
+        state switch
+        {
+            "Hashing" => "Hashing",
+            "Checked" => "OK",
+            "Failed" => "Failed",
+            _ => null
+        };
 
     [RelayCommand(CanExecute = nameof(CanRunAgain))]
     public void RunAgain()
@@ -805,20 +864,25 @@ public partial class JobDetailsViewModel : ObservableObject
         LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void UpsertLiveFileEvent(string runId, ActionEventDto ev, string? scope = null)
+    private void UpsertLiveFileEvent(
+        string runId,
+        ActionEventDto ev,
+        string? scope = null,
+        string? displayStateOverride = null,
+        bool moveUpdatedRowToTail = true)
     {
         var key = BuildLiveFileEventKey(runId, ev);
         if (!_liveFileEventsByKey.TryGetValue(key, out var row))
         {
-            row = new RunActionEventRowViewModel(runId, scope, ev);
+            row = new RunActionEventRowViewModel(runId, scope, ev, displayStateOverride);
             _liveFileEventsByKey[key] = row;
             LiveFileEvents.Add(row);
         }
         else
         {
-            row.Update(scope, ev);
+            row.Update(scope, ev, displayStateOverride);
             var currentIndex = LiveFileEvents.IndexOf(row);
-            if (currentIndex >= 0 && currentIndex < LiveFileEvents.Count - 1)
+            if (moveUpdatedRowToTail && currentIndex >= 0 && currentIndex < LiveFileEvents.Count - 1)
                 LiveFileEvents.Move(currentIndex, LiveFileEvents.Count - 1);
         }
 
@@ -1211,7 +1275,14 @@ public partial class RunActionEventRowViewModel : ObservableObject
     [ObservableProperty]
     private string? _scope;
 
-    public RunActionEventRowViewModel(string runId, string? scope, ActionEventDto ev)
+    [ObservableProperty]
+    private string? _displayStateOverride;
+
+    public RunActionEventRowViewModel(
+        string runId,
+        string? scope,
+        ActionEventDto ev,
+        string? displayStateOverride = null)
     {
         _runId = runId;
         _actionId = ev.ActionId;
@@ -1222,6 +1293,7 @@ public partial class RunActionEventRowViewModel : ObservableObject
         _relativePath = ev.RelativePath;
         _scope = scope;
         _index = ev.Index;
+        _displayStateOverride = displayStateOverride;
     }
 
     public string DisplayPath
@@ -1240,11 +1312,11 @@ public partial class RunActionEventRowViewModel : ObservableObject
         }
     }
 
-    public string DisplayState => JobDetailsViewModel.DisplayState(ToState);
+    public string DisplayState => DisplayStateOverride ?? JobDetailsViewModel.DisplayState(ToState);
 
     public string DisplayMessage => JobDetailsViewModel.DisplayMessage(ToState, Message);
 
-    public void Update(string? scope, ActionEventDto ev)
+    public void Update(string? scope, ActionEventDto ev, string? displayStateOverride = null)
     {
         Index = ev.Index;
         ActionId = ev.ActionId;
@@ -1254,6 +1326,7 @@ public partial class RunActionEventRowViewModel : ObservableObject
         Message = ev.Message;
         RelativePath = ev.RelativePath;
         Scope = scope;
+        DisplayStateOverride = displayStateOverride;
         OnPropertyChanged(nameof(DisplayPath));
         OnPropertyChanged(nameof(DisplayState));
         OnPropertyChanged(nameof(DisplayMessage));
@@ -1262,6 +1335,7 @@ public partial class RunActionEventRowViewModel : ObservableObject
     partial void OnActionIdChanged(string value) => OnPropertyChanged(nameof(DisplayPath));
     partial void OnRelativePathChanged(string? value) => OnPropertyChanged(nameof(DisplayPath));
     partial void OnScopeChanged(string? value) => OnPropertyChanged(nameof(DisplayPath));
+    partial void OnDisplayStateOverrideChanged(string? value) => OnPropertyChanged(nameof(DisplayState));
     partial void OnToStateChanged(ActionState value)
     {
         OnPropertyChanged(nameof(DisplayState));

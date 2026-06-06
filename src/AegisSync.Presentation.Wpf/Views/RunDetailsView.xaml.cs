@@ -71,7 +71,7 @@ public partial class RunDetailsView : UserControl
 
     private void OnLiveFileEventsChanged(object? sender, EventArgs e)
     {
-        if (sender is not JobDetailsViewModel { IsRunning: true, LiveFileEvents.Count: > 0 } details)
+        if (sender is not JobDetailsViewModel { IsRunning: true, IsDeepVerification: false, LiveFileEvents.Count: > 0 } details)
             return;
 
         var last = details.LiveFileEvents[details.LiveFileEvents.Count - 1];

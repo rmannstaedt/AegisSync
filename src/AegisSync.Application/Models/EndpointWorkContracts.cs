@@ -4,13 +4,19 @@ public sealed record EndpointPreparationRoot(
     string FolderPairId,
     string RootPath,
     string ManifestPath,
-    bool AllowMissingAsEmpty)
+    bool AllowMissingAsEmpty,
+    IReadOnlyList<string>? HashRelativePaths = null)
 {
     public EndpointPreparationRoot Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(FolderPairId);
         ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(ManifestPath);
+        if (HashRelativePaths is not null)
+        {
+            foreach (var path in HashRelativePaths)
+                ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        }
 
         return this;
     }
@@ -50,7 +56,9 @@ public sealed record EndpointPreparationProgress(
     DateTimeOffset StartedAt,
     DateTimeOffset UpdatedAt,
     EndpointFailureClassification? Failure = null,
-    long? BytesDiscovered = null);
+    long? BytesDiscovered = null,
+    string? CurrentPath = null,
+    IReadOnlyList<EndpointWorkActivity>? Activities = null);
 
 public sealed record EndpointManifestResult(
     EndpointOperationId OperationId,

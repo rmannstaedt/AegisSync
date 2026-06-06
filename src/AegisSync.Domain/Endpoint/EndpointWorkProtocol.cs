@@ -13,6 +13,8 @@ public sealed record EndpointWorkRequest
     public string? FolderPairId { get; init; }
     public string? RootPath { get; init; }
     public bool AllowMissingAsEmpty { get; init; }
+    public bool ComputeHash { get; init; } = true;
+    public IReadOnlyList<string>? HashRelativePaths { get; init; }
     public string? SourcePath { get; init; }
     public string? DestinationPath { get; init; }
     public string? StagedPayloadPath { get; init; }
@@ -43,6 +45,11 @@ public sealed record EndpointWorkRequest
                 ValidateEnum(Side.Value, nameof(Side));
                 ArgumentException.ThrowIfNullOrWhiteSpace(FolderPairId);
                 ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
+                if (HashRelativePaths is not null)
+                {
+                    foreach (var path in HashRelativePaths)
+                        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+                }
                 break;
             case EndpointOperationKind.SourceTransfer:
                 ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
@@ -106,6 +113,7 @@ public sealed record EndpointWorkProgress
     public long FilesProcessed { get; init; }
     public long BytesProcessed { get; init; }
     public long? TotalBytesExpected { get; init; }
+    public string? CurrentPath { get; init; }
     public string? Message { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
 
@@ -119,6 +127,30 @@ public sealed record EndpointWorkProgress
             throw new ArgumentOutOfRangeException(nameof(SequenceNumber), SequenceNumber, "Progress sequence cannot be negative.");
         if (FilesDiscovered < 0 || FilesProcessed < 0 || BytesProcessed < 0 || TotalBytesExpected is < 0)
             throw new ArgumentOutOfRangeException(nameof(BytesProcessed), "Progress counters cannot be negative.");
+        return this;
+    }
+}
+
+public sealed record EndpointWorkActivity
+{
+    public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
+    public required EndpointOperationId OperationId { get; init; }
+    public required EndpointIdentity EndpointId { get; init; }
+    public required long SequenceNumber { get; init; }
+    public required string RelativePath { get; init; }
+    public required string State { get; init; }
+    public string? Message { get; init; }
+    public required DateTimeOffset Timestamp { get; init; }
+
+    public EndpointWorkActivity Validate()
+    {
+        EndpointWorkRequest.ValidateSchema(SchemaVersion, nameof(SchemaVersion));
+        ArgumentNullException.ThrowIfNull(OperationId);
+        ArgumentNullException.ThrowIfNull(EndpointId);
+        if (SequenceNumber < 0)
+            throw new ArgumentOutOfRangeException(nameof(SequenceNumber), SequenceNumber, "Activity sequence cannot be negative.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(RelativePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(State);
         return this;
     }
 }

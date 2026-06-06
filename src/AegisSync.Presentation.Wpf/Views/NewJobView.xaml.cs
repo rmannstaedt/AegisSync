@@ -138,7 +138,7 @@ public partial class NewJobView : UserControl
     private void OnLiveFileEventsChanged(object? sender, EventArgs e)
     {
         if (DataContext is not NewJobWizardViewModel { CurrentStep: WizardStep.Submit } ||
-            sender is not JobDetailsViewModel { LiveFileEvents.Count: > 0 } details)
+            sender is not JobDetailsViewModel { IsDeepVerification: false, LiveFileEvents.Count: > 0 } details)
         {
             return;
         }

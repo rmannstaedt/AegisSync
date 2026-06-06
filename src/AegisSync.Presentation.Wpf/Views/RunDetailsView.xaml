@@ -113,7 +113,18 @@
                 <Button AutomationProperties.AutomationId="JobDetails.RunDetails"
                         Content="Run details" Command="{Binding OpenRunDetailsCommand}" Margin="0,0,8,0" Padding="10,4" />
                 <Button AutomationProperties.AutomationId="JobDetails.ReviewPlan"
-                        Content="Review plan" Command="{Binding ReviewPlanCommand}" Margin="0,0,8,0" Padding="10,4" />
+                        Content="Review plan" Command="{Binding ReviewPlanCommand}" Margin="0,0,8,0" Padding="10,4">
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsDeepVerification}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
             </WrapPanel>
             <Button AutomationProperties.AutomationId="JobDetails.MoreTechnical"
                     Grid.Column="1"
@@ -158,7 +169,22 @@
             <DataGrid.Columns>
                 <DataGridTextColumn Header="Time" Binding="{Binding Timestamp.LocalDateTime}" Width="145" />
                 <DataGridTextColumn Header="File" Binding="{Binding DisplayPath}" Width="2*" />
-                <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150" />
+                <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150">
+                    <DataGridTextColumn.ElementStyle>
+                        <Style TargetType="TextBlock">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding DisplayState}" Value="OK">
+                                    <Setter Property="Foreground" Value="#116329" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding DisplayState}" Value="Failed">
+                                    <Setter Property="Foreground" Value="#A40E26" />
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </DataGridTextColumn.ElementStyle>
+                </DataGridTextColumn>
                 <DataGridTextColumn Header="Message" Binding="{Binding DisplayMessage}" Width="3*" />
             </DataGrid.Columns>
         </DataGrid>

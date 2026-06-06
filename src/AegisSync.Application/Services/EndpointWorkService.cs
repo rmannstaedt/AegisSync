@@ -291,7 +291,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             OutputPath: manifestPath,
             FolderPairId: request.FolderPairId!,
             RunId: request.OperationId.Value,
-            ComputeHash: request.OperationKind == EndpointOperationKind.EnumerateAndHash);
+            ComputeHash: request.ComputeHash,
+            HashRelativePaths: request.HashRelativePaths);
 
     private async Task<ProcessOutcome> ProcessSourceTransferAsync(
         string endpointJobsFolder,
@@ -913,6 +914,9 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         private readonly IEndpointWorkArtifactStore _artifacts;
         private readonly IClock _clock;
         private long _sequence = 1;
+        private long _activitySequence;
+        private string? _currentPath;
+        private readonly HashSet<string> _checkedPaths = new(StringComparer.OrdinalIgnoreCase);
 
         public ScanToEndpointWorkProgressAdapter(
             string endpointJobsFolder,
@@ -944,14 +948,51 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     FilesProcessed = value.FilesProcessed,
                     BytesProcessed = value.BytesProcessed,
                     TotalBytesExpected = value.TotalBytesExpected,
+                    CurrentPath = value.CurrentPath,
                     Message = value.Stage,
                     UpdatedAt = _clock.UtcNow
                 }, path).GetAwaiter().GetResult();
+                WriteActivity(value);
             }
             catch (Exception ex) when (IsProgressArtifactAccessError(ex))
             {
                 // Progress artifacts are observational only; terminal result artifacts remain authoritative.
             }
+        }
+
+        private void WriteActivity(ScanProgress value)
+        {
+            if (string.IsNullOrWhiteSpace(value.CurrentPath))
+                return;
+
+            if (!string.Equals(_currentPath, value.CurrentPath, StringComparison.OrdinalIgnoreCase))
+            {
+                _currentPath = value.CurrentPath;
+                AppendActivity(value.CurrentPath!, "Hashing", "Endpoint-local deep verification hashing.");
+            }
+
+            var itemCompleted = value.CurrentItemBytesProcessed == 0 &&
+                                value.CurrentItemTotalBytes is null &&
+                                value.FilesProcessed > 0;
+            if (itemCompleted && _checkedPaths.Add(value.CurrentPath!))
+                AppendActivity(value.CurrentPath!, "Checked", "Endpoint-local deep verification checked.");
+        }
+
+        private void AppendActivity(string relativePath, string state, string message)
+        {
+            var path = Path.Combine(
+                EndpointJobLayout.Working(_endpointJobsFolder),
+                EndpointJobLayout.EndpointWorkActivityFileName(_request.OperationId.Value));
+            _artifacts.AppendActivityAsync(new EndpointWorkActivity
+            {
+                OperationId = _request.OperationId,
+                EndpointId = _request.EndpointId,
+                SequenceNumber = Interlocked.Increment(ref _activitySequence),
+                RelativePath = relativePath,
+                State = state,
+                Message = message,
+                Timestamp = _clock.UtcNow
+            }, path).GetAwaiter().GetResult();
         }
     }
 

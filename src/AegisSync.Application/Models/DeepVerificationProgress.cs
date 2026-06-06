@@ -6,4 +6,14 @@ public sealed record DeepVerificationProgress(
     int FilesProcessed,
     int Errors,
     long BytesProcessed,
-    string? CurrentPath);
+    string? CurrentPath,
+    long? TotalBytesExpected = null,
+    int? TotalFilesExpected = null,
+    IReadOnlyList<DeepVerificationActivity>? Activities = null);
+
+public sealed record DeepVerificationActivity(
+    string RelativePath,
+    string State,
+    string Message,
+    DateTimeOffset Timestamp,
+    DeepVerificationSide Side = DeepVerificationSide.Both);

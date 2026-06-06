@@ -45,6 +45,7 @@ public partial class MainWindowViewModel : ObservableObject
         JobDetails.RunAgainRequested += OnRunAgainRequested;
         JobsList.ReviewPlanRequested += OnReviewPlanRequested;
         JobsList.RunDetailsRequested += OnRunDetailsRequested;
+        JobsList.DeepVerificationDetailsRequested += OnDeepVerificationDetailsRequested;
         Settings.DataCleared += OnDataCleared;
         Settings.ConfigurationChanged += OnConfigurationChanged;
     }
@@ -123,6 +124,17 @@ public partial class MainWindowViewModel : ObservableObject
         await LoadNewJobViewAsync(
             () => NewJob.LoadRunDetailsAsync(runId),
             $"Could not load run details for run '{runId}'");
+    }
+
+    private async void OnDeepVerificationDetailsRequested(
+        object? sender,
+        DeepVerificationDetailsRequestedEventArgs e)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        CurrentPage = AppPage.NewJob;
+        await LoadNewJobViewAsync(
+            () => NewJob.LoadDeepVerificationDetailsAsync(e.TaskId, e.DisplayName),
+            $"Could not load deep verification details for task '{e.TaskId}'");
     }
 
     private async void OnRunRequested(object? sender, ProfileSummaryDto definition)

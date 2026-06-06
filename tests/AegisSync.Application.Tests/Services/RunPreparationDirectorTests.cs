@@ -16,13 +16,18 @@ public sealed class RunPreparationDirectorTests
             Request(),
             Workspace());
 
-        Assert.Equal(2, worker.Requests.Count);
-        var left = Assert.Single(worker.Requests, r => r.Side == EndpointSide.Left);
+        Assert.Equal(3, worker.Requests.Count);
+        var left = Assert.Single(worker.Requests, r => r.Side == EndpointSide.Left && r.Roots.Count == 2);
         var right = Assert.Single(worker.Requests, r => r.Side == EndpointSide.Right);
+        var checksumLeftHash = Assert.Single(worker.Requests, r => r.Side == EndpointSide.Left && r.Roots.Count == 1);
         Assert.Equal("firebird", left.EndpointId.Value);
         Assert.Equal("aegis", right.EndpointId.Value);
+        Assert.False(left.Hash);
+        Assert.False(right.Hash);
+        Assert.False(checksumLeftHash.Hash);
         Assert.Equal([@"D:\Photos", @"D:\Docs"], left.Roots.Select(r => r.RootPath).ToArray());
         Assert.Equal([@"H:\Photos", @"H:\Docs"], right.Roots.Select(r => r.RootPath).ToArray());
+        Assert.Equal(["photos.txt"], Assert.Single(checksumLeftHash.Roots).HashRelativePaths);
 
         Assert.Equal(2, result.Plans.Count);
         Assert.Equal([@"D:\Photos", @"D:\Docs"], result.Plans.Select(p => p.LeftRoot).ToArray());
@@ -31,6 +36,64 @@ public sealed class RunPreparationDirectorTests
         Assert.Equal(2, planWriter.Writes.Count);
         Assert.Equal("Succeeded", result.Snapshot.Status);
         Assert.Equal(2, result.Snapshot.Endpoints.Count);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_FastCompareScansMetadataOnly()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now);
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+
+        await service.PrepareAsync(
+            Request(compareMode: "Fast"),
+            Workspace());
+
+        Assert.Equal(2, worker.Requests.Count);
+        Assert.All(worker.Requests, request =>
+        {
+            Assert.False(request.Hash);
+            Assert.All(request.Roots, root => Assert.Null(root.HashRelativePaths));
+        });
+    }
+
+    [Fact]
+    public async Task PrepareAsync_ChecksumCompareHashesBothSidesWhenMetadataMatches()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now);
+        worker.SetEntries("photos", EndpointSide.Left, Entry("same.txt", 10, Now, "left-hash"));
+        worker.SetEntries("photos", EndpointSide.Right, Entry("same.txt", 10, Now, "right-hash"));
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+
+        await service.PrepareAsync(
+            Request(singlePairId: "photos", compareMode: "Checksum"),
+            Workspace());
+
+        var hashRequests = worker.Requests.Skip(2).ToArray();
+        Assert.Equal(2, hashRequests.Length);
+        Assert.Contains(hashRequests, request =>
+            request.Side == EndpointSide.Left &&
+            Assert.Single(request.Roots).HashRelativePaths!.SequenceEqual(["same.txt"]));
+        Assert.Contains(hashRequests, request =>
+            request.Side == EndpointSide.Right &&
+            Assert.Single(request.Roots).HashRelativePaths!.SequenceEqual(["same.txt"]));
+    }
+
+    [Fact]
+    public async Task PrepareAsync_ChecksumCompareHashesOnlyLeftSenderWhenMetadataDiffers()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now);
+        worker.SetEntries("photos", EndpointSide.Left, Entry("changed.txt", 10, Now.AddMinutes(1), "left-hash"));
+        worker.SetEntries("photos", EndpointSide.Right, Entry("changed.txt", 20, Now, "right-hash"));
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+
+        await service.PrepareAsync(
+            Request(singlePairId: "photos", compareMode: "Checksum"),
+            Workspace());
+
+        var hashRequests = worker.Requests.Skip(2).ToArray();
+        var hashRequest = Assert.Single(hashRequests);
+        Assert.Equal(EndpointSide.Left, hashRequest.Side);
+        Assert.Equal(["changed.txt"], Assert.Single(hashRequest.Roots).HashRelativePaths);
     }
 
     [Fact]
@@ -123,7 +186,9 @@ public sealed class RunPreparationDirectorTests
         })
             fs.AddDirectory(path);
 
-        var manifestReader = new GeneratedManifestReader();
+        var manifestReader = worker is RecordingEndpointRunPreparationWorker recordingWorker
+            ? (IManifestReader)new WorkerManifestReader(recordingWorker)
+            : new GeneratedManifestReader();
         var clock = new FakeClock(Now);
         var wizardEngine = new WizardEngineService(
             manifestReader,
@@ -137,38 +202,52 @@ public sealed class RunPreparationDirectorTests
         return new RunPreparationDirector(
             worker,
             importer,
+            manifestReader,
             wizardEngine,
             new PreflightService(fs),
             fs,
             clock);
     }
 
-    private static RunPreparationRequestDto Request() => new(
+    private static RunPreparationRequestDto Request(
+        string? singlePairId = null,
+        string? compareMode = null) => new(
         JobName: "Backup",
-        FolderPairs:
-        [
-            new RunPreparationFolderPairDto(
-                "photos",
-                "Photos",
-                IsEnabled: true,
-                @"D:\Photos",
-                @"H:\Photos",
-                LeftEndpointId: null,
-                RightEndpointId: null,
-                "OneWayLeftToRight",
-                "Checksum"),
-            new RunPreparationFolderPairDto(
-                "docs",
-                "Docs",
-                IsEnabled: true,
-                @"D:\Docs",
-                @"H:\Docs",
-                LeftEndpointId: null,
-                RightEndpointId: null,
-                "OneWayLeftToRight",
-                "Fast")
-        ],
+        FolderPairs: BuildFolderPairRequests(singlePairId, compareMode),
         JobDefinitionName: "backup");
+
+    private static IReadOnlyList<RunPreparationFolderPairDto> BuildFolderPairRequests(
+        string? singlePairId,
+        string? compareMode)
+    {
+        var photos = new RunPreparationFolderPairDto(
+            "photos",
+            "Photos",
+            IsEnabled: true,
+            @"D:\Photos",
+            @"H:\Photos",
+            LeftEndpointId: null,
+            RightEndpointId: null,
+            "OneWayLeftToRight",
+            compareMode ?? "Checksum");
+        var docs = new RunPreparationFolderPairDto(
+            "docs",
+            "Docs",
+            IsEnabled: true,
+            @"D:\Docs",
+            @"H:\Docs",
+            LeftEndpointId: null,
+            RightEndpointId: null,
+            "OneWayLeftToRight",
+            compareMode ?? "Fast");
+
+        return singlePairId switch
+        {
+            "photos" => [photos],
+            "docs" => [docs],
+            _ => [photos, docs]
+        };
+    }
 
     private static WizardWorkspaceOptions Workspace() =>
         new(
@@ -182,11 +261,21 @@ public sealed class RunPreparationDirectorTests
 
     private sealed class RecordingEndpointRunPreparationWorker(DateTimeOffset now) : IEndpointRunPreparationWorker
     {
+        private readonly Dictionary<(string FolderPairId, EndpointSide Side), IReadOnlyList<ManifestFileEntry>> _entries =
+            new();
+
         public List<EndpointRunPreparationRequest> Requests { get; } = [];
+        public Dictionary<string, ManifestDocument> ManifestsByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Func<EndpointRunPreparationRequest, EndpointFailureClassification?>? Failure { get; set; }
         public bool BlockRightEndpoint { get; set; }
         public TaskCompletionSource RightEndpointRunning { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void SetEntries(
+            string folderPairId,
+            EndpointSide side,
+            params ManifestFileEntry[] entries) =>
+            _entries[(folderPairId, side)] = entries;
 
         public async Task<EndpointPreparationResult> PrepareAsync(
             EndpointRunPreparationRequest request,
@@ -223,17 +312,21 @@ public sealed class RunPreparationDirectorTests
             }
 
             var manifests = request.Roots.Select(root =>
-                new EndpointManifestResult(
+            {
+                var manifest = BuildManifest(request, root);
+                ManifestsByPath[root.ManifestPath] = manifest;
+                return new EndpointManifestResult(
                     request.OperationId,
                     request.EndpointId,
                     request.Side,
                     root.FolderPairId,
                     root.RootPath,
                     root.ManifestPath,
-                    FileCount: 1,
+                    FileCount: manifest.Entries.Count,
                     ErrorCount: 0,
-                    TotalBytes: 10,
-                    CompletedAt: now)).ToArray();
+                    TotalBytes: manifest.Entries.Sum(e => e.SizeBytes),
+                    CompletedAt: now);
+            }).ToArray();
 
             progress?.Report(new EndpointPreparationProgress(
                 request.OperationId,
@@ -253,7 +346,67 @@ public sealed class RunPreparationDirectorTests
                 EndpointOperationStatus.Succeeded,
                 manifests);
         }
+
+        private ManifestDocument BuildManifest(
+            EndpointRunPreparationRequest request,
+            EndpointPreparationRoot root)
+        {
+            var entries = _entries.TryGetValue((root.FolderPairId, request.Side), out var configured)
+                ? configured
+                : DefaultEntries(root.FolderPairId, request.Side);
+            var hashPaths = root.HashRelativePaths is null
+                ? null
+                : new HashSet<string>(root.HashRelativePaths, StringComparer.OrdinalIgnoreCase);
+
+            var written = entries
+                .Select(entry =>
+                {
+                    var shouldHash = request.Hash || hashPaths?.Contains(entry.RelativePath.Value) == true;
+                    return shouldHash
+                        ? entry
+                        : entry with { Checksum = null, ChecksumAlgorithm = null };
+                })
+                .ToArray();
+
+            return new ManifestDocument(
+                new ManifestHeader
+                {
+                    RunId = request.OperationId.Value,
+                    FolderPairId = root.FolderPairId,
+                    RootPath = root.RootPath,
+                    ScannedAt = now
+                },
+                written,
+                [],
+                new ManifestFooter
+                {
+                    TotalFiles = written.Length,
+                    TotalErrors = 0,
+                    CompletedAt = now
+                });
+        }
+
+        private static IReadOnlyList<ManifestFileEntry> DefaultEntries(
+            string folderPairId,
+            EndpointSide side) =>
+            side == EndpointSide.Left
+                ? [Entry(folderPairId + ".txt", 10, Now, "abc")]
+                : [];
     }
+
+    private static ManifestFileEntry Entry(
+        string relativePath,
+        long sizeBytes,
+        DateTimeOffset lastModifiedUtc,
+        string checksum) =>
+        new()
+        {
+            RelativePath = RelativeFilePath.Parse(relativePath),
+            SizeBytes = sizeBytes,
+            LastModifiedUtc = lastModifiedUtc,
+            Checksum = checksum,
+            ChecksumAlgorithm = "SHA-256"
+        };
 
     private sealed class DeterministicManifestImporter : IEndpointManifestImporter
     {
@@ -272,11 +425,19 @@ public sealed class RunPreparationDirectorTests
                 manifest.Side,
                 manifest.FolderPairId,
                 manifest.ManifestPath,
-                $"imported/{manifest.FolderPairId}-{manifest.Side}.manifest.jsonl",
+                manifest.ManifestPath,
                 manifest.FileCount,
                 manifest.ErrorCount,
                 manifest.TotalBytes));
         }
+    }
+
+    private sealed class WorkerManifestReader(RecordingEndpointRunPreparationWorker worker) : IManifestReader
+    {
+        public Task<ManifestDocument> ReadAsync(
+            string sourcePath,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(worker.ManifestsByPath[sourcePath]);
     }
 
     private sealed class GeneratedManifestReader : IManifestReader

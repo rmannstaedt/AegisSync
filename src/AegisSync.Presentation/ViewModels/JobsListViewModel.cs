@@ -1,5 +1,17 @@
 namespace AegisSync.Presentation;
 
+public sealed class DeepVerificationDetailsRequestedEventArgs : EventArgs
+{
+    public DeepVerificationDetailsRequestedEventArgs(string taskId, string? displayName)
+    {
+        TaskId = taskId;
+        DisplayName = displayName;
+    }
+
+    public string TaskId { get; }
+    public string? DisplayName { get; }
+}
+
 // Jobs page. The primary row is the named job definition; execution runs are
 // shown as history for the selected definition.
 public partial class JobsListViewModel : ObservableObject
@@ -49,6 +61,7 @@ public partial class JobsListViewModel : ObservableObject
     public event EventHandler<ProfileSummaryDto>? RunRequested;
     public event EventHandler<string>? ReviewPlanRequested;
     public event EventHandler<string>? RunDetailsRequested;
+    public event EventHandler<DeepVerificationDetailsRequestedEventArgs>? DeepVerificationDetailsRequested;
 
     public JobsListViewModel(
         IOrchestratorControlClient client,
@@ -197,6 +210,7 @@ public partial class JobsListViewModel : ObservableObject
     public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanDeleteDefinition => SelectedDefinition is not null;
     public bool CanDeepVerify => SelectedDefinition is not null;
+    public bool CanOpenSelectedRunDetails => SelectedRun is not null;
     public bool CanEditInlineDefinition => !InlineDefinitionEditor.IsBusy &&
         !string.IsNullOrWhiteSpace(InlineDefinitionEditor.ProfileName);
     public bool CanRemoveInlineFolderPair => CanEditInlineDefinition && InlineDefinitionEditor.SelectedPair is not null;
@@ -332,6 +346,21 @@ public partial class JobsListViewModel : ObservableObject
         CurrentJobActionErrorMessage = "Complete the folder-pair edits before continuing, or use Reload to discard them.";
     }
 
+    [RelayCommand(CanExecute = nameof(CanOpenSelectedRunDetails))]
+    public void OpenSelectedRunDetails()
+    {
+        if (SelectedRun is not { } selected)
+            return;
+
+        if (selected.IsDeepVerification)
+        {
+            RequestDeepVerificationDetails(selected.RunId, DisplayNameForRunDetails(selected));
+            return;
+        }
+
+        RunDetailsRequested?.Invoke(this, selected.RunId);
+    }
+
     public void AbandonInlineDefinitionChanges()
     {
         InlineDefinitionEditor.IsDirty = false;
@@ -411,6 +440,7 @@ public partial class JobsListViewModel : ObservableObject
             if (WizardTasks is not null)
                 await WizardTasks.RefreshAsync(ct);
             await RefreshAsync(ct);
+            RequestDeepVerificationDetails(task.TaskId, displayName);
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -433,6 +463,8 @@ public partial class JobsListViewModel : ObservableObject
         OnPropertyChanged(nameof(CanCopyDefinition));
         OnPropertyChanged(nameof(CanDeleteDefinition));
         OnPropertyChanged(nameof(CanDeepVerify));
+        OnPropertyChanged(nameof(CanOpenSelectedRunDetails));
+        OpenSelectedRunDetailsCommand.NotifyCanExecuteChanged();
         NotifyInlineDefinitionCommandState();
 
         if (_isRefreshingRows)
@@ -445,6 +477,9 @@ public partial class JobsListViewModel : ObservableObject
     {
         if (!_isRefreshingRows)
             _selectionChangeVersion++;
+
+        OnPropertyChanged(nameof(CanOpenSelectedRunDetails));
+        OpenSelectedRunDetailsCommand.NotifyCanExecuteChanged();
 
         if (_isRefreshingRows)
             return;
@@ -493,6 +528,11 @@ public partial class JobsListViewModel : ObservableObject
 
     private void OnDetailsRunDetailsRequested(object? sender, string runId) =>
         RunDetailsRequested?.Invoke(this, runId);
+
+    private void RequestDeepVerificationDetails(string taskId, string? displayName) =>
+        DeepVerificationDetailsRequested?.Invoke(
+            this,
+            new DeepVerificationDetailsRequestedEventArgs(taskId, displayName));
 
     partial void OnPlayCompletionSoundsChanged(bool value)
     {

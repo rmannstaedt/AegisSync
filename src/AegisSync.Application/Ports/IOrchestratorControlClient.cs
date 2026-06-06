@@ -251,7 +251,17 @@ public sealed record WizardTaskDto(
     DeepVerificationResultDto? DeepVerificationResult = null,
     string? JobDefinitionName = null,
     RunPreparationResultDto? RunPreparationResult = null,
-    RunPreparationSnapshotDto? PreparationSnapshot = null);
+    RunPreparationSnapshotDto? PreparationSnapshot = null,
+    IReadOnlyList<WizardTaskActivityDto>? Activity = null);
+
+public sealed record WizardTaskActivityDto(
+    int Index,
+    DateTimeOffset Timestamp,
+    string RelativePath,
+    string State,
+    string Message,
+    string? Side = null,
+    string? CompletedSides = null);
 
 public sealed record WizardTaskProgressDto(
     string? Stage,

@@ -121,8 +121,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         : $"Step 2 - Plan review: {JobName}";
 
     public string RunProgressTitle => string.IsNullOrWhiteSpace(JobName)
-        ? "Step 3 - Run"
-        : $"Step 3 - Run: {JobName}";
+        ? RunDetails.IsDeepVerification ? "Step 3 - Deep verify" : "Step 3 - Run"
+        : RunDetails.IsDeepVerification ? $"Step 3 - Deep verify: {JobName}" : $"Step 3 - Run: {JobName}";
 
     public string CurrentStepLabel => CurrentStep switch
     {
@@ -217,6 +217,16 @@ public partial class NewJobWizardViewModel : ObservableObject
         HasReviewedPlansToSubmit &&
         PlanReviewStep.HasActions;
     public string BackButtonText => CurrentStep == WizardStep.Submit ? "Close" : "Back";
+    public bool CanCloseFocusedSurface => CurrentStep is not WizardStep.Pairs;
+    public bool CanOpenFocusedRunDetails =>
+        CurrentStep == WizardStep.PlanReview &&
+        !string.IsNullOrWhiteSpace(LastSubmittedRunId);
+    public bool CanOpenFocusedReviewPlan =>
+        CurrentStep == WizardStep.Submit &&
+        !RunDetails.IsDeepVerification &&
+        !string.IsNullOrWhiteSpace(RunDetails.RunId);
+    public bool ShowFocusedRunDetailsButton => CanOpenFocusedRunDetails;
+    public bool ShowFocusedReviewPlanButton => CanOpenFocusedReviewPlan;
 
     public NewJobWizardViewModel(
         IOrchestratorControlClient client,
@@ -299,6 +309,32 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         CancelActivePreparation();
         Back();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanCloseFocusedSurface))]
+    public void CloseFocusedSurface()
+    {
+        ReturnToJobsOrPairs();
+        NotifyAllCanExecute();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanOpenFocusedRunDetails))]
+    public async Task OpenFocusedRunDetailsAsync(CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(LastSubmittedRunId))
+            return;
+
+        await LoadRunDetailsAsync(LastSubmittedRunId, ct);
+    }
+
+    [RelayCommand(CanExecute = nameof(CanOpenFocusedReviewPlan))]
+    public async Task OpenFocusedReviewPlanAsync(CancellationToken ct = default)
+    {
+        var runId = RunDetails.RunId;
+        if (string.IsNullOrWhiteSpace(runId))
+            return;
+
+        await LoadReviewedRunAsync(runId, ct);
     }
 
     [RelayCommand(CanExecute = nameof(CanSubmit))]
@@ -603,9 +639,15 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         NextCommand.NotifyCanExecuteChanged();
         BackCommand.NotifyCanExecuteChanged();
+        CloseFocusedSurfaceCommand.NotifyCanExecuteChanged();
+        OpenFocusedRunDetailsCommand.NotifyCanExecuteChanged();
+        OpenFocusedReviewPlanCommand.NotifyCanExecuteChanged();
         SubmitCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanGoNext));
         OnPropertyChanged(nameof(CanGoBack));
+        OnPropertyChanged(nameof(CanCloseFocusedSurface));
+        OnPropertyChanged(nameof(CanOpenFocusedRunDetails));
+        OnPropertyChanged(nameof(CanOpenFocusedReviewPlan));
         OnPropertyChanged(nameof(CanSubmit));
         OnPropertyChanged(nameof(HasPreparedPlanResult));
         OnPropertyChanged(nameof(PreparedPlanStatusText));
@@ -626,6 +668,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(RunProgressTitle));
         OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
         OnPropertyChanged(nameof(BackButtonText));
+        OnPropertyChanged(nameof(ShowFocusedRunDetailsButton));
+        OnPropertyChanged(nameof(ShowFocusedReviewPlanButton));
     }
 
     /// <summary>Refreshes service-derived defaults needed while preparing a run.</summary>
@@ -795,6 +839,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         BeginFreshDefinition();
         _backFromFirstPrepareReturnsToJobs = true;
         _definitionSubmitted = true;
+        LastSubmittedRunId = runId;
         CurrentStep = WizardStep.Preflight;
         WizardStatusText = $"Loading retained review plan for run '{runId}'...";
         NotifyAllCanExecute();
@@ -882,6 +927,45 @@ public partial class NewJobWizardViewModel : ObservableObject
         {
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
+        }
+    }
+
+    public async Task LoadDeepVerificationDetailsAsync(
+        string taskId,
+        string? displayName = null,
+        CancellationToken ct = default)
+    {
+        BeginFreshDefinition();
+        _backFromFirstPrepareReturnsToJobs = true;
+        _definitionSubmitted = true;
+        LastSubmittedRunId = taskId;
+        CurrentStep = WizardStep.Submit;
+        JobName = string.IsNullOrWhiteSpace(displayName) ? null : displayName;
+        WizardStatusText = $"Loading deep verification details for task '{taskId}'...";
+        NotifyAllCanExecute();
+
+        try
+        {
+            await RunDetails.LoadDeepVerificationAsync(taskId, displayName, ct);
+            if (string.IsNullOrWhiteSpace(JobName))
+            {
+                JobName = !string.IsNullOrWhiteSpace(RunDetails.DeepVerificationTask?.JobDefinitionName)
+                    ? RunDetails.DeepVerificationTask.JobDefinitionName
+                    : "Deep verification";
+            }
+            _currentJobDefinitionName = RunDetails.DeepVerificationTask?.JobDefinitionName;
+            WizardStatusText = $"Deep verification details loaded for task '{taskId}'.";
+        }
+        catch (OperationCanceledException) { throw; }
+        catch (Exception ex)
+        {
+            WizardStatusText = $"Could not load deep verification details for task '{taskId}': {ex.Message}";
+        }
+        finally
+        {
+            NotifyAllCanExecute();
+            NotifyDefinitionStateChanged();
+            OnPropertyChanged(nameof(RunProgressTitle));
         }
     }
 

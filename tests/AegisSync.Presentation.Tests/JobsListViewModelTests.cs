@@ -629,6 +629,25 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task OpenSelectedRunDetails_RaisesSelectedRunDetailsRequest()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Completed,
+            @"C:\Jobs\run-1", "Photos backup", "photos"));
+        var vm = new JobsListViewModel(client);
+        string? requestedRunId = null;
+        vm.RunDetailsRequested += (_, runId) => requestedRunId = runId;
+
+        await vm.RefreshAsync();
+
+        vm.OpenSelectedRunDetails();
+
+        Assert.Equal("run-1", requestedRunId);
+    }
+
+    [Fact]
     public async Task Run_RaisesSelectedDefinition()
     {
         var client = new FakeOrchestratorControlClient();
@@ -921,6 +940,8 @@ public sealed class JobsListViewModelTests
         SeedDefinition(client, "photos", "Photos backup");
         var tasks = new WizardTasksViewModel(client);
         var vm = new JobsListViewModel(client, wizardTasks: tasks);
+        DeepVerificationDetailsRequestedEventArgs? requested = null;
+        vm.DeepVerificationDetailsRequested += (_, args) => requested = args;
 
         await vm.RefreshAsync();
         await vm.StartDeepVerificationAsync();
@@ -932,6 +953,9 @@ public sealed class JobsListViewModelTests
         var run = Assert.Single(vm.SelectedDefinition!.Runs);
         Assert.Equal("Deep verify", run.Kind);
         Assert.Equal(run, vm.SelectedRun);
+        Assert.NotNull(requested);
+        Assert.Equal(run.RunId, requested!.TaskId);
+        Assert.Equal("Photos backup", requested.DisplayName);
     }
 
     [Fact]
@@ -1010,6 +1034,99 @@ public sealed class JobsListViewModelTests
         Assert.Equal(@"C:\Verify\verify-1\deep-verification.md", details.ReportFilePath);
     }
 
+    [Fact]
+    public async Task SelectingDeepVerification_LoadsDurableActivityRows()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Running",
+            problems: 0,
+            outputFolder: @"C:\Verify\verify-1",
+            activity:
+            [
+                new WizardTaskActivityDto(
+                    Index: 0,
+                    Timestamp: Now,
+                    RelativePath: @"Brugge\photo.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing.")
+            ]));
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+
+        await WaitUntilAsync(() => details.IsDeepVerification && details.LiveFileEvents.Count == 1);
+        var row = Assert.Single(details.LiveFileEvents);
+        Assert.Equal(@"Brugge\photo.jpg", row.DisplayPath);
+        Assert.Equal("Hashing", row.DisplayState);
+        Assert.Contains("Endpoint-local deep verification hashing", row.DisplayMessage);
+    }
+
+    [Fact]
+    public async Task SelectingDeepVerification_UpdatesRowsWithoutReordering()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Running",
+            problems: 0,
+            outputFolder: @"C:\Verify\verify-1",
+            activity:
+            [
+                new WizardTaskActivityDto(
+                    Index: 0,
+                    Timestamp: Now,
+                    RelativePath: @"Brugge\a.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing."),
+                new WizardTaskActivityDto(
+                    Index: 1,
+                    Timestamp: Now,
+                    RelativePath: @"Brugge\b.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing.")
+            ]));
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+        await WaitUntilAsync(() => details.IsDeepVerification && details.LiveFileEvents.Count == 2);
+        Assert.Equal([@"Brugge\a.jpg", @"Brugge\b.jpg"], details.LiveFileEvents.Select(row => row.DisplayPath));
+
+        client.WizardTasks[0] = DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Running",
+            problems: 0,
+            outputFolder: @"C:\Verify\verify-1",
+            activity:
+            [
+                new WizardTaskActivityDto(
+                    Index: 0,
+                    Timestamp: Now.AddSeconds(1),
+                    RelativePath: @"Brugge\a.jpg",
+                    State: "Checked",
+                    Message: "[aegis right] Endpoint-local deep verification checked."),
+                new WizardTaskActivityDto(
+                    Index: 1,
+                    Timestamp: Now,
+                    RelativePath: @"Brugge\b.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing.")
+            ]);
+
+        await details.RefreshAsync();
+
+        Assert.Equal([@"Brugge\a.jpg", @"Brugge\b.jpg"], details.LiveFileEvents.Select(row => row.DisplayPath));
+        Assert.Equal("OK", details.LiveFileEvents[0].DisplayState);
+    }
+
     private static void SeedDefinition(
         FakeOrchestratorControlClient client,
         string key,
@@ -1061,7 +1178,8 @@ public sealed class JobsListViewModelTests
         string jobDefinitionName,
         string status,
         int problems,
-        string outputFolder) =>
+        string outputFolder,
+        IReadOnlyList<WizardTaskActivityDto>? activity = null) =>
         new(
             TaskId: taskId,
             Kind: "DeepVerification",
@@ -1094,7 +1212,8 @@ public sealed class JobsListViewModelTests
                     Errors: 1,
                     Problems: problems)
                 : null,
-            JobDefinitionName: jobDefinitionName);
+            JobDefinitionName: jobDefinitionName,
+            Activity: activity);
 
     private static WizardTaskDto RunPreparationTask(
         string taskId,

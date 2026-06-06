@@ -262,7 +262,7 @@ public partial class JobsView : UserControl
 
     private void OnLiveFileEventsChanged(object? sender, EventArgs e)
     {
-        if (sender is not JobDetailsViewModel { IsRunning: true, LiveFileEvents.Count: > 0 } details)
+        if (sender is not JobDetailsViewModel { IsRunning: true, IsDeepVerification: false, LiveFileEvents.Count: > 0 } details)
             return;
 
         var last = details.LiveFileEvents[details.LiveFileEvents.Count - 1];
@@ -436,6 +436,19 @@ public partial class JobsView : UserControl
     {
         if (sender is DataGrid { SelectedItem: JobFolderPairRowViewModel })
             await OpenSelectedDefinitionEditorAsync();
+    }
+
+    private void OnRunsGridMouseDoubleClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        if (DataContext is not JobsListViewModel vm ||
+            FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject)?.Item is not JobRunRowViewModel run)
+        {
+            return;
+        }
+
+        vm.SelectedRun = run;
+        if (vm.OpenSelectedRunDetailsCommand.CanExecute(null))
+            vm.OpenSelectedRunDetailsCommand.Execute(null);
     }
 
     private void OnFolderPairDragHandlePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

@@ -64,7 +64,11 @@ public sealed class ScanService
         var totalBytes = 0L;
         var progressState = new ScanProgressState(progress);
         Task<ScanSummary>? estimateTask = null;
-        if (request.ComputeHash && progress is not null)
+        var hashRelativePaths = request.HashRelativePaths is null
+            ? null
+            : new HashSet<string>(request.HashRelativePaths, StringComparer.OrdinalIgnoreCase);
+        var hasSelectiveHash = hashRelativePaths is { Count: > 0 };
+        if ((request.ComputeHash || hasSelectiveHash) && progress is not null)
         {
             estimateTask = EstimateWorkAsync(request.RootPath, cancellationToken);
             _ = estimateTask.ContinueWith(
@@ -103,7 +107,7 @@ public sealed class ScanService
             string? algorithm = null;
             var status = FileStatus.Ok;
 
-            if (request.ComputeHash)
+            if (request.ComputeHash || hashRelativePaths?.Contains(entry.RelativePath.Value) == true)
             {
                 try
                 {

@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-
 namespace AegisSync.Application.Tests;
 
 public sealed class WizardTaskServiceTests
@@ -9,12 +7,12 @@ public sealed class WizardTaskServiceTests
     [Fact]
     public async Task StopAsync_CancelsAndDrainsRunningWizardTasks()
     {
-        var reader = new BlockingFileSystemReader();
+        var worker = new BlockingEndpointRunPreparationWorker();
         var store = new InMemoryWizardTaskStore();
-        var service = CreateService(reader, store);
+        var service = CreateService(worker, store);
 
         var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
-        await reader.EnumerationStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await worker.WorkStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         await service.StopAsync(timeout.Token);
@@ -23,15 +21,15 @@ public sealed class WizardTaskServiceTests
         Assert.NotNull(stored);
         Assert.Equal("Cancelled", stored!.Status);
         Assert.NotNull(stored.CompletedAt);
-        Assert.True(reader.CancellationObserved.Task.IsCompleted);
+        Assert.True(worker.CancellationObserved.Task.IsCompleted);
     }
 
     [Fact]
     public async Task FailedTaskError_IncludesTaskProgressAndExceptionDetails()
     {
-        var reader = new ThrowingAfterEntryFileSystemReader();
+        var worker = new FailingEndpointRunPreparationWorker();
         var store = new InMemoryWizardTaskStore();
-        var service = CreateService(reader, store);
+        var service = CreateService(worker, store);
 
         var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
 
@@ -41,19 +39,17 @@ public sealed class WizardTaskServiceTests
         Assert.NotNull(stored);
         Assert.Equal("Failed", stored!.Status);
         Assert.Contains("DeepVerification failed.", stored.ErrorMessage);
-        Assert.Contains("Stage: Deep verifying pair-1 left side...", stored.ErrorMessage);
-        Assert.Contains("Current item: done.txt", stored.ErrorMessage);
+        Assert.Contains("Stage: Deep verifying firebird endpoint left side...", stored.ErrorMessage);
         Assert.Contains("Progress: 1 file", stored.ErrorMessage);
-        Assert.Contains("UnauthorizedAccessException", stored.ErrorMessage);
-        Assert.Contains("Access to the path is denied.", stored.ErrorMessage);
+        Assert.Contains("endpoint hash failed", stored.ErrorMessage);
     }
 
     [Fact]
     public async Task StartDeepVerification_CreatesRootScopedWizardTask()
     {
-        var reader = new RecordingFileSystemReader();
+        var worker = new RecordingEndpointRunPreparationWorker();
         var store = new InMemoryWizardTaskStore();
-        var service = CreateService(reader, store);
+        var service = CreateService(worker, store);
 
         var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
 
@@ -63,11 +59,64 @@ public sealed class WizardTaskServiceTests
         Assert.NotNull(stored);
         Assert.Equal("DeepVerification", stored!.Kind);
         Assert.NotNull(stored.DeepVerificationResult);
-        Assert.Contains(@"C:\Data", reader.Roots);
+        Assert.Contains(worker.Requests, r => r.Side == EndpointSide.Left && r.EndpointId.Value == "firebird");
+        Assert.Contains(worker.Requests, r => r.Side == EndpointSide.Right && r.EndpointId.Value == "aegis");
+        Assert.Contains(worker.Requests.SelectMany(r => r.Roots), root => root.RootPath == @"C:\Data");
+        Assert.Contains(worker.Requests.SelectMany(r => r.Roots), root => root.RootPath == @"H:\Data");
+    }
+
+    [Fact]
+    public async Task StartDeepVerification_PersistsEndpointHashActivityRows()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker
+        {
+            ProgressPath = @"Brugge\one.txt"
+        };
+        var store = new InMemoryWizardTaskStore();
+        var service = CreateService(worker, store);
+
+        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+
+        await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
+
+        var stored = store.Read(task.TaskId);
+        Assert.NotNull(stored);
+        var item = Assert.Single(stored!.Activity ?? []);
+        Assert.Equal(@"Brugge\one.txt", item.RelativePath);
+        Assert.Equal("Checked", item.State);
+        Assert.Contains("Endpoint-local deep verification checked", item.Message);
+        Assert.Equal(1, stored.Progress.FilesProcessed);
+        Assert.Equal(1, stored.Progress.TotalFilesExpected);
+        Assert.Equal(20, stored.Progress.BytesProcessed);
+        Assert.Equal(20, stored.Progress.TotalBytesExpected);
+    }
+
+    [Fact]
+    public async Task StartDeepVerification_LiveProgressCountsVisibleFilesOnce()
+    {
+        var worker = new PausingEndpointRunPreparationWorker
+        {
+            ProgressPath = @"Brugge\one.txt"
+        };
+        var store = new InMemoryWizardTaskStore();
+        var service = CreateService(worker, store);
+
+        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+
+        await worker.BothSidesReported.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var running = store.Read(task.TaskId);
+        Assert.NotNull(running);
+        Assert.Equal("Running", running!.Status);
+        Assert.Equal(1, running.Progress.FilesProcessed);
+        Assert.Equal(1, running.Progress.TotalFilesExpected);
+
+        worker.AllowCompletion.SetResult();
+        await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
     }
 
     private static WizardTaskService CreateService(
-        IFileSystemReader reader,
+        IEndpointRunPreparationWorker worker,
         IWizardTaskStore store)
     {
         var fs = new FakeFileSystem();
@@ -92,30 +141,36 @@ public sealed class WizardTaskServiceTests
                 @"C:\Scratch",
                 EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
+                    ["firebird"] = @"C:\FirebirdEndpointJobs",
                     ["aegis"] = @"C:\EndpointJobs"
                 }),
                 ProfilesFolder: @"C:\Profiles"),
             fs,
             clock,
             profiles,
-            new DeepVerificationService(reader, new FakeHashCalculator(), clock),
+            new EndpointDeepVerificationService(
+                worker,
+                new EchoManifestImporter(),
+                new TaskManifestReader(),
+                clock),
             new StubDeepMarkdownReportWriter(),
             new StubDeepJsonReportWriter(),
             new StubDeepVerificationReportStore());
     }
 
-    private sealed class BlockingFileSystemReader : IFileSystemReader
+    private sealed class BlockingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
     {
-        public TaskCompletionSource EnumerationStarted { get; } =
+        public TaskCompletionSource WorkStarted { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource CancellationObserved { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public async IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
-            string rootPath,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public async Task<EndpointPreparationResult> PrepareAsync(
+            EndpointRunPreparationRequest request,
+            IProgress<EndpointPreparationProgress>? progress = null,
+            CancellationToken cancellationToken = default)
         {
-            EnumerationStarted.TrySetResult();
+            WorkStarted.TrySetResult();
             try
             {
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
@@ -126,42 +181,200 @@ public sealed class WizardTaskServiceTests
                 throw;
             }
 
-            yield break;
+            throw new InvalidOperationException("Blocking endpoint worker unexpectedly completed.");
         }
     }
 
-    private sealed class RecordingFileSystemReader : IFileSystemReader
+    private sealed class RecordingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
     {
-        public List<string> Roots { get; } = [];
+        public List<EndpointRunPreparationRequest> Requests { get; } = [];
+        public string? ProgressPath { get; init; }
 
-        public async IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
-            string rootPath,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        public Task<EndpointPreparationResult> PrepareAsync(
+            EndpointRunPreparationRequest request,
+            IProgress<EndpointPreparationProgress>? progress = null,
+            CancellationToken cancellationToken = default)
         {
-            Roots.Add(rootPath);
-            await Task.Yield();
-            yield return new FileSystemEntry(
-                RelativeFilePath.Parse("one.txt"),
-                Path.Combine(rootPath, "one.txt"),
-                10,
-                DateTimeOffset.UtcNow);
+            Requests.Add(request);
+            if (!string.IsNullOrWhiteSpace(ProgressPath))
+            {
+                progress?.Report(new EndpointPreparationProgress(
+                    request.OperationId,
+                    request.EndpointId,
+                    request.Side,
+                    EndpointOperationStatus.Running,
+                    FilesDiscovered: 1,
+                    FilesHashed: 0,
+                    BytesHashed: 10,
+                    StartedAt: Now,
+                    UpdatedAt: Now,
+                    BytesDiscovered: 10,
+                    CurrentPath: ProgressPath,
+                    Activities:
+                    [
+                        new EndpointWorkActivity
+                        {
+                            OperationId = request.OperationId,
+                            EndpointId = request.EndpointId,
+                            SequenceNumber = 1,
+                            RelativePath = ProgressPath,
+                            State = "Hashing",
+                            Message = "Endpoint-local deep verification hashing.",
+                            Timestamp = Now
+                        },
+                        new EndpointWorkActivity
+                        {
+                            OperationId = request.OperationId,
+                            EndpointId = request.EndpointId,
+                            SequenceNumber = 2,
+                            RelativePath = ProgressPath,
+                            State = "Checked",
+                            Message = "Endpoint-local deep verification checked.",
+                            Timestamp = Now
+                        }
+                    ]));
+            }
+
+            var manifests = request.Roots.Select(root => new EndpointManifestResult(
+                request.OperationId,
+                request.EndpointId,
+                request.Side,
+                root.FolderPairId,
+                root.RootPath,
+                $"{root.FolderPairId}-{request.Side}.endpoint.manifest.jsonl",
+                FileCount: 1,
+                ErrorCount: 0,
+                TotalBytes: 10,
+                CompletedAt: Now)).ToArray();
+
+            return Task.FromResult(new EndpointPreparationResult(
+                request.OperationId,
+                request.EndpointId,
+                request.Side,
+                EndpointOperationStatus.Succeeded,
+                manifests));
         }
     }
 
-    private sealed class ThrowingAfterEntryFileSystemReader : IFileSystemReader
+    private sealed class PausingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
     {
-        public async IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
-            string rootPath,
-            [EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            yield return new FileSystemEntry(
-                RelativeFilePath.Parse("done.txt"),
-                Path.Combine(rootPath, "done.txt"),
-                10,
-                DateTimeOffset.UtcNow);
+        private int _progressReports;
 
-            await Task.Yield();
-            throw new UnauthorizedAccessException("Access to the path is denied.");
+        public string? ProgressPath { get; init; }
+        public TaskCompletionSource BothSidesReported { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource AllowCompletion { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<EndpointPreparationResult> PrepareAsync(
+            EndpointRunPreparationRequest request,
+            IProgress<EndpointPreparationProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (!string.IsNullOrWhiteSpace(ProgressPath))
+            {
+                progress?.Report(new EndpointPreparationProgress(
+                    request.OperationId,
+                    request.EndpointId,
+                    request.Side,
+                    EndpointOperationStatus.Running,
+                    FilesDiscovered: 1,
+                    FilesHashed: 1,
+                    BytesHashed: 10,
+                    StartedAt: Now,
+                    UpdatedAt: Now,
+                    BytesDiscovered: 10,
+                    CurrentPath: ProgressPath,
+                    Activities:
+                    [
+                        new EndpointWorkActivity
+                        {
+                            OperationId = request.OperationId,
+                            EndpointId = request.EndpointId,
+                            SequenceNumber = 1,
+                            RelativePath = ProgressPath,
+                            State = "Checked",
+                            Message = "Endpoint-local deep verification checked.",
+                            Timestamp = Now
+                        }
+                    ]));
+            }
+
+            if (Interlocked.Increment(ref _progressReports) == 2)
+                BothSidesReported.SetResult();
+
+            await AllowCompletion.Task.WaitAsync(cancellationToken);
+
+            var manifests = request.Roots.Select(root => new EndpointManifestResult(
+                request.OperationId,
+                request.EndpointId,
+                request.Side,
+                root.FolderPairId,
+                root.RootPath,
+                $"{root.FolderPairId}-{request.Side}.endpoint.manifest.jsonl",
+                FileCount: 1,
+                ErrorCount: 0,
+                TotalBytes: 10,
+                CompletedAt: Now)).ToArray();
+
+            return new EndpointPreparationResult(
+                request.OperationId,
+                request.EndpointId,
+                request.Side,
+                EndpointOperationStatus.Succeeded,
+                manifests);
+        }
+    }
+
+    private sealed class FailingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
+    {
+        public Task<EndpointPreparationResult> PrepareAsync(
+            EndpointRunPreparationRequest request,
+            IProgress<EndpointPreparationProgress>? progress = null,
+            CancellationToken cancellationToken = default)
+        {
+            if (request.Side == EndpointSide.Right)
+            {
+                var manifests = request.Roots.Select(root => new EndpointManifestResult(
+                    request.OperationId,
+                    request.EndpointId,
+                    request.Side,
+                    root.FolderPairId,
+                    root.RootPath,
+                    $"{root.FolderPairId}-{request.Side}.endpoint.manifest.jsonl",
+                    FileCount: 1,
+                    ErrorCount: 0,
+                    TotalBytes: 10,
+                    CompletedAt: Now)).ToArray();
+
+                return Task.FromResult(new EndpointPreparationResult(
+                    request.OperationId,
+                    request.EndpointId,
+                    request.Side,
+                    EndpointOperationStatus.Succeeded,
+                    manifests));
+            }
+
+            progress?.Report(new EndpointPreparationProgress(
+                request.OperationId,
+                request.EndpointId,
+                request.Side,
+                EndpointOperationStatus.Running,
+                FilesDiscovered: 1,
+                FilesHashed: 1,
+                BytesHashed: 10,
+                StartedAt: Now,
+                UpdatedAt: Now));
+
+            return Task.FromResult(new EndpointPreparationResult(
+                request.OperationId,
+                request.EndpointId,
+                request.Side,
+                EndpointOperationStatus.Failed,
+                [],
+                new EndpointFailureClassification(
+                    EndpointFailureKind.EndpointReturnedError,
+                    "endpoint hash failed")));
         }
     }
 
@@ -228,6 +441,62 @@ public sealed class WizardTaskServiceTests
             string sourcePath,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
+    }
+
+    private sealed class TaskManifestReader : IManifestReader
+    {
+        public Task<ManifestDocument> ReadAsync(
+            string sourcePath,
+            CancellationToken cancellationToken = default)
+        {
+            var side = sourcePath.Contains("-Left.", StringComparison.OrdinalIgnoreCase)
+                ? EndpointSide.Left
+                : EndpointSide.Right;
+            var root = side == EndpointSide.Left ? @"C:\Data" : @"H:\Data";
+            var entry = new ManifestFileEntry
+            {
+                RelativePath = RelativeFilePath.Parse("one.txt"),
+                SizeBytes = 10,
+                LastModifiedUtc = Now,
+                Checksum = "same",
+                ChecksumAlgorithm = "SHA-256",
+                Status = FileStatus.Ok
+            };
+
+            return Task.FromResult(new ManifestDocument(
+                new ManifestHeader
+                {
+                    RunId = "task-manifest",
+                    FolderPairId = "pair-1",
+                    RootPath = root,
+                    ScannedAt = Now
+                },
+                [entry],
+                [],
+                new ManifestFooter
+                {
+                    TotalFiles = 1,
+                    TotalErrors = 0,
+                    CompletedAt = Now
+                }));
+        }
+    }
+
+    private sealed class EchoManifestImporter : IEndpointManifestImporter
+    {
+        public Task<EndpointManifestImportResult> ImportManifestAsync(
+            EndpointManifestResult manifest,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new EndpointManifestImportResult(
+                manifest.OperationId,
+                manifest.EndpointId,
+                manifest.Side,
+                manifest.FolderPairId,
+                manifest.ManifestPath,
+                $"imported/{manifest.FolderPairId}-{manifest.Side}.manifest.jsonl",
+                manifest.FileCount,
+                manifest.ErrorCount,
+                manifest.TotalBytes));
     }
 
     private sealed class NoOpPlanWriter : ISyncPlanWriter

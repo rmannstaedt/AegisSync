@@ -7,6 +7,7 @@ public sealed class RunPreparationDirector
 
     private readonly IEndpointRunPreparationWorker _endpointWorker;
     private readonly IEndpointManifestImporter _manifestImporter;
+    private readonly IManifestReader _manifestReader;
     private readonly WizardEngineService _wizardEngine;
     private readonly PreflightService _preflight;
     private readonly IFileSystem _fileSystem;
@@ -15,6 +16,7 @@ public sealed class RunPreparationDirector
     public RunPreparationDirector(
         IEndpointRunPreparationWorker endpointWorker,
         IEndpointManifestImporter manifestImporter,
+        IManifestReader manifestReader,
         WizardEngineService wizardEngine,
         PreflightService preflight,
         IFileSystem fileSystem,
@@ -22,6 +24,7 @@ public sealed class RunPreparationDirector
     {
         _endpointWorker = endpointWorker;
         _manifestImporter = manifestImporter;
+        _manifestReader = manifestReader;
         _wizardEngine = wizardEngine;
         _preflight = preflight;
         _fileSystem = fileSystem;
@@ -71,7 +74,7 @@ public sealed class RunPreparationDirector
         var scratch = workspace.ResolveScratchFolder();
         _fileSystem.EnsureDirectory(scratch);
 
-        var endpointRequests = BuildEndpointRequests(runId, pairs, scratch);
+        var endpointRequests = BuildEndpointRequests(runId, pairs, scratch, hash: false);
         var snapshot = new SnapshotTracker(runId, pairs.Length, _clock.UtcNow, endpointRequests);
         progress?.Report(snapshot.Build("Running"));
 
@@ -99,6 +102,37 @@ public sealed class RunPreparationDirector
         }
 
         var imports = await ImportEndpointManifestsAsync(endpointResults, cancellationToken);
+        var hashRequests = await BuildSelectiveHashRequestsAsync(runId, pairs, scratch, imports, cancellationToken);
+        if (hashRequests.Count > 0)
+        {
+            EndpointPreparationResult[] hashResults;
+            try
+            {
+                hashResults = await Task.WhenAll(hashRequests.Select(endpointRequest =>
+                    RunEndpointPreparationAsync(endpointRequest, snapshot, progress, cancellationToken)));
+            }
+            catch (RunPreparationException)
+            {
+                throw;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                throw new RunPreparationException(
+                    new EndpointFailureClassification(
+                        EndpointFailureKind.EndpointReturnedError,
+                        $"Endpoint selective hashing failed: {ex.Message}"),
+                    ex);
+            }
+
+            var hashImports = await ImportEndpointManifestsAsync(hashResults, cancellationToken);
+            foreach (var (key, value) in hashImports)
+                imports[key] = value;
+        }
+
         var plans = await BuildPlansAsync(pairs, imports, workspace, cancellationToken);
         foreach (var plan in plans)
         {
@@ -162,7 +196,7 @@ public sealed class RunPreparationDirector
         return result;
     }
 
-    private async Task<IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult>> ImportEndpointManifestsAsync(
+    private async Task<Dictionary<ManifestKey, EndpointManifestImportResult>> ImportEndpointManifestsAsync(
         IReadOnlyList<EndpointPreparationResult> endpointResults,
         CancellationToken cancellationToken)
     {
@@ -217,6 +251,120 @@ public sealed class RunPreparationDirector
         return plans;
     }
 
+    private async Task<IReadOnlyList<EndpointRunPreparationRequest>> BuildSelectiveHashRequestsAsync(
+        string runId,
+        IReadOnlyList<FolderPair> pairs,
+        string scratch,
+        IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports,
+        CancellationToken cancellationToken)
+    {
+        var roots = new List<EndpointHashRootSelection>();
+        foreach (var pair in pairs.Where(pair => pair.CompareMode == CompareMode.Checksum))
+        {
+            var leftImport = RequireImport(imports, pair.Id, EndpointSide.Left);
+            var rightImport = RequireImport(imports, pair.Id, EndpointSide.Right);
+            var left = await _manifestReader.ReadAsync(leftImport.ImportedManifestPath, cancellationToken);
+            var right = await _manifestReader.ReadAsync(rightImport.ImportedManifestPath, cancellationToken);
+            var selection = SelectHashPaths(pair, left.Entries, right.Entries);
+            if (selection.Left.Count > 0)
+            {
+                roots.Add(new EndpointHashRootSelection(
+                    pair,
+                    EndpointSide.Left,
+                    selection.Left));
+            }
+
+            if (selection.Right.Count > 0)
+            {
+                roots.Add(new EndpointHashRootSelection(
+                    pair,
+                    EndpointSide.Right,
+                    selection.Right));
+            }
+        }
+
+        if (roots.Count == 0)
+            return [];
+
+        return BuildEndpointRequests(
+            runId,
+            roots,
+            scratch,
+            hash: false);
+    }
+
+    private static HashPathSelection SelectHashPaths(
+        FolderPair pair,
+        IReadOnlyList<ManifestFileEntry> left,
+        IReadOnlyList<ManifestFileEntry> right)
+    {
+        var leftPaths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var rightPaths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        var leftByPath = left.ToDictionary(entry => entry.RelativePath, entry => entry);
+        var rightByPath = right.ToDictionary(entry => entry.RelativePath, entry => entry);
+
+        foreach (var (path, l) in leftByPath)
+        {
+            if (!rightByPath.TryGetValue(path, out var r))
+            {
+                AddSenderPath(pair, l, null, path.Value, leftPaths, rightPaths);
+                continue;
+            }
+
+            if (l.SizeBytes == r.SizeBytes && l.LastModifiedUtc == r.LastModifiedUtc)
+            {
+                leftPaths.Add(path.Value);
+                rightPaths.Add(path.Value);
+            }
+            else
+            {
+                AddSenderPath(pair, l, r, path.Value, leftPaths, rightPaths);
+            }
+        }
+
+        foreach (var (path, r) in rightByPath)
+        {
+            if (!leftByPath.ContainsKey(path))
+                AddRightOnlySenderPath(pair, path.Value, rightPaths);
+        }
+
+        return new HashPathSelection(leftPaths.ToArray(), rightPaths.ToArray());
+    }
+
+    private static void AddSenderPath(
+        FolderPair pair,
+        ManifestFileEntry left,
+        ManifestFileEntry? right,
+        string relativePath,
+        ISet<string> leftPaths,
+        ISet<string> rightPaths)
+    {
+        switch (pair.SyncMode)
+        {
+            case SyncMode.OneWayLeftToRight:
+                leftPaths.Add(relativePath);
+                break;
+            case SyncMode.OneWayRightToLeft:
+                rightPaths.Add(relativePath);
+                break;
+            case SyncMode.TwoWay when right is not null && right.LastModifiedUtc > left.LastModifiedUtc:
+                rightPaths.Add(relativePath);
+                break;
+            case SyncMode.TwoWay:
+                leftPaths.Add(relativePath);
+                break;
+        }
+    }
+
+    private static void AddRightOnlySenderPath(
+        FolderPair pair,
+        string relativePath,
+        ISet<string> rightPaths)
+    {
+        if (pair.SyncMode is SyncMode.OneWayRightToLeft or SyncMode.TwoWay)
+            rightPaths.Add(relativePath);
+    }
+
     private static EndpointManifestImportResult RequireImport(
         IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports,
         string folderPairId,
@@ -234,18 +382,40 @@ public sealed class RunPreparationDirector
     private IReadOnlyList<EndpointRunPreparationRequest> BuildEndpointRequests(
         string runId,
         IReadOnlyList<FolderPair> pairs,
-        string scratch)
+        string scratch,
+        bool hash)
     {
-        var leftGroups = pairs.GroupBy(
-            pair => string.IsNullOrWhiteSpace(pair.LeftEndpointId) ? DefaultLeftEndpointId : pair.LeftEndpointId!,
+        var roots = pairs
+            .SelectMany(pair => new[]
+            {
+                new EndpointHashRootSelection(pair, EndpointSide.Left, null),
+                new EndpointHashRootSelection(pair, EndpointSide.Right, null)
+            })
+            .ToArray();
+
+        return BuildEndpointRequests(runId, roots, scratch, hash);
+    }
+
+    private IReadOnlyList<EndpointRunPreparationRequest> BuildEndpointRequests(
+        string runId,
+        IReadOnlyList<EndpointHashRootSelection> roots,
+        string scratch,
+        bool hash)
+    {
+        var leftGroups = roots
+            .Where(root => root.Side == EndpointSide.Left)
+            .GroupBy(
+            root => string.IsNullOrWhiteSpace(root.Pair.LeftEndpointId) ? DefaultLeftEndpointId : root.Pair.LeftEndpointId!,
             StringComparer.Ordinal);
-        var rightGroups = pairs.GroupBy(
-            pair => string.IsNullOrWhiteSpace(pair.RightEndpointId) ? DefaultRightEndpointId : pair.RightEndpointId!,
+        var rightGroups = roots
+            .Where(root => root.Side == EndpointSide.Right)
+            .GroupBy(
+            root => string.IsNullOrWhiteSpace(root.Pair.RightEndpointId) ? DefaultRightEndpointId : root.Pair.RightEndpointId!,
             StringComparer.Ordinal);
 
         return leftGroups
-            .Select(group => BuildEndpointRequest(runId, group.Key, EndpointSide.Left, group, scratch))
-            .Concat(rightGroups.Select(group => BuildEndpointRequest(runId, group.Key, EndpointSide.Right, group, scratch)))
+            .Select(group => BuildEndpointRequest(runId, group.Key, EndpointSide.Left, group, scratch, hash))
+            .Concat(rightGroups.Select(group => BuildEndpointRequest(runId, group.Key, EndpointSide.Right, group, scratch, hash)))
             .ToArray();
     }
 
@@ -253,18 +423,20 @@ public sealed class RunPreparationDirector
         string runId,
         string endpointId,
         EndpointSide side,
-        IEnumerable<FolderPair> pairs,
-        string scratch)
+        IEnumerable<EndpointHashRootSelection> rootsToPrepare,
+        string scratch,
+        bool hash)
     {
         var operationId = EndpointOperationId.Parse(
             $"prep-{runId}-{endpointId}-{side.ToString().ToLowerInvariant()}");
         var identity = EndpointIdentity.Parse(endpointId);
-        var roots = pairs
-            .Select(pair => new EndpointPreparationRoot(
-                pair.Id,
-                side == EndpointSide.Left ? pair.LeftPath : pair.RightPath,
-                BuildEndpointManifestPath(scratch, runId, endpointId, side, pair.Id),
-                AllowMissingAsEmpty: side == EndpointSide.Right))
+        var roots = rootsToPrepare
+            .Select(root => new EndpointPreparationRoot(
+                root.Pair.Id,
+                side == EndpointSide.Left ? root.Pair.LeftPath : root.Pair.RightPath,
+                BuildEndpointManifestPath(scratch, runId, endpointId, side, root.Pair.Id),
+                AllowMissingAsEmpty: side == EndpointSide.Right,
+                HashRelativePaths: root.HashRelativePaths))
             .ToArray();
 
         return new EndpointRunPreparationRequest(
@@ -272,7 +444,7 @@ public sealed class RunPreparationDirector
             identity,
             side,
             roots,
-            Hash: true);
+            Hash: hash);
     }
 
     private string BuildEndpointManifestPath(
@@ -329,6 +501,15 @@ public sealed class RunPreparationDirector
     }
 
     private sealed record ManifestKey(string FolderPairId, EndpointSide Side);
+
+    private sealed record EndpointHashRootSelection(
+        FolderPair Pair,
+        EndpointSide Side,
+        IReadOnlyList<string>? HashRelativePaths);
+
+    private sealed record HashPathSelection(
+        IReadOnlyList<string> Left,
+        IReadOnlyList<string> Right);
 
     private sealed class ActionProgress<T>(Action<T> report) : IProgress<T>
     {

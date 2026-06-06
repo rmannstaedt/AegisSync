@@ -404,6 +404,37 @@ public sealed class EndpointWorkServiceTests
     }
 
     [Fact]
+    public async Task ProcessOneAsync_EnumerateAndHashWritesActivityForEveryFile()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-activity")));
+        var scan = new ScanService(
+            new FakeFileSystemReader([
+                new FileSystemEntry(RelativeFilePath.Parse("a.txt"), @"H:\Right\a.txt", 5, Now),
+                new FileSystemEntry(RelativeFilePath.Parse("b.txt"), @"H:\Right\b.txt", 7, Now),
+                new FileSystemEntry(RelativeFilePath.Parse("c.txt"), @"H:\Right\c.txt", 11, Now)
+            ]),
+            new FakeHashCalculator("hash"),
+            new FakeManifestWriter(),
+            new FakeClock(Now));
+        var service = BuildService(fs, artifacts, scanService: scan);
+
+        await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        var activityPath = Path.Combine(
+            JobsRoot,
+            "working",
+            EndpointJobLayout.EndpointWorkActivityFileName("op-prep-activity"));
+        var rows = artifacts.Activity[activityPath];
+        Assert.Equal(["a.txt", "b.txt", "c.txt"], rows
+            .Where(row => row.State == "Checked")
+            .Select(row => row.RelativePath)
+            .ToArray());
+    }
+
+    [Fact]
     public async Task ProcessOneAsync_ConcurrentCallsClaimDifferentIncomingRequestsBeforeAwaitedRead()
     {
         var fs = new FakeFileSystem();
@@ -667,6 +698,7 @@ public sealed class EndpointWorkServiceTests
         private readonly object _gate = new();
         public Dictionary<string, EndpointWorkRequest> Requests { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, EndpointWorkProgress> Progress { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public Dictionary<string, List<EndpointWorkActivity>> Activity { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, EndpointWorkResult> Results { get; } = new(StringComparer.OrdinalIgnoreCase);
         public HashSet<string> ThrowOnRead { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool ThrowOnProgressWrite { get; init; }
@@ -718,6 +750,39 @@ public sealed class EndpointWorkServiceTests
             lock (_gate)
             {
                 return Task.FromResult(Progress[path]);
+            }
+        }
+
+        public Task AppendActivityAsync(
+            EndpointWorkActivity activity,
+            string path,
+            CancellationToken cancellationToken = default)
+        {
+            lock (_gate)
+            {
+                if (!Activity.TryGetValue(path, out var rows))
+                {
+                    rows = [];
+                    Activity[path] = rows;
+                }
+
+                rows.Add(activity);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public Task<IReadOnlyList<EndpointWorkActivity>> ReadActivityAsync(
+            string path,
+            long afterSequenceNumber,
+            CancellationToken cancellationToken = default)
+        {
+            lock (_gate)
+            {
+                return Task.FromResult<IReadOnlyList<EndpointWorkActivity>>(
+                    Activity.TryGetValue(path, out var rows)
+                        ? rows.Where(row => row.SequenceNumber > afterSequenceNumber).ToArray()
+                        : []);
             }
         }
 

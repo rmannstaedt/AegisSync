@@ -1534,7 +1534,22 @@
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Time" Binding="{Binding Timestamp.LocalDateTime}" Width="145" />
                             <DataGridTextColumn Header="File" Binding="{Binding DisplayPath}" Width="2*" />
-                            <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150" />
+                            <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DisplayState}" Value="OK">
+                                                <Setter Property="Foreground" Value="#116329" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding DisplayState}" Value="Failed">
+                                                <Setter Property="Foreground" Value="#A40E26" />
+                                                <Setter Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
                             <DataGridTextColumn Header="Message" Binding="{Binding DisplayMessage}" Width="3*" />
                         </DataGrid.Columns>
                     </DataGrid>
@@ -1588,6 +1603,23 @@
                             Margin="0,0,8,0"
                             Padding="14,4"
                             VerticalAlignment="Center" />
+                    <Button AutomationProperties.AutomationId="NewJob.Close"
+                            Content="Close"
+                            Command="{Binding CloseFocusedSurfaceCommand}"
+                            Margin="0,0,8,0"
+                            Padding="14,4"
+                            VerticalAlignment="Center">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <Button AutomationProperties.AutomationId="NewJob.Next"
                             Content="{Binding NextButtonText}" Command="{Binding NextCommand}"
                             Margin="0,0,8,0" Padding="14,4">
@@ -1726,6 +1758,25 @@
                 </TextBlock>
 
                 <Button Grid.Column="2"
+                        AutomationProperties.AutomationId="NewJob.RunDetails"
+                        Content="Run details"
+                        Command="{Binding OpenFocusedRunDetailsCommand}"
+                        MinWidth="118"
+                        Padding="14,4"
+                        VerticalAlignment="Center">
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding ShowFocusedRunDetailsButton}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+
+                <Button Grid.Column="2"
                         AutomationProperties.AutomationId="NewJob.Run"
                         Content="Run"
                         Command="{Binding SubmitCommand}"
@@ -1757,6 +1808,26 @@
                             </Style.Triggers>
                         </Style>
                     </StackPanel.Style>
+                    <Button AutomationProperties.AutomationId="NewJob.ReviewPlan"
+                            Content="Review plan"
+                            Command="{Binding OpenFocusedReviewPlanCommand}"
+                            Margin="0,0,8,0"
+                            Padding="14,4"
+                            VerticalAlignment="Center">
+                        <Button.Style>
+                            <Style TargetType="Button">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding ShowFocusedReviewPlanButton}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding RunDetails.IsDeepVerification}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                     <Button Content="Pause"
                             Command="{Binding RunDetails.PauseCommand}"
                             Margin="0,0,8,0"

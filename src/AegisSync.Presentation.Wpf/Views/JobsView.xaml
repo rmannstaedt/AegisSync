@@ -467,10 +467,14 @@
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Button AutomationProperties.AutomationId="Jobs.Run"
                                 Content="Run" Command="{Binding RunCommand}"
+                                ToolTip="Prepare a review plan for this job, then run the approved actions through the orchestrator. No files are changed until the plan is approved."
+                                ToolTipService.ShowOnDisabled="True"
                                 Cursor="Arrow"
                                 Margin="0,0,8,0" Padding="10,3" />
                         <Button AutomationProperties.AutomationId="Jobs.DeepVerify"
                                 Content="Deep verify" Command="{Binding StartDeepVerificationCommand}"
+                                ToolTip="Ask each endpoint to hash every readable file on its local side of each enabled folder pair, then compare the endpoint results. Reports mismatches, left-only/right-only files, unstable files, and read/hash errors without copying, deleting, or modifying files."
+                                ToolTipService.ShowOnDisabled="True"
                                 Cursor="Arrow"
                                 Padding="10,3" />
                         <TextBlock AutomationProperties.AutomationId="Jobs.CurrentJobActionError"
@@ -714,6 +718,7 @@
                                   AutoGenerateColumns="False"
                                   IsReadOnly="True"
                                   SelectedItem="{Binding SelectedRun, Mode=TwoWay}"
+                                  MouseDoubleClick="OnRunsGridMouseDoubleClick"
                                   HeadersVisibility="Column">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Kind" Binding="{Binding Kind}" Width="90" />
@@ -884,7 +889,18 @@
                                         Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
                                 <Button AutomationProperties.AutomationId="JobDetails.ReviewPlan"
                                         Content="Review plan" Command="{Binding ReviewPlanCommand}"
-                                        Cursor="Arrow" Margin="0,0,8,0" Padding="10,4" />
+                                        Cursor="Arrow" Margin="0,0,8,0" Padding="10,4">
+                                    <Button.Style>
+                                        <Style TargetType="Button">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsDeepVerification}" Value="True">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Button.Style>
+                                </Button>
                                 <Button AutomationProperties.AutomationId="JobDetails.Detach"
                                         Content="Detach"
                                         IsEnabled="{Binding HasRunId}"
@@ -937,7 +953,22 @@
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Time" Binding="{Binding Timestamp.LocalDateTime}" Width="145" />
                                 <DataGridTextColumn Header="File" Binding="{Binding DisplayPath}" Width="2*" />
-                                <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150" />
+                                <DataGridTextColumn Header="State" Binding="{Binding DisplayState}" Width="150">
+                                    <DataGridTextColumn.ElementStyle>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DisplayState}" Value="OK">
+                                                    <Setter Property="Foreground" Value="#116329" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding DisplayState}" Value="Failed">
+                                                    <Setter Property="Foreground" Value="#A40E26" />
+                                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </DataGridTextColumn.ElementStyle>
+                                </DataGridTextColumn>
                                 <DataGridTextColumn Header="Message" Binding="{Binding DisplayMessage}" Width="3*" />
                             </DataGrid.Columns>
                         </DataGrid>

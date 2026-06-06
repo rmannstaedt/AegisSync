@@ -292,7 +292,6 @@ static async Task<int> RunOrchestratorAsync(
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();
     var jsonWriter = new JsonReportWriter();
-    var deepVerificationService = new DeepVerificationService(fileSystemReader, hashCalculator, clock);
     var deepVerificationReportStore = new FileSystemDeepVerificationReportStore();
     var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard(runtimeConfigurationStore);
     var processor = new OrchestratorPlanSubmissionService(
@@ -370,7 +369,6 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(scanService);
     builder.Services.AddSingleton<IEndpointRunPreparationWorker>(endpointPreparationWorker);
     builder.Services.AddSingleton(preflightService);
-    builder.Services.AddSingleton(deepVerificationService);
     builder.Services.AddSingleton<IDeepVerificationMarkdownReportWriter>(mdWriter);
     builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
     builder.Services.AddSingleton<IDeepVerificationReportStore>(deepVerificationReportStore);
@@ -381,6 +379,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(wizardWorkspace);
     builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
+    builder.Services.AddSingleton<EndpointDeepVerificationService>();
     builder.Services.AddSingleton<RunPreparationDirector>();
     builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
     builder.Services.AddSingleton<WizardEngineService>();

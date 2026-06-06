@@ -2,9 +2,16 @@ namespace AegisSync.Infrastructure;
 
 public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 {
+    private readonly object _activityGate = new();
+
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+    private static readonly JsonSerializerOptions ActivityLineOptions = new()
+    {
+        WriteIndented = false,
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
@@ -71,9 +78,103 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             FilesProcessed = ReadNullableLong(root, "filesProcessed") ?? 0,
             BytesProcessed = ReadNullableLong(root, "bytesProcessed") ?? 0,
             TotalBytesExpected = ReadNullableLong(root, "totalBytesExpected"),
+            CurrentPath = ReadNullableString(root, "currentPath"),
             Message = ReadNullableString(root, "message"),
             UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset()
         }.Validate();
+    }
+
+    public Task AppendActivityAsync(
+        EndpointWorkActivity activity,
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        activity = activity.Validate();
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var json = JsonSerializer.Serialize(ActivityDto(activity), ActivityLineOptions);
+        lock (_activityGate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            using var stream = new FileStream(
+                path,
+                FileMode.Append,
+                FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096,
+                useAsync: true);
+            using var writer = new StreamWriter(stream);
+            writer.WriteLine(json);
+            writer.Flush();
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<EndpointWorkActivity>> ReadActivityAsync(
+        string path,
+        long afterSequenceNumber,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_activityGate)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!File.Exists(path))
+                return Task.FromResult<IReadOnlyList<EndpointWorkActivity>>([]);
+
+            var rows = new List<EndpointWorkActivity>();
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 4096,
+                useAsync: true);
+            using var reader = new StreamReader(stream);
+            var lines = new List<string>();
+            while (reader.ReadLine() is { } line)
+                lines.Add(line);
+
+            for (var index = 0; index < lines.Count; index++)
+            {
+                var line = lines[index];
+                if (string.IsNullOrWhiteSpace(line))
+                    continue;
+
+                JsonDocument doc;
+                try
+                {
+                    doc = JsonDocument.Parse(line);
+                }
+                catch (JsonException) when (index == lines.Count - 1)
+                {
+                    continue;
+                }
+
+                using (doc)
+                {
+                    var root = doc.RootElement;
+                    EnsureSchema(root, "Endpoint work activity");
+                    var sequence = root.GetProperty("sequenceNumber").GetInt64();
+                    if (sequence <= afterSequenceNumber)
+                        continue;
+
+                    rows.Add(new EndpointWorkActivity
+                    {
+                        SchemaVersion = ReadSchema(root),
+                        OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
+                        EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
+                        SequenceNumber = sequence,
+                        RelativePath = root.GetProperty("relativePath").GetString()!,
+                        State = root.GetProperty("state").GetString()!,
+                        Message = ReadNullableString(root, "message"),
+                        Timestamp = root.GetProperty("timestamp").GetDateTimeOffset()
+                    }.Validate());
+                }
+            }
+
+            return Task.FromResult<IReadOnlyList<EndpointWorkActivity>>(
+                rows.OrderBy(row => row.SequenceNumber).ToArray());
+        }
     }
 
     public async Task WriteResultAsync(
@@ -269,8 +370,21 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         filesProcessed = progress.FilesProcessed,
         bytesProcessed = progress.BytesProcessed,
         totalBytesExpected = progress.TotalBytesExpected,
+        currentPath = progress.CurrentPath,
         message = progress.Message,
         updatedAt = progress.UpdatedAt
+    };
+
+    private static object ActivityDto(EndpointWorkActivity activity) => new
+    {
+        schemaVersion = activity.SchemaVersion,
+        operationId = activity.OperationId.Value,
+        endpointId = activity.EndpointId.Value,
+        sequenceNumber = activity.SequenceNumber,
+        relativePath = activity.RelativePath,
+        state = activity.State,
+        message = activity.Message,
+        timestamp = activity.Timestamp
     };
 
     private static object ResultDto(EndpointWorkResult result) => new
