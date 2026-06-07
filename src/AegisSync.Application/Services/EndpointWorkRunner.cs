@@ -20,7 +20,7 @@ public sealed class EndpointWorkRunner
     public EndpointWorkRunner(
         IEndpointWorkProcessor endpointWork,
         TimeSpan? idlePollInterval = null,
-        int maxConcurrentWork = 2)
+        int maxConcurrentWork = 4)
     {
         _endpointWork = endpointWork;
         _idlePollInterval = idlePollInterval ?? TimeSpan.FromMilliseconds(500);

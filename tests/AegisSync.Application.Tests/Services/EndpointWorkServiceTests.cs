@@ -406,6 +406,29 @@ public sealed class EndpointWorkServiceTests
     }
 
     [Fact]
+    public async Task ProcessOneAsync_EnumerateAndHashUsesVolumeSchedulerAfterAuthorization()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-scheduled")));
+        var scheduler = new RecordingEndpointVolumeWorkScheduler();
+        var service = BuildService(
+            fs,
+            artifacts,
+            scanService: BuildScanService(),
+            volumeScheduler: scheduler);
+
+        var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
+        var item = Assert.Single(scheduler.Items);
+        Assert.Equal("op-prep-scheduled", item.OperationId.Value);
+        Assert.Equal(EndpointOperationKind.EnumerateAndHash, item.OperationKind);
+        Assert.Equal(@"H:\Right", item.LocalPath);
+    }
+
+    [Fact]
     public async Task ProcessOneAsync_EnumerateAndHashWritesActivityForEveryFile()
     {
         var fs = new FakeFileSystem();
@@ -611,14 +634,16 @@ public sealed class EndpointWorkServiceTests
         FakeFileSystem fs,
         FakeEndpointWorkArtifactStore artifacts,
         FakeHashCalculator? hash = null,
-        ScanService? scanService = null) =>
+        ScanService? scanService = null,
+        IEndpointVolumeWorkScheduler? volumeScheduler = null) =>
         new(
             fs,
             hash ?? new FakeHashCalculator(),
             scanService ?? BuildScanService(hash),
             artifacts,
             new FakeEndpointWorkTrustService(),
-            new FakeClock(Now));
+            new FakeClock(Now),
+            volumeScheduler: volumeScheduler);
 
     private static ScanService BuildScanService(
         FakeHashCalculator? hash = null,
@@ -820,6 +845,20 @@ public sealed class EndpointWorkServiceTests
             {
                 return Progress[path];
             }
+        }
+    }
+
+    private sealed class RecordingEndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
+    {
+        public List<EndpointVolumeWorkItem> Items { get; } = [];
+
+        public Task<T> RunAsync<T>(
+            EndpointVolumeWorkItem item,
+            Func<CancellationToken, Task<T>> work,
+            CancellationToken cancellationToken = default)
+        {
+            Items.Add(item);
+            return work(cancellationToken);
         }
     }
 

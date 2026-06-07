@@ -526,6 +526,16 @@ static EndpointHostedService BuildEndpointHostedService(
         endpoint.EndpointId,
         keyId,
         pairingKey);
+    var volumeScheduler = new EndpointVolumeWorkScheduler(new WindowsVolumeIdentityResolver());
+    volumeScheduler.OnScheduled += item =>
+    {
+        Console.WriteLine(
+            $"[endpoint] endpointWork={item.OperationId.Value} " +
+            $"kind={item.OperationKind} " +
+            $"volumeLane={item.LaneKey} " +
+            $"state={item.State}" +
+            $"{(string.IsNullOrEmpty(item.Message) ? "" : $" — {item.Message}")}");
+    };
     var endpointWorkService = new EndpointWorkService(
         fs,
         hashCalculator,
@@ -538,7 +548,8 @@ static EndpointHostedService BuildEndpointHostedService(
             DestinationStagingRoot = string.IsNullOrWhiteSpace(destinationStagingRoot)
                 ? null
                 : destinationStagingRoot
-        });
+        },
+        volumeScheduler);
 
     return new EndpointHostedService(
         new EndpointServiceOptions

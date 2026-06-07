@@ -9,6 +9,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
     private readonly IEndpointWorkTrustService _trustService;
     private readonly IClock _clock;
     private readonly EndpointWorkServiceOptions _options;
+    private readonly IEndpointVolumeWorkScheduler _volumeScheduler;
 
     public EndpointWorkService(
         IFileSystem fs,
@@ -17,7 +18,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         IEndpointWorkArtifactStore artifacts,
         IEndpointWorkTrustService trustService,
         IClock clock,
-        EndpointWorkServiceOptions? options = null)
+        EndpointWorkServiceOptions? options = null,
+        IEndpointVolumeWorkScheduler? volumeScheduler = null)
     {
         _fs = fs;
         _hashCalculator = hashCalculator;
@@ -26,6 +28,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         _trustService = trustService;
         _clock = clock;
         _options = options ?? new EndpointWorkServiceOptions();
+        _volumeScheduler = volumeScheduler ?? InlineEndpointVolumeWorkScheduler.Instance;
     }
 
     public async Task<ProcessOutcome?> ProcessOneAsync(
@@ -166,52 +169,59 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 cancellationToken);
         }
 
-        if (!_fs.DirectoryExists(request.RootPath!))
-        {
-            if (!request.AllowMissingAsEmpty)
+        return await RunScheduledAsync(
+            request,
+            request.RootPath!,
+            async scheduledToken =>
             {
-                return await FailAsync(
+                if (!_fs.DirectoryExists(request.RootPath!))
+                {
+                    if (!request.AllowMissingAsEmpty)
+                    {
+                        return await FailAsync(
+                            endpointJobsFolder,
+                            request,
+                            workingPath,
+                            "Root path was missing and cannot be treated as empty.",
+                            actualChecksum: null,
+                            actualSize: null,
+                            movePayload: false,
+                            scheduledToken);
+                    }
+
+                    await RecordResultAsync(
+                        endpointJobsFolder,
+                        request.OperationId,
+                        request.EndpointId,
+                        EndpointOperationStatus.Succeeded,
+                        "Root path was missing and treated as empty.",
+                        failed: false,
+                        failureKind: null,
+                        cancellationToken: scheduledToken,
+                        fileCount: 0,
+                        errorCount: 0,
+                        totalBytes: 0);
+                    MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
+                    return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "File stats complete.");
+                }
+
+                var summary = await _scanService.EstimateWorkAsync(request.RootPath!, scheduledToken);
+                await RecordResultAsync(
                     endpointJobsFolder,
-                    request,
-                    workingPath,
-                    "Root path was missing and cannot be treated as empty.",
-                    actualChecksum: null,
-                    actualSize: null,
-                    movePayload: false,
-                    cancellationToken);
-            }
-
-            await RecordResultAsync(
-                endpointJobsFolder,
-                request.OperationId,
-                request.EndpointId,
-                EndpointOperationStatus.Succeeded,
-                "Root path was missing and treated as empty.",
-                failed: false,
-                failureKind: null,
-                cancellationToken: cancellationToken,
-                fileCount: 0,
-                errorCount: 0,
-                totalBytes: 0);
-            MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
-            return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "File stats complete.");
-        }
-
-        var summary = await _scanService.EstimateWorkAsync(request.RootPath!, cancellationToken);
-        await RecordResultAsync(
-            endpointJobsFolder,
-            request.OperationId,
-            request.EndpointId,
-            EndpointOperationStatus.Succeeded,
-            "File stats complete.",
-            failed: false,
-            failureKind: null,
-            cancellationToken: cancellationToken,
-            fileCount: summary.FileCount,
-            errorCount: summary.ErrorCount,
-            totalBytes: summary.TotalBytes);
-        MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
-        return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "File stats complete.");
+                    request.OperationId,
+                    request.EndpointId,
+                    EndpointOperationStatus.Succeeded,
+                    "File stats complete.",
+                    failed: false,
+                    failureKind: null,
+                    cancellationToken: scheduledToken,
+                    fileCount: summary.FileCount,
+                    errorCount: summary.ErrorCount,
+                    totalBytes: summary.TotalBytes);
+                MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
+                return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "File stats complete.");
+            },
+            cancellationToken);
     }
 
     private async Task<ProcessOutcome> ProcessEnumerateAndHashAsync(
@@ -232,57 +242,64 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 cancellationToken);
         }
 
-        var manifestPath = EndpointJobLayout.CompletedEndpointWorkManifestPath(
-            endpointJobsFolder,
-            request.OperationId.Value);
-        ScanSummary summary;
-        if (!_fs.DirectoryExists(request.RootPath!))
-        {
-            if (!request.AllowMissingAsEmpty)
+        return await RunScheduledAsync(
+            request,
+            request.RootPath!,
+            async scheduledToken =>
             {
-                return await FailAsync(
+                var manifestPath = EndpointJobLayout.CompletedEndpointWorkManifestPath(
                     endpointJobsFolder,
-                    request,
-                    workingPath,
-                    "Root path was missing and cannot be treated as empty.",
-                    actualChecksum: null,
-                    actualSize: null,
-                    movePayload: false,
-                    cancellationToken);
-            }
+                    request.OperationId.Value);
+                ScanSummary summary;
+                if (!_fs.DirectoryExists(request.RootPath!))
+                {
+                    if (!request.AllowMissingAsEmpty)
+                    {
+                        return await FailAsync(
+                            endpointJobsFolder,
+                            request,
+                            workingPath,
+                            "Root path was missing and cannot be treated as empty.",
+                            actualChecksum: null,
+                            actualSize: null,
+                            movePayload: false,
+                            scheduledToken);
+                    }
 
-            summary = await _scanService.WriteEmptyManifestAsync(
-                ScanRequestFor(request, manifestPath),
-                cancellationToken);
-        }
-        else
-        {
-            var progress = new ScanToEndpointWorkProgressAdapter(
-                endpointJobsFolder,
-                request,
-                _artifacts,
-                _clock);
-            summary = await _scanService.ScanAsync(
-                ScanRequestFor(request, manifestPath),
-                cancellationToken,
-                progress);
-        }
+                    summary = await _scanService.WriteEmptyManifestAsync(
+                        ScanRequestFor(request, manifestPath),
+                        scheduledToken);
+                }
+                else
+                {
+                    var progress = new ScanToEndpointWorkProgressAdapter(
+                        endpointJobsFolder,
+                        request,
+                        _artifacts,
+                        _clock);
+                    summary = await _scanService.ScanAsync(
+                        ScanRequestFor(request, manifestPath),
+                        scheduledToken,
+                        progress);
+                }
 
-        await RecordResultAsync(
-            endpointJobsFolder,
-            request.OperationId,
-            request.EndpointId,
-            EndpointOperationStatus.Succeeded,
-            "Endpoint manifest prepared.",
-            failed: false,
-            failureKind: null,
-            cancellationToken: cancellationToken,
-            manifestPath: manifestPath,
-            fileCount: summary.FileCount,
-            errorCount: summary.ErrorCount,
-            totalBytes: summary.TotalBytes);
-        MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
-        return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Endpoint manifest prepared.");
+                await RecordResultAsync(
+                    endpointJobsFolder,
+                    request.OperationId,
+                    request.EndpointId,
+                    EndpointOperationStatus.Succeeded,
+                    "Endpoint manifest prepared.",
+                    failed: false,
+                    failureKind: null,
+                    cancellationToken: scheduledToken,
+                    manifestPath: manifestPath,
+                    fileCount: summary.FileCount,
+                    errorCount: summary.ErrorCount,
+                    totalBytes: summary.TotalBytes);
+                MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
+                return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Endpoint manifest prepared.");
+            },
+            cancellationToken);
     }
 
     private static ScanRequest ScanRequestFor(EndpointWorkRequest request, string manifestPath) =>
@@ -293,6 +310,16 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             RunId: request.OperationId.Value,
             ComputeHash: request.ComputeHash,
             HashRelativePaths: request.HashRelativePaths);
+
+    private Task<ProcessOutcome> RunScheduledAsync(
+        EndpointWorkRequest request,
+        string localPath,
+        Func<CancellationToken, Task<ProcessOutcome>> work,
+        CancellationToken cancellationToken) =>
+        _volumeScheduler.RunAsync(
+            new EndpointVolumeWorkItem(request.OperationId, request.OperationKind, localPath),
+            work,
+            cancellationToken);
 
     private async Task<ProcessOutcome> ProcessSourceTransferAsync(
         string endpointJobsFolder,
@@ -336,75 +363,82 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 cancellationToken);
         }
 
-        var meta = _fs.TryGetMetadata(request.SourcePath!);
-        if (meta is null ||
-            meta.SizeBytes != request.ExpectedSizeBytes ||
-            meta.LastModifiedUtc != request.ExpectedLastModifiedUtc)
-        {
-            return await FailAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                "Source metadata changed since the approved plan.",
-                actualChecksum: null,
-                actualSize: meta?.SizeBytes,
-                movePayload: false,
-                cancellationToken);
-        }
-
-        _fs.EnsureDirectoryFor(request.StagedPayloadPath!);
-        var copyProgress = new EndpointByteProgressPublisher<CopyProgress>(
-            snapshot => WriteProgressAsync(
-                endpointJobsFolder,
-                request,
-                EndpointOperationStatus.Running,
-                snapshot.Sequence,
-                cancellationToken,
-                filesDiscovered: 1,
-                filesProcessed: 0,
-                bytesProcessed: snapshot.BytesProcessed,
-                totalBytesExpected: snapshot.TotalBytesExpected,
-                message: "Source payload hashed while staging."));
-        var copy = await _fs.CopyWithHashAsync(
+        return await RunScheduledAsync(
+            request,
             request.SourcePath!,
-            request.StagedPayloadPath!,
-            cancellationToken,
-            copyProgress);
+            async scheduledToken =>
+            {
+                var meta = _fs.TryGetMetadata(request.SourcePath!);
+                if (meta is null ||
+                    meta.SizeBytes != request.ExpectedSizeBytes ||
+                    meta.LastModifiedUtc != request.ExpectedLastModifiedUtc)
+                {
+                    return await FailAsync(
+                        endpointJobsFolder,
+                        request,
+                        workingPath,
+                        "Source metadata changed since the approved plan.",
+                        actualChecksum: null,
+                        actualSize: meta?.SizeBytes,
+                        movePayload: false,
+                        scheduledToken);
+                }
 
-        if (copy.Status != FileStatus.Ok ||
-            string.IsNullOrWhiteSpace(copy.Hash) ||
-            (!string.IsNullOrWhiteSpace(request.ExpectedChecksum) &&
-             !string.Equals(request.ExpectedChecksum, copy.Hash, StringComparison.OrdinalIgnoreCase)))
-        {
-            TryDelete(request.StagedPayloadPath!);
-            return await FailAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                copy.Status == FileStatus.Ok
-                    ? "Source endpoint checksum did not match the approved plan."
-                    : "Source file was unstable during endpoint source transfer.",
-                copy.Hash,
-                copy.SizeBytes,
-                movePayload: false,
-                cancellationToken);
-        }
+                _fs.EnsureDirectoryFor(request.StagedPayloadPath!);
+                var copyProgress = new EndpointByteProgressPublisher<CopyProgress>(
+                    snapshot => WriteProgressAsync(
+                        endpointJobsFolder,
+                        request,
+                        EndpointOperationStatus.Running,
+                        snapshot.Sequence,
+                        scheduledToken,
+                        filesDiscovered: 1,
+                        filesProcessed: 0,
+                        bytesProcessed: snapshot.BytesProcessed,
+                        totalBytesExpected: snapshot.TotalBytesExpected,
+                        message: "Source payload hashed while staging."));
+                var copy = await _fs.CopyWithHashAsync(
+                    request.SourcePath!,
+                    request.StagedPayloadPath!,
+                    scheduledToken,
+                    copyProgress);
 
-        await RecordResultAsync(
-            endpointJobsFolder,
-            request.OperationId,
-            request.EndpointId,
-            EndpointOperationStatus.Succeeded,
-            "Source payload staged.",
-            failed: false,
-            failureKind: null,
-            cancellationToken: cancellationToken,
-            expectedChecksum: request.ExpectedChecksum,
-            actualChecksum: copy.Hash,
-            checksumAlgorithm: request.ExpectedChecksumAlgorithm,
-            finalSizeBytes: copy.SizeBytes);
-        MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
-        return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Source payload staged.");
+                if (copy.Status != FileStatus.Ok ||
+                    string.IsNullOrWhiteSpace(copy.Hash) ||
+                    (!string.IsNullOrWhiteSpace(request.ExpectedChecksum) &&
+                     !string.Equals(request.ExpectedChecksum, copy.Hash, StringComparison.OrdinalIgnoreCase)))
+                {
+                    TryDelete(request.StagedPayloadPath!);
+                    return await FailAsync(
+                        endpointJobsFolder,
+                        request,
+                        workingPath,
+                        copy.Status == FileStatus.Ok
+                            ? "Source endpoint checksum did not match the approved plan."
+                            : "Source file was unstable during endpoint source transfer.",
+                        copy.Hash,
+                        copy.SizeBytes,
+                        movePayload: false,
+                        scheduledToken);
+                }
+
+                await RecordResultAsync(
+                    endpointJobsFolder,
+                    request.OperationId,
+                    request.EndpointId,
+                    EndpointOperationStatus.Succeeded,
+                    "Source payload staged.",
+                    failed: false,
+                    failureKind: null,
+                    cancellationToken: scheduledToken,
+                    expectedChecksum: request.ExpectedChecksum,
+                    actualChecksum: copy.Hash,
+                    checksumAlgorithm: request.ExpectedChecksumAlgorithm,
+                    finalSizeBytes: copy.SizeBytes);
+                MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
+                return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Source payload staged.");
+            },
+            cancellationToken);
     }
 
     private async Task<ProcessOutcome> ProcessDestinationVerifyFinalizeAsync(
@@ -449,124 +483,131 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 cancellationToken);
         }
 
-        var stagedMeta = _fs.TryGetMetadata(request.StagedPayloadPath!);
-        if (stagedMeta is null)
-        {
-            return await FailAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                "Staged payload was missing.",
-                actualChecksum: null,
-                actualSize: null,
-                movePayload: false,
-                cancellationToken);
-        }
-
-        if (stagedMeta.SizeBytes != request.ExpectedSizeBytes)
-        {
-            return await FailAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                "Staged payload size did not match expected size.",
-                actualChecksum: null,
-                actualSize: stagedMeta.SizeBytes,
-                movePayload: true,
-                cancellationToken);
-        }
-
-        if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, cancellationToken))
-        {
-            return await CancelOriginalOperationAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                "Endpoint cancellation request was observed before destination finalization.",
-                cancellationToken);
-        }
-
-        var hashProgress = new EndpointByteProgressPublisher<HashProgress>(
-            snapshot => WriteProgressAsync(
-                endpointJobsFolder,
-                request,
-                EndpointOperationStatus.Running,
-                snapshot.Sequence,
-                cancellationToken,
-                filesDiscovered: 1,
-                filesProcessed: 0,
-                bytesProcessed: snapshot.BytesProcessed,
-                totalBytesExpected: snapshot.TotalBytesExpected,
-                message: "Destination payload verified locally."));
-        var hash = await _hashCalculator.ComputeAsync(
-            request.StagedPayloadPath!,
-            cancellationToken,
-            hashProgress);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (hash.Status != FileStatus.Ok ||
-            string.IsNullOrWhiteSpace(hash.Hash) ||
-            !string.Equals(hash.Hash, request.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
-        {
-            return await FailAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                hash.Status == FileStatus.Ok
-                    ? "Endpoint-local hash did not match expected."
-                    : "Staged payload was unstable during endpoint-local hash.",
-                hash.Hash,
-                stagedMeta.SizeBytes,
-                movePayload: true,
-                cancellationToken);
-        }
-
-        var precondition = CheckDestinationPrecondition(request);
-        if (precondition is not null)
-        {
-            return await FailAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                precondition,
-                hash.Hash,
-                stagedMeta.SizeBytes,
-                movePayload: false,
-                cancellationToken);
-        }
-
-        _fs.EnsureDirectoryFor(request.DestinationPath!);
-        cancellationToken.ThrowIfCancellationRequested();
-        if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, cancellationToken))
-        {
-            return await CancelOriginalOperationAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                "Endpoint cancellation request was observed before destination finalization.",
-                cancellationToken);
-        }
-
-        _fs.Move(
-            request.StagedPayloadPath!,
+        return await RunScheduledAsync(
+            request,
             request.DestinationPath!,
-            overwrite: request.FinalizationMode == FinalizationMode.Overwrite);
-        _fs.SetLastModifiedUtc(request.DestinationPath!, request.ExpectedLastModifiedUtc!.Value);
+            async scheduledToken =>
+            {
+                var stagedMeta = _fs.TryGetMetadata(request.StagedPayloadPath!);
+                if (stagedMeta is null)
+                {
+                    return await FailAsync(
+                        endpointJobsFolder,
+                        request,
+                        workingPath,
+                        "Staged payload was missing.",
+                        actualChecksum: null,
+                        actualSize: null,
+                        movePayload: false,
+                        scheduledToken);
+                }
 
-        await RecordResultAsync(
-            endpointJobsFolder,
-            request.OperationId,
-            request.EndpointId,
-            EndpointOperationStatus.Succeeded,
-            "Destination payload verified and finalized.",
-            failed: false,
-            failureKind: null,
-            cancellationToken: cancellationToken,
-            expectedChecksum: request.ExpectedChecksum,
-            actualChecksum: hash.Hash,
-            checksumAlgorithm: request.ExpectedChecksumAlgorithm,
-            finalSizeBytes: stagedMeta.SizeBytes);
-        MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
-        return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Finalized.");
+                if (stagedMeta.SizeBytes != request.ExpectedSizeBytes)
+                {
+                    return await FailAsync(
+                        endpointJobsFolder,
+                        request,
+                        workingPath,
+                        "Staged payload size did not match expected size.",
+                        actualChecksum: null,
+                        actualSize: stagedMeta.SizeBytes,
+                        movePayload: true,
+                        scheduledToken);
+                }
+
+                if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, scheduledToken))
+                {
+                    return await CancelOriginalOperationAsync(
+                        endpointJobsFolder,
+                        request,
+                        workingPath,
+                        "Endpoint cancellation request was observed before destination finalization.",
+                        scheduledToken);
+                }
+
+                var hashProgress = new EndpointByteProgressPublisher<HashProgress>(
+                    snapshot => WriteProgressAsync(
+                        endpointJobsFolder,
+                        request,
+                        EndpointOperationStatus.Running,
+                        snapshot.Sequence,
+                        scheduledToken,
+                        filesDiscovered: 1,
+                        filesProcessed: 0,
+                        bytesProcessed: snapshot.BytesProcessed,
+                        totalBytesExpected: snapshot.TotalBytesExpected,
+                        message: "Destination payload verified locally."));
+                var hash = await _hashCalculator.ComputeAsync(
+                    request.StagedPayloadPath!,
+                    scheduledToken,
+                    hashProgress);
+                scheduledToken.ThrowIfCancellationRequested();
+                if (hash.Status != FileStatus.Ok ||
+                    string.IsNullOrWhiteSpace(hash.Hash) ||
+                    !string.Equals(hash.Hash, request.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
+                {
+                    return await FailAsync(
+                        endpointJobsFolder,
+                        request,
+                        workingPath,
+                        hash.Status == FileStatus.Ok
+                            ? "Endpoint-local hash did not match expected."
+                            : "Staged payload was unstable during endpoint-local hash.",
+                        hash.Hash,
+                        stagedMeta.SizeBytes,
+                        movePayload: true,
+                        scheduledToken);
+                }
+
+                var precondition = CheckDestinationPrecondition(request);
+                if (precondition is not null)
+                {
+                    return await FailAsync(
+                        endpointJobsFolder,
+                        request,
+                        workingPath,
+                        precondition,
+                        hash.Hash,
+                        stagedMeta.SizeBytes,
+                        movePayload: false,
+                        scheduledToken);
+                }
+
+                _fs.EnsureDirectoryFor(request.DestinationPath!);
+                scheduledToken.ThrowIfCancellationRequested();
+                if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, scheduledToken))
+                {
+                    return await CancelOriginalOperationAsync(
+                        endpointJobsFolder,
+                        request,
+                        workingPath,
+                        "Endpoint cancellation request was observed before destination finalization.",
+                        scheduledToken);
+                }
+
+                _fs.Move(
+                    request.StagedPayloadPath!,
+                    request.DestinationPath!,
+                    overwrite: request.FinalizationMode == FinalizationMode.Overwrite);
+                _fs.SetLastModifiedUtc(request.DestinationPath!, request.ExpectedLastModifiedUtc!.Value);
+
+                await RecordResultAsync(
+                    endpointJobsFolder,
+                    request.OperationId,
+                    request.EndpointId,
+                    EndpointOperationStatus.Succeeded,
+                    "Destination payload verified and finalized.",
+                    failed: false,
+                    failureKind: null,
+                    cancellationToken: scheduledToken,
+                    expectedChecksum: request.ExpectedChecksum,
+                    actualChecksum: hash.Hash,
+                    checksumAlgorithm: request.ExpectedChecksumAlgorithm,
+                    finalSizeBytes: stagedMeta.SizeBytes);
+                MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
+                return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Finalized.");
+            },
+            cancellationToken);
     }
 
     private async Task<ProcessOutcome> ProcessCancelAsync(

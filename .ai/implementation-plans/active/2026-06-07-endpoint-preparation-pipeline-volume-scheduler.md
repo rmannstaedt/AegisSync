@@ -268,8 +268,8 @@ mandatory after completion.
 
 ## Runner State
 
-Next stage: Stage 2 - Endpoint Volume Identity And Per-Volume Scheduler
-Last runner update: 2026-06-07 / Stage 1 completed; stopping at the planned review gate before scheduler work.
+Next stage: Stage 3 - Root-Granular Metadata Operations
+Last runner update: 2026-06-07 / Stage 2 completed; stopping at the planned review gate before root-granular endpoint work.
 
 ## Review Stop Points
 
@@ -448,7 +448,7 @@ Runner completion/update:
 ### Stage 2 - Endpoint Volume Identity And Per-Volume Scheduler
 
 Stage type: Implementation
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -546,17 +546,62 @@ Completion criteria:
 - Build passes.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-07
 - Files changed:
+  - `src/AegisSync.Application/Ports/IEndpointVolumeIdentityResolver.cs`
+  - `src/AegisSync.Application/Services/EndpointVolumeWorkScheduler.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkRunner.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkService.cs`
+  - `src/AegisSync.Infrastructure/FileSystem/WindowsVolumeIdentityResolver.cs`
+  - `src/AegisSync.Service/Program.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointVolumeWorkSchedulerTests.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/FileSystem/WindowsVolumeIdentityResolverTests.cs`
 - Implementation summary:
+  - Added `IEndpointVolumeIdentityResolver` as an Application port.
+  - Added `EndpointVolumeWorkScheduler`, `EndpointVolumeWorkItem`, schedule events, and an inline scheduler fallback.
+  - Implemented `WindowsVolumeIdentityResolver` in Infrastructure with Windows volume GUID resolution for local fully
+    qualified paths, UNC share fallback, drive-root fallback, and conservative relative-path fallback.
+  - Raised the endpoint runner default concurrency cap from 2 to 4 so different lanes can make progress concurrently.
+  - Injected volume scheduling into `EndpointWorkService` after trust/endpoint-id validation and operation-specific
+    path-policy checks, wrapping metadata scan/hash, file stats, source transfer, and destination verify/finalize local I/O.
+  - Wired the concrete Windows resolver and scheduler into the endpoint service host and added low-volume console
+    messages for queued/running/completed/failed/cancelled lane state with operation id and lane key.
 - Tests added or updated:
+  - Added `EndpointVolumeWorkSchedulerTests` for same-lane serialization, different-lane concurrency, and cancellation
+    lane release.
+  - Added `WindowsVolumeIdentityResolverTests` for UNC share fallback and conservative relative-path fallback.
+  - Added `ProcessOneAsync_EnumerateAndHashUsesVolumeSchedulerAfterAuthorization` to prove authorized preparation work
+    enters the scheduler with the vetted root path.
 - Verification run:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~EndpointWorkServiceTests" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~EndpointVolumeWorkScheduler|FullyQualifiedName~EndpointWorkRunner" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --no-restore --filter "FullyQualifiedName~WindowsVolumeIdentityResolver" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj --no-restore --filter "FullyQualifiedName~CurrentServiceTopologyCharacterizationTests" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
 - Verification result:
+  - Endpoint work service tests passed: 25 passed, 0 failed.
+  - Scheduler/runner focused tests passed: 5 passed, 0 failed.
+  - Windows resolver tests passed: 2 passed, 0 failed.
+  - Solution build passed: 0 warnings, 0 errors.
+  - Service topology characterization tests passed: 5 passed, 0 failed.
 - Final user test instructions updated:
+  - No. Existing same-volume versus different-volume manual observation instructions still apply; this stage is not the
+    final implementation stage.
 - Deviations from plan:
+  - Scheduler integration is placed inside `EndpointWorkService` rather than directly inside `EndpointWorkRunner` because
+    the runner does not know trusted, endpoint-id-matched, path-policy-vetted local paths. `EndpointWorkRunner` still
+    participates by polling concurrently and now defaults to the planned cap of 4.
 - New risks or assumptions:
+  - UNC paths intentionally use the share root fallback before Windows volume APIs to avoid network-dependent resolution
+    for unavailable shares.
+  - Scheduler lane keys are retained for the process lifetime; this is acceptable for the current bounded endpoint-root
+    usage and avoids unsafe semaphore disposal races.
+  - Startup recovery remains unchanged and conservative; live work is scheduled after recovery completes.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - Stage 3 - Root-Granular Metadata Operations, after the user confirms the Stage 2 scheduler/topology placement.
 
 ### Stage 3 - Root-Granular Metadata Operations
 
@@ -1039,3 +1084,4 @@ Update after implementation:
 
 - 2026-06-07: Created plan.
 - 2026-06-07: Completed Stage 1 and stopped at the planned review gate before endpoint volume scheduling work.
+- 2026-06-07: Completed Stage 2 and stopped at the planned review gate before root-granular metadata operations.
