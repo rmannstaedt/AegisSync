@@ -115,6 +115,53 @@ public sealed class WizardTaskServiceTests
         await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
     }
 
+    [Fact]
+    public void BuildRunPreparationProgress_SeparatesMetadataAndHashMetrics()
+    {
+        var progress = InvokeBuildRunPreparationProgressDetails(new RunPreparationSnapshotDto(
+            RunId: "run-1",
+            Status: "Running",
+            TotalPairs: 2,
+            PlansPrepared: 0,
+            FilesHashed: 1,
+            BytesHashed: 10,
+            Endpoints:
+            [
+                new RunPreparationEndpointSnapshotDto(
+                    EndpointId: "firebird",
+                    Side: "Left",
+                    Status: "Running",
+                    RootCount: 2,
+                    ManifestCount: 1,
+                    FilesDiscovered: 2,
+                    FilesHashed: 1,
+                    BytesHashed: 10,
+                    BytesDiscovered: 20,
+                    MetadataFilesScanned: 2,
+                    MetadataBytesScanned: 20,
+                    MetadataFilesExpected: 2,
+                    MetadataBytesExpected: 20,
+                    ContentFilesHashed: 1,
+                    ContentBytesHashed: 10,
+                    ContentBytesExpected: 10)
+            ],
+            MetadataFilesScanned: 2,
+            MetadataBytesScanned: 20,
+            MetadataFilesExpected: 2,
+            MetadataBytesExpected: 20,
+            ContentFilesHashed: 1,
+            ContentBytesHashed: 10,
+            ContentBytesExpected: 10));
+
+        Assert.Equal(2, progress.MetadataFilesScanned);
+        Assert.Equal(20, progress.MetadataBytesScanned);
+        Assert.Equal(2, progress.MetadataFilesExpected);
+        Assert.Equal(20, progress.MetadataBytesExpected);
+        Assert.Equal(1, progress.ContentFilesHashed);
+        Assert.Equal(10, progress.ContentBytesHashed);
+        Assert.Equal(10, progress.ContentBytesExpected);
+    }
+
     private static WizardTaskService CreateService(
         IEndpointRunPreparationWorker worker,
         IWizardTaskStore store)
@@ -433,6 +480,17 @@ public sealed class WizardTaskServiceTests
             await Task.Delay(10);
 
         Assert.True(condition());
+    }
+
+    private static RunPreparationProgressDto InvokeBuildRunPreparationProgressDetails(
+        RunPreparationSnapshotDto snapshot)
+    {
+        var method = typeof(WizardTaskService).GetMethod(
+            "BuildRunPreparationProgressDetails",
+            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(method);
+        var result = method.Invoke(null, [snapshot]);
+        return Assert.IsType<RunPreparationProgressDto>(result);
     }
 
     private sealed class EmptyManifestReader : IManifestReader

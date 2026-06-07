@@ -60,6 +60,50 @@ public sealed class RunPreparationDirectorTests
     }
 
     [Fact]
+    public async Task PrepareAsync_FastCompareReportsMetadataScanWithoutHashingContent()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now);
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+
+        var result = await service.PrepareAsync(
+            Request(singlePairId: "docs", compareMode: "Fast"),
+            Workspace());
+
+        Assert.Equal(1, result.Snapshot.MetadataFilesScanned);
+        Assert.Equal(10, result.Snapshot.MetadataBytesScanned);
+        Assert.Equal(1, result.Snapshot.MetadataFilesExpected);
+        Assert.Equal(10, result.Snapshot.MetadataBytesExpected);
+        Assert.Equal(0, result.Snapshot.ContentFilesHashed);
+        Assert.Equal(0, result.Snapshot.ContentBytesHashed);
+        Assert.Null(result.Snapshot.ContentBytesExpected);
+
+        var left = Assert.Single(result.Snapshot.Endpoints, endpoint => endpoint.EndpointId == "firebird");
+        Assert.Equal(1, left.MetadataFilesScanned);
+        Assert.Equal(10, left.MetadataBytesScanned);
+        Assert.Equal(0, left.ContentFilesHashed);
+        Assert.Equal(0, left.ContentBytesHashed);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_MixedFastAndChecksumProgressSeparatesMetadataAndHashMetrics()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now);
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+
+        var result = await service.PrepareAsync(
+            Request(),
+            Workspace());
+
+        Assert.Equal(2, result.Snapshot.MetadataFilesScanned);
+        Assert.Equal(20, result.Snapshot.MetadataBytesScanned);
+        Assert.Equal(1, result.Snapshot.ContentFilesHashed);
+        Assert.Equal(10, result.Snapshot.ContentBytesHashed);
+        Assert.Equal(10, result.Snapshot.ContentBytesExpected);
+        Assert.Equal(1, result.Snapshot.FilesHashed);
+        Assert.Equal(10, result.Snapshot.BytesHashed);
+    }
+
+    [Fact]
     public async Task PrepareAsync_ChecksumCompareHashesBothSidesWhenMetadataMatches()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);

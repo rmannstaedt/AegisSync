@@ -151,9 +151,10 @@ public sealed class RunPreparationDirector
         IProgress<RunPreparationSnapshotDto>? progress,
         CancellationToken cancellationToken)
     {
+        var isContentHashRequest = IsContentHashRequest(request);
         var endpointProgress = new ActionProgress<EndpointPreparationProgress>(value =>
         {
-            snapshot.Update(value);
+            snapshot.Update(value, isContentHashRequest);
             progress?.Report(snapshot.Build("Running"));
         });
 
@@ -191,7 +192,7 @@ public sealed class RunPreparationDirector
             throw new RunPreparationException(failure);
         }
 
-        snapshot.Succeed(result);
+        snapshot.Succeed(result, isContentHashRequest);
         progress?.Report(snapshot.Build("Running"));
         return result;
     }
@@ -504,6 +505,9 @@ public sealed class RunPreparationDirector
         return safe.Length <= 48 ? safe : safe[..48];
     }
 
+    private static bool IsContentHashRequest(EndpointRunPreparationRequest request) =>
+        request.Hash || request.Roots.Any(root => root.HashRelativePaths is { Count: > 0 });
+
     private sealed record ManifestKey(string FolderPairId, EndpointSide Side);
 
     private sealed record EndpointHashRootSelection(
@@ -548,44 +552,103 @@ public sealed class RunPreparationDirector
                     FilesHashed: 0,
                     BytesHashed: 0,
                     BytesDiscovered: null,
+                    MetadataFilesScanned: 0,
+                    MetadataBytesScanned: 0,
+                    MetadataFilesExpected: null,
+                    MetadataBytesExpected: null,
+                    ContentFilesHashed: 0,
+                    ContentBytesHashed: 0,
+                    ContentBytesExpected: null,
                     UpdatedAt: now,
                     Failure: null),
                 StringComparer.Ordinal);
         }
 
-        public void Update(EndpointPreparationProgress progress)
+        public void Update(EndpointPreparationProgress progress, bool isContentHashRequest)
         {
             lock (_gate)
             {
-                _endpoints[EndpointKey(progress.EndpointId, progress.Side)] = new EndpointTracker(
+                var key = EndpointKey(progress.EndpointId, progress.Side);
+                var existing = _endpoints.TryGetValue(key, out var current)
+                    ? current
+                    : new EndpointTracker(
+                        progress.EndpointId.Value,
+                        progress.Side,
+                        EndpointOperationStatus.Queued,
+                        RootCount: 0,
+                        ManifestCount: 0,
+                        FilesDiscovered: 0,
+                        FilesHashed: 0,
+                        BytesHashed: 0,
+                        BytesDiscovered: null,
+                        MetadataFilesScanned: 0,
+                        MetadataBytesScanned: 0,
+                        MetadataFilesExpected: null,
+                        MetadataBytesExpected: null,
+                        ContentFilesHashed: 0,
+                        ContentBytesHashed: 0,
+                        ContentBytesExpected: null,
+                        UpdatedAt: progress.UpdatedAt,
+                        Failure: null);
+                var metadataBytesScanned = progress.BytesDiscovered ?? progress.BytesHashed;
+                var metadataBytesExpected = metadataBytesScanned > 0 ? metadataBytesScanned : (long?)null;
+                var contentBytesExpected = progress.BytesDiscovered ?? (progress.BytesHashed > 0 ? progress.BytesHashed : (long?)null);
+
+                _endpoints[key] = new EndpointTracker(
                     progress.EndpointId.Value,
                     progress.Side,
                     progress.Status,
-                    GetRootCount(progress.EndpointId, progress.Side),
-                    GetManifestCount(progress.EndpointId, progress.Side),
-                    progress.FilesDiscovered,
-                    progress.FilesHashed,
-                    progress.BytesHashed,
-                    progress.BytesDiscovered,
+                    existing.RootCount,
+                    existing.ManifestCount,
+                    isContentHashRequest
+                        ? (existing.FilesDiscovered > 0 ? existing.FilesDiscovered : progress.FilesDiscovered)
+                        : progress.FilesDiscovered,
+                    isContentHashRequest ? progress.FilesHashed : existing.ContentFilesHashed,
+                    isContentHashRequest ? progress.BytesHashed : existing.ContentBytesHashed,
+                    isContentHashRequest
+                        ? existing.BytesDiscovered ?? progress.BytesDiscovered
+                        : progress.BytesDiscovered,
+                    isContentHashRequest ? existing.MetadataFilesScanned : progress.FilesDiscovered,
+                    isContentHashRequest ? existing.MetadataBytesScanned : metadataBytesScanned,
+                    isContentHashRequest
+                        ? existing.MetadataFilesExpected
+                        : MaxKnown(existing.MetadataFilesExpected, progress.FilesDiscovered),
+                    isContentHashRequest
+                        ? existing.MetadataBytesExpected
+                        : MaxKnown(existing.MetadataBytesExpected, metadataBytesExpected),
+                    isContentHashRequest ? progress.FilesHashed : existing.ContentFilesHashed,
+                    isContentHashRequest ? progress.BytesHashed : existing.ContentBytesHashed,
+                    isContentHashRequest
+                        ? MaxKnown(existing.ContentBytesExpected, contentBytesExpected)
+                        : existing.ContentBytesExpected,
                     progress.UpdatedAt,
                     progress.Failure);
             }
         }
 
-        public void Succeed(EndpointPreparationResult result)
+        public void Succeed(EndpointPreparationResult result, bool isContentHashRequest)
         {
             lock (_gate)
             {
                 var key = EndpointKey(result.EndpointId, result.Side);
                 var existing = _endpoints[key];
+                var files = result.Manifests.Sum(manifest => manifest.FileCount);
+                var bytes = result.Manifests.Sum(manifest => manifest.TotalBytes);
                 _endpoints[key] = existing with
                 {
                     Status = EndpointOperationStatus.Succeeded,
                     ManifestCount = result.Manifests.Count,
-                    FilesDiscovered = result.Manifests.Sum(manifest => manifest.FileCount),
-                    FilesHashed = result.Manifests.Sum(manifest => manifest.FileCount),
-                    BytesHashed = result.Manifests.Sum(manifest => manifest.TotalBytes),
-                    BytesDiscovered = result.Manifests.Sum(manifest => manifest.TotalBytes),
+                    FilesDiscovered = isContentHashRequest ? existing.FilesDiscovered : files,
+                    FilesHashed = isContentHashRequest ? files : existing.ContentFilesHashed,
+                    BytesHashed = isContentHashRequest ? bytes : existing.ContentBytesHashed,
+                    BytesDiscovered = isContentHashRequest ? existing.BytesDiscovered ?? bytes : bytes,
+                    MetadataFilesScanned = isContentHashRequest ? existing.MetadataFilesScanned : files,
+                    MetadataBytesScanned = isContentHashRequest ? existing.MetadataBytesScanned : bytes,
+                    MetadataFilesExpected = isContentHashRequest ? existing.MetadataFilesExpected : files,
+                    MetadataBytesExpected = isContentHashRequest ? existing.MetadataBytesExpected : bytes,
+                    ContentFilesHashed = isContentHashRequest ? files : existing.ContentFilesHashed,
+                    ContentBytesHashed = isContentHashRequest ? bytes : existing.ContentBytesHashed,
+                    ContentBytesExpected = isContentHashRequest ? bytes : existing.ContentBytesExpected,
                     UpdatedAt = result.Manifests.Count == 0
                         ? existing.UpdatedAt
                         : result.Manifests.Max(manifest => manifest.CompletedAt),
@@ -637,7 +700,14 @@ public sealed class RunPreparationDirector
                         endpoint.BytesHashed,
                         endpoint.Failure?.Kind.ToString(),
                         endpoint.Failure?.Message,
-                        endpoint.BytesDiscovered))
+                        endpoint.BytesDiscovered,
+                        endpoint.MetadataFilesScanned,
+                        endpoint.MetadataBytesScanned,
+                        endpoint.MetadataFilesExpected,
+                        endpoint.MetadataBytesExpected,
+                        endpoint.ContentFilesHashed,
+                        endpoint.ContentBytesHashed,
+                        endpoint.ContentBytesExpected))
                     .ToArray();
 
                 return new RunPreparationSnapshotDto(
@@ -645,22 +715,38 @@ public sealed class RunPreparationDirector
                     status,
                     _totalPairs,
                     _plansPrepared,
-                    endpoints.Sum(endpoint => endpoint.FilesHashed),
-                    endpoints.Sum(endpoint => endpoint.BytesHashed),
+                    endpoints.Sum(endpoint => endpoint.ContentFilesHashed),
+                    endpoints.Sum(endpoint => endpoint.ContentBytesHashed),
                     endpoints,
-                    errorMessage);
+                    errorMessage,
+                    endpoints.Sum(endpoint => endpoint.MetadataFilesScanned),
+                    endpoints.Sum(endpoint => endpoint.MetadataBytesScanned),
+                    SumKnown(endpoints.Select(endpoint => endpoint.MetadataFilesExpected)),
+                    SumKnown(endpoints.Select(endpoint => endpoint.MetadataBytesExpected)),
+                    endpoints.Sum(endpoint => endpoint.ContentFilesHashed),
+                    endpoints.Sum(endpoint => endpoint.ContentBytesHashed),
+                    SumKnown(endpoints.Select(endpoint => endpoint.ContentBytesExpected)));
             }
         }
 
-        private int GetRootCount(EndpointIdentity endpointId, EndpointSide side) =>
-            _endpoints.TryGetValue(EndpointKey(endpointId, side), out var existing)
-                ? existing.RootCount
-                : 0;
+        private static long? MaxKnown(long? existing, long? value) =>
+            existing is null ? value : value is null ? existing : Math.Max(existing.Value, value.Value);
 
-        private int GetManifestCount(EndpointIdentity endpointId, EndpointSide side) =>
-            _endpoints.TryGetValue(EndpointKey(endpointId, side), out var existing)
-                ? existing.ManifestCount
-                : 0;
+        private static long? SumKnown(IEnumerable<long?> values)
+        {
+            long sum = 0;
+            var hasValue = false;
+            foreach (var value in values)
+            {
+                if (value is null)
+                    continue;
+
+                sum += value.Value;
+                hasValue = true;
+            }
+
+            return hasValue ? sum : null;
+        }
 
         private static string EndpointKey(EndpointRunPreparationRequest request) =>
             EndpointKey(request.EndpointId, request.Side);
@@ -679,6 +765,13 @@ public sealed class RunPreparationDirector
         long FilesHashed,
         long BytesHashed,
         long? BytesDiscovered,
+        long MetadataFilesScanned,
+        long MetadataBytesScanned,
+        long? MetadataFilesExpected,
+        long? MetadataBytesExpected,
+        long ContentFilesHashed,
+        long ContentBytesHashed,
+        long? ContentBytesExpected,
         DateTimeOffset UpdatedAt,
         EndpointFailureClassification? Failure);
 }

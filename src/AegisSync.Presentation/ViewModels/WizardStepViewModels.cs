@@ -886,9 +886,13 @@ public partial class CompareStepViewModel : ObservableObject
             CurrentItemText = null;
             CurrentItemProgressText = null;
             var endpointStatusText = BuildEndpointPreparationStatus(task.PreparationSnapshot);
-            var statusLines = new List<string> { BuildReadStatusLine(progress) };
-            if (BuildDiscoveredTotalStatusLine(progress) is { } discoveredTotalStatus)
+            var statusLines = BuildPreparationWorkStatusLines(progress, task.RunPreparationProgress).ToList();
+            if (task.RunPreparationProgress is null &&
+                BuildDiscoveredTotalStatusLine(progress) is { } discoveredTotalStatus)
+            {
                 statusLines.Add(discoveredTotalStatus);
+            }
+
             statusLines.Add($"Errors: {progress.ErrorCount:N0}");
             if (endpointStatusText is not null)
             {
@@ -930,10 +934,69 @@ public partial class CompareStepViewModel : ObservableObject
         return string.IsNullOrWhiteSpace(speedText) ? null : speedText;
     }
 
-    private static string BuildReadStatusLine(WizardTaskProgressDto progress) =>
-        progress.TotalBytesExpected is > 0
-            ? $"Read: {FormatBytes(progress.BytesProcessed)} of {FormatBytes(progress.TotalBytesExpected.Value)}"
-            : $"Read: {FormatBytes(progress.BytesProcessed)}";
+    private static IEnumerable<string> BuildPreparationWorkStatusLines(
+        WizardTaskProgressDto progress,
+        RunPreparationProgressDto? preparation)
+    {
+        if (preparation is null)
+        {
+            yield return BuildMetadataStatusLine(progress.BytesProcessed, progress.TotalBytesExpected);
+            yield break;
+        }
+
+        var hasMetadataWork =
+            preparation.MetadataFilesScanned > 0 ||
+            preparation.MetadataBytesScanned > 0 ||
+            preparation.MetadataFilesExpected is > 0 ||
+            preparation.MetadataBytesExpected is > 0;
+        var hasContentWork =
+            preparation.ContentFilesHashed > 0 ||
+            preparation.ContentBytesHashed > 0 ||
+            preparation.ContentBytesExpected is > 0;
+
+        if (hasMetadataWork)
+        {
+            yield return BuildMetadataStatusLine(
+                preparation.MetadataBytesScanned,
+                preparation.MetadataBytesExpected);
+        }
+
+        if (hasContentWork)
+        {
+            yield return BuildContentHashStatusLine(
+                preparation.ContentBytesHashed,
+                preparation.ContentBytesExpected);
+        }
+
+        if (!hasMetadataWork && !hasContentWork)
+            yield return BuildMetadataStatusLine(progress.BytesProcessed, progress.TotalBytesExpected);
+    }
+
+    private static string BuildMetadataStatusLine(long bytesScanned, long? bytesExpected)
+    {
+        if (bytesExpected is > 0)
+        {
+            var label = bytesScanned >= bytesExpected.Value ? "Scanned metadata" : "Scanning metadata";
+            return $"{label}: {FormatBytes(bytesScanned)} of {FormatBytes(bytesExpected.Value)} represented";
+        }
+
+        return bytesScanned > 0
+            ? $"Scanning metadata: {FormatBytes(bytesScanned)} represented"
+            : "Scanning metadata: discovering totals";
+    }
+
+    private static string BuildContentHashStatusLine(long bytesHashed, long? bytesExpected)
+    {
+        if (bytesExpected is > 0)
+        {
+            var label = bytesHashed >= bytesExpected.Value ? "Hashed content" : "Hashing content";
+            return $"{label}: {FormatBytes(bytesHashed)} of {FormatBytes(bytesExpected.Value)}";
+        }
+
+        return bytesHashed > 0
+            ? $"Hashing content: {FormatBytes(bytesHashed)}"
+            : "Hashing content: estimating total";
+    }
 
     private static string? BuildDiscoveredTotalStatusLine(WizardTaskProgressDto progress)
     {
@@ -1061,9 +1124,27 @@ public partial class CompareStepViewModel : ObservableObject
     private static string? BuildEndpointPreparationStatusLine(RunPreparationEndpointSnapshotDto endpoint)
     {
         var endpointName = $"{endpoint.EndpointId} ({endpoint.Side})";
+        var metadataFiles = endpoint.MetadataFilesExpected ?? endpoint.MetadataFilesScanned;
+        if (metadataFiles <= 0 && endpoint.FilesDiscovered > 0)
+            metadataFiles = endpoint.FilesDiscovered;
+
+        var metadataBytes = endpoint.MetadataBytesExpected ?? endpoint.MetadataBytesScanned;
+        if (metadataBytes <= 0 && endpoint.BytesDiscovered is > 0)
+            metadataBytes = endpoint.BytesDiscovered.Value;
+        if (metadataBytes <= 0 &&
+            endpoint.MetadataBytesScanned <= 0 &&
+            endpoint.BytesDiscovered is null &&
+            endpoint.BytesHashed > 0 &&
+            endpoint.ContentBytesHashed <= 0)
+        {
+            metadataBytes = endpoint.BytesHashed;
+        }
+
+        var hasContentWork = endpoint.ContentBytesHashed > 0 || endpoint.ContentBytesExpected is > 0;
         if (string.Equals(endpoint.Status, "Queued", StringComparison.OrdinalIgnoreCase) &&
-            endpoint.FilesHashed == 0 &&
-            endpoint.BytesHashed == 0)
+            metadataFiles == 0 &&
+            metadataBytes == 0 &&
+            !hasContentWork)
         {
             return $"- {endpointName}: waiting";
         }
@@ -1074,23 +1155,51 @@ public partial class CompareStepViewModel : ObservableObject
             return null;
         }
 
-        var readText = $"read {FormatEndpointBytes(endpoint.BytesHashed)}";
-        if (endpoint.FilesDiscovered <= 0 && endpoint.BytesDiscovered is not > 0)
-            return $"- {endpointName}: discovering totals; {readText}";
+        var activityText = BuildEndpointPreparationActivityText(endpoint, metadataFiles, metadataBytes);
+        if (metadataFiles <= 0 && metadataBytes <= 0)
+            return $"- {endpointName}: discovering metadata totals; {activityText}";
 
         var details = new List<string>();
-        if (endpoint.FilesDiscovered > 0)
-            details.Add(FormatCount(endpoint.FilesDiscovered, "file", "files"));
-        if (endpoint.BytesDiscovered is > 0)
-            details.Add($"{FormatBytes(endpoint.BytesDiscovered.Value)} total");
+        if (metadataFiles > 0)
+            details.Add(FormatCount(metadataFiles, "file", "files"));
+        if (metadataBytes > 0)
+            details.Add($"{FormatBytes(metadataBytes)} represented");
 
         return details.Count == 0
-            ? $"- {endpointName}: discovering totals; {readText}"
-            : $"- {endpointName}: {string.Join(", ", details)}; {readText}";
+            ? $"- {endpointName}: discovering metadata totals; {activityText}"
+            : $"- {endpointName}: {string.Join(", ", details)}; {activityText}";
     }
 
-    private static string FormatEndpointBytes(long bytes) =>
-        bytes == 0 ? "0 B" : FormatBytes(bytes);
+    private static string BuildEndpointPreparationActivityText(
+        RunPreparationEndpointSnapshotDto endpoint,
+        long metadataFiles,
+        long metadataBytes)
+    {
+        if (endpoint.ContentBytesExpected is > 0)
+        {
+            var label = endpoint.ContentBytesHashed >= endpoint.ContentBytesExpected.Value
+                ? "hashed content"
+                : "hashing content";
+            return $"{label} {FormatBytes(endpoint.ContentBytesHashed)} of {FormatBytes(endpoint.ContentBytesExpected.Value)}";
+        }
+
+        if (endpoint.ContentBytesHashed > 0)
+            return $"hashing content {FormatBytes(endpoint.ContentBytesHashed)}";
+
+        var hasExplicitMetadataExpected =
+            endpoint.MetadataFilesExpected is > 0 ||
+            endpoint.MetadataBytesExpected is > 0;
+        var metadataScanned =
+            string.Equals(endpoint.Status, "Succeeded", StringComparison.OrdinalIgnoreCase) ||
+            endpoint.MetadataFilesExpected is > 0 && endpoint.MetadataFilesScanned >= endpoint.MetadataFilesExpected.Value ||
+            endpoint.MetadataBytesExpected is > 0 && endpoint.MetadataBytesScanned >= endpoint.MetadataBytesExpected.Value ||
+            !hasExplicitMetadataExpected &&
+            metadataFiles > 0 &&
+            metadataBytes > 0 &&
+            endpoint.Status.Equals("Running", StringComparison.OrdinalIgnoreCase);
+
+        return metadataScanned ? "metadata scanned" : "scanning metadata";
+    }
 
     private double? RecordProgressSample(
         WizardTaskProgressDto progress,
@@ -1310,7 +1419,11 @@ public partial class CompareStepViewModel : ObservableObject
     }
 
     private static bool IsLiveReadStatus(string? statusMessage) =>
-        statusMessage?.StartsWith("Read:", StringComparison.Ordinal) == true;
+        statusMessage?.StartsWith("Read:", StringComparison.Ordinal) == true ||
+        statusMessage?.StartsWith("Scanning metadata:", StringComparison.Ordinal) == true ||
+        statusMessage?.StartsWith("Scanned metadata:", StringComparison.Ordinal) == true ||
+        statusMessage?.StartsWith("Hashing content:", StringComparison.Ordinal) == true ||
+        statusMessage?.StartsWith("Hashed content:", StringComparison.Ordinal) == true;
 
     private static bool IsLivePreparationStageStatus(string? statusMessage) =>
         statusMessage?.Contains("prepar", StringComparison.OrdinalIgnoreCase) == true ||

@@ -268,8 +268,8 @@ mandatory after completion.
 
 ## Runner State
 
-Next stage: Stage 1 - Preparation Progress Contract And Terminology
-Last runner update: 2026-06-07 / None yet
+Next stage: Stage 2 - Endpoint Volume Identity And Per-Volume Scheduler
+Last runner update: 2026-06-07 / Stage 1 completed; stopping at the planned review gate before scheduler work.
 
 ## Review Stop Points
 
@@ -284,7 +284,7 @@ Last runner update: 2026-06-07 / None yet
 ### Stage 1 - Preparation Progress Contract And Terminology
 
 Stage type: Implementation
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -392,17 +392,58 @@ Completion criteria:
 - Build passes.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-07
 - Files changed:
+  - `src/AegisSync.Application/Models/EndpointWorkContracts.cs`
+  - `src/AegisSync.Application/Ports/IOrchestratorControlClient.cs`
+  - `src/AegisSync.Application/Services/RunPreparationDirector.cs`
+  - `src/AegisSync.Application/Services/WizardTaskService.cs`
+  - `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+  - `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
+  - `tests/AegisSync.Application.Tests/Services/WizardTaskServiceTests.cs`
+  - `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
 - Implementation summary:
+  - Added additive run-preparation snapshot fields for metadata files/bytes scanned, metadata expected totals,
+    content files/bytes hashed, and content expected bytes.
+  - Added `RunPreparationProgressDto` to `WizardTaskDto` so the UI can consume preparation-specific split progress
+    without overloading the generic wizard progress fields.
+  - Updated `RunPreparationDirector` snapshot tracking so metadata-only requests populate metadata counters and
+    content-hash requests populate content counters; compatibility `FilesHashed`/`BytesHashed` now mirror content
+    hash work rather than metadata enumeration.
+  - Updated `WizardTaskService` to persist the split run-preparation progress while keeping aggregate generic progress
+    useful for live progress and ETA behavior.
+  - Updated Step 1 status text and endpoint lines from `Read:`/`read` to metadata/content terms:
+    `Scanning metadata`, `Scanned metadata`, `Hashing content`, and `Hashed content`.
 - Tests added or updated:
+  - Added `PrepareAsync_FastCompareReportsMetadataScanWithoutHashingContent`.
+  - Added `PrepareAsync_MixedFastAndChecksumProgressSeparatesMetadataAndHashMetrics`.
+  - Added `BuildRunPreparationProgress_SeparatesMetadataAndHashMetrics`.
+  - Added `CompareStep_LiveScanProgress_UsesMetadataAndHashLabelsInsteadOfRead`.
+  - Updated existing Step 1 live progress/endpoint assertions to use metadata/content terminology instead of `Read:`.
 - Verification run:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests|FullyQualifiedName~WizardTaskServiceTests" -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests" -nodeReuse:false`
+  - After one transient `AegisSync.Application.dll` obj-file lock during a parallel test invocation, reran the presentation
+    command serially as `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
 - Verification result:
+  - Application focused tests passed: 15 passed, 0 failed.
+  - Presentation focused tests passed: 68 passed, 0 failed.
+  - Solution build passed: 0 warnings, 0 errors.
 - Final user test instructions updated:
+  - No. Existing final instructions still apply; this stage is not the final implementation stage.
 - Deviations from plan:
+  - No material implementation deviation. The presentation test command needed one serial rerun with shared compilation
+    disabled after a transient build lock from parallel test execution.
 - New risks or assumptions:
+  - Additive DTO fields preserve clean deserialization for older persisted tasks, but older tasks naturally have zero split
+    progress fields and rely on UI fallback wording.
+  - `FilesHashed`/`BytesHashed` remain for compatibility and now represent content-hash progress in run-preparation
+    snapshots.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - Stage 2 - Endpoint Volume Identity And Per-Volume Scheduler, after the user confirms the Stage 1 terminology/contract.
 
 ### Stage 2 - Endpoint Volume Identity And Per-Volume Scheduler
 
@@ -997,3 +1038,4 @@ Update after implementation:
 ## Completion Log
 
 - 2026-06-07: Created plan.
+- 2026-06-07: Completed Stage 1 and stopped at the planned review gate before endpoint volume scheduling work.

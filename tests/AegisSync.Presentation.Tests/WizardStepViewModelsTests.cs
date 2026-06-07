@@ -37,7 +37,7 @@ public sealed class WizardStepViewModelsTests
 
         Assert.Contains("Preparation speed:", vm.ActivitySummaryText);
         Assert.DoesNotContain("ETA for discovered preparation work", vm.ActivitySummaryText);
-        Assert.StartsWith("Read:", vm.StatusMessage);
+        Assert.StartsWith("Scanning metadata:", vm.StatusMessage);
         Assert.Contains($"{Environment.NewLine}Errors: 0", vm.StatusMessage);
         Assert.Contains($"{Environment.NewLine}ETA: ~", vm.StatusMessage);
         Assert.DoesNotContain("files finished", vm.StatusMessage);
@@ -51,6 +51,95 @@ public sealed class WizardStepViewModelsTests
         Assert.False(vm.IsLiveProgressIndeterminate);
         Assert.True(vm.LiveProgressValue > 0);
         Assert.False(vm.ShowPreparationWorkloadGrowthHint);
+    }
+
+    [Fact]
+    public void CompareStep_LiveScanProgress_UsesMetadataAndHashLabelsInsteadOfRead()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(30);
+        const long gib = 1024L * 1024 * 1024;
+        var task = new WizardTaskDto(
+            TaskId: "prep-split",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 4,
+                ErrorCount: 0,
+                BytesProcessed: 28 * gib,
+                CurrentPath: null,
+                TotalBytesExpected: 38 * gib,
+                TotalFilesExpected: 5),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: new RunPreparationSnapshotDto(
+                RunId: "run-split",
+                Status: "Running",
+                TotalPairs: 2,
+                PlansPrepared: 0,
+                FilesHashed: 1,
+                BytesHashed: 4 * gib,
+                Endpoints:
+                [
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "firebird",
+                        Side: "Left",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 1,
+                        FilesDiscovered: 4,
+                        FilesHashed: 1,
+                        BytesHashed: 4 * gib,
+                        BytesDiscovered: 24 * gib,
+                        MetadataFilesScanned: 4,
+                        MetadataBytesScanned: 24 * gib,
+                        MetadataFilesExpected: 4,
+                        MetadataBytesExpected: 24 * gib,
+                        ContentFilesHashed: 1,
+                        ContentBytesHashed: 4 * gib,
+                        ContentBytesExpected: 14 * gib),
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "aegis",
+                        Side: "Right",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 1,
+                        FilesHashed: 0,
+                        BytesHashed: 0,
+                        BytesDiscovered: 10 * gib,
+                        MetadataFilesScanned: 1,
+                        MetadataBytesScanned: 10 * gib,
+                        MetadataFilesExpected: 1,
+                        MetadataBytesExpected: 10 * gib)
+                ]),
+            RunPreparationProgress: new RunPreparationProgressDto(
+                MetadataFilesScanned: 5,
+                MetadataBytesScanned: 34 * gib,
+                MetadataFilesExpected: 5,
+                MetadataBytesExpected: 34 * gib,
+                ContentFilesHashed: 1,
+                ContentBytesHashed: 4 * gib,
+                ContentBytesExpected: 14 * gib));
+
+        InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 24 * gib },
+            startedAt,
+            startedAt);
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Contains("Scanned metadata: 34 GB of 34 GB represented", vm.StatusMessage);
+        Assert.Contains("Hashing content: 4 GB of 14 GB", vm.StatusMessage);
+        Assert.Contains("- firebird (Left): 4 files, 24 GB represented; hashing content 4 GB of 14 GB", vm.StatusMessage);
+        Assert.Contains("- aegis (Right): 1 file, 10 GB represented; metadata scanned", vm.StatusMessage);
+        Assert.DoesNotContain("Read:", vm.StatusMessage);
+        Assert.DoesNotContain("read ", vm.StatusMessage);
     }
 
     [Fact]
@@ -106,7 +195,7 @@ public sealed class WizardStepViewModelsTests
         InvokeUpdateFromTask(vm, task, "Preparing run...");
 
         Assert.Contains("Endpoints:", vm.StatusMessage);
-        Assert.Contains("- firebird (Left): 207 files; read 14 GB", vm.StatusMessage);
+        Assert.Contains("- firebird (Left): 207 files, 14 GB represented; metadata scanned", vm.StatusMessage);
         Assert.Contains("- aegis (Right): waiting", vm.StatusMessage);
         Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
     }
@@ -172,11 +261,11 @@ public sealed class WizardStepViewModelsTests
             startedAt);
         InvokeUpdateFromTask(vm, task, "Preparing run...");
 
-        Assert.Contains("Read: 24 GB of 28 GB", vm.StatusMessage);
+        Assert.Contains("Scanning metadata: 24 GB of 28 GB represented", vm.StatusMessage);
         Assert.Contains("Found: 4 files, 28 GB total", vm.StatusMessage);
         Assert.Contains("Endpoints:", vm.StatusMessage);
-        Assert.Contains("- firebird (Left): 2 files, 13 GB total; read 12 GB", vm.StatusMessage);
-        Assert.Contains("- aegis (Right): 2 files, 15 GB total; read 12 GB", vm.StatusMessage);
+        Assert.Contains("- firebird (Left): 2 files, 13 GB represented; metadata scanned", vm.StatusMessage);
+        Assert.Contains("- aegis (Right): 2 files, 15 GB represented; metadata scanned", vm.StatusMessage);
         Assert.Contains("ETA: ~", vm.StatusMessage);
         Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
     }
@@ -235,8 +324,8 @@ public sealed class WizardStepViewModelsTests
 
         Assert.Contains("Discovering endpoint file totals...", vm.StatusMessage);
         Assert.Contains("Endpoints:", vm.StatusMessage);
-        Assert.Contains("- firebird (Left): discovering totals; read 0 B", vm.StatusMessage);
-        Assert.Contains("- aegis (Right): discovering totals; read 0 B", vm.StatusMessage);
+        Assert.Contains("- firebird (Left): discovering metadata totals; scanning metadata", vm.StatusMessage);
+        Assert.Contains("- aegis (Right): discovering metadata totals; scanning metadata", vm.StatusMessage);
         Assert.DoesNotContain("Preparing run...", vm.StatusMessage);
     }
 
@@ -423,7 +512,7 @@ public sealed class WizardStepViewModelsTests
 
         InvokeUpdateFromTask(vm, task, "Preparing run...");
 
-        Assert.Contains("Read:", vm.StatusMessage);
+        Assert.Contains("Scanning metadata:", vm.StatusMessage);
         Assert.Equal("Preparation speed: measuring recent average...", vm.ActivitySummaryText);
     }
 
@@ -634,7 +723,7 @@ public sealed class WizardStepViewModelsTests
         Assert.True(vm.IsLiveProgressIndeterminate);
         Assert.Equal(0, vm.LiveProgressValue);
         Assert.True(vm.ShowLiveProgressDetails);
-        Assert.StartsWith("Read:", vm.StatusMessage);
+        Assert.StartsWith("Scanning metadata:", vm.StatusMessage);
 
         InvokeRecordProgressSample(
             vm,
@@ -688,7 +777,7 @@ public sealed class WizardStepViewModelsTests
 
         Assert.True(vm.IsLiveProgressIndeterminate);
         Assert.Equal(0, vm.LiveProgressValue);
-        Assert.StartsWith("Read:", vm.StatusMessage);
+        Assert.StartsWith("Scanning metadata:", vm.StatusMessage);
         Assert.Null(vm.CurrentItemText);
 
         InvokeRecordProgressSample(
@@ -800,7 +889,7 @@ public sealed class WizardStepViewModelsTests
         var currentItem = vm.CurrentItemText;
         var progressValue = vm.LiveProgressValue;
         Assert.True(vm.ShowLiveProgressDetails);
-        Assert.StartsWith("Read:", status);
+        Assert.StartsWith("Scanning metadata:", status);
 
         SetPrivateField(vm, "_lastProgressRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1));
         SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
@@ -912,7 +1001,7 @@ public sealed class WizardStepViewModelsTests
         var activity = vm.ActivitySummaryText;
         var progressValue = vm.LiveProgressValue;
         Assert.True(vm.ShowLiveProgressDetails);
-        Assert.StartsWith("Read:", status);
+        Assert.StartsWith("Scanning metadata:", status);
 
         SetPrivateField(vm, "_lastProgressRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(1));
         SetPrivateField(vm, "_lastTextRenderAt", DateTimeOffset.UtcNow - TimeSpan.FromSeconds(3));
@@ -1064,7 +1153,7 @@ public sealed class WizardStepViewModelsTests
 
         InvokeUpdateFromTask(vm, task, "Scanning files...");
 
-        Assert.Contains("Read: 12 GB", vm.StatusMessage);
+        Assert.Contains("Scanning metadata: 12 GB", vm.StatusMessage);
         Assert.Contains("Errors: 0", vm.StatusMessage);
         Assert.Contains("ETA:", vm.StatusMessage);
         Assert.Null(vm.CurrentItemText);
@@ -1098,7 +1187,7 @@ public sealed class WizardStepViewModelsTests
 
         InvokeUpdateFromTask(vm, task, "Scanning left side...");
 
-        Assert.StartsWith("Read:", vm.StatusMessage);
+        Assert.StartsWith("Scanning metadata:", vm.StatusMessage);
         Assert.True(vm.ShowPreparationWorkloadGrowthHint);
     }
 

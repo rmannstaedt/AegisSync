@@ -127,7 +127,14 @@ public sealed record RunPreparationSnapshotDto(
     long FilesHashed,
     long BytesHashed,
     IReadOnlyList<RunPreparationEndpointSnapshotDto> Endpoints,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    long MetadataFilesScanned = 0,
+    long MetadataBytesScanned = 0,
+    long? MetadataFilesExpected = null,
+    long? MetadataBytesExpected = null,
+    long ContentFilesHashed = 0,
+    long ContentBytesHashed = 0,
+    long? ContentBytesExpected = null);
 
 public sealed record RunPreparationEndpointSnapshotDto(
     string EndpointId,
@@ -140,7 +147,14 @@ public sealed record RunPreparationEndpointSnapshotDto(
     long BytesHashed,
     string? FailureKind = null,
     string? FailureMessage = null,
-    long? BytesDiscovered = null);
+    long? BytesDiscovered = null,
+    long MetadataFilesScanned = 0,
+    long MetadataBytesScanned = 0,
+    long? MetadataFilesExpected = null,
+    long? MetadataBytesExpected = null,
+    long ContentFilesHashed = 0,
+    long ContentBytesHashed = 0,
+    long? ContentBytesExpected = null);
 
 public sealed class RunPreparationException : Exception
 {

@@ -403,7 +403,8 @@ public sealed class WizardTaskService
             Save(current with
             {
                 Progress = BuildRunPreparationProgress(snapshot),
-                PreparationSnapshot = snapshot
+                PreparationSnapshot = snapshot,
+                RunPreparationProgress = BuildRunPreparationProgressDetails(snapshot)
             });
         });
 
@@ -417,7 +418,8 @@ public sealed class WizardTaskService
             Progress = BuildRunPreparationProgress(result.Snapshot),
             PreflightResult = result.Preflight,
             RunPreparationResult = result,
-            PreparationSnapshot = result.Snapshot
+            PreparationSnapshot = result.Snapshot,
+            RunPreparationProgress = BuildRunPreparationProgressDetails(result.Snapshot)
         };
     }
 
@@ -819,8 +821,11 @@ public sealed class WizardTaskService
 
     private static WizardTaskProgressDto BuildRunPreparationProgress(RunPreparationSnapshotDto snapshot)
     {
-        var totalFilesExpected = snapshot.Endpoints.Sum(endpoint => endpoint.FilesDiscovered);
-        var totalBytesExpected = snapshot.Endpoints.Sum(endpoint => endpoint.BytesDiscovered ?? 0);
+        var preparation = BuildRunPreparationProgressDetails(snapshot);
+        var filesProcessed = preparation.MetadataFilesScanned + preparation.ContentFilesHashed;
+        var totalFilesExpected = preparation.MetadataFilesExpected;
+        var bytesProcessed = preparation.MetadataBytesScanned + preparation.ContentBytesHashed;
+        var totalBytesExpected = SumKnown(preparation.MetadataBytesExpected, preparation.ContentBytesExpected);
 
         return new(
             snapshot.Status switch
@@ -831,16 +836,42 @@ public sealed class WizardTaskService
                 "Planning" => "Building review plan...",
                 _ => "Preparing run..."
             },
-            (int)Math.Min(int.MaxValue, snapshot.FilesHashed),
+            (int)Math.Min(int.MaxValue, filesProcessed),
             snapshot.Endpoints.Count(endpoint =>
                 string.Equals(endpoint.Status, EndpointOperationStatus.Failed.ToString(), StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(endpoint.Status, EndpointOperationStatus.Rejected.ToString(), StringComparison.OrdinalIgnoreCase)),
-            snapshot.BytesHashed,
+            bytesProcessed,
             null,
             TotalBytesExpected: totalBytesExpected > 0 ? totalBytesExpected : null,
-            TotalFilesExpected: totalFilesExpected > 0
-                ? (int)Math.Min(int.MaxValue, totalFilesExpected)
+            TotalFilesExpected: totalFilesExpected is > 0
+                ? (int)Math.Min(int.MaxValue, totalFilesExpected.Value)
                 : null);
+    }
+
+    private static RunPreparationProgressDto BuildRunPreparationProgressDetails(RunPreparationSnapshotDto snapshot) =>
+        new(
+            snapshot.MetadataFilesScanned,
+            snapshot.MetadataBytesScanned,
+            snapshot.MetadataFilesExpected,
+            snapshot.MetadataBytesExpected,
+            snapshot.ContentFilesHashed,
+            snapshot.ContentBytesHashed,
+            snapshot.ContentBytesExpected);
+
+    private static long? SumKnown(params long?[] values)
+    {
+        long sum = 0;
+        var hasValue = false;
+        foreach (var value in values)
+        {
+            if (value is null)
+                continue;
+
+            sum += value.Value;
+            hasValue = true;
+        }
+
+        return hasValue ? sum : null;
     }
 
     private static DeepVerificationResultDto ToDeepVerificationResult(

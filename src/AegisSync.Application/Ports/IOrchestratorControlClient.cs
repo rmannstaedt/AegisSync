@@ -252,7 +252,8 @@ public sealed record WizardTaskDto(
     string? JobDefinitionName = null,
     RunPreparationResultDto? RunPreparationResult = null,
     RunPreparationSnapshotDto? PreparationSnapshot = null,
-    IReadOnlyList<WizardTaskActivityDto>? Activity = null);
+    IReadOnlyList<WizardTaskActivityDto>? Activity = null,
+    RunPreparationProgressDto? RunPreparationProgress = null);
 
 public sealed record WizardTaskActivityDto(
     int Index,
@@ -273,6 +274,15 @@ public sealed record WizardTaskProgressDto(
     long? CurrentItemTotalBytes = null,
     long? TotalBytesExpected = null,
     int? TotalFilesExpected = null);
+
+public sealed record RunPreparationProgressDto(
+    long MetadataFilesScanned,
+    long MetadataBytesScanned,
+    long? MetadataFilesExpected = null,
+    long? MetadataBytesExpected = null,
+    long ContentFilesHashed = 0,
+    long ContentBytesHashed = 0,
+    long? ContentBytesExpected = null);
 
 public sealed record PlanRequestDto(
     string LeftManifestPath,
