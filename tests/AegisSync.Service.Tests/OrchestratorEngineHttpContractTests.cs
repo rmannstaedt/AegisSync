@@ -49,6 +49,48 @@ public sealed class OrchestratorEngineHttpContractTests
     }
 
     [Fact]
+    public async Task WizardTask_RunPreparationTask_ReturnsPlansAndPairResultsAfterHttpRoundTrip()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "PrepareTaskLeft"));
+        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "PrepareTaskRight"));
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        await File.WriteAllTextAsync(Path.Combine(left, "new.txt"), "new file");
+
+        var started = await client.StartRunPreparationTaskAsync(new RunPreparationRequestDto(
+            JobName: "Prepare task",
+            FolderPairs:
+            [
+                new RunPreparationFolderPairDto(
+                    "pair-1",
+                    "Pair 1",
+                    IsEnabled: true,
+                    left,
+                    right,
+                    LeftEndpointId: null,
+                    RightEndpointId: null,
+                    "OneWayLeftToRight",
+                    "Checksum")
+            ],
+            JobDefinitionName: "prepare-task"));
+
+        var completed = await WaitForWizardTaskAsync(client, started.TaskId);
+
+        Assert.Equal("Succeeded", completed.Status);
+        Assert.NotNull(completed.RunPreparationResult);
+        var result = completed.RunPreparationResult!;
+        var plan = Assert.Single(result.Plans);
+        Assert.True(File.Exists(plan.PlanPath));
+        var pairResult = Assert.Single(result.PairResults);
+        Assert.Equal("pair-1", pairResult.FolderPairId);
+        Assert.Equal("Planned", pairResult.Status);
+        Assert.NotNull(pairResult.Plan);
+    }
+
+    [Fact]
     public async Task WizardTask_RunPreparation_RejectsStartWhileSameJobIsShuttingDown()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();

@@ -143,6 +143,158 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void CompareStep_RunPreparationProgress_EtaUsesSlowestActiveEndpointLane()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(30);
+        var sampleAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
+        const long gib = 1024L * 1024 * 1024;
+        var currentSnapshot = new RunPreparationSnapshotDto(
+            RunId: "run-lanes",
+            Status: "Running",
+            TotalPairs: 2,
+            PlansPrepared: 0,
+            FilesHashed: 2,
+            BytesHashed: 110 * gib,
+            Endpoints:
+            [
+                new RunPreparationEndpointSnapshotDto(
+                    EndpointId: "firebird",
+                    Side: "Left",
+                    Status: "Running",
+                    RootCount: 1,
+                    ManifestCount: 1,
+                    FilesDiscovered: 1,
+                    FilesHashed: 1,
+                    BytesHashed: 90 * gib,
+                    MetadataFilesScanned: 1,
+                    MetadataBytesScanned: 1 * gib,
+                    MetadataFilesExpected: 1,
+                    MetadataBytesExpected: 1 * gib,
+                    ContentFilesHashed: 1,
+                    ContentBytesHashed: 90 * gib,
+                    ContentBytesExpected: 100 * gib),
+                new RunPreparationEndpointSnapshotDto(
+                    EndpointId: "aegis",
+                    Side: "Right",
+                    Status: "Running",
+                    RootCount: 1,
+                    ManifestCount: 1,
+                    FilesDiscovered: 1,
+                    FilesHashed: 1,
+                    BytesHashed: 20 * gib,
+                    MetadataFilesScanned: 1,
+                    MetadataBytesScanned: 1 * gib,
+                    MetadataFilesExpected: 1,
+                    MetadataBytesExpected: 1 * gib,
+                    ContentFilesHashed: 1,
+                    ContentBytesHashed: 20 * gib,
+                    ContentBytesExpected: 120 * gib)
+            ],
+            MetadataFilesScanned: 2,
+            MetadataBytesScanned: 2 * gib,
+            MetadataFilesExpected: 2,
+            MetadataBytesExpected: 2 * gib,
+            ContentFilesHashed: 2,
+            ContentBytesHashed: 110 * gib,
+            ContentBytesExpected: 220 * gib);
+        var previousSnapshot = currentSnapshot with
+        {
+            BytesHashed = 90 * gib,
+            ContentBytesHashed = 90 * gib,
+            Endpoints =
+            [
+                currentSnapshot.Endpoints[0] with
+                {
+                    BytesHashed = 80 * gib,
+                    ContentBytesHashed = 80 * gib
+                },
+                currentSnapshot.Endpoints[1] with
+                {
+                    BytesHashed = 10 * gib,
+                    ContentBytesHashed = 10 * gib
+                }
+            ]
+        };
+        var task = new WizardTaskDto(
+            TaskId: "prep-lanes",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 4,
+                ErrorCount: 0,
+                BytesProcessed: 112 * gib,
+                CurrentPath: null,
+                TotalBytesExpected: 222 * gib,
+                TotalFilesExpected: 4),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: currentSnapshot,
+            RunPreparationProgress: new RunPreparationProgressDto(
+                MetadataFilesScanned: 2,
+                MetadataBytesScanned: 2 * gib,
+                MetadataFilesExpected: 2,
+                MetadataBytesExpected: 2 * gib,
+                ContentFilesHashed: 2,
+                ContentBytesHashed: 110 * gib,
+                ContentBytesExpected: 220 * gib));
+
+        InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 92 * gib },
+            startedAt,
+            sampleAt);
+        InvokeRecordPreparationLaneSamples(vm, previousSnapshot, sampleAt);
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Contains("ETA: ~2 min", vm.StatusMessage);
+        Assert.DoesNotContain("ETA: ~55 sec", vm.StatusMessage);
+    }
+
+    [Fact]
+    public void CompareStep_RunPreparationProgress_ToleratesSnapshotWithMissingEndpoints()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(10);
+        var task = new WizardTaskDto(
+            TaskId: "prep-null-endpoints",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 1,
+                ErrorCount: 0,
+                BytesProcessed: 10 * 1024 * 1024,
+                CurrentPath: null,
+                TotalBytesExpected: 20 * 1024 * 1024,
+                TotalFilesExpected: 1),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: new RunPreparationSnapshotDto(
+                RunId: "run-null-endpoints",
+                Status: "Running",
+                TotalPairs: 1,
+                PlansPrepared: 0,
+                FilesHashed: 0,
+                BytesHashed: 0,
+                Endpoints: null!));
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.StartsWith("Scanning metadata:", vm.StatusMessage);
+        Assert.DoesNotContain("Object reference", vm.StatusMessage);
+    }
+
+    [Fact]
     public void CompareStep_RunPreparationProgress_ShowsQueuedEndpointInsteadOfEstimatingEta()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
@@ -1214,6 +1366,18 @@ public sealed class WizardStepViewModelsTests
             System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
         Assert.NotNull(method);
         return (double?)method.Invoke(vm, [progress, startedAt, now]);
+    }
+
+    private static void InvokeRecordPreparationLaneSamples(
+        CompareStepViewModel vm,
+        RunPreparationSnapshotDto snapshot,
+        DateTimeOffset now)
+    {
+        var method = typeof(CompareStepViewModel).GetMethod(
+            "RecordPreparationLaneSamples",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(method);
+        method.Invoke(vm, [snapshot, now]);
     }
 
     private static void SetPrivateField<T>(object instance, string fieldName, T value)

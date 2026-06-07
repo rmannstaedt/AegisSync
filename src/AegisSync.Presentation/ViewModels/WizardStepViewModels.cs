@@ -485,6 +485,8 @@ public partial class CompareStepViewModel : ObservableObject
     private readonly object _progressUpdateGate = new();
     private readonly HashSet<string> _activeTaskIds = new(StringComparer.Ordinal);
     private readonly Queue<ProgressSample> _progressSamples = new();
+    private readonly Dictionary<string, Queue<ProgressSample>> _preparationLaneProgressSamples = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, double> _lastPreparationLaneUnitsPerSecond = new(StringComparer.Ordinal);
     private DateTimeOffset? _lastProgressRenderAt;
     private DateTimeOffset? _lastTextRenderAt;
     private DateTimeOffset? _indeterminateProgressStartedAt;
@@ -495,7 +497,12 @@ public partial class CompareStepViewModel : ObservableObject
     private DateTimeOffset? _lastRollingSpeedCalculatedAt;
     private long _runPreparationSessionId;
 
-    private readonly record struct ProgressSample(DateTimeOffset RecordedAt, long BytesProcessed);
+    private readonly record struct ProgressSample(DateTimeOffset RecordedAt, long UnitsProcessed);
+    private readonly record struct PreparationLaneWork(
+        string Key,
+        long UnitsProcessed,
+        long TotalUnits,
+        bool IsActive);
 
     [ObservableProperty]
     private bool _isRunning;
@@ -853,7 +860,11 @@ public partial class CompareStepViewModel : ObservableObject
             }
         }
 
-        var etaText = BuildEtaText(progress, progress.BytesProcessed, rollingBytesPerSecond);
+        var etaText = BuildPreparationEtaText(
+            progress,
+            task.PreparationSnapshot,
+            rollingBytesPerSecond,
+            now);
         var forceTextRender = forceRender || (hasVisibleProgress && !IsLiveReadStatus(StatusMessage));
         if (!ShouldRender(ref _lastTextRenderAt, now, TextRenderInterval, forceTextRender))
             return;
@@ -1054,6 +1065,168 @@ public partial class CompareStepViewModel : ObservableObject
         progress.CurrentItemTotalBytes is > 0 ||
         progress.CurrentItemBytesProcessed <= 0 && progress.FilesProcessed > 0;
 
+    private string? BuildPreparationEtaText(
+        WizardTaskProgressDto progress,
+        RunPreparationSnapshotDto? snapshot,
+        double? aggregateBytesPerSecond,
+        DateTimeOffset now)
+    {
+        if (snapshot is not null &&
+            string.Equals(snapshot.Status, "Running", StringComparison.OrdinalIgnoreCase))
+        {
+            var laneEtaText = BuildPreparationLaneEtaText(snapshot, now);
+            if (!string.IsNullOrWhiteSpace(laneEtaText))
+                return laneEtaText;
+
+            if (HasActivePreparationLaneWork(snapshot))
+                return "ETA for discovered preparation work: estimating";
+        }
+
+        return BuildEtaText(progress, progress.BytesProcessed, aggregateBytesPerSecond);
+    }
+
+    private string? BuildPreparationLaneEtaText(RunPreparationSnapshotDto snapshot, DateTimeOffset now)
+    {
+        var lanes = RecordPreparationLaneSamples(snapshot, now);
+        var laneSeconds = lanes
+            .Where(lane => lane.IsActive && lane.TotalUnits > lane.UnitsProcessed)
+            .Select(lane =>
+            {
+                var remainingUnits = lane.TotalUnits - lane.UnitsProcessed;
+                return _lastPreparationLaneUnitsPerSecond.TryGetValue(lane.Key, out var unitsPerSecond) &&
+                       unitsPerSecond > 0
+                    ? remainingUnits / unitsPerSecond
+                    : (double?)null;
+            })
+            .Where(seconds => seconds is > 0)
+            .Select(seconds => seconds!.Value)
+            .ToArray();
+
+        if (laneSeconds.Length == 0)
+            return null;
+
+        return $"ETA for discovered preparation work: about {FormatDuration(TimeSpan.FromSeconds(laneSeconds.Max()))}";
+    }
+
+    private PreparationLaneWork[] RecordPreparationLaneSamples(RunPreparationSnapshotDto snapshot, DateTimeOffset now)
+    {
+        var lanes = EnumeratePreparationLaneWork(snapshot).ToArray();
+        var activeKeys = new HashSet<string>(lanes.Select(lane => lane.Key), StringComparer.Ordinal);
+        foreach (var lane in lanes)
+            RecordPreparationLaneSample(lane.Key, lane.UnitsProcessed, now);
+
+        foreach (var staleKey in _preparationLaneProgressSamples.Keys
+                     .Where(key => !activeKeys.Contains(key))
+                     .ToArray())
+        {
+            _preparationLaneProgressSamples.Remove(staleKey);
+            _lastPreparationLaneUnitsPerSecond.Remove(staleKey);
+        }
+
+        return lanes;
+    }
+
+    private double? RecordPreparationLaneSample(string laneKey, long unitsProcessed, DateTimeOffset now)
+    {
+        if (unitsProcessed < 0)
+            unitsProcessed = 0;
+
+        if (!_preparationLaneProgressSamples.TryGetValue(laneKey, out var samples))
+        {
+            samples = new Queue<ProgressSample>();
+            _preparationLaneProgressSamples[laneKey] = samples;
+        }
+
+        var resetSamples = samples.Count > 0 &&
+            (now < samples.Last().RecordedAt ||
+             unitsProcessed < samples.Last().UnitsProcessed);
+        if (resetSamples)
+        {
+            samples.Clear();
+            _lastPreparationLaneUnitsPerSecond.Remove(laneKey);
+        }
+
+        if (samples.Count == 0 ||
+            unitsProcessed >= samples.Last().UnitsProcessed)
+        {
+            samples.Enqueue(new ProgressSample(now, unitsProcessed));
+        }
+        else
+        {
+            samples.Clear();
+            _lastPreparationLaneUnitsPerSecond.Remove(laneKey);
+            samples.Enqueue(new ProgressSample(now, unitsProcessed));
+        }
+
+        while (samples.Count > 1 &&
+               (now - samples.Peek().RecordedAt).TotalSeconds > SpeedSampleRetentionSeconds)
+        {
+            samples.Dequeue();
+        }
+
+        if (samples.Count < 2)
+            return _lastPreparationLaneUnitsPerSecond.GetValueOrDefault(laneKey);
+
+        var first = samples.Peek();
+        var last = samples.Last();
+        var observedWindowSeconds = Math.Max(0, (last.RecordedAt - first.RecordedAt).TotalSeconds);
+        if (observedWindowSeconds < MinimumRollingSpeedWindowSeconds)
+            return _lastPreparationLaneUnitsPerSecond.GetValueOrDefault(laneKey);
+
+        var sampleUnits = last.UnitsProcessed - first.UnitsProcessed;
+        if (sampleUnits <= 0)
+            return _lastPreparationLaneUnitsPerSecond.GetValueOrDefault(laneKey);
+
+        var unitsPerSecond = sampleUnits / observedWindowSeconds;
+        _lastPreparationLaneUnitsPerSecond[laneKey] = unitsPerSecond;
+        return unitsPerSecond;
+    }
+
+    private static bool HasActivePreparationLaneWork(RunPreparationSnapshotDto snapshot) =>
+        EnumeratePreparationLaneWork(snapshot)
+            .Any(lane => lane.IsActive && lane.TotalUnits > lane.UnitsProcessed);
+
+    private static IEnumerable<PreparationLaneWork> EnumeratePreparationLaneWork(RunPreparationSnapshotDto snapshot)
+    {
+        if (snapshot.Endpoints is not { Count: > 0 } endpoints)
+            yield break;
+
+        foreach (var endpoint in endpoints)
+        {
+            var isActive =
+                string.Equals(endpoint.Status, "Running", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(endpoint.Status, "Queued", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(endpoint.Status, "Cancelling", StringComparison.OrdinalIgnoreCase);
+            var lanePrefix = $"{endpoint.EndpointId}:{endpoint.Side}";
+
+            if (endpoint.MetadataFilesExpected is > 0)
+            {
+                yield return new PreparationLaneWork(
+                    $"{lanePrefix}:metadata-files",
+                    Math.Min(endpoint.MetadataFilesExpected.Value, Math.Max(0, endpoint.MetadataFilesScanned)),
+                    endpoint.MetadataFilesExpected.Value,
+                    isActive);
+            }
+            else if (endpoint.MetadataBytesExpected is > 0)
+            {
+                yield return new PreparationLaneWork(
+                    $"{lanePrefix}:metadata-bytes",
+                    Math.Min(endpoint.MetadataBytesExpected.Value, Math.Max(0, endpoint.MetadataBytesScanned)),
+                    endpoint.MetadataBytesExpected.Value,
+                    isActive);
+            }
+
+            if (endpoint.ContentBytesExpected is > 0)
+            {
+                yield return new PreparationLaneWork(
+                    $"{lanePrefix}:content-bytes",
+                    Math.Min(endpoint.ContentBytesExpected.Value, Math.Max(0, endpoint.ContentBytesHashed)),
+                    endpoint.ContentBytesExpected.Value,
+                    isActive);
+            }
+        }
+    }
+
     private static string? BuildEtaText(
         WizardTaskProgressDto progress,
         long liveBytesProcessed,
@@ -1106,12 +1279,13 @@ public partial class CompareStepViewModel : ObservableObject
     private static string? BuildEndpointPreparationStatus(RunPreparationSnapshotDto? snapshot)
     {
         if (snapshot is null ||
-            !string.Equals(snapshot.Status, "Running", StringComparison.OrdinalIgnoreCase))
+            !string.Equals(snapshot.Status, "Running", StringComparison.OrdinalIgnoreCase) ||
+            snapshot.Endpoints is not { Count: > 0 } endpoints)
         {
             return null;
         }
 
-        var endpointLines = snapshot.Endpoints
+        var endpointLines = endpoints
             .Select(BuildEndpointPreparationStatusLine)
             .Where(line => line is not null)
             .Cast<string>()
@@ -1212,7 +1386,7 @@ public partial class CompareStepViewModel : ObservableObject
 
         var resetSamples = _progressSamples.Count > 0 &&
             (now < _progressSamples.Last().RecordedAt ||
-             progress.BytesProcessed < _progressSamples.Last().BytesProcessed);
+            progress.BytesProcessed < _progressSamples.Last().UnitsProcessed);
         if (resetSamples)
         {
             _progressSamples.Clear();
@@ -1222,7 +1396,7 @@ public partial class CompareStepViewModel : ObservableObject
         }
 
         if (_progressSamples.Count == 0 ||
-            progress.BytesProcessed >= _progressSamples.Last().BytesProcessed)
+            progress.BytesProcessed >= _progressSamples.Last().UnitsProcessed)
         {
             _progressSamples.Enqueue(new ProgressSample(now, progress.BytesProcessed));
         }
@@ -1274,7 +1448,7 @@ public partial class CompareStepViewModel : ObservableObject
             return _lastRollingBytesPerSecond;
 
         var sampleSeconds = (last.RecordedAt - first.RecordedAt).TotalSeconds;
-        var sampleBytes = last.BytesProcessed - first.BytesProcessed;
+        var sampleBytes = last.UnitsProcessed - first.UnitsProcessed;
         if (sampleBytes <= 0)
             return _lastRollingBytesPerSecond;
 
@@ -1382,6 +1556,8 @@ public partial class CompareStepViewModel : ObservableObject
     private void ResetLiveProgress()
     {
         _progressSamples.Clear();
+        _preparationLaneProgressSamples.Clear();
+        _lastPreparationLaneUnitsPerSecond.Clear();
         _lastProgressRenderAt = null;
         _lastTextRenderAt = null;
         _indeterminateProgressStartedAt = null;

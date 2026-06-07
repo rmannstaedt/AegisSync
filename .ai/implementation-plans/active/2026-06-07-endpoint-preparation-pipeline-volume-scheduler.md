@@ -268,8 +268,8 @@ mandatory after completion.
 
 ## Runner State
 
-Next stage: Stage 5 - WPF Step 1 Progress Projection And Single ETA
-Last runner update: 2026-06-07 / Stage 4 completed; stopping at the planned workflow review gate before UI projection work.
+Next stage: Stage 6 - Verification, Review, And Documentation Refresh
+Last runner update: 2026-06-07 / Stage 5 completed; stopping at the planned user-facing Step 1 review gate before documentation cleanup.
 
 ## Review Stop Points
 
@@ -925,7 +925,7 @@ Runner completion/update:
 ### Stage 5 - WPF Step 1 Progress Projection And Single ETA
 
 Stage type: Implementation
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -1020,17 +1020,38 @@ Completion criteria:
 - User can visually test Step 1 without seeing `Read:` for metadata.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-07
 - Files changed:
+  - `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+  - `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
+  - `tests/AegisSync.Presentation.Wpf.Tests/AegisSyncProcessHarness.cs`
+  - `tests/AegisSync.Presentation.Wpf.Tests/RunPreparationViewModelSmokeTests.cs`
+  - `tests/AegisSync.Service.Tests/OrchestratorEngineHttpContractTests.cs`
 - Implementation summary:
+  - Kept the Step 1 split between metadata scanning and content hashing and verified that metadata progress is not presented as `Read:`.
+  - Added lane-specific preparation ETA sampling so metadata lanes use file-count progress when available, content lanes use byte progress, and the single ETA reflects the slowest active preparation lane instead of summing parallel endpoint work.
+  - Kept aggregate ETA fallback when split endpoint preparation data is unavailable and guarded missing endpoint snapshot collections.
+  - Fixed the WPF process harness to launch the freshly built service executable from the test output directory, preventing stale service/client contract mismatches during UI smoke tests.
 - Tests added or updated:
+  - Added ViewModel coverage for bottleneck-lane ETA behavior.
+  - Added ViewModel coverage for missing endpoint snapshot collections.
+  - Added service HTTP contract coverage proving async run-preparation tasks return plans and pair results after a real HTTP round trip.
+  - Added an opt-in WPF ViewModel smoke test that prepares a real job through the service harness.
 - Verification run:
-- Verification result:
-- Final user test instructions updated:
-- Deviations from plan:
-- New risks or assumptions:
-- New open questions:
-- Next recommended stage:
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests.CompareStep_RunPreparationProgress_EtaUsesSlowestActiveEndpointLane" -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests.CompareStep_RunPreparationProgress_ToleratesSnapshotWithMissingEndpoints" -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests|FullyQualifiedName~NewJobWizardViewModelTests" -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests|FullyQualifiedName~WizardTaskServiceTests" -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncAppTests\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj --no-restore --filter "FullyQualifiedName~OrchestratorEngineHttpContractTests.WizardTask_RunPreparationTask_ReturnsPlansAndPairResultsAfterHttpRoundTrip|FullyQualifiedName~OrchestratorEngineHttpContractTests.WizardTask_RunPreparation_PreparesBothEndpointsAndReturnsPlan" -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncServiceTests\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `$env:AEGISSYNC_RUN_UI_TESTS='1'; dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncWpfSmoke\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false; Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS`
+  - `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `git diff --check`
+- Verification result: Passed. The new tests failed before their corresponding fixes, then passed. The opt-in WPF smoke initially exposed a stale service executable mismatch in the harness; after the harness fix, the full opt-in WPF suite passed with 8 tests and 0 skipped.
+- Final user test instructions updated: No. Stage 6 owns final documentation and final test-instruction refresh after the user-facing Step 1 review gate.
+- Deviations from plan: Added the WPF harness fix and service HTTP contract test while debugging a real smoke-test failure; this validates the Stage 4/5 task-result contract without changing product behavior.
+- New risks or assumptions: The presentation ETA uses the endpoint preparation lanes exposed by the current DTOs. True raw per-volume lane display would require additional service contract telemetry if it becomes a UI requirement.
+- New open questions: None.
+- Next recommended stage: Stage 6 after the user visually reviews and accepts the Step 1 preparation screen.
 
 ### Stage 6 - Verification, Review, And Documentation Refresh
 
@@ -1183,3 +1204,4 @@ Update after implementation:
 - 2026-06-07: Revised Stage 4 after review to add explicit skipped-failed pair results and allow plan review/submission
   for successful pairs only.
 - 2026-06-07: Tightened Stage 4 prepare-page warning copy so skipped-pair failures are explicit before Plan review.
+- 2026-06-07: Completed Stage 5 and stopped at the planned user-facing Step 1 review gate before documentation cleanup.

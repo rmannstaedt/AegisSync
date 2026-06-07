@@ -147,7 +147,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
     }
 
     private string ServiceExePath => ProjectExePath("src", "AegisSync.Service", "net10.0",
-        "AegisSync.Service.exe", preferOutputDirectory: false);
+        "AegisSync.Service.exe");
 
     private static CapturedProcess StartProcess(string exePath, string arguments, string label)
     {
