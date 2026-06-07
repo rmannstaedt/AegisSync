@@ -206,9 +206,9 @@ roots.
 - Two-way sync is not implemented.
 - Delete/quarantine/rename action phases are future work.
 - Bounded concurrent execution is future work.
-- Endpoint preparation now uses folder-pair/root-granular work, endpoint-owned per-volume
-  scheduling, pair-level orchestration, and separate metadata-scan/content-hash progress.
-- The active endpoint-preparation implementation plan remains under
-  `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
-  until final review and archival are approved.
+- Endpoint preparation now uses folder-pair/root-granular work, endpoint-owned volume scheduling,
+  pair-level orchestration, and separate metadata-scan/content-hash progress. Metadata enumeration
+  uses a distinct priority lane and does not wait behind same-volume content hashing.
+- The endpoint-preparation implementation plan has been archived under
+  `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
 - Windows service installation/operator packaging is future work.

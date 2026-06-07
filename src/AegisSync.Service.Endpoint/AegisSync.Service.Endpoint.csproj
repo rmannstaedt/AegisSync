@@ -17,6 +17,7 @@
     <Compile Include="..\AegisSync.Service\Program.cs" Link="Program.cs" />
     <Compile Include="..\AegisSync.Service\Configuration\*.cs" Link="Configuration\%(Filename)%(Extension)" />
     <Compile Include="..\AegisSync.Service\Http\*.cs" Link="Http\%(Filename)%(Extension)" />
+    <Compile Include="..\AegisSync.Service\Logging\*.cs" Link="Logging\%(Filename)%(Extension)" />
     <Compile Include="..\AegisSync.Service\Roles\*.cs" Link="Roles\%(Filename)%(Extension)" />
   </ItemGroup>
 

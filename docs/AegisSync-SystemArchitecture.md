@@ -88,7 +88,9 @@ The preparation scheduler is endpoint-owned:
 - different endpoint-local volumes may run concurrently;
 - Windows volume identity is preferred as the lane key when available;
 - drive root, UNC/share root, or a conservative normalized root key are fallbacks;
-- metadata scan and content hash operations share the same lane for a volume.
+- metadata enumeration uses a distinct priority lane and does not wait behind content hashing
+  for the same volume;
+- content-hash, transfer, and verification work remain bounded through heavier endpoint I/O lanes.
 
 This scheduler does not move sync policy to endpoints. The orchestrator remains responsible for pair
 readiness, compare mode, targeted hash selection, plan assembly, skipped-pair reporting, and safety

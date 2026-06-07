@@ -59,16 +59,24 @@ The active topology cleanup removed transitional compatibility surfaces:
   60-second window. The UI suppresses ETA once endpoint preparation has completed and only plan
   assembly remains.
 - Endpoint preparation now runs as a folder-pair/root-granular pipeline:
-  - endpoints schedule scan/hash work through endpoint-owned per-volume lanes;
-  - same endpoint-local volume work is serialized and different endpoint-local volumes may run
-    concurrently;
+  - endpoints schedule scan/hash work through endpoint-owned volume lanes;
+  - metadata enumeration uses a distinct priority lane and does not wait behind content hashing for
+    the same endpoint-local volume;
+  - heavier content-hash, transfer, and verification work remains bounded through endpoint I/O lanes;
   - Fast pairs can advance after metadata manifests are imported;
   - Checksum pairs dispatch targeted endpoint-local hash work only where policy requires it;
   - failed pairs are returned as skipped pair results, omitted from generated review plans, and
     shown on the Prepare screen before Plan review.
 - Step 1 preparation progress now separates metadata scanning from content hashing. It avoids the
   `Read:` label for metadata enumeration and uses one ETA based on the active preparation work
-  exposed by the service.
+  exposed by the service. During checksum preparation, the determinate progress bar is based on
+  content-hash work once hash work is known; metadata-represented bytes remain visible in the text
+  summary but are not counted as completed hash progress. For one-way checksum pairs, the
+  authoritative side's discovered metadata contributes the expected hash-work lower bound, so the
+  first ready checksum pair is not presented as the final hash total. Receiving-side content is
+  hashed only when metadata matches and a content-hash comparison is needed.
+- Metadata-only endpoint preparation progress is throttled and does not write per-file hash activity
+  rows. Final manifest totals remain durable and are still published when enumeration completes.
 - Review-plan UI polish improved folder rows, reason labels, selected-row/detail behavior, folder
   bulk include/skip controls, and metadata/hash detail display.
 - Deep verification now uses endpoint-local endpoint-work rather than orchestrator-local hashing
@@ -76,14 +84,15 @@ The active topology cleanup removed transitional compatibility surfaces:
 
 ## Active implementation plan
 
-There is one active implementation plan:
+There are no active implementation plans at this time.
 
-- `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+Recently completed plan:
+
+- `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 
 Current plan status:
 
-Implementation stages 1-5 are complete and Stage 6 documentation/review is in progress. The plan
-currently remains active only until final review and archival are approved.
+Implementation stages 1-6 are complete and the plan has been archived under `completed/`.
 
 Implemented from the plan:
 

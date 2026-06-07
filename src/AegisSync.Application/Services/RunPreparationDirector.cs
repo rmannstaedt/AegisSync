@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
+
 namespace AegisSync.Application;
 
 public sealed class RunPreparationDirector
@@ -12,6 +16,7 @@ public sealed class RunPreparationDirector
     private readonly PreflightService _preflight;
     private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
+    private readonly ILogger<RunPreparationDirector> _logger;
 
     public RunPreparationDirector(
         IEndpointRunPreparationWorker endpointWorker,
@@ -20,7 +25,8 @@ public sealed class RunPreparationDirector
         WizardEngineService wizardEngine,
         PreflightService preflight,
         IFileSystem fileSystem,
-        IClock clock)
+        IClock clock,
+        ILogger<RunPreparationDirector>? logger = null)
     {
         _endpointWorker = endpointWorker;
         _manifestImporter = manifestImporter;
@@ -29,6 +35,7 @@ public sealed class RunPreparationDirector
         _preflight = preflight;
         _fileSystem = fileSystem;
         _clock = clock;
+        _logger = logger ?? NullLogger<RunPreparationDirector>.Instance;
     }
 
     public async Task<RunPreparationResultDto> PrepareAsync(
@@ -37,6 +44,7 @@ public sealed class RunPreparationDirector
         CancellationToken cancellationToken = default,
         IProgress<RunPreparationSnapshotDto>? progress = null)
     {
+        var overall = Stopwatch.StartNew();
         var runId = CreateRunId();
         var pairs = request.FolderPairs
             .Where(pair => pair.IsEnabled)
@@ -47,16 +55,28 @@ public sealed class RunPreparationDirector
                 "folder-pairs-required",
                 "At least one enabled folder pair is required.");
 
+        _logger.LogInformation(
+            "Run preparation {RunId} started for job '{JobName}' with {PairCount} enabled folder pair(s).",
+            runId,
+            request.JobName,
+            pairs.Length);
+
         var profile = new SyncProfile
         {
             Id = request.JobDefinitionName ?? "prepared-run",
             Name = request.JobName ?? "Prepared run",
             FolderPairs = pairs
         };
+        var preflightElapsed = Stopwatch.StartNew();
         var preflight = ToPreflightDto(_preflight.Run(
             profile,
             workspace.JobsRoot,
             endpointJobRoots: workspace.EndpointJobRoots));
+        _logger.LogInformation(
+            "Run preparation {RunId} preflight completed in {ElapsedMs} ms with {IssueCount} issue(s).",
+            runId,
+            preflightElapsed.ElapsedMilliseconds,
+            preflight.Issues.Count);
         if (preflight.Issues.Any(issue => string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase)))
         {
             var blocked = new RunPreparationSnapshotDto(
@@ -75,7 +95,15 @@ public sealed class RunPreparationDirector
         _fileSystem.EnsureDirectory(scratch);
 
         var endpointRequests = BuildMetadataEndpointRequests(runId, "metadata", pairs, scratch);
-        var snapshot = new SnapshotTracker(runId, pairs.Length, _clock.UtcNow, endpointRequests);
+        _logger.LogInformation(
+            "Run preparation {RunId} built {RequestCount} metadata endpoint request(s) in {ElapsedMs} ms.",
+            runId,
+            endpointRequests.Count,
+            overall.ElapsedMilliseconds);
+        var checksumPairSyncModes = pairs
+            .Where(pair => pair.CompareMode == CompareMode.Checksum)
+            .ToDictionary(pair => pair.Id, pair => pair.SyncMode, StringComparer.Ordinal);
+        var snapshot = new SnapshotTracker(runId, pairs.Length, _clock.UtcNow, endpointRequests, checksumPairSyncModes);
         progress?.Report(snapshot.Build("Running"));
 
         var imports = new Dictionary<ManifestKey, EndpointManifestImportResult>();
@@ -90,6 +118,7 @@ public sealed class RunPreparationDirector
 
         void Submit(EndpointRunPreparationRequest endpointRequest)
         {
+            LogEndpointRequestSubmitted(runId, endpointRequest, overall.ElapsedMilliseconds);
             var task = RunPipelineOperationAsync(endpointRequest, snapshot, progress, pipelineToken);
             active.Add(task);
         }
@@ -101,13 +130,32 @@ public sealed class RunPreparationDirector
 
             try
             {
+                var planElapsed = Stopwatch.StartNew();
+                _logger.LogInformation(
+                    "Run preparation {RunId} plan build started for folder pair {FolderPairId} ({CompareMode}) at {ElapsedMs} ms.",
+                    runId,
+                    state.Pair.Id,
+                    state.Pair.CompareMode,
+                    overall.ElapsedMilliseconds);
                 plansByPairId[state.Pair.Id] = await BuildPlanAsync(state.Pair, imports, workspace, pipelineToken);
                 state.PlanBuilt = true;
                 snapshot.IncrementPlansPrepared();
+                _logger.LogInformation(
+                    "Run preparation {RunId} plan build completed for folder pair {FolderPairId} in {PlanElapsedMs} ms at {ElapsedMs} ms.",
+                    runId,
+                    state.Pair.Id,
+                    planElapsed.ElapsedMilliseconds,
+                    overall.ElapsedMilliseconds);
                 progress?.Report(snapshot.Build("Planning"));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
+                _logger.LogWarning(
+                    ex,
+                    "Run preparation {RunId} plan build failed for folder pair {FolderPairId} at {ElapsedMs} ms.",
+                    runId,
+                    state.Pair.Id,
+                    overall.ElapsedMilliseconds);
                 state.MarkFailed(new EndpointFailureClassification(
                     EndpointFailureKind.InvalidOrUntrustedResponse,
                     $"Folder pair '{state.Pair.Id}' could not be planned: {ex.Message}"));
@@ -128,6 +176,12 @@ public sealed class RunPreparationDirector
             if (!state.HashSubmitted)
             {
                 state.HashSubmitted = true;
+                var selectionElapsed = Stopwatch.StartNew();
+                _logger.LogInformation(
+                    "Run preparation {RunId} checksum hash selection started for folder pair {FolderPairId} at {ElapsedMs} ms.",
+                    runId,
+                    state.Pair.Id,
+                    overall.ElapsedMilliseconds);
                 var hashRequests = await BuildSelectiveHashRequestsAsync(
                     runId,
                     [state.Pair],
@@ -135,6 +189,13 @@ public sealed class RunPreparationDirector
                     imports,
                     pipelineToken);
                 state.PendingHashOperations = hashRequests.Count;
+                _logger.LogInformation(
+                    "Run preparation {RunId} checksum hash selection completed for folder pair {FolderPairId} in {SelectionElapsedMs} ms with {RequestCount} request(s) at {ElapsedMs} ms.",
+                    runId,
+                    state.Pair.Id,
+                    selectionElapsed.ElapsedMilliseconds,
+                    hashRequests.Count,
+                    overall.ElapsedMilliseconds);
                 foreach (var hashRequest in hashRequests)
                     Submit(hashRequest);
             }
@@ -168,10 +229,29 @@ public sealed class RunPreparationDirector
                 Dictionary<ManifestKey, EndpointManifestImportResult> imported;
                 try
                 {
+                    var importElapsed = Stopwatch.StartNew();
+                    _logger.LogInformation(
+                        "Run preparation {RunId} manifest import started for operation {OperationId} at {ElapsedMs} ms.",
+                        runId,
+                        operation.Request.OperationId.Value,
+                        overall.ElapsedMilliseconds);
                     imported = await ImportEndpointManifestsAsync([endpointResult], pipelineToken);
+                    _logger.LogInformation(
+                        "Run preparation {RunId} manifest import completed for operation {OperationId} in {ImportElapsedMs} ms with {ManifestCount} manifest(s) at {ElapsedMs} ms.",
+                        runId,
+                        operation.Request.OperationId.Value,
+                        importElapsed.ElapsedMilliseconds,
+                        imported.Count,
+                        overall.ElapsedMilliseconds);
                 }
                 catch (RunPreparationException ex)
                 {
+                    _logger.LogWarning(
+                        ex,
+                        "Run preparation {RunId} manifest import failed for operation {OperationId} at {ElapsedMs} ms.",
+                        runId,
+                        operation.Request.OperationId.Value,
+                        overall.ElapsedMilliseconds);
                     state.MarkFailed(ex.Failure);
                     continue;
                 }
@@ -233,7 +313,34 @@ public sealed class RunPreparationDirector
 
         var completed = snapshot.Build(finalStatus);
         progress?.Report(completed);
+        _logger.LogInformation(
+            "Run preparation {RunId} completed with status {Status} in {ElapsedMs} ms. Planned {PlanCount} of {PairCount} folder pair(s).",
+            runId,
+            finalStatus,
+            overall.ElapsedMilliseconds,
+            plans.Length,
+            pairs.Length);
         return new RunPreparationResultDto(plans, preflight, completed, pairResults);
+    }
+
+    private void LogEndpointRequestSubmitted(
+        string runId,
+        EndpointRunPreparationRequest request,
+        long elapsedMilliseconds)
+    {
+        var rootSummary = string.Join(
+            ", ",
+            request.Roots.Select(root =>
+                $"{root.FolderPairId}:{request.Side}:{(root.HashRelativePaths is null ? "metadata" : $"hash {root.HashRelativePaths.Count} path(s)")}"));
+        _logger.LogInformation(
+            "Run preparation {RunId} endpoint request submitted at {ElapsedMs} ms: operation {OperationId}, endpoint {EndpointId}, side {Side}, hash={Hash}, roots=[{Roots}].",
+            runId,
+            elapsedMilliseconds,
+            request.OperationId.Value,
+            request.EndpointId.Value,
+            request.Side,
+            IsContentHashRequest(request),
+            rootSummary);
     }
 
     private async Task<EndpointPreparationResult> RunEndpointPreparationAsync(
@@ -245,6 +352,14 @@ public sealed class RunPreparationDirector
     {
         snapshot.Register(request, _clock.UtcNow);
         var isContentHashRequest = IsContentHashRequest(request);
+        var elapsed = Stopwatch.StartNew();
+        _logger.LogInformation(
+            "Run preparation endpoint operation {OperationId} started on endpoint {EndpointId} side {Side}; hash={Hash}; root count={RootCount}.",
+            request.OperationId.Value,
+            request.EndpointId.Value,
+            request.Side,
+            isContentHashRequest,
+            request.Roots.Count);
         var endpointProgress = new ActionProgress<EndpointPreparationProgress>(value =>
         {
             snapshot.Update(value, isContentHashRequest);
@@ -261,12 +376,22 @@ public sealed class RunPreparationDirector
         }
         catch (RunPreparationException ex)
         {
+            _logger.LogWarning(
+                ex,
+                "Run preparation endpoint operation {OperationId} failed after {ElapsedMs} ms.",
+                request.OperationId.Value,
+                elapsed.ElapsedMilliseconds);
             snapshot.Fail(request.OperationId, request.EndpointId, request.Side, ex.Failure);
             progress?.Report(snapshot.Build(reportOperationFailureAsGlobal ? "Failed" : "Running", ex.Message));
             throw;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            _logger.LogWarning(
+                ex,
+                "Run preparation endpoint operation {OperationId} errored after {ElapsedMs} ms.",
+                request.OperationId.Value,
+                elapsed.ElapsedMilliseconds);
             var failure = new EndpointFailureClassification(
                 EndpointFailureKind.EndpointReturnedError,
                 $"Endpoint '{request.EndpointId.Value}' returned an error: {ex.Message}");
@@ -277,6 +402,11 @@ public sealed class RunPreparationDirector
 
         if (result.Status != EndpointOperationStatus.Succeeded)
         {
+            _logger.LogWarning(
+                "Run preparation endpoint operation {OperationId} returned status {Status} after {ElapsedMs} ms.",
+                request.OperationId.Value,
+                result.Status,
+                elapsed.ElapsedMilliseconds);
             var failure = result.Failure ?? new EndpointFailureClassification(
                 EndpointFailureKind.EndpointReturnedError,
                 $"Endpoint '{request.EndpointId.Value}' did not complete preparation.");
@@ -287,6 +417,13 @@ public sealed class RunPreparationDirector
 
         snapshot.Succeed(result, isContentHashRequest);
         progress?.Report(snapshot.Build("Running"));
+        _logger.LogInformation(
+            "Run preparation endpoint operation {OperationId} completed in {ElapsedMs} ms with {ManifestCount} manifest(s), {FileCount} file(s), {ByteCount} byte(s).",
+            request.OperationId.Value,
+            elapsed.ElapsedMilliseconds,
+            result.Manifests.Count,
+            result.Manifests.Sum(manifest => manifest.FileCount),
+            result.Manifests.Sum(manifest => manifest.TotalBytes));
         return result;
     }
 
@@ -823,6 +960,7 @@ public sealed class RunPreparationDirector
         private readonly object _gate = new();
         private readonly string _runId;
         private readonly int _totalPairs;
+        private readonly IReadOnlyDictionary<string, SyncMode> _checksumPairSyncModes;
         private readonly Dictionary<string, EndpointTracker> _operations;
         private int _plansPrepared;
 
@@ -830,10 +968,12 @@ public sealed class RunPreparationDirector
             string runId,
             int totalPairs,
             DateTimeOffset now,
-            IReadOnlyList<EndpointRunPreparationRequest> requests)
+            IReadOnlyList<EndpointRunPreparationRequest> requests,
+            IReadOnlyDictionary<string, SyncMode> checksumPairSyncModes)
         {
             _runId = runId;
             _totalPairs = totalPairs;
+            _checksumPairSyncModes = checksumPairSyncModes;
             _operations = new Dictionary<string, EndpointTracker>(StringComparer.Ordinal);
             foreach (var request in requests)
                 Register(request, now);
@@ -852,6 +992,7 @@ public sealed class RunPreparationDirector
                     request.EndpointId,
                     request.Side,
                     request.Roots.Count,
+                    ContributesChecksumContentExpected(request),
                     now);
             }
         }
@@ -868,10 +1009,11 @@ public sealed class RunPreparationDirector
                         progress.EndpointId,
                         progress.Side,
                         rootCount: 0,
+                        contributesChecksumContentExpected: false,
                         progress.UpdatedAt);
-                var metadataBytesScanned = progress.BytesDiscovered ?? progress.BytesHashed;
-                var metadataBytesExpected = metadataBytesScanned > 0 ? metadataBytesScanned : (long?)null;
-                var contentBytesExpected = progress.BytesDiscovered ?? (progress.BytesHashed > 0 ? progress.BytesHashed : (long?)null);
+                var metadataBytesScanned = progress.BytesHashed;
+                var metadataBytesExpected = progress.BytesDiscovered;
+                var contentBytesExpected = progress.BytesDiscovered;
 
                 _operations[key] = new EndpointTracker(
                     progress.OperationId.Value,
@@ -888,7 +1030,7 @@ public sealed class RunPreparationDirector
                     isContentHashRequest ? existing.MetadataBytesScanned : metadataBytesScanned,
                     isContentHashRequest
                         ? existing.MetadataFilesExpected
-                        : MaxKnown(existing.MetadataFilesExpected, progress.FilesDiscovered),
+                        : existing.MetadataFilesExpected,
                     isContentHashRequest
                         ? existing.MetadataBytesExpected
                         : MaxKnown(existing.MetadataBytesExpected, metadataBytesExpected),
@@ -897,6 +1039,7 @@ public sealed class RunPreparationDirector
                     isContentHashRequest
                         ? MaxKnown(existing.ContentBytesExpected, contentBytesExpected)
                         : existing.ContentBytesExpected,
+                    existing.ContributesChecksumContentExpected,
                     progress.UpdatedAt,
                     progress.Failure);
             }
@@ -914,6 +1057,7 @@ public sealed class RunPreparationDirector
                         result.EndpointId,
                         result.Side,
                         result.Manifests.Count,
+                        contributesChecksumContentExpected: false,
                         result.Manifests.Count == 0
                             ? DateTimeOffset.UtcNow
                             : result.Manifests.Max(manifest => manifest.CompletedAt));
@@ -958,6 +1102,7 @@ public sealed class RunPreparationDirector
                         endpointId,
                         side,
                         rootCount: 0,
+                        contributesChecksumContentExpected: false,
                         DateTimeOffset.UtcNow);
                 _operations[key] = existing with
                 {
@@ -1029,6 +1174,7 @@ public sealed class RunPreparationDirector
             EndpointIdentity endpointId,
             EndpointSide side,
             int rootCount,
+            bool contributesChecksumContentExpected,
             DateTimeOffset updatedAt) =>
             new(
                 operationId,
@@ -1048,6 +1194,7 @@ public sealed class RunPreparationDirector
                 ContentFilesHashed: 0,
                 ContentBytesHashed: 0,
                 ContentBytesExpected: null,
+                contributesChecksumContentExpected,
                 UpdatedAt: updatedAt,
                 Failure: null);
 
@@ -1059,6 +1206,16 @@ public sealed class RunPreparationDirector
             var metadataBytesScanned = operations.Sum(operation => operation.MetadataBytesScanned);
             var bytesDiscovered = metadataBytesExpected ?? (metadataBytesScanned > 0 ? metadataBytesScanned : (long?)null);
             var failure = operations.FirstOrDefault(operation => operation.Failure is not null)?.Failure;
+            var checksumMetadataOperations = operations
+                .Where(operation => operation.ContributesChecksumContentExpected)
+                .ToArray();
+            var checksumContentBytesExpected =
+                checksumMetadataOperations.Length > 0 &&
+                checksumMetadataOperations.All(operation => operation.Status == EndpointOperationStatus.Succeeded)
+                    ? SumKnown(checksumMetadataOperations.Select(operation => operation.MetadataBytesExpected))
+                    : null;
+            var contentBytesExpected = checksumContentBytesExpected ??
+                SumKnown(operations.Select(operation => operation.ContentBytesExpected));
 
             return new RunPreparationEndpointSnapshotDto(
                 first.EndpointId,
@@ -1078,8 +1235,22 @@ public sealed class RunPreparationDirector
                 metadataBytesExpected,
                 operations.Sum(operation => operation.ContentFilesHashed),
                 operations.Sum(operation => operation.ContentBytesHashed),
-                SumKnown(operations.Select(operation => operation.ContentBytesExpected)));
+                contentBytesExpected);
         }
+
+        private bool ContributesChecksumContentExpected(EndpointRunPreparationRequest request) =>
+            !IsContentHashRequest(request) &&
+            request.Roots.Any(root => ChecksumMetadataSideContributes(root.FolderPairId, request.Side));
+
+        private bool ChecksumMetadataSideContributes(string folderPairId, EndpointSide side) =>
+            _checksumPairSyncModes.TryGetValue(folderPairId, out var syncMode) &&
+            syncMode switch
+            {
+                SyncMode.OneWayLeftToRight => side == EndpointSide.Left,
+                SyncMode.OneWayRightToLeft => side == EndpointSide.Right,
+                SyncMode.TwoWay => true,
+                _ => false
+            };
 
         private static EndpointOperationStatus AggregateStatus(IReadOnlyList<EndpointTracker> operations)
         {
@@ -1122,6 +1293,7 @@ public sealed class RunPreparationDirector
         long ContentFilesHashed,
         long ContentBytesHashed,
         long? ContentBytesExpected,
+        bool ContributesChecksumContentExpected,
         DateTimeOffset UpdatedAt,
         EndpointFailureClassification? Failure);
 }

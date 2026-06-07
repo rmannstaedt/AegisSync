@@ -13,7 +13,15 @@ public interface IEndpointVolumeWorkScheduler
 public sealed record EndpointVolumeWorkItem(
     EndpointOperationId OperationId,
     EndpointOperationKind OperationKind,
-    string LocalPath);
+    string LocalPath,
+    EndpointVolumeWorkLaneKind LaneKind = EndpointVolumeWorkLaneKind.Default);
+
+public enum EndpointVolumeWorkLaneKind
+{
+    Default,
+    MetadataEnumeration,
+    ContentHash
+}
 
 public enum EndpointVolumeWorkScheduleState
 {
@@ -35,7 +43,8 @@ public sealed record EndpointVolumeWorkScheduleEvent(
 public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
 {
     private readonly IEndpointVolumeIdentityResolver _volumeIdentityResolver;
-    private readonly SemaphoreSlim _concurrency;
+    private readonly SemaphoreSlim _contentConcurrency;
+    private readonly SemaphoreSlim _metadataConcurrency;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _lanes = new(StringComparer.OrdinalIgnoreCase);
 
     public EndpointVolumeWorkScheduler(
@@ -43,7 +52,9 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
         int maxConcurrentLanes = 4)
     {
         _volumeIdentityResolver = volumeIdentityResolver;
-        _concurrency = new SemaphoreSlim(Math.Max(1, maxConcurrentLanes));
+        var boundedLanes = Math.Max(1, maxConcurrentLanes);
+        _contentConcurrency = new SemaphoreSlim(boundedLanes);
+        _metadataConcurrency = new SemaphoreSlim(boundedLanes);
     }
 
     public event Action<EndpointVolumeWorkScheduleEvent>? OnScheduled;
@@ -57,15 +68,17 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
         ArgumentNullException.ThrowIfNull(work);
         ArgumentException.ThrowIfNullOrWhiteSpace(item.LocalPath);
 
-        var laneKey = _volumeIdentityResolver.ResolveLaneKey(item.LocalPath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(laneKey);
+        var volumeLaneKey = _volumeIdentityResolver.ResolveLaneKey(item.LocalPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(volumeLaneKey);
+        var laneKey = BuildLaneKey(volumeLaneKey, item.LaneKind);
 
         OnScheduled?.Invoke(new(item.OperationId, item.OperationKind, item.LocalPath, laneKey, EndpointVolumeWorkScheduleState.Queued));
         var lane = _lanes.GetOrAdd(laneKey, _ => new SemaphoreSlim(1, 1));
         await lane.WaitAsync(cancellationToken);
         try
         {
-            await _concurrency.WaitAsync(cancellationToken);
+            var concurrency = ConcurrencyFor(item.LaneKind);
+            await concurrency.WaitAsync(cancellationToken);
             try
             {
                 OnScheduled?.Invoke(new(item.OperationId, item.OperationKind, item.LocalPath, laneKey, EndpointVolumeWorkScheduleState.Running));
@@ -91,7 +104,7 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
             }
             finally
             {
-                _concurrency.Release();
+                concurrency.Release();
             }
         }
         finally
@@ -99,6 +112,16 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
             lane.Release();
         }
     }
+
+    private SemaphoreSlim ConcurrencyFor(EndpointVolumeWorkLaneKind laneKind) =>
+        laneKind == EndpointVolumeWorkLaneKind.MetadataEnumeration
+            ? _metadataConcurrency
+            : _contentConcurrency;
+
+    private static string BuildLaneKey(string volumeLaneKey, EndpointVolumeWorkLaneKind laneKind) =>
+        laneKind == EndpointVolumeWorkLaneKind.Default
+            ? volumeLaneKey
+            : $"{volumeLaneKey}\u001F{laneKind}";
 }
 
 public sealed class InlineEndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler

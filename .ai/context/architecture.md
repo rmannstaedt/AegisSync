@@ -26,8 +26,10 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 Current implementation:
 
 - The orchestrator builds endpoint preparation requests at folder-pair/root granularity.
-- Endpoints schedule endpoint-local scan and hash work through endpoint-owned volume lanes: one
-  operation at a time per endpoint-local volume, concurrent work across independent volumes.
+- Endpoints schedule endpoint-local scan and hash work through endpoint-owned volume lanes.
+  Metadata enumeration uses a distinct priority lane and does not wait behind content hashing for
+  the same endpoint-local volume. Heavier content-hash, transfer, and verification work remains
+  bounded through endpoint I/O lanes.
 - Windows volume identity is the preferred lane key when available. Drive roots, UNC/share roots,
   or normalized root keys are conservative fallbacks.
 - Selective checksum work is dispatched per folder pair after that pair's metadata import. Fast

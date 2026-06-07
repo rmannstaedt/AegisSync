@@ -114,6 +114,41 @@ public sealed class RunPreparationDirectorTests
     }
 
     [Fact]
+    public async Task PrepareAsync_FastPlanBuildDoesNotDelayReadyChecksumHashSubmission()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now);
+        worker.SetEntries("fast", EndpointSide.Left, Entry("small.jpg", 1, Now, "fast-hash"));
+        worker.SetEntries("checksum", EndpointSide.Left, Entry("large.mkv", 100, Now, "large-hash"));
+        var planWriter = new RecordingPlanWriter
+        {
+            BlockWrites = true
+        };
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), planWriter);
+        using var cts = new CancellationTokenSource();
+
+        var running = service.PrepareAsync(
+            FastThenChecksumRequest(),
+            Workspace(),
+            cts.Token);
+
+        try
+        {
+            await planWriter.WriteStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+            await WaitForAsync(
+                () => worker.SnapshotRequests().Any(request =>
+                    request.Roots.Any(root =>
+                        root.FolderPairId == "checksum" &&
+                        root.HashRelativePaths?.SequenceEqual(["large.mkv"]) == true)),
+                cts.Token);
+        }
+        finally
+        {
+            planWriter.ReleaseWrites.TrySetResult();
+            await running;
+        }
+    }
+
+    [Fact]
     public async Task PrepareAsync_ChecksumPairHashRequestIsSubmittedBeforeUnrelatedMetadataCompletes()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now)
@@ -136,6 +171,81 @@ public sealed class RunPreparationDirectorTests
                     root.FolderPairId == "photos" &&
                     root.HashRelativePaths?.SequenceEqual(["photos.txt"]) == true)),
             cts.Token);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_ChecksumProgressDoesNotPublishFirstReadyPairAsFinalHashTotal()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now)
+        {
+            BlockFolderPairId = "docs",
+            BlockSide = EndpointSide.Right
+        };
+        worker.SetEntries("photos", EndpointSide.Left, Entry("photos.txt", 10, Now, "photos-hash"));
+        worker.SetEntries("docs", EndpointSide.Left, Entry("docs.bin", 100, Now, "docs-hash"));
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+        var snapshots = new List<RunPreparationSnapshotDto>();
+        using var cts = new CancellationTokenSource();
+
+        var running = service.PrepareAsync(
+            Request(compareMode: "Checksum"),
+            Workspace(),
+            cts.Token,
+            new CaptureProgress<RunPreparationSnapshotDto>(snapshots.Add));
+
+        await worker.BlockedRootRunning.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitForAsync(
+            () => snapshots.Any(snapshot => snapshot.ContentBytesHashed > 0),
+            cts.Token);
+
+        var hashSnapshot = snapshots.Last(snapshot => snapshot.ContentBytesHashed > 0);
+        Assert.Equal(110, hashSnapshot.MetadataBytesScanned);
+        Assert.Equal(110, hashSnapshot.ContentBytesExpected);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_PartialMetadataProgressWithoutExpectedTotalsDoesNotInferCompletionTotals()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now)
+        {
+            BlockFolderPairId = "docs",
+            BlockSide = EndpointSide.Left,
+            PartialProgressBeforeBlockFolderPairId = "docs",
+            PartialProgressBeforeBlockSide = EndpointSide.Left,
+            PartialFilesDiscovered = 35,
+            PartialBytesProcessed = 206_700_000
+        };
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+        var snapshots = new List<RunPreparationSnapshotDto>();
+        using var cts = new CancellationTokenSource();
+
+        var running = service.PrepareAsync(
+            Request(singlePairId: "docs", compareMode: "Fast"),
+            Workspace(),
+            cts.Token,
+            new CaptureProgress<RunPreparationSnapshotDto>(snapshots.Add));
+
+        await worker.BlockedRootRunning.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitForAsync(
+            () => snapshots.Any(snapshot => snapshot.Endpoints.Any(endpoint =>
+                endpoint.EndpointId == "firebird" &&
+                endpoint.MetadataFilesScanned == 35 &&
+                endpoint.MetadataBytesScanned == 206_700_000)),
+            cts.Token);
+
+        var left = snapshots
+            .SelectMany(snapshot => snapshot.Endpoints)
+            .Last(endpoint => endpoint.EndpointId == "firebird");
+        Assert.Equal(35, left.MetadataFilesScanned);
+        Assert.Equal(206_700_000, left.MetadataBytesScanned);
+        Assert.Null(left.MetadataFilesExpected);
+        Assert.Null(left.MetadataBytesExpected);
 
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
@@ -247,7 +357,7 @@ public sealed class RunPreparationDirectorTests
             Workspace());
 
         var hashRequests = worker.Requests
-            .Where(request => request.Roots.Any(root => root.HashRelativePaths is not null))
+            .Where(request => request.Hash || request.Roots.Any(root => root.HashRelativePaths is not null))
             .ToArray();
         Assert.Equal(2, hashRequests.Length);
         Assert.Contains(hashRequests, request =>
@@ -259,7 +369,7 @@ public sealed class RunPreparationDirectorTests
     }
 
     [Fact]
-    public async Task PrepareAsync_ChecksumCompareHashesOnlyLeftSenderWhenMetadataDiffers()
+    public async Task PrepareAsync_ChecksumCompareDoesNotHashReceivingSideWhenMetadataDiffers()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
         worker.SetEntries("photos", EndpointSide.Left, Entry("changed.txt", 10, Now.AddMinutes(1), "left-hash"));
@@ -271,10 +381,11 @@ public sealed class RunPreparationDirectorTests
             Workspace());
 
         var hashRequests = worker.Requests
-            .Where(request => request.Roots.Any(root => root.HashRelativePaths is not null))
+            .Where(request => request.Hash || request.Roots.Any(root => root.HashRelativePaths is not null))
             .ToArray();
         var hashRequest = Assert.Single(hashRequests);
         Assert.Equal(EndpointSide.Left, hashRequest.Side);
+        Assert.False(hashRequest.Hash);
         Assert.Equal(["changed.txt"], Assert.Single(hashRequest.Roots).HashRelativePaths);
     }
 
@@ -415,6 +526,33 @@ public sealed class RunPreparationDirectorTests
         FolderPairs: BuildFolderPairRequests(singlePairId, compareMode),
         JobDefinitionName: "backup");
 
+    private static RunPreparationRequestDto FastThenChecksumRequest() => new(
+        JobName: "Backup",
+        FolderPairs:
+        [
+            new RunPreparationFolderPairDto(
+                "fast",
+                "Fast",
+                IsEnabled: true,
+                @"D:\Photos",
+                @"H:\Photos",
+                LeftEndpointId: null,
+                RightEndpointId: null,
+                "OneWayLeftToRight",
+                "Fast"),
+            new RunPreparationFolderPairDto(
+                "checksum",
+                "Checksum",
+                IsEnabled: true,
+                @"D:\Docs",
+                @"H:\Docs",
+                LeftEndpointId: null,
+                RightEndpointId: null,
+                "OneWayLeftToRight",
+                "Checksum")
+        ],
+        JobDefinitionName: "backup");
+
     private static IReadOnlyList<RunPreparationFolderPairDto> BuildFolderPairRequests(
         string? singlePairId,
         string? compareMode)
@@ -472,6 +610,11 @@ public sealed class RunPreparationDirectorTests
         public EndpointSide? BlockSide { get; set; }
         public string? HoldFolderPairId { get; set; }
         public EndpointSide? HoldSide { get; set; }
+        public string? PartialProgressBeforeBlockFolderPairId { get; set; }
+        public EndpointSide? PartialProgressBeforeBlockSide { get; set; }
+        public long PartialFilesDiscovered { get; set; }
+        public long PartialBytesProcessed { get; set; }
+        public long? PartialBytesExpected { get; set; }
         public TaskCompletionSource RightEndpointRunning { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource BlockedRootRunning { get; } =
@@ -533,6 +676,22 @@ public sealed class RunPreparationDirectorTests
             if (request.Side == BlockSide &&
                 request.Roots.Any(root => string.Equals(root.FolderPairId, BlockFolderPairId, StringComparison.Ordinal)))
             {
+                if (request.Side == PartialProgressBeforeBlockSide &&
+                    request.Roots.Any(root => string.Equals(root.FolderPairId, PartialProgressBeforeBlockFolderPairId, StringComparison.Ordinal)))
+                {
+                    progress?.Report(new EndpointPreparationProgress(
+                        request.OperationId,
+                        request.EndpointId,
+                        request.Side,
+                        EndpointOperationStatus.Running,
+                        PartialFilesDiscovered,
+                        0,
+                        PartialBytesProcessed,
+                        now,
+                        now,
+                        BytesDiscovered: PartialBytesExpected));
+                }
+
                 BlockedRootRunning.TrySetResult();
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             }
@@ -744,6 +903,11 @@ public sealed class RunPreparationDirectorTests
         private readonly object _gate = new();
 
         public List<(SyncPlan Plan, string OutputPath)> Writes { get; } = [];
+        public bool BlockWrites { get; init; }
+        public TaskCompletionSource WriteStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseWrites { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public IReadOnlyList<(SyncPlan Plan, string OutputPath)> SnapshotWrites()
         {
@@ -753,17 +917,19 @@ public sealed class RunPreparationDirectorTests
             }
         }
 
-        public Task WriteAsync(
+        public async Task WriteAsync(
             SyncPlan plan,
             string outputPath,
             CancellationToken cancellationToken = default)
         {
+            WriteStarted.TrySetResult();
+            if (BlockWrites)
+                await ReleaseWrites.Task.WaitAsync(cancellationToken);
+
             lock (_gate)
             {
                 Writes.Add((plan, outputPath));
             }
-
-            return Task.CompletedTask;
         }
     }
 

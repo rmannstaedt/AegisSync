@@ -172,6 +172,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         return await RunScheduledAsync(
             request,
             request.RootPath!,
+            EndpointVolumeWorkLaneKind.MetadataEnumeration,
             async scheduledToken =>
             {
                 if (!_fs.DirectoryExists(request.RootPath!))
@@ -245,6 +246,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         return await RunScheduledAsync(
             request,
             request.RootPath!,
+            PreparationLaneKind(request),
             async scheduledToken =>
             {
                 var manifestPath = EndpointJobLayout.CompletedEndpointWorkManifestPath(
@@ -314,12 +316,18 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
     private Task<ProcessOutcome> RunScheduledAsync(
         EndpointWorkRequest request,
         string localPath,
+        EndpointVolumeWorkLaneKind laneKind,
         Func<CancellationToken, Task<ProcessOutcome>> work,
         CancellationToken cancellationToken) =>
         _volumeScheduler.RunAsync(
-            new EndpointVolumeWorkItem(request.OperationId, request.OperationKind, localPath),
+            new EndpointVolumeWorkItem(request.OperationId, request.OperationKind, localPath, laneKind),
             work,
             cancellationToken);
+
+    private static EndpointVolumeWorkLaneKind PreparationLaneKind(EndpointWorkRequest request) =>
+        request.ComputeHash || request.HashRelativePaths is { Count: > 0 }
+            ? EndpointVolumeWorkLaneKind.ContentHash
+            : EndpointVolumeWorkLaneKind.MetadataEnumeration;
 
     private async Task<ProcessOutcome> ProcessSourceTransferAsync(
         string endpointJobsFolder,
@@ -366,6 +374,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         return await RunScheduledAsync(
             request,
             request.SourcePath!,
+            EndpointVolumeWorkLaneKind.ContentHash,
             async scheduledToken =>
             {
                 var meta = _fs.TryGetMetadata(request.SourcePath!);
@@ -486,6 +495,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         return await RunScheduledAsync(
             request,
             request.DestinationPath!,
+            EndpointVolumeWorkLaneKind.ContentHash,
             async scheduledToken =>
             {
                 var stagedMeta = _fs.TryGetMetadata(request.StagedPayloadPath!);
@@ -956,13 +966,19 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 
     private sealed class ScanToEndpointWorkProgressAdapter : IProgress<ScanProgress>
     {
+        private const long MinimumMetadataFileDelta = 64;
+        private const long MinimumMetadataByteDelta = 64L * 1024L * 1024L;
         private readonly string _endpointJobsFolder;
         private readonly EndpointWorkRequest _request;
         private readonly IEndpointWorkArtifactStore _artifacts;
         private readonly IClock _clock;
+        private readonly HashSet<string>? _hashRelativePaths;
         private long _sequence = 1;
         private long _activitySequence;
         private string? _currentPath;
+        private long _lastProgressFilesDiscovered;
+        private long _lastProgressBytesProcessed;
+        private bool _hasWrittenScanProgress;
         private readonly HashSet<string> _checkedPaths = new(StringComparer.OrdinalIgnoreCase);
 
         public ScanToEndpointWorkProgressAdapter(
@@ -975,10 +991,16 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             _request = request;
             _artifacts = artifacts;
             _clock = clock;
+            _hashRelativePaths = request.HashRelativePaths is null
+                ? null
+                : new HashSet<string>(request.HashRelativePaths, StringComparer.OrdinalIgnoreCase);
         }
 
         public void Report(ScanProgress value)
         {
+            if (!ShouldWriteProgress(value))
+                return;
+
             var sequence = Interlocked.Increment(ref _sequence);
             var path = Path.Combine(
                 EndpointJobLayout.Working(_endpointJobsFolder),
@@ -999,12 +1021,47 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     Message = value.Stage,
                     UpdatedAt = _clock.UtcNow
                 }, path).GetAwaiter().GetResult();
-                WriteActivity(value);
+                RememberProgress(value);
+                if (ShouldWriteHashActivity(value))
+                    WriteActivity(value);
             }
             catch (Exception ex) when (IsProgressArtifactAccessError(ex))
             {
                 // Progress artifacts are observational only; terminal result artifacts remain authoritative.
             }
+        }
+
+        private bool ShouldWriteProgress(ScanProgress value)
+        {
+            if (value.TotalFilesExpected is not null || value.TotalBytesExpected is not null)
+                return true;
+
+            if (ShouldWriteHashActivity(value))
+                return true;
+
+            if (!_hasWrittenScanProgress)
+                return true;
+
+            return value.FilesProcessed - _lastProgressFilesDiscovered >= MinimumMetadataFileDelta ||
+                   value.BytesProcessed - _lastProgressBytesProcessed >= MinimumMetadataByteDelta;
+        }
+
+        private void RememberProgress(ScanProgress value)
+        {
+            _hasWrittenScanProgress = true;
+            _lastProgressFilesDiscovered = value.TotalFilesExpected ?? value.FilesProcessed;
+            _lastProgressBytesProcessed = value.BytesProcessed;
+        }
+
+        private bool ShouldWriteHashActivity(ScanProgress value)
+        {
+            if (string.IsNullOrWhiteSpace(value.CurrentPath))
+                return false;
+
+            if (_request.ComputeHash)
+                return true;
+
+            return _hashRelativePaths?.Contains(value.CurrentPath) == true;
         }
 
         private void WriteActivity(ScanProgress value)

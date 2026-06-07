@@ -2,13 +2,14 @@
 
 ## Current Objective
 
-AegisSync has completed implementation stages 1-5 of the active endpoint preparation pipeline plan:
+AegisSync has completed implementation stages 1-6 of the endpoint preparation pipeline plan:
 
-`.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+`.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 
-Stage 6 documentation/review is in progress. After Stage 6 is accepted, the recommended next step
-is to move the plan to `.ai/implementation-plans/completed/` and update any repository
-bookkeeping that references implementation-plan files.
+Post-completion user testing found progress and scheduling regressions. The current implementation
+has been corrected so metadata progress without explicit totals stays partial, and metadata-only
+endpoint preparation uses a distinct priority lane that does not wait behind same-volume content
+hashing.
 
 Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 
@@ -25,8 +26,9 @@ Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 - Destination finalization requires destination-local checksum verification and destination
   precondition recheck.
 - Run preparation is now folder-pair/root granular. Endpoints schedule scan/hash work through
-  endpoint-owned per-volume lanes: same-volume endpoint-local work is sequential, while different
-  endpoint-local volumes may run concurrently.
+  endpoint-owned volume lanes. Metadata enumeration uses a distinct priority lane and does not wait
+  behind content hashing for the same endpoint-local volume; heavier content-hash, transfer, and
+  verification work remains bounded through endpoint I/O lanes.
 - Windows volume identity is the preferred lane key when available; drive root, UNC/share root, or
   a conservative normalized root key are fallbacks.
 - The orchestrator owns preparation policy: which roots to scan, when pairs are ready, which
@@ -67,7 +69,7 @@ Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 - `.ai/context/progress.md`
 - `.ai/standards/service-and-job-design.md`
 - `.ai/standards/ui-mechanics.md`
-- `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+- `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 - `src/AegisSync.Application/Services/EndpointVolumeWorkScheduler.cs`
 - `src/AegisSync.Application/Services/EndpointWorkRunner.cs`
 - `src/AegisSync.Application/Services/EndpointWorkService.cs`

@@ -161,7 +161,9 @@ Implications:
 
 - Windows volume identity is the preferred lane key when it can be resolved.
 - Drive root, UNC/share root, or a conservative normalized root key may be used as fallback.
-- Metadata scan and content hash work share the same per-volume lane.
+- Metadata scan work uses a distinct priority lane and does not wait behind content hashing for the
+  same volume.
+- Heavier content-hash, transfer, and verification work remains bounded by endpoint I/O lanes.
 - Application owns the scheduler contract; Infrastructure owns concrete Windows volume identity
   resolution.
 - Implemented in the endpoint preparation path on 2026-06-07.

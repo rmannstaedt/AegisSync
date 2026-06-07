@@ -345,6 +345,7 @@ static async Task<int> RunOrchestratorAsync(
     var submitQueue = new FileSubmitQueue(submitFolder);
 
     var builder = WebApplication.CreateBuilder();
+    builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(ResolveDiagnosticLogPath()));
     // Loopback bind only when an HTTP port is provided; otherwise no Kestrel binding at all.
     if (httpPort.HasValue)
     {
@@ -601,6 +602,31 @@ static string BuildSanitizedCommandLine()
     }
 
     return string.Join(" ", args.Select(FormatCommandLineArgument));
+}
+
+static string ResolveDiagnosticLogPath()
+{
+    var configuredRoot = Environment.GetEnvironmentVariable("AEGISSYNC_DIAGNOSTIC_LOG_ROOT");
+    var root = string.IsNullOrWhiteSpace(configuredRoot)
+        ? FindWorkspaceRoot(AppContext.BaseDirectory) ??
+          FindWorkspaceRoot(Environment.CurrentDirectory) ??
+          Environment.CurrentDirectory
+        : configuredRoot;
+    return Path.Combine(root, ".tmp", "logs", "aegissync-service.log");
+}
+
+static string? FindWorkspaceRoot(string start)
+{
+    var directory = new DirectoryInfo(start);
+    while (directory is not null)
+    {
+        if (File.Exists(Path.Combine(directory.FullName, "AegisSync.slnx")))
+            return directory.FullName;
+
+        directory = directory.Parent;
+    }
+
+    return null;
 }
 
 static string FormatCommandLineArgument(string value)

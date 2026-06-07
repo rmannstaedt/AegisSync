@@ -822,10 +822,19 @@ public sealed class WizardTaskService
     private static WizardTaskProgressDto BuildRunPreparationProgress(RunPreparationSnapshotDto snapshot)
     {
         var preparation = BuildRunPreparationProgressDetails(snapshot);
-        var filesProcessed = preparation.MetadataFilesScanned + preparation.ContentFilesHashed;
-        var totalFilesExpected = preparation.MetadataFilesExpected;
-        var bytesProcessed = preparation.MetadataBytesScanned + preparation.ContentBytesHashed;
-        var totalBytesExpected = SumKnown(preparation.MetadataBytesExpected, preparation.ContentBytesExpected);
+        var hasContentHashWork = preparation.ContentBytesHashed > 0 || preparation.ContentBytesExpected is > 0;
+        var filesProcessed = hasContentHashWork
+            ? preparation.ContentFilesHashed
+            : preparation.MetadataFilesScanned;
+        long? totalFilesExpected = hasContentHashWork
+            ? null
+            : preparation.MetadataFilesExpected;
+        var bytesProcessed = hasContentHashWork
+            ? preparation.ContentBytesHashed
+            : preparation.MetadataBytesScanned;
+        var totalBytesExpected = hasContentHashWork
+            ? preparation.ContentBytesExpected
+            : preparation.MetadataBytesExpected;
 
         return new(
             snapshot.Status switch
@@ -857,22 +866,6 @@ public sealed class WizardTaskService
             snapshot.ContentFilesHashed,
             snapshot.ContentBytesHashed,
             snapshot.ContentBytesExpected);
-
-    private static long? SumKnown(params long?[] values)
-    {
-        long sum = 0;
-        var hasValue = false;
-        foreach (var value in values)
-        {
-            if (value is null)
-                continue;
-
-            sum += value.Value;
-            hasValue = true;
-        }
-
-        return hasValue ? sum : null;
-    }
 
     private static DeepVerificationResultDto ToDeepVerificationResult(
         DeepVerificationReport report,

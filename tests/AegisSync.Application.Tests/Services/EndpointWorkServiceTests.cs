@@ -426,6 +426,67 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal("op-prep-scheduled", item.OperationId.Value);
         Assert.Equal(EndpointOperationKind.EnumerateAndHash, item.OperationKind);
         Assert.Equal(@"H:\Right", item.LocalPath);
+        Assert.Equal(EndpointVolumeWorkLaneKind.ContentHash, item.LaneKind);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_MetadataOnlyPreparationUsesMetadataSchedulerLane()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-metadata-lane") with
+        {
+            ComputeHash = false
+        }));
+        var scheduler = new RecordingEndpointVolumeWorkScheduler();
+        var service = BuildService(
+            fs,
+            artifacts,
+            scanService: BuildScanService(),
+            volumeScheduler: scheduler);
+
+        var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
+        var item = Assert.Single(scheduler.Items);
+        Assert.Equal("op-prep-metadata-lane", item.OperationId.Value);
+        Assert.Equal(EndpointVolumeWorkLaneKind.MetadataEnumeration, item.LaneKind);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_MetadataOnlyPreparationThrottlesProgressAndSkipsHashActivity()
+    {
+        var fs = new FakeFileSystem();
+        fs.AddDirectory(@"H:\Right");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        Queue(artifacts, fs, Sign(PreparationRequest("op-prep-metadata-throttle") with
+        {
+            ComputeHash = false
+        }));
+        var entries = Enumerable
+            .Range(1, 207)
+            .Select(index => new FileSystemEntry(
+                RelativeFilePath.Parse($"file-{index:000}.jpg"),
+                $@"H:\Right\file-{index:000}.jpg",
+                1,
+                Now))
+            .ToArray();
+        var scan = new ScanService(
+            new FakeFileSystemReader(entries),
+            new FakeHashCalculator("hash"),
+            new FakeManifestWriter(),
+            new FakeClock(Now));
+        var service = BuildService(fs, artifacts, scanService: scan);
+
+        var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
+        Assert.InRange(artifacts.ProgressWriteCount, 1, 8);
+        Assert.Empty(artifacts.Activity);
+        var progress = artifacts.ProgressAt(EndpointWorkProgressPath("op-prep-metadata-throttle"));
+        Assert.Equal(207, progress.FilesDiscovered);
+        Assert.Equal(207, progress.TotalBytesExpected);
     }
 
     [Fact]
@@ -728,6 +789,7 @@ public sealed class EndpointWorkServiceTests
         public Dictionary<string, EndpointWorkProgress> Progress { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, List<EndpointWorkActivity>> Activity { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Dictionary<string, EndpointWorkResult> Results { get; } = new(StringComparer.OrdinalIgnoreCase);
+        public int ProgressWriteCount { get; private set; }
         public HashSet<string> ThrowOnRead { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool ThrowOnProgressWrite { get; init; }
         public TaskCompletionSource? ReadRequestDelayGate { get; init; }
@@ -768,6 +830,7 @@ public sealed class EndpointWorkServiceTests
                 throw new UnauthorizedAccessException("Access to the path is denied.");
             lock (_gate)
             {
+                ProgressWriteCount++;
                 Progress[path] = progress;
             }
             return Task.CompletedTask;

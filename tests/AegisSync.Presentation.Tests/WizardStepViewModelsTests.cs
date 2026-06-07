@@ -353,6 +353,71 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void CompareStep_RunPreparationProgress_RunningEndpointWithoutExpectedTotalsDoesNotClaimScannedOrComplete()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(22);
+        const long mib = 1024L * 1024L;
+        var task = new WizardTaskDto(
+            TaskId: "prep-running-partial",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 35,
+                ErrorCount: 0,
+                BytesProcessed: 207 * mib,
+                CurrentPath: null,
+                TotalBytesExpected: 207 * mib),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            PreparationSnapshot: new RunPreparationSnapshotDto(
+                RunId: "run-partial",
+                Status: "Running",
+                TotalPairs: 2,
+                PlansPrepared: 0,
+                FilesHashed: 0,
+                BytesHashed: 0,
+                Endpoints:
+                [
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "firebird",
+                        Side: "Left",
+                        Status: "Running",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 35,
+                        FilesHashed: 0,
+                        BytesHashed: 0,
+                        BytesDiscovered: 207 * mib,
+                        MetadataFilesScanned: 35,
+                        MetadataBytesScanned: 207 * mib),
+                    new RunPreparationEndpointSnapshotDto(
+                        EndpointId: "aegis",
+                        Side: "Right",
+                        Status: "Queued",
+                        RootCount: 2,
+                        ManifestCount: 0,
+                        FilesDiscovered: 0,
+                        FilesHashed: 0,
+                        BytesHashed: 0)
+                ],
+                MetadataFilesScanned: 35,
+                MetadataBytesScanned: 207 * mib,
+                MetadataBytesExpected: 207 * mib));
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Contains("- firebird (Left): 35 files scanned so far, 207 MB represented; scanning metadata", vm.StatusMessage);
+        Assert.DoesNotContain("metadata scanned", vm.StatusMessage);
+        Assert.DoesNotContain("Endpoint preparation complete", vm.ActivitySummaryText);
+    }
+
+    [Fact]
     public void CompareStep_RunPreparationProgress_ShowsRunningEndpointsInsteadOfEstimatingEta()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
@@ -416,8 +481,8 @@ public sealed class WizardStepViewModelsTests
         Assert.Contains("Scanning metadata: 24 GB of 28 GB represented", vm.StatusMessage);
         Assert.Contains("Found: 4 files, 28 GB total", vm.StatusMessage);
         Assert.Contains("Endpoints:", vm.StatusMessage);
-        Assert.Contains("- firebird (Left): 2 files, 13 GB represented; metadata scanned", vm.StatusMessage);
-        Assert.Contains("- aegis (Right): 2 files, 15 GB represented; metadata scanned", vm.StatusMessage);
+        Assert.Contains("- firebird (Left): 2 files scanned so far, 13 GB represented; scanning metadata", vm.StatusMessage);
+        Assert.Contains("- aegis (Right): 2 files scanned so far, 15 GB represented; scanning metadata", vm.StatusMessage);
         Assert.Contains("ETA: ~", vm.StatusMessage);
         Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
     }

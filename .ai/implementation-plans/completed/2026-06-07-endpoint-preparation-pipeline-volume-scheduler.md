@@ -4,7 +4,7 @@ Status: Active - implementation complete; awaiting approval to archive
 Created: 2026-06-07
 Last updated: 2026-06-07
 Owner/context: Codex / Ruben
-Plan file: `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+Plan file: `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 
 Related docs:
 - `AGENTS.md`
@@ -1162,7 +1162,7 @@ Runner completion/update:
   - `.ai/context/architecture.md`
   - `.ai/context/decisions.md`
   - `.ai/context/progress.md`
-  - `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+  - `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 - Implementation summary:
   - Ran broad Application, Infrastructure, Presentation, Service, opt-in WPF smoke, and solution-build verification.
   - Performed code review of the preparation pipeline, endpoint-work contract, skipped-pair UI path, and Stage 5 ETA projection with no blocking findings.
@@ -1187,6 +1187,66 @@ Runner completion/update:
   - The Step 1 ETA uses endpoint preparation lanes exposed by current DTOs. Raw per-volume lane display would require extra telemetry if it becomes a future UI requirement.
 - New open questions: None.
 - Next recommended stage: After user approval, move this plan from `active/` to `completed/` and update solution/documentation bookkeeping if needed.
+
+User-test correction:
+- Updated on: 2026-06-07
+- Files changed:
+  - `src/AegisSync.Application/Services/WizardTaskService.cs`
+  - `tests/AegisSync.Application.Tests/Services/WizardTaskServiceTests.cs`
+  - `.ai/context/progress.md`
+  - `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+  - `AegisSync.slnx`
+- Implementation summary:
+  - Fixed the generic run-preparation progress contract so checksum preparation counts content-hash bytes once hash work is known, instead of adding metadata-represented bytes to content-hashed bytes.
+  - The split `RunPreparationProgressDto` still carries metadata and content metrics for Step 1 text, while the determinate bar/speed projection now follows the active hash lane for checksum work.
+- Tests added or updated:
+  - Added `WizardTaskServiceTests.BuildRunPreparationProgress_ChecksumProgressCountsContentHashWork`.
+- Verification run:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardTaskServiceTests.BuildRunPreparationProgress_ChecksumProgressCountsContentHashWork" -p:OutDir=C:\Tmp\AegisSyncBuild\BugProgressApp\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardTaskServiceTests" -p:OutDir=C:\Tmp\AegisSyncBuild\BugProgressApp\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\BugProgressApplication\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests" -p:OutDir=C:\Tmp\AegisSyncBuild\BugProgressPresentation\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\BugProgressSolution\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `git diff --check`
+- Verification result:
+  - Regression test first failed with `BytesProcessed` equal to metadata represented plus content hashed.
+  - After the fix, the regression test passed and the `WizardTaskServiceTests` suite passed: 7 passed.
+  - Full Application tests passed: 336 passed.
+  - Presentation `WizardStepViewModelsTests` passed: 70 passed.
+  - Solution build passed: 0 warnings, 0 errors.
+  - `git diff --check` passed with line-ending normalization warnings only.
+- New risks or assumptions:
+  - Running app/service instances must be restarted to observe the corrected progress contract.
+
+Second user-test correction:
+- Updated on: 2026-06-07
+- Files changed:
+  - `src/AegisSync.Application/Services/RunPreparationDirector.cs`
+  - `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
+  - `.ai/context/progress.md`
+  - `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+- Implementation summary:
+  - Fixed checksum preparation progress so the first ready checksum pair is not published as the final hash workload total.
+  - For one-way checksum pairs, the authoritative side's completed metadata contributes the expected content-hash lower bound before every pair's selective hash operation has registered.
+  - Preserved selective receiving-side hashing: when metadata differs, the sender is hashed and the receiving endpoint is not; when metadata matches, both sides are hashed so content differences are still detected.
+- Tests added or updated:
+  - Added `RunPreparationDirectorTests.PrepareAsync_ChecksumProgressDoesNotPublishFirstReadyPairAsFinalHashTotal`.
+  - Updated the metadata-different checksum test to assert the receiving side is not hashed.
+- Verification run:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests.PrepareAsync_ChecksumProgressDoesNotPublishFirstReadyPairAsFinalHashTotal|FullyQualifiedName~RunPreparationDirectorTests.PrepareAsync_ChecksumCompareDoesNotHashReceivingSideWhenMetadataDiffers|FullyQualifiedName~RunPreparationDirectorTests.PrepareAsync_ChecksumCompareHashesBothSidesWhenMetadataMatches" -p:OutDir=C:\Tmp\AegisSyncBuild\ChecksumProgressFocused\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests" -p:OutDir=C:\Tmp\AegisSyncBuild\ChecksumProgressDirector\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ChecksumProgressApplication\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests" -p:OutDir=C:\Tmp\AegisSyncBuild\ChecksumProgressPresentation\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ChecksumProgressSolution\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+- Verification result:
+  - The new progress test first failed with `ContentBytesExpected` equal to the first ready checksum pair's 10-byte workload instead of the known 110-byte authoritative-side workload.
+  - After the fix, focused checksum tests passed: 3 passed.
+  - Full `RunPreparationDirectorTests` passed: 14 passed.
+  - Full Application tests passed: 337 passed.
+  - Presentation `WizardStepViewModelsTests` passed: 70 passed.
+  - Solution build passed: 0 warnings, 0 errors.
+- New risks or assumptions:
+  - Running app/service instances must be restarted to observe the corrected progress contract.
 
 ## Overall Verification Strategy
 
@@ -1235,3 +1295,11 @@ Update after implementation:
 - 2026-06-07: Tightened Stage 4 prepare-page warning copy so skipped-pair failures are explicit before Plan review.
 - 2026-06-07: Completed Stage 5 and stopped at the planned user-facing Step 1 review gate before documentation cleanup.
 - 2026-06-07: Completed Stage 6 verification, review, documentation refresh, and final user test instruction update.
+- 2026-06-07: Corrected user-test regressions after completion:
+  - metadata progress without explicit totals is no longer promoted to known completion totals;
+  - metadata-only endpoint preparation uses a distinct priority scheduler lane and does not wait behind same-volume content hashing;
+  - presentation copy treats running endpoints with partial counts as still scanning until explicit totals or terminal results prove completion.
+- 2026-06-08: Reduced metadata-only preparation self-inflicted I/O:
+  - metadata-only endpoint scans now throttle durable progress artifact writes instead of writing one progress JSON file per discovered file;
+  - metadata-only scans no longer append per-file hash activity rows;
+  - final manifest/result totals remain durable and are still published when enumeration completes.

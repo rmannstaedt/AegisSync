@@ -893,7 +893,11 @@ public partial class CompareStepViewModel : ObservableObject
             }
 
             UpdateLiveProgress(progress, isActiveTask, rollingBytesPerSecond, now);
-            ActivitySummaryText = BuildActivitySummary(progress, isActiveTask, rollingBytesPerSecond) ??
+            ActivitySummaryText = BuildActivitySummary(
+                    progress,
+                    task.PreparationSnapshot,
+                    isActiveTask,
+                    rollingBytesPerSecond) ??
                 "Preparation speed: measuring recent average...";
             CurrentItemText = null;
             CurrentItemProgressText = null;
@@ -925,7 +929,11 @@ public partial class CompareStepViewModel : ObservableObject
             if (HasShownLiveProgressDetails && isActiveTask)
                 return;
 
-            ActivitySummaryText = BuildActivitySummary(progress, isActiveTask, rollingBytesPerSecond) ??
+            ActivitySummaryText = BuildActivitySummary(
+                    progress,
+                    task.PreparationSnapshot,
+                    isActiveTask,
+                    rollingBytesPerSecond) ??
                 (IsEarlyRunPreparationStage(stage) ? StartupActivityText : null);
             CurrentItemText = null;
             CurrentItemProgressText = null;
@@ -936,11 +944,16 @@ public partial class CompareStepViewModel : ObservableObject
 
     private string? BuildActivitySummary(
         WizardTaskProgressDto progress,
+        RunPreparationSnapshotDto? preparationSnapshot,
         bool isActiveTask,
         double? rollingBytesPerSecond)
     {
-        if (isActiveTask && HasCompletedDiscoveredPreparationBytes(progress))
+        if (isActiveTask &&
+            HasCompletedDiscoveredPreparationBytes(progress) &&
+            HasCompletedEndpointPreparation(preparationSnapshot))
+        {
             return "Endpoint preparation complete. Building plan...";
+        }
 
         var speedText = BuildSpeedText(rollingBytesPerSecond);
         return string.IsNullOrWhiteSpace(speedText) ? null : speedText;
@@ -1299,6 +1312,9 @@ public partial class CompareStepViewModel : ObservableObject
     private static string? BuildEndpointPreparationStatusLine(RunPreparationEndpointSnapshotDto endpoint)
     {
         var endpointName = $"{endpoint.EndpointId} ({endpoint.Side})";
+        var hasMetadataFileTotal =
+            endpoint.MetadataFilesExpected is > 0 ||
+            string.Equals(endpoint.Status, "Succeeded", StringComparison.OrdinalIgnoreCase);
         var metadataFiles = endpoint.MetadataFilesExpected ?? endpoint.MetadataFilesScanned;
         if (metadataFiles <= 0 && endpoint.FilesDiscovered > 0)
             metadataFiles = endpoint.FilesDiscovered;
@@ -1336,7 +1352,10 @@ public partial class CompareStepViewModel : ObservableObject
 
         var details = new List<string>();
         if (metadataFiles > 0)
-            details.Add(FormatCount(metadataFiles, "file", "files"));
+        {
+            var fileText = FormatCount(metadataFiles, "file", "files");
+            details.Add(hasMetadataFileTotal ? fileText : $"{fileText} scanned so far");
+        }
         if (metadataBytes > 0)
             details.Add($"{FormatBytes(metadataBytes)} represented");
 
@@ -1367,13 +1386,25 @@ public partial class CompareStepViewModel : ObservableObject
         var metadataScanned =
             string.Equals(endpoint.Status, "Succeeded", StringComparison.OrdinalIgnoreCase) ||
             endpoint.MetadataFilesExpected is > 0 && endpoint.MetadataFilesScanned >= endpoint.MetadataFilesExpected.Value ||
-            endpoint.MetadataBytesExpected is > 0 && endpoint.MetadataBytesScanned >= endpoint.MetadataBytesExpected.Value ||
-            !hasExplicitMetadataExpected &&
-            metadataFiles > 0 &&
-            metadataBytes > 0 &&
-            endpoint.Status.Equals("Running", StringComparison.OrdinalIgnoreCase);
+            endpoint.MetadataBytesExpected is > 0 && endpoint.MetadataBytesScanned >= endpoint.MetadataBytesExpected.Value;
 
         return metadataScanned ? "metadata scanned" : "scanning metadata";
+    }
+
+    private static bool HasCompletedEndpointPreparation(RunPreparationSnapshotDto? snapshot)
+    {
+        if (snapshot is null)
+            return true;
+
+        if (!string.Equals(snapshot.Status, "Running", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        return snapshot.Endpoints is { Count: > 0 } endpoints &&
+               endpoints.All(endpoint =>
+                   string.Equals(endpoint.Status, "Succeeded", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(endpoint.Status, "Failed", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(endpoint.Status, "Rejected", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(endpoint.Status, "Cancelled", StringComparison.OrdinalIgnoreCase));
     }
 
     private double? RecordProgressSample(

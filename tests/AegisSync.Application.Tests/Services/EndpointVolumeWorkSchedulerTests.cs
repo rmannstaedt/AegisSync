@@ -87,6 +87,48 @@ public sealed class EndpointVolumeWorkSchedulerTests
     }
 
     [Fact]
+    public async Task RunAsync_SameVolumeMetadataAndContentHashRunConcurrently()
+    {
+        var resolver = new StubVolumeIdentityResolver(("C:\\A\\large.bin", "volume-c"), ("C:\\B", "volume-c"));
+        var scheduler = new EndpointVolumeWorkScheduler(resolver, maxConcurrentLanes: 1);
+        var hashStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHash = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var metadataStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var hash = scheduler.RunAsync(
+            new EndpointVolumeWorkItem(
+                EndpointOperationId.Parse("op-hash"),
+                EndpointOperationKind.EnumerateAndHash,
+                "C:\\A\\large.bin",
+                EndpointVolumeWorkLaneKind.ContentHash),
+            async cancellationToken =>
+            {
+                hashStarted.SetResult();
+                await releaseHash.Task.WaitAsync(cancellationToken);
+                return "hash";
+            });
+        await hashStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var metadata = scheduler.RunAsync(
+            new EndpointVolumeWorkItem(
+                EndpointOperationId.Parse("op-metadata"),
+                EndpointOperationKind.EnumerateAndHash,
+                "C:\\B",
+                EndpointVolumeWorkLaneKind.MetadataEnumeration),
+            _ =>
+            {
+                metadataStarted.SetResult();
+                return Task.FromResult("metadata");
+            });
+
+        await metadataStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        releaseHash.SetResult();
+
+        Assert.Equal("hash", await hash.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal("metadata", await metadata.WaitAsync(TimeSpan.FromSeconds(5)));
+    }
+
+    [Fact]
     public async Task RunAsync_CancellationReleasesLane()
     {
         var resolver = new StubVolumeIdentityResolver(("C:\\A\\one.bin", "volume-c"), ("C:\\B\\two.bin", "volume-c"));
