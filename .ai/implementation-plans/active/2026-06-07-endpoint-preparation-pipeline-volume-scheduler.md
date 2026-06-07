@@ -66,15 +66,24 @@ is truthful and useful.
 
 ## Current Problem
 
-Step 1 currently overloads one progress model and one UI label. It can say `Read: 25.85 GB of 25.85 GB` for metadata-only work, which implies payload bytes were read when only file metadata was scanned. In mixed Fast/Checksum preparation, the same counter can later show a smaller value for actual hash work, which looks like progress went backwards. The UI can then spend a long time "Building plan..." without a meaningful ETA because metadata discovery, content hashing, manifest import, and plan construction are not modeled as distinct observable work.
+Step 1 currently overloads one progress model and one UI label. It can say `Read: 25.85 GB of 25.85 GB` for metadata-only
+work, which implies payload bytes were read when only file metadata was scanned. In mixed Fast/Checksum preparation, the
+same counter can later show a smaller value for actual hash work, which looks like progress went backwards. The UI can then
+spend a long time "Building plan..." without a meaningful ETA because metadata discovery, content hashing, manifest import,
+and plan construction are not modeled as distinct observable work.
 
-The current preparation flow also waits too broadly. Metadata collection is endpoint-local and can be independent per root/volume, but the orchestrator currently receives endpoint preparation results at a coarser granularity. A fast root pair should be able to advance to compare and optional targeted hashing while unrelated slow root pairs are still scanning metadata.
+The current preparation flow also waits too broadly. Metadata collection is endpoint-local and can be independent per
+root/volume, but the orchestrator currently receives endpoint preparation results at a coarser granularity. A fast root
+pair should be able to advance to compare and optional targeted hashing while unrelated slow root pairs are still scanning
+metadata.
 
 ## Refactor Verdict
 
 Justified.
 
-This is not only UI wording. The system needs a clearer cross-layer contract for preparation work kinds and endpoint-local scheduling ownership. The refactor is justified because it removes misleading progress semantics, preserves the endpoint/orchestrator boundary, and enables safe concurrency that matches the runtime topology.
+This is not only UI wording. The system needs a clearer cross-layer contract for preparation work kinds and endpoint-local
+scheduling ownership. The refactor is justified because it removes misleading progress semantics, preserves the
+endpoint/orchestrator boundary, and enables safe concurrency that matches the runtime topology.
 
 ## Desired End State
 
@@ -119,8 +128,10 @@ Expected successful result:
 - Fast work is reported as metadata scanning/scanned, with file count and data represented.
 - Checksum work is reported as content hashing/hashed, with bytes hashed and expected bytes.
 - The preparation progress bar does not jump backwards.
-- One ETA is shown once enough active work has been measured; if metadata totals are still unknown, the ETA may say estimating until a real estimate is possible.
-- If one folder pair finishes metadata quickly, the orchestrator can compare/advance that pair while slower pairs continue scanning.
+- One ETA is shown once enough active work has been measured; if metadata totals are still unknown, the ETA may say
+  estimating until a real estimate is possible.
+- If one folder pair finishes metadata quickly, the orchestrator can compare/advance that pair while slower pairs
+  continue scanning.
 - Work on different endpoint-local volumes can proceed concurrently.
 - Work on the same endpoint-local volume is serialized by the endpoint.
 - The plan review page shows correct actions and compare reasons.
@@ -139,27 +150,34 @@ Artifacts, reports, logs, or UI state to inspect:
 
 Cleanup/reset steps:
 - Cancel or close any test run only through AegisSync controls.
-- If endpoint-work roots contain failed artifacts from intentional tests, keep them unless the user explicitly approves cleanup.
+- If endpoint-work roots contain failed artifacts from intentional tests, keep them unless the user explicitly approves
+  cleanup.
 
 Post-completion user test:
 - Mandatory after plan completion. The runner has no remaining implementation work after completion, but the user should still run the mixed Fast/Checksum scenario above to validate real disk/volume behavior.
 
 ## Correct Ownership / Boundary
 
-- Orchestrator/Application policy: folder-pair readiness, metadata comparison, targeted hash selection, plan assembly, suspicious-batch checks, and durable job/preparation status.
-- Endpoint/Application service behavior: authorized endpoint-work execution, local scan/hash/finalization operations, per-volume scheduling policy, cancellation, local failures, and durable endpoint-work progress/result artifacts.
+- Orchestrator/Application policy: folder-pair readiness, metadata comparison, targeted hash selection, plan assembly,
+  suspicious-batch checks, and durable job/preparation status.
+- Endpoint/Application service behavior: authorized endpoint-work execution, local scan/hash/finalization operations,
+  per-volume scheduling policy, cancellation, local failures, and durable endpoint-work progress/result artifacts.
 - Infrastructure implementation detail: Windows volume identity resolution and filesystem-specific path/volume APIs.
-- Presentation/UI behavior: truthful Step 1 wording, split metadata/hash metrics, one preparation ETA, and no misleading `Read` label.
+- Presentation/UI behavior: truthful Step 1 wording, split metadata/hash metrics, one preparation ETA, and no misleading
+  `Read` label.
 
 ## Behavior-Preserving Boundary
 
-- Existing safety rules remain unchanged: endpoint authorization, optional restricted paths, failure durability, checksum verification, finalization preconditions, and no default deletion.
+- Existing safety rules remain unchanged: endpoint authorization, optional restricted paths, failure durability, checksum
+  verification, finalization preconditions, and no default deletion.
 - Fast compare remains size plus modified timestamp.
-- Checksum compare remains endpoint-local hashing; the orchestrator never hashes endpoint-local file contents on behalf of an endpoint.
+- Checksum compare remains endpoint-local hashing; the orchestrator never hashes endpoint-local file contents on behalf of
+  an endpoint.
 - Plan review remains the gate before execution.
 - UI still controls and observes; it does not perform endpoint work.
 - Existing completed/failed endpoint-work artifacts remain inspectable JSON/JSONL style artifacts.
-- Existing tests for run execution, deep verify, plan review, and endpoint authorization should continue to pass, subject to intentional progress-contract updates.
+- Existing tests for run execution, deep verify, plan review, and endpoint authorization should continue to pass, subject
+  to intentional progress-contract updates.
 
 ## Affected Areas
 
@@ -281,7 +299,8 @@ Runner may continue automatically after this stage:
 
 Goal:
 
-Create explicit preparation progress semantics for metadata scanning versus content hashing, and stop using `Read` for metadata enumeration.
+Create explicit preparation progress semantics for metadata scanning versus content hashing, and stop using `Read` for
+metadata enumeration.
 
 Affected files/classes:
 
@@ -306,9 +325,12 @@ Concrete implementation steps:
    - content files hashed;
    - content bytes hashed;
    - content bytes expected when known.
-3. Keep the existing fields only where needed for compatibility during the refactor, but stop using them as the UI source of truth for Step 1.
+3. Keep the existing fields only where needed for compatibility during the refactor, but stop using them as the UI source of
+   truth for Step 1.
 4. Update `RunPreparationDirector` snapshot tracking so metadata-only requests populate metadata counters, not hash counters.
-5. Update `WizardTaskService.BuildRunPreparationProgress` to preserve the split metrics in a DTO shape the UI can consume. If `WizardTaskProgressDto` becomes too overloaded, add a `RunPreparationProgressDto` to `WizardTaskDto` rather than encoding all preparation-specific state into generic byte fields.
+5. Update `WizardTaskService.BuildRunPreparationProgress` to preserve the split metrics in a DTO shape the UI can consume.
+   If `WizardTaskProgressDto` becomes too overloaded, add a `RunPreparationProgressDto` to `WizardTaskDto` rather than encoding
+   all preparation-specific state into generic byte fields.
 6. Update `WizardStepViewModels` labels:
    - active metadata: `Scanning metadata: ...`;
    - completed metadata: `Scanned metadata: ...`;
@@ -524,12 +546,14 @@ Affected files/classes:
 
 Concrete implementation steps:
 
-1. Adjust metadata request construction so each enabled folder pair side is submitted as an independently trackable endpoint operation, normally with one root per operation.
+1. Adjust metadata request construction so each enabled folder pair side is submitted as an independently trackable
+   endpoint operation, normally with one root per operation.
 2. Keep operation ids unique and stable enough for diagnostics, including run id, phase, endpoint id, side, and folder pair id.
 3. Preserve endpoint trust and path policy behavior for each root operation.
 4. Import root manifests independently.
 5. Preserve final plan ordering by storing imported manifests by `(folderPairId, side)`.
-6. Ensure progress snapshots include per-root/pair status when practical; if not practical in this stage, keep aggregate progress truthful and defer richer pair-level UI to Stage 5.
+6. Ensure progress snapshots include per-root/pair status when practical; if not practical in this stage, keep aggregate
+   progress truthful and defer richer pair-level UI to Stage 5.
 
 Behavior that must remain unchanged:
 
@@ -939,15 +963,18 @@ Runner completion/update:
 
 - Use TDD for each behavior change: write failing tests before production code.
 - Verify each stage with focused tests and `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`.
-- For endpoint scheduling, use deterministic fake volume identities and blocking test operations to prove same-lane serialization and cross-lane concurrency.
-- For orchestration, use fake endpoint workers that complete operations out of order to prove pair-level readiness and stable final plan order.
+- For endpoint scheduling, use deterministic fake volume identities and blocking test operations to prove same-lane
+  serialization and cross-lane concurrency.
+- For orchestration, use fake endpoint workers that complete operations out of order to prove pair-level readiness and
+  stable final plan order.
 - For UI, test ViewModel strings and progress math first, then rely on WPF tests/manual checks for rendering.
 - Do not claim verification passed unless it was actually run.
 - Automated verification must be paired with the final user test instructions before this plan is closed.
 
 ## Follow-on Reviews and Documentation
 
-- `code-review` is required after Stages 4 or 5 because the changes are non-trivial, service/job-sensitive, endpoint-sensitive, and user-visible.
+- `code-review` is required after Stages 4 or 5 because the changes are non-trivial, service/job-sensitive, endpoint-sensitive,
+  and user-visible.
 - `architecture-review` is required after Stage 4 because orchestration and endpoint scheduling boundaries change.
 - `documentation-refresh` is required in Stage 6 because runtime topology, UI behavior, and progress semantics change.
 
@@ -964,7 +991,8 @@ Update after implementation:
 
 ## Open Questions
 
-- None currently. The user has approved Windows volume identity as the primary lane key when possible, with endpoint-owned scheduling and sequential same-volume work.
+- None currently. The user has approved Windows volume identity as the primary lane key when possible, with endpoint-owned
+  scheduling and sequential same-volume work.
 
 ## Completion Log
 
