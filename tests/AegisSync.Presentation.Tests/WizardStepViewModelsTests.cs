@@ -1549,6 +1549,175 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public async Task CompareStep_RunPreparationPolling_RefreshesTextWhenContentHashWorkStarts()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var taskId = "wiz-hash-start";
+        var startedTask = RunPreparationTask(
+            taskId,
+            "Running",
+            now,
+            new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 155,
+                ErrorCount: 0,
+                BytesProcessed: 871_640_000,
+                CurrentPath: null,
+                TotalBytesExpected: null,
+                TotalFilesExpected: null),
+            new RunPreparationProgressDto(
+                MetadataFilesScanned: 155,
+                MetadataBytesScanned: 871_640_000),
+            new RunPreparationSnapshotDto(
+                "prep-ui",
+                "Running",
+                TotalPairs: 2,
+                PlansPrepared: 0,
+                FilesHashed: 0,
+                BytesHashed: 0,
+                Endpoints:
+                [
+                    new RunPreparationEndpointSnapshotDto(
+                        "firebird",
+                        "Left",
+                        "Running",
+                        RootCount: 1,
+                        ManifestCount: 0,
+                        FilesDiscovered: 155,
+                        FilesHashed: 0,
+                        BytesHashed: 0,
+                        BytesDiscovered: 871_640_000,
+                        MetadataFilesScanned: 155,
+                        MetadataBytesScanned: 871_640_000),
+                    new RunPreparationEndpointSnapshotDto(
+                        "aegis",
+                        "Right",
+                        "Queued",
+                        RootCount: 1,
+                        ManifestCount: 0,
+                        FilesDiscovered: 0,
+                        FilesHashed: 0,
+                        BytesHashed: 0)
+                ],
+                MetadataFilesScanned: 155,
+                MetadataBytesScanned: 871_640_000));
+        var hashTask = RunPreparationTask(
+            taskId,
+            "Running",
+            now,
+            new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 64L * 1024L * 1024L,
+                CurrentPath: null,
+                TotalBytesExpected: 13_877_258_365,
+                TotalFilesExpected: null),
+            new RunPreparationProgressDto(
+                MetadataFilesScanned: 207,
+                MetadataBytesScanned: 15_032_164_426,
+                MetadataFilesExpected: 207,
+                MetadataBytesExpected: 15_032_164_426,
+                ContentFilesHashed: 0,
+                ContentBytesHashed: 64L * 1024L * 1024L,
+                ContentBytesExpected: 13_877_258_365),
+            new RunPreparationSnapshotDto(
+                "prep-ui",
+                "Running",
+                TotalPairs: 2,
+                PlansPrepared: 1,
+                FilesHashed: 0,
+                BytesHashed: 64L * 1024L * 1024L,
+                Endpoints:
+                [
+                    new RunPreparationEndpointSnapshotDto(
+                        "firebird",
+                        "Left",
+                        "Running",
+                        RootCount: 1,
+                        ManifestCount: 1,
+                        FilesDiscovered: 207,
+                        FilesHashed: 0,
+                        BytesHashed: 64L * 1024L * 1024L,
+                        BytesDiscovered: 15_032_164_426,
+                        MetadataFilesScanned: 207,
+                        MetadataBytesScanned: 15_032_164_426,
+                        MetadataFilesExpected: 207,
+                        MetadataBytesExpected: 15_032_164_426,
+                        ContentFilesHashed: 0,
+                        ContentBytesHashed: 64L * 1024L * 1024L,
+                        ContentBytesExpected: 13_877_258_365),
+                    new RunPreparationEndpointSnapshotDto(
+                        "aegis",
+                        "Right",
+                        "Succeeded",
+                        RootCount: 1,
+                        ManifestCount: 1,
+                        FilesDiscovered: 0,
+                        FilesHashed: 0,
+                        BytesHashed: 0,
+                        MetadataFilesExpected: 0,
+                        MetadataBytesExpected: 0)
+                ],
+                MetadataFilesScanned: 207,
+                MetadataBytesScanned: 15_032_164_426,
+                MetadataFilesExpected: 207,
+                MetadataBytesExpected: 15_032_164_426,
+                ContentFilesHashed: 0,
+                ContentBytesHashed: 64L * 1024L * 1024L,
+                ContentBytesExpected: 13_877_258_365));
+        var releaseCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completedTask = RunPreparationTask(
+            taskId,
+            "Succeeded",
+            now,
+            new WizardTaskProgressDto(
+                "Preparation complete.",
+                FilesProcessed: 2,
+                ErrorCount: 0,
+                BytesProcessed: 13_877_258_365,
+                CurrentPath: null,
+                TotalBytesExpected: 13_877_258_365),
+            hashTask.RunPreparationProgress!,
+            hashTask.PreparationSnapshot!) with
+            {
+                CompletedAt = now.AddSeconds(2),
+                RunPreparationResult = new RunPreparationResultDto(
+                    [],
+                    new PreflightResultDto([]),
+                    hashTask.PreparationSnapshot! with { Status = "Succeeded" },
+                    [])
+            };
+
+        var pollCount = 0;
+        var client = new FakeOrchestratorControlClient
+        {
+            StartRunPreparationTaskFactory = _ => Task.FromResult(startedTask),
+            GetWizardTaskFactory = async (_, ct) =>
+            {
+                pollCount++;
+                if (pollCount == 1)
+                    return hashTask;
+
+                await releaseCompletion.Task.WaitAsync(ct);
+                return completedTask;
+            }
+        };
+        var vm = new CompareStepViewModel(client);
+
+        var running = vm.RunPreparationAsync(RunPreparationRequest());
+        await WaitForAsync(
+            () => vm.StatusMessage?.Contains("Hashing content:", StringComparison.OrdinalIgnoreCase) == true,
+            CancellationToken.None);
+
+        Assert.Contains("Hashing content:", vm.StatusMessage);
+        Assert.DoesNotContain("aegis (Right): waiting", vm.StatusMessage);
+
+        releaseCompletion.SetResult();
+        await running;
+    }
+
+    [Fact]
     public async Task CompareStep_RunPreparationFailure_SurfacesReason()
     {
         var client = new FakeOrchestratorControlClient
@@ -2707,6 +2876,39 @@ public sealed class WizardStepViewModelsTests
         await vm.PickRightParentAsync();
 
         Assert.Equal(@"D:\Backups\Holiday 2026", vm.RightPath);
+    }
+
+    private static WizardTaskDto RunPreparationTask(
+        string taskId,
+        string status,
+        DateTimeOffset now,
+        WizardTaskProgressDto progress,
+        RunPreparationProgressDto? runPreparationProgress,
+        RunPreparationSnapshotDto? preparationSnapshot) =>
+        new(
+            taskId,
+            "RunPreparation",
+            status,
+            CreatedAt: now,
+            StartedAt: now,
+            CompletedAt: status is "Succeeded" or "Failed" or "Cancelled" ? now : null,
+            progress,
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
+            RunPreparationResult: null,
+            PreparationSnapshot: preparationSnapshot,
+            RunPreparationProgress: runPreparationProgress);
+
+    private static async Task WaitForAsync(Func<bool> condition, CancellationToken cancellationToken)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        while (!condition())
+        {
+            linked.Token.ThrowIfCancellationRequested();
+            await Task.Delay(10, linked.Token);
+        }
     }
 
     private sealed class FakeFolderPicker(string? pickedPath) : IFolderPicker

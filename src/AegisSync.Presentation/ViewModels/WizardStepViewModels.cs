@@ -495,6 +495,7 @@ public partial class CompareStepViewModel : ObservableObject
     private double? _lastRollingBytesPerSecond;
     private int? _lastRollingAverageWindowSeconds;
     private DateTimeOffset? _lastRollingSpeedCalculatedAt;
+    private string? _lastPreparationDisplaySignature;
     private long _runPreparationSessionId;
 
     private readonly record struct ProgressSample(DateTimeOffset RecordedAt, long UnitsProcessed);
@@ -839,7 +840,7 @@ public partial class CompareStepViewModel : ObservableObject
         var rollingBytesPerSecond = RecordProgressSample(progress, startedAt, now);
         if (ShouldRender(ref _lastProgressRenderAt, now, ProgressRenderInterval, forceRender))
         {
-            if (hasVisibleProgress && !CanShowProgressFrame(progress))
+            if (hasVisibleProgress && !CanShowProgressFrame(progress, task.RunPreparationProgress))
             {
                 if (!HasShownLiveProgressDetails && IsEarlyRunPreparationStage(stage))
                     PreserveEarlyPreparationStartup();
@@ -865,7 +866,15 @@ public partial class CompareStepViewModel : ObservableObject
             task.PreparationSnapshot,
             rollingBytesPerSecond,
             now);
-        var forceTextRender = forceRender || (hasVisibleProgress && !IsLiveReadStatus(StatusMessage));
+        var preparationDisplaySignature = BuildPreparationDisplaySignature(task);
+        var preparationDisplayChanged = !string.Equals(
+            _lastPreparationDisplaySignature,
+            preparationDisplaySignature,
+            StringComparison.Ordinal);
+        var forceTextRender =
+            forceRender ||
+            preparationDisplayChanged ||
+            (hasVisibleProgress && !IsLiveReadStatus(StatusMessage));
         if (!ShouldRender(ref _lastTextRenderAt, now, TextRenderInterval, forceTextRender))
             return;
 
@@ -873,7 +882,7 @@ public partial class CompareStepViewModel : ObservableObject
 
         if (progress.FilesProcessed > 0 || progress.BytesProcessed > 0 || progress.ErrorCount > 0)
         {
-            if (!CanShowProgressFrame(progress))
+            if (!CanShowProgressFrame(progress, task.RunPreparationProgress))
             {
                 if (HasShownLiveProgressDetails)
                     return;
@@ -922,6 +931,7 @@ public partial class CompareStepViewModel : ObservableObject
                     statusLines.Add(BuildEtaStatusLine(etaText));
             }
             StatusMessage = string.Join(Environment.NewLine, statusLines);
+            _lastPreparationDisplaySignature = preparationDisplaySignature;
             SetHasShownLiveProgressDetails(true);
         }
         else
@@ -939,7 +949,56 @@ public partial class CompareStepViewModel : ObservableObject
             CurrentItemProgressText = null;
             StatusMessage = BuildEndpointDiscoveryStatus(task.PreparationSnapshot) ??
                 (IsEarlyRunPreparationStage(stage) ? StartupStatusText : stage);
+            _lastPreparationDisplaySignature = preparationDisplaySignature;
         }
+    }
+
+    private static string BuildPreparationDisplaySignature(WizardTaskDto task)
+    {
+        var progress = task.Progress;
+        var preparation = task.RunPreparationProgress;
+        var snapshot = task.PreparationSnapshot;
+        var endpointSignature = snapshot?.Endpoints is { Count: > 0 } endpoints
+            ? string.Join(";", endpoints.Select(endpoint => string.Join(
+                ":",
+                endpoint.EndpointId,
+                endpoint.Side,
+                endpoint.Status,
+                endpoint.MetadataFilesScanned,
+                endpoint.MetadataBytesScanned,
+                endpoint.MetadataFilesExpected,
+                endpoint.MetadataBytesExpected,
+                endpoint.ContentFilesHashed,
+                endpoint.ContentBytesHashed,
+                endpoint.ContentBytesExpected)))
+            : "";
+
+        return string.Join(
+            "|",
+            task.Status,
+            progress.Stage,
+            progress.FilesProcessed,
+            progress.ErrorCount,
+            progress.BytesProcessed,
+            progress.TotalFilesExpected,
+            progress.TotalBytesExpected,
+            preparation?.MetadataFilesScanned,
+            preparation?.MetadataBytesScanned,
+            preparation?.MetadataFilesExpected,
+            preparation?.MetadataBytesExpected,
+            preparation?.ContentFilesHashed,
+            preparation?.ContentBytesHashed,
+            preparation?.ContentBytesExpected,
+            snapshot?.Status,
+            snapshot?.PlansPrepared,
+            snapshot?.MetadataFilesScanned,
+            snapshot?.MetadataBytesScanned,
+            snapshot?.MetadataFilesExpected,
+            snapshot?.MetadataBytesExpected,
+            snapshot?.ContentFilesHashed,
+            snapshot?.ContentBytesHashed,
+            snapshot?.ContentBytesExpected,
+            endpointSignature);
     }
 
     private string? BuildActivitySummary(
@@ -1070,6 +1129,25 @@ public partial class CompareStepViewModel : ObservableObject
 
     private static bool HasKnownPreparationWorkload(WizardTaskProgressDto progress) =>
         progress.TotalFilesExpected is > 0 || progress.TotalBytesExpected is > 0;
+
+    private static bool CanShowProgressFrame(
+        WizardTaskProgressDto progress,
+        RunPreparationProgressDto? preparation)
+    {
+        if (preparation is not null && HasDisplayablePreparationProgress(preparation))
+            return true;
+
+        return CanShowProgressFrame(progress);
+    }
+
+    private static bool HasDisplayablePreparationProgress(RunPreparationProgressDto preparation) =>
+        preparation.MetadataFilesScanned > 0 ||
+        preparation.MetadataBytesScanned > 0 ||
+        preparation.MetadataFilesExpected is > 0 ||
+        preparation.MetadataBytesExpected is > 0 ||
+        preparation.ContentFilesHashed > 0 ||
+        preparation.ContentBytesHashed > 0 ||
+        preparation.ContentBytesExpected is > 0;
 
     private static bool CanShowProgressFrame(WizardTaskProgressDto progress) =>
         progress.TotalBytesExpected is not > 0 ||
@@ -1597,6 +1675,7 @@ public partial class CompareStepViewModel : ObservableObject
         _lastRollingBytesPerSecond = null;
         _lastRollingAverageWindowSeconds = null;
         _lastRollingSpeedCalculatedAt = null;
+        _lastPreparationDisplaySignature = null;
         LiveProgressValue = 0;
         IsLiveProgressIndeterminate = false;
     }

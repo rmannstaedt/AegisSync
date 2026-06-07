@@ -115,6 +115,7 @@ public sealed class RunPreparationDirector
         using var pipelineCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var pipelineToken = pipelineCancellation.Token;
         var active = new List<Task<PipelineOperationResult>>();
+        var activePlans = new List<Task<PlanOperationResult>>();
 
         void Submit(EndpointRunPreparationRequest endpointRequest)
         {
@@ -123,42 +124,66 @@ public sealed class RunPreparationDirector
             active.Add(task);
         }
 
-        async Task BuildPlanForPairAsync(PairPreparationState state)
+        void SubmitPlan(PairPreparationState state)
         {
-            if (state.PlanBuilt || state.HasFailed)
+            if (state.PlanSubmitted || state.PlanBuilt || state.HasFailed)
                 return;
 
+            state.PlanSubmitted = true;
+            var pairImports = ImportsForPair(state.Pair, imports);
+            _logger.LogInformation(
+                "Run preparation {RunId} plan build queued for folder pair {FolderPairId} ({CompareMode}) at {ElapsedMs} ms.",
+                runId,
+                state.Pair.Id,
+                state.Pair.CompareMode,
+                overall.ElapsedMilliseconds);
+            activePlans.Add(BuildPlanOperationAsync(
+                runId,
+                state.Pair,
+                pairImports,
+                workspace,
+                overall,
+                pipelineToken));
+        }
+
+        async Task<PlanOperationResult> BuildPlanOperationAsync(
+            string operationRunId,
+            FolderPair pair,
+            IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> pairImports,
+            WizardWorkspaceOptions operationWorkspace,
+            Stopwatch operationOverall,
+            CancellationToken operationCancellationToken)
+        {
+            var planElapsed = Stopwatch.StartNew();
+            _logger.LogInformation(
+                "Run preparation {RunId} plan build started for folder pair {FolderPairId} ({CompareMode}) at {ElapsedMs} ms.",
+                operationRunId,
+                pair.Id,
+                pair.CompareMode,
+                operationOverall.ElapsedMilliseconds);
             try
             {
-                var planElapsed = Stopwatch.StartNew();
-                _logger.LogInformation(
-                    "Run preparation {RunId} plan build started for folder pair {FolderPairId} ({CompareMode}) at {ElapsedMs} ms.",
-                    runId,
-                    state.Pair.Id,
-                    state.Pair.CompareMode,
-                    overall.ElapsedMilliseconds);
-                plansByPairId[state.Pair.Id] = await BuildPlanAsync(state.Pair, imports, workspace, pipelineToken);
-                state.PlanBuilt = true;
-                snapshot.IncrementPlansPrepared();
+                var plan = await BuildPlanAsync(pair, pairImports, operationWorkspace, operationCancellationToken);
                 _logger.LogInformation(
                     "Run preparation {RunId} plan build completed for folder pair {FolderPairId} in {PlanElapsedMs} ms at {ElapsedMs} ms.",
-                    runId,
-                    state.Pair.Id,
+                    operationRunId,
+                    pair.Id,
                     planElapsed.ElapsedMilliseconds,
-                    overall.ElapsedMilliseconds);
-                progress?.Report(snapshot.Build("Planning"));
+                    operationOverall.ElapsedMilliseconds);
+                return new PlanOperationResult(pair.Id, plan, Failure: null);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 _logger.LogWarning(
                     ex,
                     "Run preparation {RunId} plan build failed for folder pair {FolderPairId} at {ElapsedMs} ms.",
-                    runId,
-                    state.Pair.Id,
-                    overall.ElapsedMilliseconds);
-                state.MarkFailed(new EndpointFailureClassification(
+                    operationRunId,
+                    pair.Id,
+                    operationOverall.ElapsedMilliseconds);
+                var failure = new EndpointFailureClassification(
                     EndpointFailureKind.InvalidOrUntrustedResponse,
-                    $"Folder pair '{state.Pair.Id}' could not be planned: {ex.Message}"));
+                    $"Folder pair '{pair.Id}' could not be planned: {ex.Message}");
+                return new PlanOperationResult(pair.Id, Plan: null, failure);
             }
         }
 
@@ -169,7 +194,7 @@ public sealed class RunPreparationDirector
 
             if (state.Pair.CompareMode == CompareMode.Fast)
             {
-                await BuildPlanForPairAsync(state);
+                SubmitPlan(state);
                 return;
             }
 
@@ -201,7 +226,7 @@ public sealed class RunPreparationDirector
             }
 
             if (state.PendingHashOperations == 0)
-                await BuildPlanForPairAsync(state);
+                SubmitPlan(state);
         }
 
         foreach (var endpointRequest in endpointRequests)
@@ -209,11 +234,33 @@ public sealed class RunPreparationDirector
 
         try
         {
-            while (active.Count > 0)
+            while (active.Count > 0 || activePlans.Count > 0)
             {
-                var completedTask = await Task.WhenAny(active);
-                active.Remove(completedTask);
-                var operation = await completedTask;
+                var completedTask = await Task.WhenAny(active.Cast<Task>().Concat(activePlans));
+                if (completedTask is Task<PlanOperationResult> completedPlanTask)
+                {
+                    activePlans.Remove(completedPlanTask);
+                    var planOperation = await completedPlanTask;
+                    var planState = pairStates[planOperation.FolderPairId];
+                    if (planState.HasFailed)
+                        continue;
+
+                    if (planOperation.Failure is not null)
+                    {
+                        planState.MarkFailed(planOperation.Failure);
+                        continue;
+                    }
+
+                    plansByPairId[planOperation.FolderPairId] = planOperation.Plan!;
+                    planState.PlanBuilt = true;
+                    snapshot.IncrementPlansPrepared();
+                    progress?.Report(snapshot.Build("Planning"));
+                    continue;
+                }
+
+                var completedEndpointTask = (Task<PipelineOperationResult>)completedTask;
+                active.Remove(completedEndpointTask);
+                var operation = await completedEndpointTask;
                 var state = PairStateForRequest(pairStates, operation.Request);
                 if (state.HasFailed)
                     continue;
@@ -280,18 +327,21 @@ public sealed class RunPreparationDirector
         {
             await pipelineCancellation.CancelAsync();
             await ObserveOutstandingAsync(active);
+            await ObserveOutstandingPlansAsync(activePlans);
             throw;
         }
         catch (OperationCanceledException)
         {
             await pipelineCancellation.CancelAsync();
             await ObserveOutstandingAsync(active);
+            await ObserveOutstandingPlansAsync(activePlans);
             throw;
         }
         catch (Exception ex)
         {
             await pipelineCancellation.CancelAsync();
             await ObserveOutstandingAsync(active);
+            await ObserveOutstandingPlansAsync(activePlans);
             throw new RunPreparationException(
                 new EndpointFailureClassification(
                     EndpointFailureKind.EndpointReturnedError,
@@ -512,7 +562,35 @@ public sealed class RunPreparationDirector
             cancellationToken);
     }
 
+    private static IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> ImportsForPair(
+        FolderPair pair,
+        IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports)
+    {
+        var leftKey = new ManifestKey(pair.Id, EndpointSide.Left);
+        var rightKey = new ManifestKey(pair.Id, EndpointSide.Right);
+        return new Dictionary<ManifestKey, EndpointManifestImportResult>
+        {
+            [leftKey] = imports[leftKey],
+            [rightKey] = imports[rightKey]
+        };
+    }
+
     private static async Task ObserveOutstandingAsync(IEnumerable<Task<PipelineOperationResult>> active)
+    {
+        foreach (var task in active.ToArray())
+        {
+            try
+            {
+                await task;
+            }
+            catch
+            {
+                // The original failure/cancellation is reported by the caller.
+            }
+        }
+    }
+
+    private static async Task ObserveOutstandingPlansAsync(IEnumerable<Task<PlanOperationResult>> active)
     {
         foreach (var task in active.ToArray())
         {
@@ -924,6 +1002,11 @@ public sealed class RunPreparationDirector
         EndpointPreparationResult? Result,
         EndpointFailureClassification? Failure);
 
+    private sealed record PlanOperationResult(
+        string FolderPairId,
+        PlanResultDto? Plan,
+        EndpointFailureClassification? Failure);
+
     private sealed class ActionProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
@@ -937,6 +1020,7 @@ public sealed class RunPreparationDirector
         public bool MetadataReady => LeftMetadataReady && RightMetadataReady;
         public bool HashSubmitted { get; set; }
         public int PendingHashOperations { get; set; }
+        public bool PlanSubmitted { get; set; }
         public bool PlanBuilt { get; set; }
         public EndpointFailureClassification? Failure { get; private set; }
         public bool HasFailed => Failure is not null;

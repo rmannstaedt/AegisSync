@@ -270,6 +270,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public int ClearWizardTaskCalls { get; private set; }
     public int ClearCompletedWizardTaskCalls { get; private set; }
     public TaskCompletionSource? ClearCompletedWizardTasksDelayGate { get; set; }
+    public Func<string, CancellationToken, Task<WizardTaskDto?>>? GetWizardTaskFactory { get; set; }
     public TaskCompletionSource? ClearCompletedWizardTasksRequestedSignal { get; set; }
 
     public List<ProfileSummaryDto> Profiles { get; } = [];
@@ -522,7 +523,9 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     }
 
     public Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(WizardTasks.FirstOrDefault(t => t.TaskId == taskId));
+        GetWizardTaskFactory is not null
+            ? GetWizardTaskFactory(taskId, cancellationToken)
+            : Task.FromResult(WizardTasks.FirstOrDefault(t => t.TaskId == taskId));
 
     public Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<WizardTaskDto>>(WizardTasks.ToList());
