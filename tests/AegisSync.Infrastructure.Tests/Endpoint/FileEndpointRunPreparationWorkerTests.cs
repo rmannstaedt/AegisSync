@@ -177,6 +177,43 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
     }
 
     [Fact]
+    public async Task PrepareAsync_PreservesRootContextAndTrustForEachPublishedWorkItem()
+    {
+        var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret");
+        var worker = BuildWorker(
+            endpointRoot,
+            trust,
+            pickupTimeout: TimeSpan.FromMilliseconds(200),
+            pollInterval: TimeSpan.FromMilliseconds(5));
+        var endpoint = Task.Run(async () =>
+        {
+            var first = await ReadIncomingRequestAsync(endpointRoot, "prep-run-aegis-right-0001");
+            var second = await ReadIncomingRequestAsync(endpointRoot, "prep-run-aegis-right-0002");
+
+            Assert.True(trust.Validate(first).IsAuthorized);
+            Assert.True(trust.Validate(second).IsAuthorized);
+            Assert.Equal("pair-large", first.FolderPairId);
+            Assert.Equal(@"H:\Large", first.RootPath);
+            Assert.True(first.AllowMissingAsEmpty);
+            Assert.True(first.ComputeHash);
+            Assert.Equal("pair-small", second.FolderPairId);
+            Assert.Equal(@"H:\Small", second.RootPath);
+            Assert.True(second.AllowMissingAsEmpty);
+            Assert.Equal(["small.txt"], second.HashRelativePaths);
+
+            await WriteEndpointResultAsync(endpointRoot, first, fileCount: 4, totalBytes: 25_000);
+            await WriteEndpointResultAsync(endpointRoot, second, fileCount: 1, totalBytes: 1_000);
+        });
+
+        var result = await worker.PrepareAsync(TwoRootSelectiveHashRequest());
+        await endpoint;
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
+        Assert.Equal(["pair-large", "pair-small"], result.Manifests.Select(manifest => manifest.FolderPairId));
+    }
+
+    [Fact]
     public async Task PrepareAsync_DrainsAllEndpointActivityRows()
     {
         var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
@@ -260,6 +297,26 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
                     @"H:\Small",
                     "ignored-small.manifest.jsonl",
                     AllowMissingAsEmpty: true)
+            ],
+            Hash: true);
+
+    private static EndpointRunPreparationRequest TwoRootSelectiveHashRequest() =>
+        new(
+            EndpointOperationId.Parse("prep-run-aegis-right"),
+            EndpointIdentity.Parse("aegis"),
+            EndpointSide.Right,
+            [
+                new EndpointPreparationRoot(
+                    "pair-large",
+                    @"H:\Large",
+                    "ignored-large.manifest.jsonl",
+                    AllowMissingAsEmpty: true),
+                new EndpointPreparationRoot(
+                    "pair-small",
+                    @"H:\Small",
+                    "ignored-small.manifest.jsonl",
+                    AllowMissingAsEmpty: true,
+                    HashRelativePaths: ["small.txt"])
             ],
             Hash: true);
 

@@ -52,6 +52,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     private bool _definitionSubmitted;
     private readonly List<WizardPair> _jobPairs = [];
     private readonly List<PlanResultDto> _reviewedPlans = [];
+    private readonly List<int> _reviewedPlanPairIndexes = [];
+    private string? _preparationWarningText;
     private int _currentPairIndex;
     private string? _currentJobDefinitionName;
     private bool _backFromFirstPrepareReturnsToJobs;
@@ -206,16 +208,29 @@ public partial class NewJobWizardViewModel : ObservableObject
             return $"Plan ready: {FormatCount(actionCount, "action", "actions")}{pairScope}.";
         }
     }
-    public string PreparedPlanGuidanceText => !HasPreparedPlanResult
-        ? ""
-        : HasReviewedPlansToSubmit
-            ? "Review the planned actions on the next screen before running."
-            : "This job is already up to date. There is no plan review needed.";
+    public string PreparedPlanGuidanceText
+    {
+        get
+        {
+            if (!HasPreparedPlanResult)
+                return "";
+
+            if (PlanReviewStep.HasPreparationWarning && HasReviewedPlansToSubmit)
+                return "Review the skipped folder-pair warning before continuing to plan review for the remaining prepared actions.";
+
+            if (PlanReviewStep.HasPreparationWarning)
+                return "Review the skipped folder-pair warning before continuing to plan review.";
+
+            return HasReviewedPlansToSubmit
+                ? "Review the planned actions on the next screen before running."
+                : "This job is already up to date. There is no plan review needed.";
+        }
+    }
     public bool IsPreparedReviewReady =>
         CurrentStep == WizardStep.Compare &&
         !CompareStep.IsRunning &&
-        HasReviewedPlansToSubmit &&
-        PlanReviewStep.HasActions;
+        PlanReviewStep.HasPlan &&
+        (PlanReviewStep.HasActions || PlanReviewStep.HasPreparationWarning);
     public string BackButtonText => CurrentStep == WizardStep.Submit ? "Close" : "Back";
     public bool CanCloseFocusedSurface => CurrentStep is not WizardStep.Pairs;
     public bool CanOpenFocusedRunDetails =>
@@ -361,7 +376,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             }
 
             var reviewedPlansToSubmit = _reviewedPlans
-                .Select((plan, index) => new { Plan = plan, PairIndex = index })
+                .Select((plan, index) => new { Plan = plan, PairIndex = ReviewedPlanPairIndex(index) })
                 .Where(p => p.Plan.TotalActions > 0)
                 .ToArray();
             if (_reviewedPlans.Count > 0 && reviewedPlansToSubmit.Length == 0)
@@ -458,6 +473,25 @@ public partial class NewJobWizardViewModel : ObservableObject
         PlanPath = PlanReviewStep.PlanPath;
     }
 
+    private void RememberPreparedPairResults(IReadOnlyList<RunPreparationPairResultDto> pairResults)
+    {
+        _reviewedPlans.Clear();
+        _reviewedPlanPairIndexes.Clear();
+        foreach (var pairResult in pairResults)
+        {
+            if (!string.Equals(pairResult.Status, "Planned", StringComparison.Ordinal) ||
+                pairResult.Plan is null)
+            {
+                continue;
+            }
+
+            _reviewedPlans.Add(pairResult.Plan);
+            _reviewedPlanPairIndexes.Add(FolderPairIndex(pairResult.FolderPairId));
+        }
+
+        _preparationWarningText = BuildPreparationWarningText(pairResults);
+    }
+
     private void RememberReviewedPlan(PlanResultDto plan)
     {
         var existingIndex = _reviewedPlans.FindIndex(p =>
@@ -469,21 +503,64 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
 
         if (_reviewedPlans.Count > _currentPairIndex)
+        {
             _reviewedPlans[_currentPairIndex] = plan;
+            if (_reviewedPlanPairIndexes.Count > _currentPairIndex)
+                _reviewedPlanPairIndexes[_currentPairIndex] = _currentPairIndex;
+        }
         else
+        {
             _reviewedPlans.Add(plan);
+            _reviewedPlanPairIndexes.Add(_currentPairIndex);
+        }
     }
 
     private void LoadCombinedPlanReviewFromReviewedPlans()
     {
         var sources = _reviewedPlans
             .Select((plan, index) => SyncPlanReviewSource.FromPair(
-                index,
-                _jobPairs.ElementAtOrDefault(index),
+                ReviewedPlanPairIndex(index),
+                _jobPairs.ElementAtOrDefault(ReviewedPlanPairIndex(index)),
                 plan))
             .ToArray();
 
         PlanReviewStep.LoadCombined(sources);
+        PlanReviewStep.PreparationWarningText = _preparationWarningText;
+    }
+
+    private int ReviewedPlanPairIndex(int reviewedPlanIndex) =>
+        reviewedPlanIndex >= 0 && reviewedPlanIndex < _reviewedPlanPairIndexes.Count
+            ? _reviewedPlanPairIndexes[reviewedPlanIndex]
+            : reviewedPlanIndex;
+
+    private int FolderPairIndex(string folderPairId)
+    {
+        var index = _jobPairs.FindIndex(pair =>
+            string.Equals(pair.Id, folderPairId, StringComparison.Ordinal));
+        return index >= 0 ? index : _reviewedPlans.Count;
+    }
+
+    private static string? BuildPreparationWarningText(IReadOnlyList<RunPreparationPairResultDto> pairResults)
+    {
+        var failed = pairResults
+            .Where(pair => string.Equals(pair.Status, "SkippedFailed", StringComparison.Ordinal))
+            .ToArray();
+        if (failed.Length == 0)
+            return null;
+
+        var names = string.Join(
+            "; ",
+            failed.Select(pair =>
+            {
+                var name = string.IsNullOrWhiteSpace(pair.DisplayName)
+                    ? pair.FolderPairId
+                    : pair.DisplayName;
+                var message = string.IsNullOrWhiteSpace(pair.FailureMessage)
+                    ? "preparation failed"
+                    : pair.FailureMessage;
+                return $"{name}: {message}";
+            }));
+        return $"{FormatCount(failed.Length, "folder pair", "folder pairs")} skipped during preparation and will not contribute plan actions or submitted job actions: {names}";
     }
 
     private void QueueDestinationSpaceBlockRefresh()
@@ -759,6 +836,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         _retainedReviewLastEventIndexes.Clear();
         _jobPairs.Clear();
         _reviewedPlans.Clear();
+        _reviewedPlanPairIndexes.Clear();
+        _preparationWarningText = null;
         _currentPairIndex = 0;
         PairsStep.Reset();
         JobName = null;
@@ -860,7 +939,12 @@ public partial class NewJobWizardViewModel : ObservableObject
                 .OrderBy(p => p.PlanIndex)
                 .Select(ToWizardPair));
             _reviewedPlans.Clear();
-            _reviewedPlans.AddRange(review.Plans.Select(p => p.Plan));
+            _reviewedPlanPairIndexes.Clear();
+            foreach (var plan in review.Plans.OrderBy(p => p.PlanIndex))
+            {
+                _reviewedPlans.Add(plan.Plan);
+                _reviewedPlanPairIndexes.Add(plan.PlanIndex);
+            }
 
             PlanReviewStep.LoadCombined(review.Plans
                 .OrderBy(p => p.PlanIndex)
@@ -1038,6 +1122,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         _jobPairs.Clear();
         _jobPairs.AddRange(PairsStep.ToPairs());
         _reviewedPlans.Clear();
+        _reviewedPlanPairIndexes.Clear();
+        _preparationWarningText = null;
         _currentPairIndex = 0;
         if (_jobPairs.Count == 0) return;
         if (saveDefinition && !await SaveCurrentJobDefinitionAsync(ct)) return;
@@ -1048,6 +1134,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         var activePreparation = BeginActivePreparation(ct);
         _reviewedPlans.Clear();
+        _reviewedPlanPairIndexes.Clear();
+        _preparationWarningText = null;
         PlanReviewStep.Reset();
         PreflightStep.Reset();
         CompareStep.Reset();
@@ -1083,7 +1171,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 return;
             }
 
-            _reviewedPlans.AddRange(result.Plans);
+            RememberPreparedPairResults(result.PairResults);
             _currentPairIndex = 0;
             if (_reviewedPlans.Count > 0)
             {
@@ -1096,12 +1184,20 @@ public partial class NewJobWizardViewModel : ObservableObject
                     $"Plan ready: {FormatCount(totalActions, "action", "actions")}{pairScope}, " +
                     $"{FormatCount(totalBytes, "byte", "bytes")}.");
             }
+            if (!string.IsNullOrWhiteSpace(_preparationWarningText))
+                AppendWizardStatus(_preparationWarningText);
 
-            if (!HasReviewedPlansToSubmit)
+            var hasReviewOnlySkippedFailure = _reviewedPlans.Count > 0 &&
+                !string.IsNullOrWhiteSpace(_preparationWarningText);
+            if (!HasReviewedPlansToSubmit && !hasReviewOnlySkippedFailure)
             {
                 LoadCombinedPlanReviewFromReviewedPlans();
-                CompareStep.StatusMessage = "Preparation complete.";
-                SubmitMessage = "No changes found in any folder pair. There is nothing to run.";
+                CompareStep.StatusMessage = string.IsNullOrWhiteSpace(_preparationWarningText)
+                    ? "Preparation complete."
+                    : "Preparation complete with skipped folder pairs.";
+                SubmitMessage = string.IsNullOrWhiteSpace(_preparationWarningText)
+                    ? "No changes found in any folder pair. There is nothing to run."
+                    : "No runnable changes were produced. Review the skipped folder-pair warning before trying again.";
                 AppendWizardStatus(SubmitMessage);
                 CurrentStep = WizardStep.Compare;
                 NotifyAllCanExecute();
@@ -1112,7 +1208,9 @@ public partial class NewJobWizardViewModel : ObservableObject
             LoadCombinedPlanReviewFromReviewedPlans();
             await RefreshDestinationSpaceBlockAsync(ct);
             PlanPath = PlanReviewStep.PlanPath;
-            CompareStep.StatusMessage = "Preparation complete.";
+            CompareStep.StatusMessage = string.IsNullOrWhiteSpace(_preparationWarningText)
+                ? "Preparation complete."
+                : "Preparation complete with skipped folder pairs.";
             AppendWizardStatus("Preparation complete. Review the generated plan before running.");
             CurrentStep = WizardStep.Compare;
             NotifyAllCanExecute();
@@ -1391,9 +1489,12 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         if (e.PropertyName is nameof(PlanReviewStepViewModel.CanAdvance)
             or nameof(PlanReviewStepViewModel.Plan)
+            or nameof(PlanReviewStepViewModel.HasActions)
             or nameof(PlanReviewStepViewModel.HasExecutionBlock)
             or nameof(PlanReviewStepViewModel.ExecutionBlockText)
-            or nameof(PlanReviewStepViewModel.IsCheckingExecutionSafety))
+            or nameof(PlanReviewStepViewModel.IsCheckingExecutionSafety)
+            or nameof(PlanReviewStepViewModel.HasPreparationWarning)
+            or nameof(PlanReviewStepViewModel.PreparationWarningText))
         {
             NotifyAllCanExecute();
         }

@@ -268,8 +268,8 @@ mandatory after completion.
 
 ## Runner State
 
-Next stage: Stage 3 - Root-Granular Metadata Operations
-Last runner update: 2026-06-07 / Stage 2 completed; stopping at the planned review gate before root-granular endpoint work.
+Next stage: Stage 5 - WPF Step 1 Progress Projection And Single ETA
+Last runner update: 2026-06-07 / Stage 4 completed; stopping at the planned workflow review gate before UI projection work.
 
 ## Review Stop Points
 
@@ -606,7 +606,7 @@ Runner completion/update:
 ### Stage 3 - Root-Granular Metadata Operations
 
 Stage type: Implementation
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -692,21 +692,56 @@ Completion criteria:
 
 Runner completion/update:
 - Completed on:
+  - 2026-06-07
 - Files changed:
+  - `src/AegisSync.Application/Services/RunPreparationDirector.cs`
+  - `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Endpoint/FileEndpointRunPreparationWorkerTests.cs`
 - Implementation summary:
+  - Metadata preparation requests are now emitted as one endpoint operation per enabled folder-pair side/root.
+  - Operation ids now include run id, phase, endpoint id, side, and a safe folder-pair token with a stable short hash so
+    diagnostics distinguish pairs and phases.
+  - Run-preparation progress tracking now keys live state by operation id and aggregates back to endpoint/side snapshots,
+    preserving existing UI-level endpoint rows while allowing partial completion for roots on the same endpoint side.
+  - Hash requests can be registered dynamically because they are constructed after metadata import.
+  - Existing manifest import remains keyed by `(folderPairId, side)`, preserving final plan ordering.
 - Tests added or updated:
+  - Updated the main director test to expect four metadata root operations plus the existing selective-hash operation.
+  - Added a director progress test proving one right-side root can complete and report a manifest while another right-side
+    root remains running.
+  - Updated Fast/Checksum request assertions to be root-granular.
+  - Added a file-worker test proving each published root work item preserves trust validation, folder-pair id, root path,
+    missing-as-empty behavior, and selective hash paths.
 - Verification run:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --no-restore --filter "FullyQualifiedName~FileEndpointRunPreparationWorkerTests" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `git diff --check`
 - Verification result:
+  - Application focused tests passed: 10 passed.
+  - Infrastructure focused tests passed: 7 passed. An initial parallel run hit a transient `obj` DLL file lock before test
+    execution; rerunning the same command by itself passed.
+  - Solution build passed with 0 warnings and 0 errors.
+  - `git diff --check` passed, with only LF-to-CRLF working-copy warnings.
 - Final user test instructions updated:
+  - No. Existing final instructions already cover root-granular advancement expectations; Stage 6 will refresh exact final
+    wording after pipeline/UI behavior is complete.
 - Deviations from plan:
+  - None.
 - New risks or assumptions:
+  - Progress remains aggregated by endpoint/side for UI compatibility in this stage; richer per-root/pair UI projection is
+    deferred to Stage 5 as allowed by the plan.
+  - Operation id folder-pair tokens are sanitized and suffixed with a stable hash to avoid collisions from unsafe or long
+    folder-pair ids.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - Stage 4 - Pair-Level Orchestrator Pipeline And Targeted Hash Dispatch.
 
 ### Stage 4 - Pair-Level Orchestrator Pipeline And Targeted Hash Dispatch
 
 Stage type: Implementation
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -818,16 +853,74 @@ Completion criteria:
 
 Runner completion/update:
 - Completed on:
+  - 2026-06-07
 - Files changed:
+  - `src/AegisSync.Application/Services/RunPreparationDirector.cs`
+  - `src/AegisSync.Application/Models/EndpointWorkContracts.cs`
+  - `src/AegisSync.Presentation/ViewModels/NewJobWizardViewModel.cs`
+  - `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+  - `src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml`
+  - `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
+  - `tests/AegisSync.Presentation.Tests/NewJobWizardViewModelTests.cs`
+  - `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
+  - `tests/AegisSync.Presentation.Tests/Fakes/FakeOrchestratorControlClient.cs`
 - Implementation summary:
+  - Replaced broad metadata/hash `Task.WhenAll` phase waits with an operation-completion loop.
+  - All metadata root operations are submitted immediately; as each operation completes, its manifest is imported and the
+    owning folder-pair state is updated.
+  - Fast pairs build their plan as soon as both metadata manifests are ready.
+  - Checksum pairs submit targeted per-pair hash requests as soon as both metadata manifests are ready, then build the
+    pair plan after required hash operations complete.
+  - Plans are stored by folder-pair id and returned in the original enabled folder-pair order even when pairs complete out
+    of order.
+  - `RunPreparationResultDto` now includes explicit per-folder-pair results. Successful pairs carry their plan; failed
+    pairs are returned as `SkippedFailed` with failure kind/message and no plan.
+  - Endpoint, manifest-import, and pair-planning failures now skip only the affected pair; unrelated successful pairs can
+    still reach plan review.
+  - WPF preparation/review state displays skipped-pair warnings and submits only successful plan artifacts, so skipped
+    roots do not contribute plan actions or submitted job actions.
+  - The prepare page surfaces skipped-pair warnings before the user proceeds to Plan review, including the failed pair
+    name and failure message.
+  - Outstanding endpoint operations are cancelled and observed if the whole preparation pipeline is cancelled.
 - Tests added or updated:
+  - Added a test proving a Fast pair plan can be written before unrelated metadata completes.
+  - Added a test proving a Checksum pair hash request is submitted before unrelated metadata completes.
+  - Added a test proving final `RunPreparationResultDto.Plans` remains in folder-pair order even when an unrelated pair
+    reaches planning first.
+  - Added director tests proving endpoint failures and invalid manifests produce `SkippedFailed` pair results while
+    returning successful plans for unaffected pairs.
+  - Added presentation tests proving skipped-pair warnings are shown, plan review remains available for successful pairs,
+    zero-action successful plans can still be reviewed when another pair failed, and submission uses only successful plan
+    artifacts.
+  - Existing director tests continue to cover targeted hash selection and cancellation.
+  - Hardened the director test doubles for concurrent request/manifest/plan observation.
 - Verification run:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~NextAsync_FromPairs_WithFailedPreparedPair" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~NewJobWizardViewModelTests|FullyQualifiedName~WizardStepViewModelsTests" -p:OutDir=C:\Tmp\AegisSyncPresentationTests\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `git diff --check`
 - Verification result:
+  - Director focused tests passed: 13 passed.
+  - Focused new Presentation test passed: 1 passed.
+  - Broader affected Presentation tests passed: 115 passed. An initial parallel run hit a transient `obj` DLL lock before
+    test execution; rerunning the same slice by itself with isolated output passed.
+  - Solution build passed with 0 warnings and 0 errors.
+  - `git diff --check` passed, with only LF-to-CRLF working-copy warnings.
 - Final user test instructions updated:
+  - No. Existing final instructions already mention early pair advancement; Stage 6 will refresh exact final wording after
+    UI projection is complete.
 - Deviations from plan:
+  - None. The result/UI contract was changed as needed; no backward-compatibility constraint is retained.
 - New risks or assumptions:
+  - The director now has more live tasks during preparation; cancellation cancels the linked pipeline token and then
+    observes outstanding tasks to avoid background work continuing silently.
+  - Failed pairs are deliberately excluded from `Plans`; downstream report/submission behavior therefore naturally ignores
+    skipped roots because there are no actions for them.
 - New open questions:
+  - None.
 - Next recommended stage:
+  - Stage 5 - WPF Step 1 Progress Projection And Single ETA, after Stage 4 review approval.
 
 ### Stage 5 - WPF Step 1 Progress Projection And Single ETA
 
@@ -1085,3 +1178,8 @@ Update after implementation:
 - 2026-06-07: Created plan.
 - 2026-06-07: Completed Stage 1 and stopped at the planned review gate before endpoint volume scheduling work.
 - 2026-06-07: Completed Stage 2 and stopped at the planned review gate before root-granular metadata operations.
+- 2026-06-07: Completed Stage 3 and continued automatically to pair-level orchestrator pipelining.
+- 2026-06-07: Completed Stage 4 and stopped at the planned workflow review gate before UI projection work.
+- 2026-06-07: Revised Stage 4 after review to add explicit skipped-failed pair results and allow plan review/submission
+  for successful pairs only.
+- 2026-06-07: Tightened Stage 4 prepare-page warning copy so skipped-pair failures are explicit before Plan review.

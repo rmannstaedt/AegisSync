@@ -117,7 +117,18 @@ public sealed record RunPreparationFolderPairDto(
 public sealed record RunPreparationResultDto(
     IReadOnlyList<PlanResultDto> Plans,
     PreflightResultDto Preflight,
-    RunPreparationSnapshotDto Snapshot);
+    RunPreparationSnapshotDto Snapshot,
+    IReadOnlyList<RunPreparationPairResultDto> PairResults);
+
+public sealed record RunPreparationPairResultDto(
+    string FolderPairId,
+    string DisplayName,
+    string LeftRoot,
+    string RightRoot,
+    string Status,
+    PlanResultDto? Plan,
+    string? FailureKind = null,
+    string? FailureMessage = null);
 
 public sealed record RunPreparationSnapshotDto(
     string RunId,

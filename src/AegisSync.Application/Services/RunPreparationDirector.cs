@@ -68,89 +68,182 @@ public sealed class RunPreparationDirector
                 BytesHashed: 0,
                 Endpoints: []);
             progress?.Report(blocked);
-            return new RunPreparationResultDto([], preflight, blocked);
+            return new RunPreparationResultDto([], preflight, blocked, []);
         }
 
         var scratch = workspace.ResolveScratchFolder();
         _fileSystem.EnsureDirectory(scratch);
 
-        var endpointRequests = BuildEndpointRequests(runId, "metadata", pairs, scratch, hash: false);
+        var endpointRequests = BuildMetadataEndpointRequests(runId, "metadata", pairs, scratch);
         var snapshot = new SnapshotTracker(runId, pairs.Length, _clock.UtcNow, endpointRequests);
         progress?.Report(snapshot.Build("Running"));
 
-        EndpointPreparationResult[] endpointResults;
+        var imports = new Dictionary<ManifestKey, EndpointManifestImportResult>();
+        var plansByPairId = new Dictionary<string, PlanResultDto>(StringComparer.Ordinal);
+        var pairStates = pairs.ToDictionary(
+            pair => pair.Id,
+            pair => new PairPreparationState(pair),
+            StringComparer.Ordinal);
+        using var pipelineCancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var pipelineToken = pipelineCancellation.Token;
+        var active = new List<Task<PipelineOperationResult>>();
+
+        void Submit(EndpointRunPreparationRequest endpointRequest)
+        {
+            var task = RunPipelineOperationAsync(endpointRequest, snapshot, progress, pipelineToken);
+            active.Add(task);
+        }
+
+        async Task BuildPlanForPairAsync(PairPreparationState state)
+        {
+            if (state.PlanBuilt || state.HasFailed)
+                return;
+
+            try
+            {
+                plansByPairId[state.Pair.Id] = await BuildPlanAsync(state.Pair, imports, workspace, pipelineToken);
+                state.PlanBuilt = true;
+                snapshot.IncrementPlansPrepared();
+                progress?.Report(snapshot.Build("Planning"));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                state.MarkFailed(new EndpointFailureClassification(
+                    EndpointFailureKind.InvalidOrUntrustedResponse,
+                    $"Folder pair '{state.Pair.Id}' could not be planned: {ex.Message}"));
+            }
+        }
+
+        async Task HandlePairReadinessAsync(PairPreparationState state)
+        {
+            if (!state.MetadataReady || state.PlanBuilt || state.HasFailed)
+                return;
+
+            if (state.Pair.CompareMode == CompareMode.Fast)
+            {
+                await BuildPlanForPairAsync(state);
+                return;
+            }
+
+            if (!state.HashSubmitted)
+            {
+                state.HashSubmitted = true;
+                var hashRequests = await BuildSelectiveHashRequestsAsync(
+                    runId,
+                    [state.Pair],
+                    scratch,
+                    imports,
+                    pipelineToken);
+                state.PendingHashOperations = hashRequests.Count;
+                foreach (var hashRequest in hashRequests)
+                    Submit(hashRequest);
+            }
+
+            if (state.PendingHashOperations == 0)
+                await BuildPlanForPairAsync(state);
+        }
+
+        foreach (var endpointRequest in endpointRequests)
+            Submit(endpointRequest);
+
         try
         {
-            endpointResults = await Task.WhenAll(endpointRequests.Select(endpointRequest =>
-                RunEndpointPreparationAsync(endpointRequest, snapshot, progress, cancellationToken)));
+            while (active.Count > 0)
+            {
+                var completedTask = await Task.WhenAny(active);
+                active.Remove(completedTask);
+                var operation = await completedTask;
+                var state = PairStateForRequest(pairStates, operation.Request);
+                if (state.HasFailed)
+                    continue;
+
+                if (operation.Failure is not null)
+                {
+                    state.MarkFailed(operation.Failure);
+                    continue;
+                }
+
+                var endpointResult = operation.Result!;
+                var isContentHashRequest = IsContentHashRequest(operation.Request);
+                Dictionary<ManifestKey, EndpointManifestImportResult> imported;
+                try
+                {
+                    imported = await ImportEndpointManifestsAsync([endpointResult], pipelineToken);
+                }
+                catch (RunPreparationException ex)
+                {
+                    state.MarkFailed(ex.Failure);
+                    continue;
+                }
+
+                foreach (var (key, value) in imported)
+                {
+                    imports[key] = value;
+                    state = pairStates[value.FolderPairId];
+                    if (state.HasFailed)
+                        continue;
+
+                    if (isContentHashRequest)
+                    {
+                        state.PendingHashOperations--;
+                    }
+                    else
+                    {
+                        state.MarkMetadataReady(value.Side);
+                    }
+
+                    await HandlePairReadinessAsync(state);
+                }
+            }
         }
         catch (RunPreparationException)
         {
+            await pipelineCancellation.CancelAsync();
+            await ObserveOutstandingAsync(active);
             throw;
         }
         catch (OperationCanceledException)
         {
+            await pipelineCancellation.CancelAsync();
+            await ObserveOutstandingAsync(active);
             throw;
         }
         catch (Exception ex)
         {
+            await pipelineCancellation.CancelAsync();
+            await ObserveOutstandingAsync(active);
             throw new RunPreparationException(
                 new EndpointFailureClassification(
                     EndpointFailureKind.EndpointReturnedError,
-                    $"Endpoint preparation failed: {ex.Message}"),
+                    $"Endpoint preparation pipeline failed: {ex.Message}"),
                 ex);
         }
 
-        var imports = await ImportEndpointManifestsAsync(endpointResults, cancellationToken);
-        var hashRequests = await BuildSelectiveHashRequestsAsync(runId, pairs, scratch, imports, cancellationToken);
-        if (hashRequests.Count > 0)
-        {
-            EndpointPreparationResult[] hashResults;
-            try
-            {
-                hashResults = await Task.WhenAll(hashRequests.Select(endpointRequest =>
-                    RunEndpointPreparationAsync(endpointRequest, snapshot, progress, cancellationToken)));
-            }
-            catch (RunPreparationException)
-            {
-                throw;
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new RunPreparationException(
-                    new EndpointFailureClassification(
-                        EndpointFailureKind.EndpointReturnedError,
-                        $"Endpoint selective hashing failed: {ex.Message}"),
-                    ex);
-            }
+        var pairResults = BuildPairResults(pairs, pairStates, plansByPairId);
+        var plans = pairResults
+            .Where(result => result.Plan is not null)
+            .Select(result => result.Plan!)
+            .ToArray();
+        var finalStatus = pairResults.Any(result => string.Equals(
+            result.Status,
+            "SkippedFailed",
+            StringComparison.Ordinal))
+            ? "SucceededWithSkippedPairs"
+            : "Succeeded";
 
-            var hashImports = await ImportEndpointManifestsAsync(hashResults, cancellationToken);
-            foreach (var (key, value) in hashImports)
-                imports[key] = value;
-        }
-
-        var plans = await BuildPlansAsync(pairs, imports, workspace, cancellationToken);
-        foreach (var plan in plans)
-        {
-            snapshot.IncrementPlansPrepared();
-            progress?.Report(snapshot.Build("Planning"));
-        }
-
-        var completed = snapshot.Build("Succeeded");
+        var completed = snapshot.Build(finalStatus);
         progress?.Report(completed);
-        return new RunPreparationResultDto(plans, preflight, completed);
+        return new RunPreparationResultDto(plans, preflight, completed, pairResults);
     }
 
     private async Task<EndpointPreparationResult> RunEndpointPreparationAsync(
         EndpointRunPreparationRequest request,
         SnapshotTracker snapshot,
         IProgress<RunPreparationSnapshotDto>? progress,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool reportOperationFailureAsGlobal = true)
     {
+        snapshot.Register(request, _clock.UtcNow);
         var isContentHashRequest = IsContentHashRequest(request);
         var endpointProgress = new ActionProgress<EndpointPreparationProgress>(value =>
         {
@@ -168,8 +261,8 @@ public sealed class RunPreparationDirector
         }
         catch (RunPreparationException ex)
         {
-            snapshot.Fail(request.EndpointId, request.Side, ex.Failure);
-            progress?.Report(snapshot.Build("Failed", ex.Message));
+            snapshot.Fail(request.OperationId, request.EndpointId, request.Side, ex.Failure);
+            progress?.Report(snapshot.Build(reportOperationFailureAsGlobal ? "Failed" : "Running", ex.Message));
             throw;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -177,8 +270,8 @@ public sealed class RunPreparationDirector
             var failure = new EndpointFailureClassification(
                 EndpointFailureKind.EndpointReturnedError,
                 $"Endpoint '{request.EndpointId.Value}' returned an error: {ex.Message}");
-            snapshot.Fail(request.EndpointId, request.Side, failure);
-            progress?.Report(snapshot.Build("Failed", failure.Message));
+            snapshot.Fail(request.OperationId, request.EndpointId, request.Side, failure);
+            progress?.Report(snapshot.Build(reportOperationFailureAsGlobal ? "Failed" : "Running", failure.Message));
             throw new RunPreparationException(failure, ex);
         }
 
@@ -187,14 +280,36 @@ public sealed class RunPreparationDirector
             var failure = result.Failure ?? new EndpointFailureClassification(
                 EndpointFailureKind.EndpointReturnedError,
                 $"Endpoint '{request.EndpointId.Value}' did not complete preparation.");
-            snapshot.Fail(request.EndpointId, request.Side, failure);
-            progress?.Report(snapshot.Build("Failed", failure.Message));
+            snapshot.Fail(request.OperationId, request.EndpointId, request.Side, failure);
+            progress?.Report(snapshot.Build(reportOperationFailureAsGlobal ? "Failed" : "Running", failure.Message));
             throw new RunPreparationException(failure);
         }
 
         snapshot.Succeed(result, isContentHashRequest);
         progress?.Report(snapshot.Build("Running"));
         return result;
+    }
+
+    private async Task<PipelineOperationResult> RunPipelineOperationAsync(
+        EndpointRunPreparationRequest request,
+        SnapshotTracker snapshot,
+        IProgress<RunPreparationSnapshotDto>? progress,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await RunEndpointPreparationAsync(
+                request,
+                snapshot,
+                progress,
+                cancellationToken,
+                reportOperationFailureAsGlobal: false);
+            return new PipelineOperationResult(request, result, Failure: null);
+        }
+        catch (RunPreparationException ex)
+        {
+            return new PipelineOperationResult(request, Result: null, ex.Failure);
+        }
     }
 
     private async Task<Dictionary<ManifestKey, EndpointManifestImportResult>> ImportEndpointManifestsAsync(
@@ -236,21 +351,103 @@ public sealed class RunPreparationDirector
         var plans = new List<PlanResultDto>(pairs.Count);
         foreach (var pair in pairs)
         {
-            var left = RequireImport(imports, pair.Id, EndpointSide.Left);
-            var right = RequireImport(imports, pair.Id, EndpointSide.Right);
-            var plan = await _wizardEngine.PlanAsync(
-                new PlanRequestDto(
-                    left.ImportedManifestPath,
-                    right.ImportedManifestPath,
-                    pair.SyncMode.ToString(),
-                    pair.CompareMode.ToString()),
-                workspace,
-                cancellationToken);
-            plans.Add(plan);
+            plans.Add(await BuildPlanAsync(pair, imports, workspace, cancellationToken));
         }
 
         return plans;
     }
+
+    private async Task<PlanResultDto> BuildPlanAsync(
+        FolderPair pair,
+        IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports,
+        WizardWorkspaceOptions workspace,
+        CancellationToken cancellationToken)
+    {
+        var left = RequireImport(imports, pair.Id, EndpointSide.Left);
+        var right = RequireImport(imports, pair.Id, EndpointSide.Right);
+        return await _wizardEngine.PlanAsync(
+            new PlanRequestDto(
+                left.ImportedManifestPath,
+                right.ImportedManifestPath,
+                pair.SyncMode.ToString(),
+                pair.CompareMode.ToString()),
+            workspace,
+            cancellationToken);
+    }
+
+    private static async Task ObserveOutstandingAsync(IEnumerable<Task<PipelineOperationResult>> active)
+    {
+        foreach (var task in active.ToArray())
+        {
+            try
+            {
+                await task;
+            }
+            catch
+            {
+                // The original failure/cancellation is reported by the caller.
+            }
+        }
+    }
+
+    private static PairPreparationState PairStateForRequest(
+        IReadOnlyDictionary<string, PairPreparationState> pairStates,
+        EndpointRunPreparationRequest request)
+    {
+        var root = AssertSingleRoot(request);
+        return pairStates[root.FolderPairId];
+    }
+
+    private static EndpointPreparationRoot AssertSingleRoot(EndpointRunPreparationRequest request)
+    {
+        if (request.Roots.Count == 1)
+            return request.Roots[0];
+
+        throw new RunPreparationException(
+            new EndpointFailureClassification(
+                EndpointFailureKind.InvalidOrUntrustedResponse,
+                $"Endpoint preparation operation '{request.OperationId.Value}' was expected to target exactly one folder-pair root."));
+    }
+
+    private static IReadOnlyList<RunPreparationPairResultDto> BuildPairResults(
+        IReadOnlyList<FolderPair> pairs,
+        IReadOnlyDictionary<string, PairPreparationState> pairStates,
+        IReadOnlyDictionary<string, PlanResultDto> plansByPairId)
+    {
+        return pairs.Select(pair =>
+        {
+            var state = pairStates[pair.Id];
+            if (plansByPairId.TryGetValue(pair.Id, out var plan))
+                return PairPlanned(pair, plan);
+
+            var failure = state.Failure ?? new EndpointFailureClassification(
+                EndpointFailureKind.EndpointReturnedError,
+                $"Folder pair '{pair.Id}' did not produce a review plan.");
+            return PairSkippedFailed(pair, failure);
+        }).ToArray();
+    }
+
+    private static RunPreparationPairResultDto PairPlanned(FolderPair pair, PlanResultDto plan) =>
+        new(
+            pair.Id,
+            pair.DisplayName,
+            pair.LeftPath,
+            pair.RightPath,
+            "Planned",
+            plan);
+
+    private static RunPreparationPairResultDto PairSkippedFailed(
+        FolderPair pair,
+        EndpointFailureClassification failure) =>
+        new(
+            pair.Id,
+            pair.DisplayName,
+            pair.LeftPath,
+            pair.RightPath,
+            "SkippedFailed",
+            Plan: null,
+            failure.Kind.ToString(),
+            failure.Message);
 
     private async Task<IReadOnlyList<EndpointRunPreparationRequest>> BuildSelectiveHashRequestsAsync(
         string runId,
@@ -399,6 +596,29 @@ public sealed class RunPreparationDirector
         return BuildEndpointRequests(runId, phase, roots, scratch, hash);
     }
 
+    private IReadOnlyList<EndpointRunPreparationRequest> BuildMetadataEndpointRequests(
+        string runId,
+        string phase,
+        IReadOnlyList<FolderPair> pairs,
+        string scratch)
+    {
+        return pairs
+            .SelectMany(pair => new[]
+            {
+                new EndpointHashRootSelection(pair, EndpointSide.Left, null),
+                new EndpointHashRootSelection(pair, EndpointSide.Right, null)
+            })
+            .Select(root => BuildEndpointRequest(
+                runId,
+                phase,
+                EndpointIdForRoot(root),
+                root.Side,
+                [root],
+                scratch,
+                hash: false))
+            .ToArray();
+    }
+
     private IReadOnlyList<EndpointRunPreparationRequest> BuildEndpointRequests(
         string runId,
         string phase,
@@ -409,12 +629,12 @@ public sealed class RunPreparationDirector
         var leftGroups = roots
             .Where(root => root.Side == EndpointSide.Left)
             .GroupBy(
-            root => string.IsNullOrWhiteSpace(root.Pair.LeftEndpointId) ? DefaultLeftEndpointId : root.Pair.LeftEndpointId!,
+            root => EndpointIdForRoot(root),
             StringComparer.Ordinal);
         var rightGroups = roots
             .Where(root => root.Side == EndpointSide.Right)
             .GroupBy(
-            root => string.IsNullOrWhiteSpace(root.Pair.RightEndpointId) ? DefaultRightEndpointId : root.Pair.RightEndpointId!,
+            root => EndpointIdForRoot(root),
             StringComparer.Ordinal);
 
         return leftGroups
@@ -432,10 +652,15 @@ public sealed class RunPreparationDirector
         string scratch,
         bool hash)
     {
+        var selectedRoots = rootsToPrepare.ToArray();
+        var sideToken = side.ToString().ToLowerInvariant();
+        var rootToken = selectedRoots.Length == 1
+            ? OperationToken(selectedRoots[0].Pair.Id)
+            : $"roots-{selectedRoots.Length}-{StableTokenHash(string.Join("|", selectedRoots.Select(root => root.Pair.Id)))}";
         var operationId = EndpointOperationId.Parse(
-            $"prep-{runId}-{phase}-{endpointId}-{side.ToString().ToLowerInvariant()}");
+            $"prep-{runId}-{phase}-{endpointId}-{sideToken}-{rootToken}");
         var identity = EndpointIdentity.Parse(endpointId);
-        var roots = rootsToPrepare
+        var roots = selectedRoots
             .Select(root => new EndpointPreparationRoot(
                 root.Pair.Id,
                 side == EndpointSide.Left ? root.Pair.LeftPath : root.Pair.RightPath,
@@ -450,6 +675,13 @@ public sealed class RunPreparationDirector
             side,
             roots,
             Hash: hash);
+    }
+
+    private static string EndpointIdForRoot(EndpointHashRootSelection root)
+    {
+        return root.Side == EndpointSide.Left
+            ? string.IsNullOrWhiteSpace(root.Pair.LeftEndpointId) ? DefaultLeftEndpointId : root.Pair.LeftEndpointId!
+            : string.IsNullOrWhiteSpace(root.Pair.RightEndpointId) ? DefaultRightEndpointId : root.Pair.RightEndpointId!;
     }
 
     private string BuildEndpointManifestPath(
@@ -505,6 +737,37 @@ public sealed class RunPreparationDirector
         return safe.Length <= 48 ? safe : safe[..48];
     }
 
+    private static string OperationToken(string value)
+    {
+        var source = string.IsNullOrWhiteSpace(value) ? "item" : value.Trim();
+        var chars = source
+            .Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' ? ch : '_')
+            .ToArray();
+        var token = new string(chars).Trim('_');
+        if (string.IsNullOrWhiteSpace(token) || token is "." or "..")
+            token = "item";
+
+        if (token.Length > 40)
+            token = token[..40];
+
+        return $"{token}-{StableTokenHash(source)}";
+    }
+
+    private static string StableTokenHash(string value)
+    {
+        unchecked
+        {
+            var hash = 2166136261u;
+            foreach (var ch in value)
+            {
+                hash ^= ch;
+                hash *= 16777619u;
+            }
+
+            return hash.ToString("x8");
+        }
+    }
+
     private static bool IsContentHashRequest(EndpointRunPreparationRequest request) =>
         request.Hash || request.Roots.Any(root => root.HashRelativePaths is { Count: > 0 });
 
@@ -519,9 +782,40 @@ public sealed class RunPreparationDirector
         IReadOnlyList<string> Left,
         IReadOnlyList<string> Right);
 
+    private sealed record PipelineOperationResult(
+        EndpointRunPreparationRequest Request,
+        EndpointPreparationResult? Result,
+        EndpointFailureClassification? Failure);
+
     private sealed class ActionProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
+    }
+
+    private sealed class PairPreparationState(FolderPair pair)
+    {
+        public FolderPair Pair { get; } = pair;
+        public bool LeftMetadataReady { get; private set; }
+        public bool RightMetadataReady { get; private set; }
+        public bool MetadataReady => LeftMetadataReady && RightMetadataReady;
+        public bool HashSubmitted { get; set; }
+        public int PendingHashOperations { get; set; }
+        public bool PlanBuilt { get; set; }
+        public EndpointFailureClassification? Failure { get; private set; }
+        public bool HasFailed => Failure is not null;
+
+        public void MarkMetadataReady(EndpointSide side)
+        {
+            if (side == EndpointSide.Left)
+                LeftMetadataReady = true;
+            else
+                RightMetadataReady = true;
+        }
+
+        public void MarkFailed(EndpointFailureClassification failure)
+        {
+            Failure ??= failure;
+        }
     }
 
     private sealed class SnapshotTracker
@@ -529,7 +823,7 @@ public sealed class RunPreparationDirector
         private readonly object _gate = new();
         private readonly string _runId;
         private readonly int _totalPairs;
-        private readonly Dictionary<string, EndpointTracker> _endpoints;
+        private readonly Dictionary<string, EndpointTracker> _operations;
         private int _plansPrepared;
 
         public SnapshotTracker(
@@ -540,74 +834,56 @@ public sealed class RunPreparationDirector
         {
             _runId = runId;
             _totalPairs = totalPairs;
-            _endpoints = requests.ToDictionary(
-                EndpointKey,
-                request => new EndpointTracker(
-                    request.EndpointId.Value,
+            _operations = new Dictionary<string, EndpointTracker>(StringComparer.Ordinal);
+            foreach (var request in requests)
+                Register(request, now);
+        }
+
+        public void Register(EndpointRunPreparationRequest request, DateTimeOffset now)
+        {
+            lock (_gate)
+            {
+                var key = OperationKey(request.OperationId);
+                if (_operations.ContainsKey(key))
+                    return;
+
+                _operations[key] = NewTracker(
+                    request.OperationId.Value,
+                    request.EndpointId,
                     request.Side,
-                    EndpointOperationStatus.Queued,
                     request.Roots.Count,
-                    ManifestCount: 0,
-                    FilesDiscovered: 0,
-                    FilesHashed: 0,
-                    BytesHashed: 0,
-                    BytesDiscovered: null,
-                    MetadataFilesScanned: 0,
-                    MetadataBytesScanned: 0,
-                    MetadataFilesExpected: null,
-                    MetadataBytesExpected: null,
-                    ContentFilesHashed: 0,
-                    ContentBytesHashed: 0,
-                    ContentBytesExpected: null,
-                    UpdatedAt: now,
-                    Failure: null),
-                StringComparer.Ordinal);
+                    now);
+            }
         }
 
         public void Update(EndpointPreparationProgress progress, bool isContentHashRequest)
         {
             lock (_gate)
             {
-                var key = EndpointKey(progress.EndpointId, progress.Side);
-                var existing = _endpoints.TryGetValue(key, out var current)
+                var key = OperationKey(progress.OperationId);
+                var existing = _operations.TryGetValue(key, out var current)
                     ? current
-                    : new EndpointTracker(
-                        progress.EndpointId.Value,
+                    : NewTracker(
+                        progress.OperationId.Value,
+                        progress.EndpointId,
                         progress.Side,
-                        EndpointOperationStatus.Queued,
-                        RootCount: 0,
-                        ManifestCount: 0,
-                        FilesDiscovered: 0,
-                        FilesHashed: 0,
-                        BytesHashed: 0,
-                        BytesDiscovered: null,
-                        MetadataFilesScanned: 0,
-                        MetadataBytesScanned: 0,
-                        MetadataFilesExpected: null,
-                        MetadataBytesExpected: null,
-                        ContentFilesHashed: 0,
-                        ContentBytesHashed: 0,
-                        ContentBytesExpected: null,
-                        UpdatedAt: progress.UpdatedAt,
-                        Failure: null);
+                        rootCount: 0,
+                        progress.UpdatedAt);
                 var metadataBytesScanned = progress.BytesDiscovered ?? progress.BytesHashed;
                 var metadataBytesExpected = metadataBytesScanned > 0 ? metadataBytesScanned : (long?)null;
                 var contentBytesExpected = progress.BytesDiscovered ?? (progress.BytesHashed > 0 ? progress.BytesHashed : (long?)null);
 
-                _endpoints[key] = new EndpointTracker(
+                _operations[key] = new EndpointTracker(
+                    progress.OperationId.Value,
                     progress.EndpointId.Value,
                     progress.Side,
                     progress.Status,
                     existing.RootCount,
                     existing.ManifestCount,
-                    isContentHashRequest
-                        ? (existing.FilesDiscovered > 0 ? existing.FilesDiscovered : progress.FilesDiscovered)
-                        : progress.FilesDiscovered,
+                    isContentHashRequest ? existing.FilesDiscovered : progress.FilesDiscovered,
                     isContentHashRequest ? progress.FilesHashed : existing.ContentFilesHashed,
                     isContentHashRequest ? progress.BytesHashed : existing.ContentBytesHashed,
-                    isContentHashRequest
-                        ? existing.BytesDiscovered ?? progress.BytesDiscovered
-                        : progress.BytesDiscovered,
+                    isContentHashRequest ? existing.BytesDiscovered : progress.BytesDiscovered,
                     isContentHashRequest ? existing.MetadataFilesScanned : progress.FilesDiscovered,
                     isContentHashRequest ? existing.MetadataBytesScanned : metadataBytesScanned,
                     isContentHashRequest
@@ -630,18 +906,27 @@ public sealed class RunPreparationDirector
         {
             lock (_gate)
             {
-                var key = EndpointKey(result.EndpointId, result.Side);
-                var existing = _endpoints[key];
+                var key = OperationKey(result.OperationId);
+                var existing = _operations.TryGetValue(key, out var current)
+                    ? current
+                    : NewTracker(
+                        result.OperationId.Value,
+                        result.EndpointId,
+                        result.Side,
+                        result.Manifests.Count,
+                        result.Manifests.Count == 0
+                            ? DateTimeOffset.UtcNow
+                            : result.Manifests.Max(manifest => manifest.CompletedAt));
                 var files = result.Manifests.Sum(manifest => manifest.FileCount);
                 var bytes = result.Manifests.Sum(manifest => manifest.TotalBytes);
-                _endpoints[key] = existing with
+                _operations[key] = existing with
                 {
                     Status = EndpointOperationStatus.Succeeded,
                     ManifestCount = result.Manifests.Count,
                     FilesDiscovered = isContentHashRequest ? existing.FilesDiscovered : files,
                     FilesHashed = isContentHashRequest ? files : existing.ContentFilesHashed,
                     BytesHashed = isContentHashRequest ? bytes : existing.ContentBytesHashed,
-                    BytesDiscovered = isContentHashRequest ? existing.BytesDiscovered ?? bytes : bytes,
+                    BytesDiscovered = isContentHashRequest ? existing.BytesDiscovered : bytes,
                     MetadataFilesScanned = isContentHashRequest ? existing.MetadataFilesScanned : files,
                     MetadataBytesScanned = isContentHashRequest ? existing.MetadataBytesScanned : bytes,
                     MetadataFilesExpected = isContentHashRequest ? existing.MetadataFilesExpected : files,
@@ -658,15 +943,23 @@ public sealed class RunPreparationDirector
         }
 
         public void Fail(
+            EndpointOperationId operationId,
             EndpointIdentity endpointId,
             EndpointSide side,
             EndpointFailureClassification failure)
         {
             lock (_gate)
             {
-                var key = EndpointKey(endpointId, side);
-                var existing = _endpoints[key];
-                _endpoints[key] = existing with
+                var key = OperationKey(operationId);
+                var existing = _operations.TryGetValue(key, out var current)
+                    ? current
+                    : NewTracker(
+                        operationId.Value,
+                        endpointId,
+                        side,
+                        rootCount: 0,
+                        DateTimeOffset.UtcNow);
+                _operations[key] = existing with
                 {
                     Status = EndpointOperationStatus.Failed,
                     Failure = failure
@@ -686,28 +979,11 @@ public sealed class RunPreparationDirector
         {
             lock (_gate)
             {
-                var endpoints = _endpoints.Values
+                var endpoints = _operations.Values
+                    .GroupBy(endpoint => EndpointKey(endpoint.EndpointId, endpoint.Side), StringComparer.Ordinal)
+                    .Select(AggregateEndpoint)
                     .OrderBy(endpoint => endpoint.Side)
                     .ThenBy(endpoint => endpoint.EndpointId, StringComparer.Ordinal)
-                    .Select(endpoint => new RunPreparationEndpointSnapshotDto(
-                        endpoint.EndpointId,
-                        endpoint.Side.ToString(),
-                        endpoint.Status.ToString(),
-                        endpoint.RootCount,
-                        endpoint.ManifestCount,
-                        endpoint.FilesDiscovered,
-                        endpoint.FilesHashed,
-                        endpoint.BytesHashed,
-                        endpoint.Failure?.Kind.ToString(),
-                        endpoint.Failure?.Message,
-                        endpoint.BytesDiscovered,
-                        endpoint.MetadataFilesScanned,
-                        endpoint.MetadataBytesScanned,
-                        endpoint.MetadataFilesExpected,
-                        endpoint.MetadataBytesExpected,
-                        endpoint.ContentFilesHashed,
-                        endpoint.ContentBytesHashed,
-                        endpoint.ContentBytesExpected))
                     .ToArray();
 
                 return new RunPreparationSnapshotDto(
@@ -748,14 +1024,88 @@ public sealed class RunPreparationDirector
             return hasValue ? sum : null;
         }
 
-        private static string EndpointKey(EndpointRunPreparationRequest request) =>
-            EndpointKey(request.EndpointId, request.Side);
+        private static EndpointTracker NewTracker(
+            string operationId,
+            EndpointIdentity endpointId,
+            EndpointSide side,
+            int rootCount,
+            DateTimeOffset updatedAt) =>
+            new(
+                operationId,
+                endpointId.Value,
+                side,
+                EndpointOperationStatus.Queued,
+                rootCount,
+                ManifestCount: 0,
+                FilesDiscovered: 0,
+                FilesHashed: 0,
+                BytesHashed: 0,
+                BytesDiscovered: null,
+                MetadataFilesScanned: 0,
+                MetadataBytesScanned: 0,
+                MetadataFilesExpected: null,
+                MetadataBytesExpected: null,
+                ContentFilesHashed: 0,
+                ContentBytesHashed: 0,
+                ContentBytesExpected: null,
+                UpdatedAt: updatedAt,
+                Failure: null);
 
-        private static string EndpointKey(EndpointIdentity endpointId, EndpointSide side) =>
-            $"{endpointId.Value}\u001F{side}";
+        private static RunPreparationEndpointSnapshotDto AggregateEndpoint(IEnumerable<EndpointTracker> trackers)
+        {
+            var operations = trackers.ToArray();
+            var first = operations[0];
+            var metadataBytesExpected = SumKnown(operations.Select(operation => operation.MetadataBytesExpected));
+            var metadataBytesScanned = operations.Sum(operation => operation.MetadataBytesScanned);
+            var bytesDiscovered = metadataBytesExpected ?? (metadataBytesScanned > 0 ? metadataBytesScanned : (long?)null);
+            var failure = operations.FirstOrDefault(operation => operation.Failure is not null)?.Failure;
+
+            return new RunPreparationEndpointSnapshotDto(
+                first.EndpointId,
+                first.Side.ToString(),
+                AggregateStatus(operations).ToString(),
+                operations.Sum(operation => operation.RootCount),
+                operations.Sum(operation => operation.ManifestCount),
+                operations.Sum(operation => operation.FilesDiscovered),
+                operations.Sum(operation => operation.FilesHashed),
+                operations.Sum(operation => operation.BytesHashed),
+                failure?.Kind.ToString(),
+                failure?.Message,
+                bytesDiscovered,
+                operations.Sum(operation => operation.MetadataFilesScanned),
+                metadataBytesScanned,
+                SumKnown(operations.Select(operation => operation.MetadataFilesExpected)),
+                metadataBytesExpected,
+                operations.Sum(operation => operation.ContentFilesHashed),
+                operations.Sum(operation => operation.ContentBytesHashed),
+                SumKnown(operations.Select(operation => operation.ContentBytesExpected)));
+        }
+
+        private static EndpointOperationStatus AggregateStatus(IReadOnlyList<EndpointTracker> operations)
+        {
+            if (operations.Any(operation => operation.Status == EndpointOperationStatus.Failed))
+                return EndpointOperationStatus.Failed;
+            if (operations.Any(operation => operation.Status == EndpointOperationStatus.Rejected))
+                return EndpointOperationStatus.Rejected;
+            if (operations.Any(operation => operation.Status == EndpointOperationStatus.Cancelled))
+                return EndpointOperationStatus.Cancelled;
+            if (operations.Any(operation => operation.Status == EndpointOperationStatus.Running))
+                return EndpointOperationStatus.Running;
+            if (operations.Any(operation => operation.Status == EndpointOperationStatus.Queued))
+                return EndpointOperationStatus.Queued;
+
+            return EndpointOperationStatus.Succeeded;
+        }
+
+        private static string OperationKey(EndpointOperationId operationId) =>
+            operationId.Value;
+
+        private static string EndpointKey(string endpointId, EndpointSide side) =>
+            $"{endpointId}\u001F{side}";
     }
 
     private sealed record EndpointTracker(
+        string OperationId,
         string EndpointId,
         EndpointSide Side,
         EndpointOperationStatus Status,

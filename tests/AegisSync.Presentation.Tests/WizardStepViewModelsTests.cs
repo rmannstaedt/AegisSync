@@ -1294,7 +1294,16 @@ public sealed class WizardStepViewModelsTests
                         1,
                         1,
                         10,
-                        []));
+                        []),
+                    [
+                        new RunPreparationPairResultDto(
+                            request.FolderPairs[0].Id,
+                            request.FolderPairs[0].DisplayName,
+                            request.FolderPairs[0].LeftPath,
+                            request.FolderPairs[0].RightPath,
+                            "Planned",
+                            plan)
+                    ]);
             }
         };
         var vm = new CompareStepViewModel(client);

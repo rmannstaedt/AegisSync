@@ -311,6 +311,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
 
         var issues = new List<PreflightIssueDto>();
         var plans = new List<PlanResultDto>();
+        var pairResults = new List<RunPreparationPairResultDto>();
         foreach (var pair in request.FolderPairs.Where(p => p.IsEnabled))
         {
             var preflightRequest = new PreflightRequestDto(
@@ -348,6 +349,13 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
                     Actions: []);
                 PlansByPath[plan.PlanPath] = plan;
                 plans.Add(plan);
+                pairResults.Add(new RunPreparationPairResultDto(
+                    pair.Id,
+                    pair.DisplayName,
+                    pair.LeftPath,
+                    pair.RightPath,
+                    "Planned",
+                    plan));
             }
         }
 
@@ -385,7 +393,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return Task.FromResult(new RunPreparationResultDto(
             plans,
             new PreflightResultDto(issues),
-            snapshot));
+            snapshot,
+            pairResults));
     }
 
     public Task<PreflightResultDto> CheckDestinationSpaceAsync(

@@ -656,6 +656,7 @@ public partial class CompareStepViewModel : ObservableObject
             {
                 "PreflightBlocked" => "Preflight blocked preparation.",
                 "Failed" => "Preparation failed.",
+                "SucceededWithSkippedPairs" => "Preparation complete with skipped folder pairs.",
                 _ => "Preparation complete."
             };
             return result;
@@ -1552,6 +1553,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
     private string? _safetyWarningText;
 
     [ObservableProperty]
+    private string? _preparationWarningText;
+
+    [ObservableProperty]
     private string? _executionBlockText;
 
     [ObservableProperty]
@@ -1601,6 +1605,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = "All";
         ReasonFilter = "All";
         SafetyWarningText = PlanReviewSafetyWarningProjector.Project(sources, _safetyGuard);
+        PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
         _approvalRevision = 0;
@@ -1624,6 +1629,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = null;
         ReasonFilter = null;
         SafetyWarningText = null;
+        PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
         _approvalRevision = 0;
@@ -1655,6 +1661,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public bool HasNoActions => HasPlan && Actions.Count == 0;
     public bool CanAdvance => HasPlan && !HasExecutionBlock && !IsCheckingExecutionSafety;
     public bool HasSafetyWarning => !string.IsNullOrWhiteSpace(SafetyWarningText);
+    public bool HasPreparationWarning => !string.IsNullOrWhiteSpace(PreparationWarningText);
     public bool HasExecutionBlock => !string.IsNullOrWhiteSpace(ExecutionBlockText);
     public int ApprovalRevision => _approvalRevision;
     public string PlanPath => Review.PlanPathDisplay;
@@ -1847,6 +1854,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     partial void OnApprovalFilterChanged(string? value) => ApplyFilters();
     partial void OnReasonFilterChanged(string? value) => ApplyFilters();
     partial void OnSafetyWarningTextChanged(string? value) => OnPropertyChanged(nameof(HasSafetyWarning));
+    partial void OnPreparationWarningTextChanged(string? value) => OnPropertyChanged(nameof(HasPreparationWarning));
     partial void OnExecutionBlockTextChanged(string? value)
     {
         OnPropertyChanged(nameof(HasExecutionBlock));

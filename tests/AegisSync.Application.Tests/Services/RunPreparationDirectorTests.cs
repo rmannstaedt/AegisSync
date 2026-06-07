@@ -5,7 +5,7 @@ public sealed class RunPreparationDirectorTests
     private static readonly DateTimeOffset Now = new(2026, 6, 4, 16, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task PrepareAsync_SubmitsOneRunRequestPerEndpointAndBuildsPlansInFolderPairOrder()
+    public async Task PrepareAsync_SubmitsMetadataPerRootAndBuildsPlansInFolderPairOrder()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
         var importer = new DeterministicManifestImporter();
@@ -16,17 +16,28 @@ public sealed class RunPreparationDirectorTests
             Request(),
             Workspace());
 
-        Assert.Equal(3, worker.Requests.Count);
-        var left = Assert.Single(worker.Requests, r => r.Side == EndpointSide.Left && r.Roots.Count == 2);
-        var right = Assert.Single(worker.Requests, r => r.Side == EndpointSide.Right);
-        var checksumLeftHash = Assert.Single(worker.Requests, r => r.Side == EndpointSide.Left && r.Roots.Count == 1);
-        Assert.Equal("firebird", left.EndpointId.Value);
-        Assert.Equal("aegis", right.EndpointId.Value);
-        Assert.False(left.Hash);
-        Assert.False(right.Hash);
+        Assert.Equal(5, worker.Requests.Count);
+        var metadataRequests = worker.Requests
+            .Where(request => request.Roots.All(root => root.HashRelativePaths is null))
+            .ToArray();
+        Assert.Equal(4, metadataRequests.Length);
+        Assert.All(metadataRequests, request =>
+        {
+            var root = Assert.Single(request.Roots);
+            Assert.False(request.Hash);
+            Assert.Contains("metadata", request.OperationId.Value, StringComparison.Ordinal);
+            Assert.Contains(request.EndpointId.Value, request.OperationId.Value, StringComparison.Ordinal);
+            Assert.Contains(request.Side.ToString().ToLowerInvariant(), request.OperationId.Value, StringComparison.Ordinal);
+            Assert.Contains(root.FolderPairId, request.OperationId.Value, StringComparison.Ordinal);
+        });
+        Assert.Contains(metadataRequests, r => r.Side == EndpointSide.Left && Assert.Single(r.Roots).RootPath == @"D:\Photos");
+        Assert.Contains(metadataRequests, r => r.Side == EndpointSide.Left && Assert.Single(r.Roots).RootPath == @"D:\Docs");
+        Assert.Contains(metadataRequests, r => r.Side == EndpointSide.Right && Assert.Single(r.Roots).RootPath == @"H:\Photos");
+        Assert.Contains(metadataRequests, r => r.Side == EndpointSide.Right && Assert.Single(r.Roots).RootPath == @"H:\Docs");
+
+        var checksumLeftHash = Assert.Single(worker.Requests, r => r.Roots.Any(root => root.HashRelativePaths is not null));
+        Assert.Equal("firebird", checksumLeftHash.EndpointId.Value);
         Assert.False(checksumLeftHash.Hash);
-        Assert.Equal([@"D:\Photos", @"D:\Docs"], left.Roots.Select(r => r.RootPath).ToArray());
-        Assert.Equal([@"H:\Photos", @"H:\Docs"], right.Roots.Select(r => r.RootPath).ToArray());
         Assert.Equal(["photos.txt"], Assert.Single(checksumLeftHash.Roots).HashRelativePaths);
         Assert.Equal(
             worker.Requests.Count,
@@ -42,6 +53,125 @@ public sealed class RunPreparationDirectorTests
     }
 
     [Fact]
+    public async Task PrepareAsync_FastMetadataRootCanCompleteWhileSameEndpointRootIsStillRunning()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now)
+        {
+            BlockFolderPairId = "docs",
+            BlockSide = EndpointSide.Right
+        };
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+        var snapshots = new List<RunPreparationSnapshotDto>();
+        using var cts = new CancellationTokenSource();
+
+        var running = service.PrepareAsync(
+            Request(),
+            Workspace(),
+            cts.Token,
+            new CaptureProgress<RunPreparationSnapshotDto>(snapshots.Add));
+
+        await worker.BlockedRootRunning.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitForAsync(
+            () => snapshots.Any(snapshot => snapshot.Endpoints.Any(endpoint =>
+                endpoint.EndpointId == "aegis" &&
+                endpoint.Side == "Right" &&
+                endpoint.Status == "Running" &&
+                endpoint.RootCount == 2 &&
+                endpoint.ManifestCount == 1)),
+            cts.Token);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_FastPairPlanCanBeBuiltBeforeUnrelatedMetadataCompletes()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now)
+        {
+            BlockFolderPairId = "docs",
+            BlockSide = EndpointSide.Right
+        };
+        var planWriter = new RecordingPlanWriter();
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), planWriter);
+        using var cts = new CancellationTokenSource();
+
+        var running = service.PrepareAsync(
+            Request(compareMode: "Fast"),
+            Workspace(),
+            cts.Token);
+
+        await worker.BlockedRootRunning.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitForAsync(
+            () => planWriter.SnapshotWrites().Any(write => write.Plan.LeftRoot == @"D:\Photos"),
+            cts.Token);
+        Assert.DoesNotContain(
+            planWriter.SnapshotWrites(),
+            write => write.Plan.LeftRoot == @"D:\Docs");
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_ChecksumPairHashRequestIsSubmittedBeforeUnrelatedMetadataCompletes()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now)
+        {
+            BlockFolderPairId = "docs",
+            BlockSide = EndpointSide.Right
+        };
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+        using var cts = new CancellationTokenSource();
+
+        var running = service.PrepareAsync(
+            Request(),
+            Workspace(),
+            cts.Token);
+
+        await worker.BlockedRootRunning.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitForAsync(
+            () => worker.SnapshotRequests().Any(request =>
+                request.Roots.Any(root =>
+                    root.FolderPairId == "photos" &&
+                    root.HashRelativePaths?.SequenceEqual(["photos.txt"]) == true)),
+            cts.Token);
+
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_ReturnsPlansInFolderPairOrderWhenPairsCompleteOutOfOrder()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now)
+        {
+            HoldFolderPairId = "photos",
+            HoldSide = EndpointSide.Right
+        };
+        var planWriter = new RecordingPlanWriter();
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), planWriter);
+
+        var running = service.PrepareAsync(
+            Request(),
+            Workspace());
+
+        await worker.HeldRootRunning.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await WaitForAsync(
+            () => planWriter.SnapshotWrites().Any(write => write.Plan.LeftRoot == @"D:\Docs"),
+            CancellationToken.None);
+        Assert.DoesNotContain(
+            planWriter.SnapshotWrites(),
+            write => write.Plan.LeftRoot == @"D:\Photos");
+
+        worker.ReleaseHeldRoot.TrySetResult();
+        var result = await running.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.Equal([@"D:\Photos", @"D:\Docs"], result.Plans.Select(plan => plan.LeftRoot).ToArray());
+        Assert.Equal([@"H:\Photos", @"H:\Docs"], result.Plans.Select(plan => plan.RightRoot).ToArray());
+    }
+
+    [Fact]
     public async Task PrepareAsync_FastCompareScansMetadataOnly()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
@@ -51,10 +181,11 @@ public sealed class RunPreparationDirectorTests
             Request(compareMode: "Fast"),
             Workspace());
 
-        Assert.Equal(2, worker.Requests.Count);
+        Assert.Equal(4, worker.Requests.Count);
         Assert.All(worker.Requests, request =>
         {
             Assert.False(request.Hash);
+            Assert.Single(request.Roots);
             Assert.All(request.Roots, root => Assert.Null(root.HashRelativePaths));
         });
     }
@@ -115,7 +246,9 @@ public sealed class RunPreparationDirectorTests
             Request(singlePairId: "photos", compareMode: "Checksum"),
             Workspace());
 
-        var hashRequests = worker.Requests.Skip(2).ToArray();
+        var hashRequests = worker.Requests
+            .Where(request => request.Roots.Any(root => root.HashRelativePaths is not null))
+            .ToArray();
         Assert.Equal(2, hashRequests.Length);
         Assert.Contains(hashRequests, request =>
             request.Side == EndpointSide.Left &&
@@ -137,7 +270,9 @@ public sealed class RunPreparationDirectorTests
             Request(singlePairId: "photos", compareMode: "Checksum"),
             Workspace());
 
-        var hashRequests = worker.Requests.Skip(2).ToArray();
+        var hashRequests = worker.Requests
+            .Where(request => request.Roots.Any(root => root.HashRelativePaths is not null))
+            .ToArray();
         var hashRequest = Assert.Single(hashRequests);
         Assert.Equal(EndpointSide.Left, hashRequest.Side);
         Assert.Equal(["changed.txt"], Assert.Single(hashRequest.Roots).HashRelativePaths);
@@ -173,11 +308,12 @@ public sealed class RunPreparationDirectorTests
     }
 
     [Fact]
-    public async Task PrepareAsync_ExplicitEndpointFailureFailsClosed()
+    public async Task PrepareAsync_ExplicitEndpointFailureSkipsFailedPairAndReturnsSuccessfulPlans()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now)
         {
-            Failure = request => request.Side == EndpointSide.Left
+            Failure = request => request.Side == EndpointSide.Left &&
+                                 Assert.Single(request.Roots).FolderPairId == "docs"
                 ? new EndpointFailureClassification(
                     EndpointFailureKind.EndpointReturnedError,
                     "hash worker failed")
@@ -186,16 +322,27 @@ public sealed class RunPreparationDirectorTests
         var planWriter = new RecordingPlanWriter();
         var service = CreateDirector(worker, new DeterministicManifestImporter(), planWriter);
 
-        var ex = await Assert.ThrowsAsync<RunPreparationException>(() =>
-            service.PrepareAsync(Request(), Workspace()));
+        var result = await service.PrepareAsync(Request(compareMode: "Fast"), Workspace());
 
-        Assert.Equal(EndpointFailureKind.EndpointReturnedError, ex.Failure.Kind);
-        Assert.Contains("hash worker failed", ex.Message);
-        Assert.Empty(planWriter.Writes);
+        Assert.Equal("SucceededWithSkippedPairs", result.Snapshot.Status);
+        var plan = Assert.Single(result.Plans);
+        Assert.Equal(@"D:\Photos", plan.LeftRoot);
+        var planned = Assert.Single(result.PairResults, pair => pair.FolderPairId == "photos");
+        Assert.Equal("Planned", planned.Status);
+        Assert.Same(plan, planned.Plan);
+        var failed = Assert.Single(result.PairResults, pair => pair.FolderPairId == "docs");
+        Assert.Equal("SkippedFailed", failed.Status);
+        Assert.Equal("Docs", failed.DisplayName);
+        Assert.Equal(@"D:\Docs", failed.LeftRoot);
+        Assert.Equal(@"H:\Docs", failed.RightRoot);
+        Assert.Equal(EndpointFailureKind.EndpointReturnedError.ToString(), failed.FailureKind);
+        Assert.Contains("hash worker failed", failed.FailureMessage);
+        Assert.Null(failed.Plan);
+        Assert.Equal([@"D:\Photos"], planWriter.Writes.Select(write => write.Plan.LeftRoot).ToArray());
     }
 
     [Fact]
-    public async Task PrepareAsync_InvalidEndpointManifestFailsClosedBeforePlanning()
+    public async Task PrepareAsync_InvalidEndpointManifestSkipsFailedPairAndReturnsSuccessfulPlans()
     {
         var planWriter = new RecordingPlanWriter();
         var importer = new DeterministicManifestImporter
@@ -207,11 +354,16 @@ public sealed class RunPreparationDirectorTests
             importer,
             planWriter);
 
-        var ex = await Assert.ThrowsAsync<RunPreparationException>(() =>
-            service.PrepareAsync(Request(), Workspace()));
+        var result = await service.PrepareAsync(Request(compareMode: "Fast"), Workspace());
 
-        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse, ex.Failure.Kind);
-        Assert.Empty(planWriter.Writes);
+        Assert.Equal("SucceededWithSkippedPairs", result.Snapshot.Status);
+        Assert.Equal([@"D:\Photos"], result.Plans.Select(plan => plan.LeftRoot).ToArray());
+        var failed = Assert.Single(result.PairResults, pair => pair.FolderPairId == "docs");
+        Assert.Equal("SkippedFailed", failed.Status);
+        Assert.Equal(EndpointFailureKind.InvalidOrUntrustedResponse.ToString(), failed.FailureKind);
+        Assert.Contains("bad manifest", failed.FailureMessage);
+        Assert.Null(failed.Plan);
+        Assert.Equal([@"D:\Photos"], planWriter.Writes.Select(write => write.Plan.LeftRoot).ToArray());
     }
 
     private static RunPreparationDirector CreateDirector(
@@ -308,6 +460,7 @@ public sealed class RunPreparationDirectorTests
 
     private sealed class RecordingEndpointRunPreparationWorker(DateTimeOffset now) : IEndpointRunPreparationWorker
     {
+        private readonly object _gate = new();
         private readonly Dictionary<(string FolderPairId, EndpointSide Side), IReadOnlyList<ManifestFileEntry>> _entries =
             new();
 
@@ -315,7 +468,17 @@ public sealed class RunPreparationDirectorTests
         public Dictionary<string, ManifestDocument> ManifestsByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
         public Func<EndpointRunPreparationRequest, EndpointFailureClassification?>? Failure { get; set; }
         public bool BlockRightEndpoint { get; set; }
+        public string? BlockFolderPairId { get; set; }
+        public EndpointSide? BlockSide { get; set; }
+        public string? HoldFolderPairId { get; set; }
+        public EndpointSide? HoldSide { get; set; }
         public TaskCompletionSource RightEndpointRunning { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource BlockedRootRunning { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource HeldRootRunning { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource ReleaseHeldRoot { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public void SetEntries(
@@ -324,12 +487,32 @@ public sealed class RunPreparationDirectorTests
             params ManifestFileEntry[] entries) =>
             _entries[(folderPairId, side)] = entries;
 
+        public IReadOnlyList<EndpointRunPreparationRequest> SnapshotRequests()
+        {
+            lock (_gate)
+            {
+                return Requests.ToArray();
+            }
+        }
+
+        public ManifestDocument ReadManifest(string sourcePath)
+        {
+            lock (_gate)
+            {
+                return ManifestsByPath[sourcePath];
+            }
+        }
+
         public async Task<EndpointPreparationResult> PrepareAsync(
             EndpointRunPreparationRequest request,
             IProgress<EndpointPreparationProgress>? progress = null,
             CancellationToken cancellationToken = default)
         {
-            Requests.Add(request);
+            lock (_gate)
+            {
+                Requests.Add(request);
+            }
+
             progress?.Report(new EndpointPreparationProgress(
                 request.OperationId,
                 request.EndpointId,
@@ -347,6 +530,20 @@ public sealed class RunPreparationDirectorTests
                 await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             }
 
+            if (request.Side == BlockSide &&
+                request.Roots.Any(root => string.Equals(root.FolderPairId, BlockFolderPairId, StringComparison.Ordinal)))
+            {
+                BlockedRootRunning.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            if (request.Side == HoldSide &&
+                request.Roots.Any(root => string.Equals(root.FolderPairId, HoldFolderPairId, StringComparison.Ordinal)))
+            {
+                HeldRootRunning.TrySetResult();
+                await ReleaseHeldRoot.Task.WaitAsync(cancellationToken);
+            }
+
             if (Failure?.Invoke(request) is { } failure)
             {
                 return new EndpointPreparationResult(
@@ -361,7 +558,11 @@ public sealed class RunPreparationDirectorTests
             var manifests = request.Roots.Select(root =>
             {
                 var manifest = BuildManifest(request, root);
-                ManifestsByPath[root.ManifestPath] = manifest;
+                lock (_gate)
+                {
+                    ManifestsByPath[root.ManifestPath] = manifest;
+                }
+
                 return new EndpointManifestResult(
                     request.OperationId,
                     request.EndpointId,
@@ -484,7 +685,7 @@ public sealed class RunPreparationDirectorTests
         public Task<ManifestDocument> ReadAsync(
             string sourcePath,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult(worker.ManifestsByPath[sourcePath]);
+            Task.FromResult(worker.ReadManifest(sourcePath));
     }
 
     private sealed class GeneratedManifestReader : IManifestReader
@@ -540,14 +741,28 @@ public sealed class RunPreparationDirectorTests
 
     private sealed class RecordingPlanWriter : ISyncPlanWriter
     {
+        private readonly object _gate = new();
+
         public List<(SyncPlan Plan, string OutputPath)> Writes { get; } = [];
+
+        public IReadOnlyList<(SyncPlan Plan, string OutputPath)> SnapshotWrites()
+        {
+            lock (_gate)
+            {
+                return Writes.ToArray();
+            }
+        }
 
         public Task WriteAsync(
             SyncPlan plan,
             string outputPath,
             CancellationToken cancellationToken = default)
         {
-            Writes.Add((plan, outputPath));
+            lock (_gate)
+            {
+                Writes.Add((plan, outputPath));
+            }
+
             return Task.CompletedTask;
         }
     }
@@ -573,5 +788,16 @@ public sealed class RunPreparationDirectorTests
     private sealed class CaptureProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
+    }
+
+    private static async Task WaitForAsync(Func<bool> condition, CancellationToken cancellationToken)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
+        while (!condition())
+        {
+            linked.Token.ThrowIfCancellationRequested();
+            await Task.Delay(10, linked.Token);
+        }
     }
 }

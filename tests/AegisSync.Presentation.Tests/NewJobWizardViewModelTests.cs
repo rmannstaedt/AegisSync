@@ -392,6 +392,163 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task NextAsync_FromPairs_WithFailedPreparedPair_AllowsReviewOfSuccessfulPlansOnly()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                Pair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
+                Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")
+            ],
+            Endpoints: []);
+        client.RunPreparationResultFactory = request =>
+        {
+            var plan = new PlanResultDto(
+                PlanPath: @"C:\scratch\photos.plan.json",
+                LeftRoot: @"D:\Photos",
+                RightRoot: @"H:\Photos",
+                SyncMode: "OneWayLeftToRight",
+                CompareMode: "Checksum",
+                TotalActions: 1,
+                CopyNew: 1,
+                CopyOverwrite: 0,
+                Verify: 0,
+                Report: 0,
+                TotalCopyBytes: 10,
+                Actions: [new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)]);
+            return PreparationResult(
+                request,
+                plans: [plan],
+                pairResults:
+                [
+                    new RunPreparationPairResultDto(
+                        "photos",
+                        "Photos",
+                        @"D:\Photos",
+                        @"H:\Photos",
+                        "Planned",
+                        plan),
+                    new RunPreparationPairResultDto(
+                        "docs",
+                        "Docs",
+                        @"D:\Docs",
+                        @"H:\Docs",
+                        "SkippedFailed",
+                        Plan: null,
+                        FailureKind: "EndpointReturnedError",
+                        FailureMessage: "Endpoint scan failed.")
+                ]);
+        };
+        var vm = new NewJobWizardViewModel(client);
+        await vm.ApplyProfileAsync(summary);
+
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.True(vm.CanGoNext);
+        Assert.Equal("Review plan", vm.NextButtonText);
+        Assert.Single(vm.PlanReviewStep.Actions);
+        Assert.Equal("photos", Assert.Single(vm.PlanReviewStep.Actions).FolderPairId);
+        Assert.True(vm.PlanReviewStep.HasPreparationWarning);
+        Assert.Contains("Docs", vm.PlanReviewStep.PreparationWarningText);
+        Assert.Contains("skipped", vm.PlanReviewStep.PreparationWarningText, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Endpoint scan failed", vm.PlanReviewStep.PreparationWarningText);
+        Assert.Contains("Endpoint scan failed", vm.WizardStatusText);
+        Assert.Equal(
+            "Review the skipped folder-pair warning before continuing to plan review for the remaining prepared actions.",
+            vm.PreparedPlanGuidanceText);
+
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.True(vm.ShowRunButton);
+        Assert.True(vm.PlanReviewStep.HasPreparationWarning);
+        Assert.Contains("Docs", vm.PlanReviewStep.PreparationWarningText);
+
+        await vm.SubmitAsync();
+
+        var submission = Assert.Single(client.Submissions);
+        Assert.Equal(@"C:\scratch\photos.plan.json", submission.PlanPath);
+        Assert.Empty(client.GroupSubmissions);
+    }
+
+    [Fact]
+    public async Task NextAsync_FromPairs_WithOnlySkippedFailureAndZeroActionPlan_AllowsReviewButNotRun()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                Pair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
+                Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")
+            ],
+            Endpoints: []);
+        client.RunPreparationResultFactory = request =>
+        {
+            var plan = new PlanResultDto(
+                PlanPath: @"C:\scratch\photos.plan.json",
+                LeftRoot: @"D:\Photos",
+                RightRoot: @"H:\Photos",
+                SyncMode: "OneWayLeftToRight",
+                CompareMode: "Checksum",
+                TotalActions: 0,
+                CopyNew: 0,
+                CopyOverwrite: 0,
+                Verify: 0,
+                Report: 0,
+                TotalCopyBytes: 0,
+                Actions: []);
+            return PreparationResult(
+                request,
+                plans: [plan],
+                pairResults:
+                [
+                    new RunPreparationPairResultDto(
+                        "photos",
+                        "Photos",
+                        @"D:\Photos",
+                        @"H:\Photos",
+                        "Planned",
+                        plan),
+                    new RunPreparationPairResultDto(
+                        "docs",
+                        "Docs",
+                        @"D:\Docs",
+                        @"H:\Docs",
+                        "SkippedFailed",
+                        Plan: null,
+                        FailureKind: "EndpointReturnedError",
+                        FailureMessage: "Endpoint scan failed.")
+                ]);
+        };
+        var vm = new NewJobWizardViewModel(client);
+        await vm.ApplyProfileAsync(summary);
+
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.True(vm.CanGoNext);
+        Assert.True(vm.PlanReviewStep.HasPreparationWarning);
+        Assert.Contains("Endpoint scan failed", vm.WizardStatusText);
+        Assert.Equal(
+            "Review the skipped folder-pair warning before continuing to plan review.",
+            vm.PreparedPlanGuidanceText);
+
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.False(vm.ShowRunButton);
+        Assert.False(vm.CanSubmit);
+        Assert.True(vm.PlanReviewStep.HasNoActions);
+        Assert.Contains("Docs", vm.PlanReviewStep.PreparationWarningText);
+    }
+
+    [Fact]
     public async Task NextAsync_FromPairs_RequestsRunLevelPreparationFromPresentation()
     {
         var calls = new List<string>();
@@ -1480,7 +1637,8 @@ public sealed class NewJobWizardViewModelTests
     private static RunPreparationResultDto PreparationResult(
         RunPreparationRequestDto request,
         IReadOnlyList<PlanResultDto>? plans = null,
-        IReadOnlyList<PreflightIssueDto>? issues = null)
+        IReadOnlyList<PreflightIssueDto>? issues = null,
+        IReadOnlyList<RunPreparationPairResultDto>? pairResults = null)
     {
         var enabledPairCount = request.FolderPairs.Count(pair => pair.IsEnabled);
         return new RunPreparationResultDto(
@@ -1495,7 +1653,8 @@ public sealed class NewJobWizardViewModelTests
                 plans?.Count ?? 0,
                 FilesHashed: 0,
                 BytesHashed: plans?.Sum(plan => plan.TotalCopyBytes) ?? 0,
-                Endpoints: []));
+                Endpoints: []),
+            pairResults ?? []);
     }
 
     private static FolderPairDto FastPair(string id, string display, string left, string right) =>
