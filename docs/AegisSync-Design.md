@@ -72,14 +72,17 @@ not require endpoint-local content hashing unless an explicit per-file checksum 
 requires it. Checksum compare and deep verification read file contents endpoint-locally to compute
 hashes.
 
-Current implementation note: preparation still uses a broad endpoint/side phase model. The active
-design target is a pair-level pipeline where each endpoint schedules local work by volume. Same
-endpoint-local volume work is serialized, independent endpoint-local volumes may run concurrently,
-and the orchestrator can compare or request targeted hashes for one folder pair as soon as that
-pair's metadata is available.
+Preparation uses a pair-level pipeline. Each endpoint schedules local preparation work by volume:
+same endpoint-local volume work is serialized, independent endpoint-local volumes may run
+concurrently, and the orchestrator can compare or request targeted hashes for one folder pair as
+soon as that pair's metadata is available.
 
-Preparation progress terminology should distinguish metadata scanning from content hashing. UI
-text should not label metadata enumeration as file content being read.
+Preparation failures are scoped to the affected folder pair when possible. Failed pairs are skipped
+from the generated review plans and from submitted job actions, while successful pairs can continue
+to Plan review after the user sees the warning on the Prepare screen.
+
+Preparation progress terminology distinguishes metadata scanning from content hashing. UI text must
+not label metadata enumeration as file content being read.
 
 ## Safety model
 
@@ -118,7 +121,6 @@ planned action.
 
 ## Future design slices
 
-- endpoint preparation pipeline with endpoint-owned per-volume scheduling;
 - bounded concurrent endpoint-coordinated execution;
 - delete/quarantine/rename action phases;
 - two-way sync with baseline and conflict handling;

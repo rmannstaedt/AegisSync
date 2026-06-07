@@ -58,6 +58,17 @@ The active topology cleanup removed transitional compatibility surfaces:
 - Step 1 rolling average preparation speed now starts after 5 seconds and grows toward a rolling
   60-second window. The UI suppresses ETA once endpoint preparation has completed and only plan
   assembly remains.
+- Endpoint preparation now runs as a folder-pair/root-granular pipeline:
+  - endpoints schedule scan/hash work through endpoint-owned per-volume lanes;
+  - same endpoint-local volume work is serialized and different endpoint-local volumes may run
+    concurrently;
+  - Fast pairs can advance after metadata manifests are imported;
+  - Checksum pairs dispatch targeted endpoint-local hash work only where policy requires it;
+  - failed pairs are returned as skipped pair results, omitted from generated review plans, and
+    shown on the Prepare screen before Plan review.
+- Step 1 preparation progress now separates metadata scanning from content hashing. It avoids the
+  `Read:` label for metadata enumeration and uses one ETA based on the active preparation work
+  exposed by the service.
 - Review-plan UI polish improved folder rows, reason labels, selected-row/detail behavior, folder
   bulk include/skip controls, and metadata/hash detail display.
 - Deep verification now uses endpoint-local endpoint-work rather than orchestrator-local hashing
@@ -69,27 +80,27 @@ There is one active implementation plan:
 
 - `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 
-The plan is not implemented yet. It covers:
+Current plan status:
+
+Implementation stages 1-5 are complete and Stage 6 documentation/review is in progress. The plan
+currently remains active only until final review and archival are approved.
+
+Implemented from the plan:
 
 - endpoint-owned per-volume preparation scheduling;
 - Windows volume identity as the preferred lane key with conservative fallbacks;
 - root/folder-pair granular metadata operations;
 - pair-level orchestrator pipelining;
+- skipped failed-pair reporting before Plan review;
 - separate metadata-scan and content-hash progress metrics;
-- Step 1 terminology that avoids calling metadata enumeration `Read`.
-
-Current implementation gap:
-
-- Preparation still uses broad endpoint/side batching with `Task.WhenAll`.
-- Step 1 progress still projects metadata and hashing through overloaded fields and still has
-  tests expecting `Read:` wording.
+- Step 1 terminology that avoids calling metadata enumeration `Read`;
+- a single preparation ETA based on active preparation lanes exposed by the service.
 
 ## Known future work
 
 - bounded concurrent endpoint-coordinated execution;
 - delete, quarantine, rename-incoming, and other non-copy action phases;
 - two-way sync with baseline state and conflict handling;
-- endpoint preparation pipeline and volume-lane scheduler from the active plan;
 - Windows service installation/operator documentation;
 - broader performance history and dashboarding beyond the current progress display.
 

@@ -25,22 +25,18 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 
 Current implementation:
 
-- The orchestrator builds endpoint preparation requests by endpoint/side and waits for the broad
-  metadata phase before importing manifests.
-- Selective checksum work is dispatched after metadata import. Fast compare uses metadata only;
-  checksum compare asks endpoints to hash content where policy requires it.
-- Step 1 progress still uses overloaded byte/file fields and UI wording that can imply file
-  payload bytes were read during metadata enumeration.
-
-Active target design:
-
-- Preparation should become folder-pair/root granular.
-- Endpoints should schedule endpoint-local scan and hash work through endpoint-owned volume lanes:
-  one operation at a time per endpoint-local volume, concurrent work across independent volumes.
+- The orchestrator builds endpoint preparation requests at folder-pair/root granularity.
+- Endpoints schedule endpoint-local scan and hash work through endpoint-owned volume lanes: one
+  operation at a time per endpoint-local volume, concurrent work across independent volumes.
 - Windows volume identity is the preferred lane key when available. Drive roots, UNC/share roots,
   or normalized root keys are conservative fallbacks.
-- Metadata scanning and content hashing should be separate progress concepts. Fast compare scans
-  metadata only; checksum compare hashes content endpoint-locally only when required by policy.
+- Selective checksum work is dispatched per folder pair after that pair's metadata import. Fast
+  compare uses metadata only; checksum compare asks endpoints to hash content where policy requires
+  it.
+- Failed folder pairs are returned as skipped pair results, omitted from generated review plans,
+  and surfaced to the user on the Prepare screen before Plan review.
+- Metadata scanning and content hashing are separate progress concepts. Fast compare scans metadata
+  only; checksum compare hashes content endpoint-locally only when required by policy.
 - The orchestrator remains the policy owner. Endpoints own local execution ordering and resource
   protection, but never choose sync policy or copy direction.
 

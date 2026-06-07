@@ -87,7 +87,14 @@ Preparation progress should use truthful terms for the work being performed. Fas
 enumeration should be shown as metadata scanning/scanned, not as file content being read. Checksum
 compare content work should be shown as content hashing/hashed. If both kinds of work are active,
 the UI should keep one preparation ETA and avoid making progress appear to move backwards by mixing
-metadata-represented bytes with content-hashed bytes.
+metadata-represented bytes with content-hashed bytes. The single preparation ETA should represent
+the slowest active preparation lane that the service exposes; while active work exists but no
+reliable rate is available, the UI may show an estimating message.
+
+When preparation fails for one or more folder pairs but other pairs produce review plans, the
+Prepare screen must tell the user which pairs were skipped before the user advances to Plan review.
+Skipped failed pairs must not contribute plan actions or submitted job actions. The user decides
+whether to continue to Plan review for the successful pairs.
 
 ### UI-PREFLIGHT-001 — Preflight problems are separated by severity
 
@@ -119,6 +126,10 @@ execution, or troubleshooting.
 
 When the combined prepared run produces zero proposed actions, the UI should state that no changes
 were found during preparation and may skip the action-review screen.
+
+If preparation produced only zero-action plans plus skipped-pair warnings, the UI may still allow
+Plan review so the user can inspect the skipped-pair warning, but it must not enable `Run` when
+there are no included actions to submit.
 
 ### UI-PLAN-002 — Plan summaries are visible
 

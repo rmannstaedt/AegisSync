@@ -164,6 +164,7 @@ Implications:
 - Metadata scan and content hash work share the same per-volume lane.
 - Application owns the scheduler contract; Infrastructure owns concrete Windows volume identity
   resolution.
+- Implemented in the endpoint preparation path on 2026-06-07.
 
 ## ADR-012 - Preparation Progress Separates Metadata Scan From Content Hash
 
@@ -179,4 +180,5 @@ Implications:
 - Fast compare progress should use terms such as `Scanning metadata` and `Scanned metadata`.
 - Checksum compare progress should use terms such as `Hashing content` and `Hashed content`.
 - One preparation ETA should remain, but it should be based on the active preparation work model.
-- Existing code still needs refactoring before this decision is fully implemented in Step 1.
+- Step 1 must warn about skipped failed folder pairs before the user advances to Plan review.
+- Implemented in the run-preparation path on 2026-06-07.

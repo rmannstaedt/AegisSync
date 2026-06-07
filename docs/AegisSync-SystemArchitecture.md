@@ -68,20 +68,21 @@ Endpoints do not execute arbitrary remote commands and do not decide sync policy
 
 Current run preparation is orchestrator-coordinated and endpoint-executed:
 
-- the orchestrator submits metadata preparation requests to the configured endpoint roots;
+- the orchestrator submits metadata preparation requests at folder-pair/root granularity;
 - endpoints enumerate endpoint-local roots and write endpoint manifests;
-- the orchestrator imports endpoint manifests, decides whether content hashes are needed, and
-  submits selective hash work for checksum compare where required;
+- the orchestrator imports each folder pair's endpoint manifests as they become available;
+- the orchestrator decides whether content hashes are needed for that pair and submits selective
+  hash work for checksum compare where required;
+- completed Fast pairs can advance to plan assembly while unrelated slow pairs are still scanning;
 - Fast compare uses relative path, file size, and modified timestamp metadata;
 - checksum compare uses endpoint-local content hashes only where policy requires them.
 
-The current implementation still batches preparation broadly by endpoint/side. The active
-implementation plan
-`.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
-refactors this into root/folder-pair granular work so completed pairs can advance without waiting
-for unrelated slow pairs.
+Preparation failures are pair-scoped when possible. A failed folder pair is returned as
+`SkippedFailed`, omitted from generated review plans, and therefore has no submitted job actions.
+The Prepare screen surfaces the skipped-pair warning before the user advances to Plan review; the
+user chooses whether to continue reviewing the successful pairs.
 
-The planned preparation scheduler is endpoint-owned:
+The preparation scheduler is endpoint-owned:
 
 - same-volume work on an endpoint is sequential;
 - different endpoint-local volumes may run concurrently;
@@ -89,8 +90,9 @@ The planned preparation scheduler is endpoint-owned:
 - drive root, UNC/share root, or a conservative normalized root key are fallbacks;
 - metadata scan and content hash operations share the same lane for a volume.
 
-This planned scheduler does not move sync policy to endpoints. The orchestrator remains responsible
-for pair readiness, compare mode, targeted hash selection, plan assembly, and safety gates.
+This scheduler does not move sync policy to endpoints. The orchestrator remains responsible for pair
+readiness, compare mode, targeted hash selection, plan assembly, skipped-pair reporting, and safety
+gates.
 
 ## Layering
 

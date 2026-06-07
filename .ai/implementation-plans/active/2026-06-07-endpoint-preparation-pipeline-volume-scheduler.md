@@ -1,6 +1,6 @@
 # Implementation Plan: Endpoint Preparation Pipeline And Volume Scheduler
 
-Status: Active
+Status: Active - implementation complete; awaiting approval to archive
 Created: 2026-06-07
 Last updated: 2026-06-07
 Owner/context: Codex / Ruben
@@ -120,7 +120,7 @@ Prerequisites/setup:
 User actions or CLI commands:
 - Open AegisSync.
 - Run the mixed Fast/Checksum test job.
-- Watch Step 1 until the plan review page becomes available.
+- Watch Step 1 until the Review plan button becomes available.
 - Repeat once with two folder pairs on the same physical volume if practical.
 
 Expected successful result:
@@ -135,6 +135,9 @@ Expected successful result:
 - Work on different endpoint-local volumes can proceed concurrently.
 - Work on the same endpoint-local volume is serialized by the endpoint.
 - The plan review page shows correct actions and compare reasons.
+- If one folder pair fails during preparation while another succeeds, Step 1/Prepare shows the
+  skipped-pair warning before Plan review, and the failed pair contributes no plan actions or
+  submitted job actions.
 
 Expected safety/failure result, if relevant:
 - Unauthorized endpoint-work requests are still rejected.
@@ -144,7 +147,7 @@ Expected safety/failure result, if relevant:
 
 Artifacts, reports, logs, or UI state to inspect:
 - Step 1 progress text.
-- Endpoint console logs, especially volume-lane scheduling messages if added in Stage 2.
+- Endpoint console logs, especially `volumeLane` scheduling messages.
 - Endpoint-work `working`, `completed`, and `failed` artifacts for metadata and hash operations.
 - Retained review plan artifacts for the run.
 
@@ -268,8 +271,8 @@ mandatory after completion.
 
 ## Runner State
 
-Next stage: Stage 6 - Verification, Review, And Documentation Refresh
-Last runner update: 2026-06-07 / Stage 5 completed; stopping at the planned user-facing Step 1 review gate before documentation cleanup.
+Next stage: Move plan to completed after user approval.
+Last runner update: 2026-06-07 / Stage 6 completed; stopping for final plan-completion and archival approval.
 
 ## Review Stop Points
 
@@ -1056,7 +1059,7 @@ Runner completion/update:
 ### Stage 6 - Verification, Review, And Documentation Refresh
 
 Stage type: Verification / Review / Documentation
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -1147,17 +1150,43 @@ Completion criteria:
 - Final user test instructions are concrete and current.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-07
 - Files changed:
+  - `README.md`
+  - `docs/PROJECT-GUIDE.md`
+  - `docs/AegisSync-Design.md`
+  - `docs/AegisSync-Requirements.md`
+  - `docs/AegisSync-SystemArchitecture.md`
+  - `docs/AegisSync-UIBehaviour.md`
+  - `.ai/context/HANDOFF.md`
+  - `.ai/context/architecture.md`
+  - `.ai/context/decisions.md`
+  - `.ai/context/progress.md`
+  - `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 - Implementation summary:
-- Tests added or updated:
+  - Ran broad Application, Infrastructure, Presentation, Service, opt-in WPF smoke, and solution-build verification.
+  - Performed code review of the preparation pipeline, endpoint-work contract, skipped-pair UI path, and Stage 5 ETA projection with no blocking findings.
+  - Performed architecture review of layer ownership, endpoint/orchestrator responsibility split, endpoint-owned scheduling, and UI/MVVM boundaries with no blocking findings.
+  - Refreshed formal docs and AI context so the endpoint preparation pipeline and Step 1 progress semantics are documented as implemented.
+  - Updated final user test instructions with the skipped-pair safety expectation and current `volumeLane` log wording.
+- Tests added or updated: None in Stage 6.
 - Verification run:
-- Verification result:
-- Final user test instructions updated:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6Application\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6Infrastructure\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6Presentation\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6Service\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+  - `$env:AEGISSYNC_RUN_UI_TESTS='1'; dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj --no-restore --filter "FullyQualifiedName~WpfSmokeTests.NewJob_WizardBuildsPlanSubmitsJob_AndJobAppearsInUi" -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6WpfSingle\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false; Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS`
+  - `$env:AEGISSYNC_RUN_UI_TESTS='1'; dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6WpfFullRetry\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false; Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS`
+  - `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
+- Verification result: Passed. Application: 335 passed. Infrastructure: 129 passed, 1 skipped. Presentation: 242 passed. Service: 52 passed. WPF isolated submit smoke: 1 passed. WPF full opt-in smoke rerun: 8 passed. Solution build: 0 warnings, 0 errors. An initial attempt to run test projects in parallel collided on shared `obj` intermediates, so the suites were rerun sequentially. One full WPF smoke attempt timed out waiting for a submitted job to reach `Completed`; the isolated failing test and full suite rerun both passed.
+- Final user test instructions updated: Yes.
 - Deviations from plan:
+  - Also refreshed `README.md`, `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Requirements.md`, and `.ai/context/HANDOFF.md` because they contained stale status claims about the pipeline not being implemented.
 - New risks or assumptions:
-- New open questions:
-- Next recommended stage:
+  - The WPF full smoke timeout appears transient after immediate isolated and full reruns passed; treat it as a smoke-test stability caveat.
+  - The Step 1 ETA uses endpoint preparation lanes exposed by current DTOs. Raw per-volume lane display would require extra telemetry if it becomes a future UI requirement.
+- New open questions: None.
+- Next recommended stage: After user approval, move this plan from `active/` to `completed/` and update solution/documentation bookkeeping if needed.
 
 ## Overall Verification Strategy
 
@@ -1205,3 +1234,4 @@ Update after implementation:
   for successful pairs only.
 - 2026-06-07: Tightened Stage 4 prepare-page warning copy so skipped-pair failures are explicit before Plan review.
 - 2026-06-07: Completed Stage 5 and stopped at the planned user-facing Step 1 review gate before documentation cleanup.
+- 2026-06-07: Completed Stage 6 verification, review, documentation refresh, and final user test instruction update.
