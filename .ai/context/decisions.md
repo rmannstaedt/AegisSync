@@ -140,3 +140,43 @@ Implications:
 - New docs and tests should describe only the three-role topology.
 - Old compatibility-only tests and commands should not be reintroduced.
 - Future work should build on endpoint-work contracts.
+
+## ADR-011 - Endpoint-Owned Volume Lanes For Preparation Work
+
+Decision: Endpoint services should own endpoint-local scheduling for preparation scan/hash work by
+local volume. Work on the same endpoint-local volume is serialized. Work on different endpoint-local
+volumes may run concurrently.
+
+Rationale: The endpoint has the best local knowledge of its disks and must remain in control of
+endpoint-local resource use. The orchestrator should decide what work is needed, but not micromanage
+local disk concurrency.
+
+Tradeoffs:
+
+- This adds an endpoint-local scheduler and a volume identity abstraction.
+- It may serialize more than strictly necessary when volume identity cannot be resolved.
+- It avoids misleading orchestration-level assumptions about disk locality.
+
+Implications:
+
+- Windows volume identity is the preferred lane key when it can be resolved.
+- Drive root, UNC/share root, or a conservative normalized root key may be used as fallback.
+- Metadata scan and content hash work share the same per-volume lane.
+- Application owns the scheduler contract; Infrastructure owns concrete Windows volume identity
+  resolution.
+
+## ADR-012 - Preparation Progress Separates Metadata Scan From Content Hash
+
+Decision: Preparation progress should distinguish metadata scanning from content hashing. UI text
+must not label metadata enumeration as file content being read.
+
+Rationale: Fast compare only needs path, size, and modified timestamp metadata. Calling that work
+`Read` suggests payload bytes were read, which is false and confusing. Checksum compare and deep
+verification are the flows that read file content to hash it endpoint-locally.
+
+Implications:
+
+- Fast compare progress should use terms such as `Scanning metadata` and `Scanned metadata`.
+- Checksum compare progress should use terms such as `Hashing content` and `Hashed content`.
+- One preparation ETA should remain, but it should be based on the active preparation work model.
+- Existing code still needs refactoring before this decision is fully implemented in Step 1.

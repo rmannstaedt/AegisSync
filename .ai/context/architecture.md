@@ -21,6 +21,29 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
   finalization, optional restricted-path policy, failed payload evidence, and endpoint-work
   result/progress artifacts for AEGIS roots.
 
+## Preparation Pipeline State
+
+Current implementation:
+
+- The orchestrator builds endpoint preparation requests by endpoint/side and waits for the broad
+  metadata phase before importing manifests.
+- Selective checksum work is dispatched after metadata import. Fast compare uses metadata only;
+  checksum compare asks endpoints to hash content where policy requires it.
+- Step 1 progress still uses overloaded byte/file fields and UI wording that can imply file
+  payload bytes were read during metadata enumeration.
+
+Active target design:
+
+- Preparation should become folder-pair/root granular.
+- Endpoints should schedule endpoint-local scan and hash work through endpoint-owned volume lanes:
+  one operation at a time per endpoint-local volume, concurrent work across independent volumes.
+- Windows volume identity is the preferred lane key when available. Drive roots, UNC/share roots,
+  or normalized root keys are conservative fallbacks.
+- Metadata scanning and content hashing should be separate progress concepts. Fast compare scans
+  metadata only; checksum compare hashes content endpoint-locally only when required by policy.
+- The orchestrator remains the policy owner. Endpoints own local execution ordering and resource
+  protection, but never choose sync policy or copy direction.
+
 ## Layering
 
 Allowed dependency direction:

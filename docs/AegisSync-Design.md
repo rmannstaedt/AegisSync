@@ -67,6 +67,20 @@ Preparation work is endpoint-local where possible:
 The orchestrator aggregates progress and produces the reviewable plan. The UI displays progress and
 results but does not perform preparation I/O.
 
+Fast compare means metadata comparison: relative path, file size, and modified timestamp. It should
+not require endpoint-local content hashing unless an explicit per-file checksum comparison override
+requires it. Checksum compare and deep verification read file contents endpoint-locally to compute
+hashes.
+
+Current implementation note: preparation still uses a broad endpoint/side phase model. The active
+design target is a pair-level pipeline where each endpoint schedules local work by volume. Same
+endpoint-local volume work is serialized, independent endpoint-local volumes may run concurrently,
+and the orchestrator can compare or request targeted hashes for one folder pair as soon as that
+pair's metadata is available.
+
+Preparation progress terminology should distinguish metadata scanning from content hashing. UI
+text should not label metadata enumeration as file content being read.
+
 ## Safety model
 
 - One-way sync does not modify the authoritative side.
@@ -104,8 +118,8 @@ planned action.
 
 ## Future design slices
 
+- endpoint preparation pipeline with endpoint-owned per-volume scheduling;
 - bounded concurrent endpoint-coordinated execution;
 - delete/quarantine/rename action phases;
 - two-way sync with baseline and conflict handling;
-- scheduler hardening;
 - performance history beyond the current live progress model.

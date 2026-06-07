@@ -1,6 +1,6 @@
 # AegisSync Progress Context
 
-Current date: 2026-06-05
+Current date: 2026-06-07
 
 ## Current state
 
@@ -47,15 +47,49 @@ The active topology cleanup removed transitional compatibility surfaces:
 - Application package, assembly, file, and informational versions were updated to `0.8 beta`.
 - Presentation test fixtures that surface orchestrator health versions now use `0.8 beta`.
 - Root README and project guide now document the current application version.
-- `.ai/context/HANDOFF.md` was refreshed after the topology cleanup plan was completed; there are
-  currently no active implementation plans under `.ai/implementation-plans/active/`.
+- `.ai/context/HANDOFF.md` was refreshed after the topology cleanup plan was completed.
+
+## Recent UI and preparation progress
+
+- Step 1 and Step 2 labels were simplified:
+  - `Prepare run`;
+  - `Build plan`;
+  - `Review: <job name>`.
+- Step 1 rolling average preparation speed now starts after 5 seconds and grows toward a rolling
+  60-second window. The UI suppresses ETA once endpoint preparation has completed and only plan
+  assembly remains.
+- Review-plan UI polish improved folder rows, reason labels, selected-row/detail behavior, folder
+  bulk include/skip controls, and metadata/hash detail display.
+- Deep verification now uses endpoint-local endpoint-work rather than orchestrator-local hashing
+  and opens a Step 3-style details surface.
+
+## Active implementation plan
+
+There is one active implementation plan:
+
+- `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+
+The plan is not implemented yet. It covers:
+
+- endpoint-owned per-volume preparation scheduling;
+- Windows volume identity as the preferred lane key with conservative fallbacks;
+- root/folder-pair granular metadata operations;
+- pair-level orchestrator pipelining;
+- separate metadata-scan and content-hash progress metrics;
+- Step 1 terminology that avoids calling metadata enumeration `Read`.
+
+Current implementation gap:
+
+- Preparation still uses broad endpoint/side batching with `Task.WhenAll`.
+- Step 1 progress still projects metadata and hashing through overloaded fields and still has
+  tests expecting `Read:` wording.
 
 ## Known future work
 
 - bounded concurrent endpoint-coordinated execution;
 - delete, quarantine, rename-incoming, and other non-copy action phases;
 - two-way sync with baseline state and conflict handling;
-- scheduler hardening;
+- endpoint preparation pipeline and volume-lane scheduler from the active plan;
 - Windows service installation/operator documentation;
 - broader performance history and dashboarding beyond the current progress display.
 

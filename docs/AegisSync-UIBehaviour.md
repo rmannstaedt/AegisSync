@@ -83,6 +83,12 @@ before expensive hash compare. This early check may block only when destination 
 there are no existing destination files to count as overwrite/delete space savings; otherwise the
 full compare/plan stage must run before a space decision is made.
 
+Preparation progress should use truthful terms for the work being performed. Fast compare metadata
+enumeration should be shown as metadata scanning/scanned, not as file content being read. Checksum
+compare content work should be shown as content hashing/hashed. If both kinds of work are active,
+the UI should keep one preparation ETA and avoid making progress appear to move backwards by mixing
+metadata-represented bytes with content-hashed bytes.
+
 ### UI-PREFLIGHT-001 — Preflight problems are separated by severity
 
 The UI should distinguish blocking errors from warnings, but the primary preflight view should use

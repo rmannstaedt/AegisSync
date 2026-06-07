@@ -282,8 +282,9 @@ Implemented for the current product surface:
 - endpoint-local verification/finalization and failed payload evidence;
 - endpoint-id-rooted service execution when both `firebird` and `aegis` roots are configured.
 
-Two-way synchronization, scheduler hardening, delete/quarantine/rename action phases, and bounded
-concurrent execution are future product slices.
+Two-way synchronization, delete/quarantine/rename action phases, and bounded concurrent execution
+are future product slices. Endpoint preparation pipelining and endpoint-owned per-volume
+scheduling are tracked in the current active implementation plan, but are not implemented yet.
 
 Active implementation plans, when present, live under `.ai/implementation-plans/active/`.
 See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.

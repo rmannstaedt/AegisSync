@@ -22,7 +22,7 @@ Out of initial scope:
 
 - naive two-way sync;
 - delete by default;
-- scheduler hardening;
+- broad scheduler hardening beyond the active endpoint-preparation scheduler plan;
 - bounded concurrent execution;
 - full Windows service installation packaging.
 
