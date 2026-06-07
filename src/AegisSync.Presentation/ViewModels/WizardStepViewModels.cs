@@ -471,7 +471,7 @@ public partial class PreflightStepViewModel : ObservableObject
 public partial class CompareStepViewModel : ObservableObject
 {
     private const double SpeedSampleRetentionSeconds = 60;
-    private const double MinimumRollingSpeedWindowSeconds = 10;
+    private const double MinimumRollingSpeedWindowSeconds = 5;
     private const double MaximumRollingSpeedWindowSeconds = 60;
     private const double RollingSpeedRecalculationSeconds = 5;
     private static readonly TimeSpan ProgressRenderInterval = TimeSpan.FromMilliseconds(500);
@@ -881,7 +881,7 @@ public partial class CompareStepViewModel : ObservableObject
             }
 
             UpdateLiveProgress(progress, isActiveTask, rollingBytesPerSecond, now);
-            ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond) ??
+            ActivitySummaryText = BuildActivitySummary(progress, isActiveTask, rollingBytesPerSecond) ??
                 "Preparation speed: measuring recent average...";
             CurrentItemText = null;
             CurrentItemProgressText = null;
@@ -898,7 +898,8 @@ public partial class CompareStepViewModel : ObservableObject
             }
             else
             {
-                statusLines.Add(BuildEtaStatusLine(etaText));
+                if (etaText is not null)
+                    statusLines.Add(BuildEtaStatusLine(etaText));
             }
             StatusMessage = string.Join(Environment.NewLine, statusLines);
             SetHasShownLiveProgressDetails(true);
@@ -908,7 +909,7 @@ public partial class CompareStepViewModel : ObservableObject
             if (HasShownLiveProgressDetails && isActiveTask)
                 return;
 
-            ActivitySummaryText = BuildActivitySummary(rollingBytesPerSecond) ??
+            ActivitySummaryText = BuildActivitySummary(progress, isActiveTask, rollingBytesPerSecond) ??
                 (IsEarlyRunPreparationStage(stage) ? StartupActivityText : null);
             CurrentItemText = null;
             CurrentItemProgressText = null;
@@ -917,8 +918,14 @@ public partial class CompareStepViewModel : ObservableObject
         }
     }
 
-    private string? BuildActivitySummary(double? rollingBytesPerSecond)
+    private string? BuildActivitySummary(
+        WizardTaskProgressDto progress,
+        bool isActiveTask,
+        double? rollingBytesPerSecond)
     {
+        if (isActiveTask && HasCompletedDiscoveredPreparationBytes(progress))
+            return "Endpoint preparation complete. Building plan...";
+
         var speedText = BuildSpeedText(rollingBytesPerSecond);
         return string.IsNullOrWhiteSpace(speedText) ? null : speedText;
     }
@@ -989,9 +996,14 @@ public partial class CompareStepViewModel : ObservableObject
         double? bytesPerSecond)
     {
         var adjustedBytes = CalculateAdjustedKnownTotalBytes(progress);
+        if (adjustedBytes.TotalBytes is { } completeTotalBytes &&
+            liveBytesProcessed >= completeTotalBytes)
+        {
+            return null;
+        }
+
         if (liveBytesProcessed <= 0 ||
             adjustedBytes.TotalBytes is not { } totalBytes ||
-            totalBytes <= liveBytesProcessed ||
             bytesPerSecond is null or <= 0)
         {
             return adjustedBytes.TotalBytes is > 0 ? "ETA for discovered preparation work: estimating" : null;
@@ -1017,6 +1029,10 @@ public partial class CompareStepViewModel : ObservableObject
 
     private static bool HasCalculatedEta(string? etaText) =>
         etaText?.StartsWith("ETA for discovered preparation work: about ", StringComparison.Ordinal) == true;
+
+    private static bool HasCompletedDiscoveredPreparationBytes(WizardTaskProgressDto progress) =>
+        progress.TotalBytesExpected is > 0 &&
+        progress.BytesProcessed >= progress.TotalBytesExpected.Value;
 
     private static bool IsEarlyRunPreparationStage(string? stage) =>
         string.Equals(stage, "Preparing run...", StringComparison.OrdinalIgnoreCase) ||

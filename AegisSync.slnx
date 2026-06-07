@@ -45,6 +45,7 @@
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/active/">
+    <File Path=".ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md" />
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/completed/">

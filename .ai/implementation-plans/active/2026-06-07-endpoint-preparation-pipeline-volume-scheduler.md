@@ -1,0 +1,971 @@
+# Implementation Plan: Endpoint Preparation Pipeline And Volume Scheduler
+
+Status: Active
+Created: 2026-06-07
+Last updated: 2026-06-07
+Owner/context: Codex / Ruben
+Plan file: `.ai/implementation-plans/active/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+
+Related docs:
+- `AGENTS.md`
+- `docs/PROJECT-GUIDE.md`
+- `docs/AegisSync-Design.md`
+- `docs/AegisSync-Requirements.md`
+- `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-ResumeRecoveryDesign.md`
+- `docs/AegisSync-SafetyRequirements.md`
+- `.ai/standards/architecture-principles.md`
+- `.ai/standards/service-and-job-design.md`
+- `.ai/standards/ui-design-standards.md`
+- `.ai/standards/ui-mechanics.md`
+
+Related skills:
+- `architecture-review` when validating the endpoint/orchestrator ownership split.
+- `code-review` after the implementation because this changes endpoint scheduling, orchestration, contracts,
+   and UI progress behavior.
+- `documentation-refresh` after implementation because runtime topology and Step 1 progress semantics change.
+- `plan-runner` for staged execution.
+- `refactor-planning` if any stage reveals that current endpoint-work classes need broader decomposition before safe
+  implementation.
+
+## Goal
+
+Make run preparation a pair-level pipeline where endpoints scan metadata concurrently across independent volumes,
+serialize work per endpoint-local volume, and publish separate metadata-scan and content-hash progress so Step 1
+is truthful and useful.
+
+## Non-goals
+
+- Do not let endpoints decide sync policy, copy direction, suspicious-batch policy, or plan actions.
+- Do not weaken endpoint-work authorization, trusted-orchestrator checks, restricted-path checks, staging safety,
+  verification safety, or failure durability.
+- Do not implement deletion behavior or any new destructive plan action.
+- Do not make the UI perform endpoint work or long-running hashing/scanning.
+- Do not use file-size-only comparison; Fast compare remains size plus modified timestamp.
+- Do not require durable compatibility with existing internal test job artifacts beyond clean failure/cleanup behavior;
+  the project is still in internal test phase.
+
+## Assumptions
+
+- The endpoint owns endpoint-local execution order, concurrency, throttling, and local resource protection.
+- The orchestrator owns policy: which roots to scan, when a folder pair has enough metadata to compare, which targeted
+  hash requests are needed, and final plan assembly.
+- For Fast compare, endpoint "read" means metadata enumeration only: paths, sizes, modified timestamps, status/errors,
+  and directory walking. It does not mean file payload bytes were read.
+- For Checksum compare, endpoint "hashed" means endpoint-local file content was read and hashed.
+- Windows volume identity should be used as the primary endpoint-local work-lane key when it can be resolved.
+  Fallbacks must be conservative.
+- Same-volume work is sequential. Different-volume work may run concurrently.
+- Metadata scan work and hash work share the same per-volume lane. A hash request for a busy volume waits behind that
+  volume's current metadata/hash work.
+- The endpoint should cap the number of concurrent actions to a reasonable number to avoid resource exhaustion,
+  but the exact cap is an implementation detail. The cap may be configurable for testing or future tuning, but a simple
+  fixed cap of 4 is fine for initial implementation.
+- Before continuing from this plan in a later session, verify that these assumptions still match the current code, tests,
+  documentation, and git status.
+
+## Current Problem
+
+Step 1 currently overloads one progress model and one UI label. It can say `Read: 25.85 GB of 25.85 GB` for metadata-only work, which implies payload bytes were read when only file metadata was scanned. In mixed Fast/Checksum preparation, the same counter can later show a smaller value for actual hash work, which looks like progress went backwards. The UI can then spend a long time "Building plan..." without a meaningful ETA because metadata discovery, content hashing, manifest import, and plan construction are not modeled as distinct observable work.
+
+The current preparation flow also waits too broadly. Metadata collection is endpoint-local and can be independent per root/volume, but the orchestrator currently receives endpoint preparation results at a coarser granularity. A fast root pair should be able to advance to compare and optional targeted hashing while unrelated slow root pairs are still scanning metadata.
+
+## Refactor Verdict
+
+Justified.
+
+This is not only UI wording. The system needs a clearer cross-layer contract for preparation work kinds and endpoint-local scheduling ownership. The refactor is justified because it removes misleading progress semantics, preserves the endpoint/orchestrator boundary, and enables safe concurrency that matches the runtime topology.
+
+## Desired End State
+
+- Endpoint preparation work is submitted and observed at folder-pair/root granularity.
+- Each endpoint schedules local endpoint-work operations through volume lanes:
+  - resolve Windows volume identity where possible;
+  - fall back to drive root or UNC share root when identity cannot be resolved;
+  - fall back to a conservative normalized root key when neither can be resolved;
+  - run one operation per lane at a time;
+  - allow different lanes to run concurrently.
+- The orchestrator pipelines preparation:
+  - submit metadata scan work for all enabled folder pairs;
+  - as soon as both sides of one folder pair have metadata manifests, compare that pair;
+  - for Fast pairs, build that pair's plan without hashing;
+  - for Checksum pairs, submit targeted endpoint-local hash work only for the sides/files that need content hashes;
+  - build the pair plan after required hash manifests are imported;
+  - assemble final plans in stable folder-pair order.
+- Step 1 UI separates:
+  - `Scanning metadata` / `Scanned metadata` for Fast/metadata work;
+  - `Hashing content` / `Hashed content` for Checksum/content work;
+  - one preparation ETA line based on active work, not two competing ETAs.
+- The UI no longer says `Read` for metadata enumeration.
+- Progress never appears to move backwards because metadata-represented bytes and content-hashed bytes are separate metrics.
+
+## Final User Test Instructions
+
+Prerequisites/setup:
+- Start the orchestrator and both endpoints (`firebird` and `aegis`) as usual.
+- Use a test job with at least two folder pairs:
+  - one Fast pair with files that represent substantial data;
+  - one Checksum pair with at least one large file;
+  - if possible, place pairs on different Windows volumes to observe concurrent lanes.
+
+User actions or CLI commands:
+- Open AegisSync.
+- Run the mixed Fast/Checksum test job.
+- Watch Step 1 until the plan review page becomes available.
+- Repeat once with two folder pairs on the same physical volume if practical.
+
+Expected successful result:
+- Step 1 does not show a `Read:` line for metadata scanning.
+- Fast work is reported as metadata scanning/scanned, with file count and data represented.
+- Checksum work is reported as content hashing/hashed, with bytes hashed and expected bytes.
+- The preparation progress bar does not jump backwards.
+- One ETA is shown once enough active work has been measured; if metadata totals are still unknown, the ETA may say estimating until a real estimate is possible.
+- If one folder pair finishes metadata quickly, the orchestrator can compare/advance that pair while slower pairs continue scanning.
+- Work on different endpoint-local volumes can proceed concurrently.
+- Work on the same endpoint-local volume is serialized by the endpoint.
+- The plan review page shows correct actions and compare reasons.
+
+Expected safety/failure result, if relevant:
+- Unauthorized endpoint-work requests are still rejected.
+- Restricted-path policy still blocks paths outside allowed roots when enabled.
+- Endpoint failures still become durable failed endpoint-work artifacts.
+- Preparation cancellation remains explicit and does not leave active `.processing.json` claims in limbo.
+
+Artifacts, reports, logs, or UI state to inspect:
+- Step 1 progress text.
+- Endpoint console logs, especially volume-lane scheduling messages if added in Stage 2.
+- Endpoint-work `working`, `completed`, and `failed` artifacts for metadata and hash operations.
+- Retained review plan artifacts for the run.
+
+Cleanup/reset steps:
+- Cancel or close any test run only through AegisSync controls.
+- If endpoint-work roots contain failed artifacts from intentional tests, keep them unless the user explicitly approves cleanup.
+
+Post-completion user test:
+- Mandatory after plan completion. The runner has no remaining implementation work after completion, but the user should still run the mixed Fast/Checksum scenario above to validate real disk/volume behavior.
+
+## Correct Ownership / Boundary
+
+- Orchestrator/Application policy: folder-pair readiness, metadata comparison, targeted hash selection, plan assembly, suspicious-batch checks, and durable job/preparation status.
+- Endpoint/Application service behavior: authorized endpoint-work execution, local scan/hash/finalization operations, per-volume scheduling policy, cancellation, local failures, and durable endpoint-work progress/result artifacts.
+- Infrastructure implementation detail: Windows volume identity resolution and filesystem-specific path/volume APIs.
+- Presentation/UI behavior: truthful Step 1 wording, split metadata/hash metrics, one preparation ETA, and no misleading `Read` label.
+
+## Behavior-Preserving Boundary
+
+- Existing safety rules remain unchanged: endpoint authorization, optional restricted paths, failure durability, checksum verification, finalization preconditions, and no default deletion.
+- Fast compare remains size plus modified timestamp.
+- Checksum compare remains endpoint-local hashing; the orchestrator never hashes endpoint-local file contents on behalf of an endpoint.
+- Plan review remains the gate before execution.
+- UI still controls and observes; it does not perform endpoint work.
+- Existing completed/failed endpoint-work artifacts remain inspectable JSON/JSONL style artifacts.
+- Existing tests for run execution, deep verify, plan review, and endpoint authorization should continue to pass, subject to intentional progress-contract updates.
+
+## Affected Areas
+
+Likely affected files/classes:
+
+- `src/AegisSync.Application/Models/EndpointWorkContracts.cs`
+  - Add explicit preparation progress fields for metadata scan and content hash metrics.
+- `src/AegisSync.Application/Ports/IEndpointPreparationWorker.cs`
+  - Confirm or adjust contract for root-granular metadata/hash operations.
+- `src/AegisSync.Application/Services/RunPreparationDirector.cs`
+  - Change from broad phase batching to pair-level pipeline and targeted hash dispatch as soon as each pair is ready.
+- `src/AegisSync.Application/Services/WizardTaskService.cs`
+  - Project split preparation metrics into `WizardTaskProgressDto` or a richer preparation snapshot for UI consumption.
+- `src/AegisSync.Application/Services/EndpointWorkService.cs`
+  - Ensure scan/hash progress preserves metadata versus hash semantics.
+- `src/AegisSync.Application/Services/EndpointWorkRunner.cs`
+  - Introduce or integrate endpoint-local per-volume scheduling. If this file is too broad, create a focused scheduler class instead.
+- `src/AegisSync.Application/Ports/IEndpointVolumeIdentityResolver.cs`
+  - New port for resolving endpoint-local volume lane keys.
+- `src/AegisSync.Infrastructure/FileSystem/WindowsVolumeIdentityResolver.cs`
+  - New Windows implementation using volume identity APIs when possible.
+- `src/AegisSync.Service/Roles/EndpointHostedService.cs`
+  - Composition point for injecting the scheduler/resolver into endpoint work execution.
+- `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+  - Replace overloaded `Read` text with metadata/hash labels and one ETA.
+- `src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml`
+  - Adjust layout only if the split metrics need an extra line.
+- Tests under:
+  - `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkRunnerTests.cs` or new scheduler tests
+  - `tests/AegisSync.Infrastructure.Tests/FileSystem/WindowsVolumeIdentityResolverTests.cs`
+  - `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
+  - `tests/AegisSync.Presentation.Wpf.Tests/`
+
+## Risks
+
+- Highest-risk step: changing preparation orchestration from broad phase batching to pair-level pipelining.
+- Likely regression points:
+  - plan order;
+  - mixed Fast/Checksum hash selection;
+  - progress aggregation;
+  - endpoint-work cancellation/recovery;
+  - restricted-path checks;
+  - endpoint-work result import and validation.
+- Data or artifact compatibility risks:
+  - endpoint progress/result schema changes must be additive when practical;
+  - internal test artifacts may be cleaned manually if stale schema artifacts confuse local testing.
+- Dependency-injection or runtime topology risks:
+  - Windows volume resolver must stay in Infrastructure;
+  - Application may depend only on an abstraction.
+- User-visible behavior risks:
+  - ETA may become less frequent but more honest;
+  - Step 1 text changes must be clear and stable.
+- Tests that should catch regressions:
+  - orchestration pipeline tests;
+  - per-volume scheduler tests;
+  - mixed Fast/Checksum progress projection tests;
+  - endpoint authorization/recovery tests.
+- Rollback strategy:
+  - revert pipeline changes stage by stage;
+  - keep progress-contract changes isolated from scheduler changes where possible;
+  - preserve existing non-pipelined preparation path until Stage 4 completes, if practical.
+
+## Execution Control
+
+Codex may execute this plan stage by stage using the `plan-runner` skill.
+
+Codex must stop before proceeding when:
+
+* an open question affects the current or next stage;
+* tests or verification fail;
+* verification cannot be run and the stage is risky;
+* implementation differs materially from the plan;
+* a new design or safety decision is discovered;
+* public behavior, durable formats, safety guarantees, dependency direction, or runtime topology may change;
+* a review stop point is reached;
+* user testing or manual verification is required.
+
+Open questions are decision gates. Codex must ask the user for input before implementing behavior that depends on them.
+
+The runner may continue automatically from one stage to the next only when the completed stage explicitly allows it,
+verification passes, and no stop condition applies.
+
+Before the plan is completed or archived, the runner must update **Final User Test Instructions**
+so the user knows exactly how to test the fully implemented result and whether that user test is
+mandatory after completion.
+
+## Runner State
+
+Next stage: Stage 1 - Preparation Progress Contract And Terminology
+Last runner update: 2026-06-07 / None yet
+
+## Review Stop Points
+
+- Stop after Stage 1 because preparation DTO/progress semantics affect public UI behavior and service contracts.
+- Stop after Stage 2 because endpoint runtime scheduling and volume identity handling affect topology and local resource behavior.
+- Stop after Stage 4 because orchestrator preparation pipelining changes workflow ownership and failure/cancellation behavior.
+- Stop after Stage 5 for user-facing UI review.
+- Stop after Stage 6 before recommending plan completion.
+
+## Implementation Stages
+
+### Stage 1 - Preparation Progress Contract And Terminology
+
+Stage type: Implementation
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: Adds or changes progress contract semantics used across Application, Infrastructure, Service, and Presentation.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: The user should confirm the new Step 1 terms before deeper orchestration changes.
+
+Goal:
+
+Create explicit preparation progress semantics for metadata scanning versus content hashing, and stop using `Read` for metadata enumeration.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Application/Models/EndpointWorkContracts.cs`
+- Modify: `src/AegisSync.Application/Services/RunPreparationDirector.cs`
+- Modify: `src/AegisSync.Application/Services/WizardTaskService.cs`
+- Modify: `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+- Test: `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
+- Test: `tests/AegisSync.Application.Tests/Services/WizardTaskServiceTests.cs`
+- Test: `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
+
+Concrete implementation steps:
+
+1. Add tests that reproduce the current misleading behavior:
+   - Fast metadata-only preparation must not be reported as content bytes hashed.
+   - Mixed Fast/Checksum preparation must not show progress going from all bytes complete to fewer bytes complete.
+   - Step 1 must not contain `Read:` for metadata scan progress.
+2. Extend preparation snapshot/progress models with separate aggregate fields for:
+   - metadata files scanned;
+   - metadata data represented, in bytes;
+   - metadata expected files/data represented when known;
+   - content files hashed;
+   - content bytes hashed;
+   - content bytes expected when known.
+3. Keep the existing fields only where needed for compatibility during the refactor, but stop using them as the UI source of truth for Step 1.
+4. Update `RunPreparationDirector` snapshot tracking so metadata-only requests populate metadata counters, not hash counters.
+5. Update `WizardTaskService.BuildRunPreparationProgress` to preserve the split metrics in a DTO shape the UI can consume. If `WizardTaskProgressDto` becomes too overloaded, add a `RunPreparationProgressDto` to `WizardTaskDto` rather than encoding all preparation-specific state into generic byte fields.
+6. Update `WizardStepViewModels` labels:
+   - active metadata: `Scanning metadata: ...`;
+   - completed metadata: `Scanned metadata: ...`;
+   - active hash: `Hashing content: ...`;
+   - completed hash: `Hashed content: ...`.
+7. Keep one ETA line, but allow it to say `ETA: estimating` only when there is active work and no reliable rate yet.
+
+Behavior that must remain unchanged:
+
+- Endpoint-local hashing remains endpoint-local.
+- Fast compare remains size plus modified timestamp.
+- Step 2 still opens only after the review plan is ready.
+- Existing run-preparation cancellation/failure behavior remains explicit.
+
+Tests to add/update:
+
+- `PrepareAsync_FastCompareReportsMetadataScanWithoutHashingContent`
+- `PrepareAsync_MixedFastAndChecksumProgressDoesNotMoveBackwards`
+- `BuildRunPreparationProgress_SeparatesMetadataAndHashMetrics`
+- `CompareStep_LiveScanProgress_UsesMetadataAndHashLabelsInsteadOfRead`
+- Update existing Step 1 ETA tests to use the new labels.
+
+Verification commands or manual checks:
+
+- `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests|FullyQualifiedName~WizardTaskServiceTests" -nodeReuse:false`
+- `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests" -nodeReuse:false`
+- `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+
+Risks:
+
+- The generic wizard progress DTO may become confusing if too many preparation-specific fields are added directly.
+- Existing tests may assume `BytesProcessed` means all preparation bytes.
+
+Rollback point:
+
+- Revert the progress model and UI wording changes before starting Stage 2.
+
+Stop/review criteria:
+
+- Stop if the contract shape requires a durable artifact schema change beyond additive progress fields.
+- Stop if UI wording becomes ambiguous between represented data and hashed content.
+
+Documentation impact:
+
+- Update docs in Stage 6 after implementation is proven.
+
+Follow-on actions:
+
+- Use Stage 2 for endpoint-local scheduling after progress semantics are clear.
+
+Final user test instructions impact:
+
+- Adds the expected `Scanning metadata`, `Scanned metadata`, `Hashing content`, and `Hashed content` labels.
+
+Completion criteria:
+
+- Tests demonstrate split metrics.
+- No Step 1 `Read:` label remains for preparation.
+- Build passes.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 2 - Endpoint Volume Identity And Per-Volume Scheduler
+
+Stage type: Implementation
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: Changes endpoint-local runtime scheduling and introduces Windows volume identity resolution.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: Endpoint scheduling is topology-sensitive and should be reviewed before orchestration starts relying on it.
+
+Goal:
+
+Add endpoint-owned scheduling so endpoint work runs concurrently across independent Windows volumes and sequentially per volume.
+
+Affected files/classes:
+
+- Create: `src/AegisSync.Application/Ports/IEndpointVolumeIdentityResolver.cs`
+- Create or modify: `src/AegisSync.Application/Services/EndpointVolumeWorkScheduler.cs`
+- Modify: `src/AegisSync.Application/Services/EndpointWorkRunner.cs`
+- Create: `src/AegisSync.Infrastructure/FileSystem/WindowsVolumeIdentityResolver.cs`
+- Modify: `src/AegisSync.Service/Program.cs`
+- Modify: `src/AegisSync.Service/Roles/EndpointHostedService.cs` if constructor wiring changes.
+- Test: new or existing endpoint scheduler tests under `tests/AegisSync.Application.Tests/Services/`
+- Test: resolver tests under `tests/AegisSync.Infrastructure.Tests/FileSystem/`
+
+Concrete implementation steps:
+
+1. Define an Application port for resolving a local path to a volume lane key.
+2. Implement Windows resolution in Infrastructure:
+   - first try Windows volume identity, such as volume GUID path;
+   - fall back to normalized drive root;
+   - for UNC paths, fall back to normalized `\\server\share`;
+   - if all resolution fails, fall back to a conservative normalized root key.
+3. Add a focused endpoint scheduler class that:
+   - accepts endpoint-work items after authorization/path checks identify the relevant source/root/staging path;
+   - resolves the volume lane key;
+   - queues same-lane work sequentially;
+   - runs different lanes concurrently;
+   - honors cancellation tokens;
+   - releases lanes after success, failure, or cancellation.
+4. Integrate the scheduler into `EndpointWorkRunner` without moving policy decisions into Infrastructure.
+5. Ensure metadata scan and content hash endpoint-work requests use the same scheduler.
+6. Add endpoint log messages at low volume, such as lane key, queued/running/completed status, and operation id.
+
+Behavior that must remain unchanged:
+
+- Endpoint-work authorization and restricted-path checks happen before local I/O.
+- Failed endpoint-work requests still write durable failure artifacts.
+- Startup recovery remains conservative and safe.
+
+Tests to add/update:
+
+- Same volume: metadata work A starts, hash work B for same volume waits until A completes.
+- Different volumes: metadata/hash work for separate fake volume ids run concurrently.
+- Resolver fallback: unresolved path uses conservative fallback key.
+- Cancellation releases a lane and does not start unauthorized local I/O.
+
+Verification commands or manual checks:
+
+- `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~EndpointVolumeWorkScheduler|FullyQualifiedName~EndpointWorkRunner" -nodeReuse:false`
+- `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --no-restore --filter "FullyQualifiedName~WindowsVolumeIdentityResolver" -nodeReuse:false`
+- `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+
+Risks:
+
+- Deadlock or lane leak if completion/cancellation paths do not release lane state.
+- Incorrect volume resolution may serialize too much work or parallelize same-disk work.
+
+Rollback point:
+
+- Keep scheduler integration isolated so `EndpointWorkRunner` can be reverted to current sequential processing if needed.
+
+Stop/review criteria:
+
+- Stop if volume resolution cannot be implemented without violating Application/Infrastructure dependency direction.
+- Stop if startup recovery needs a different scheduling model than live work.
+
+Documentation impact:
+
+- Document endpoint-owned per-volume scheduling in Stage 6.
+
+Follow-on actions:
+
+- Stage 3 can use the scheduler by submitting root-granular endpoint work.
+
+Final user test instructions impact:
+
+- Adds same-volume versus different-volume manual observation expectations.
+
+Completion criteria:
+
+- Scheduler tests prove same-volume serialization and different-volume concurrency.
+- Build passes.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 3 - Root-Granular Metadata Operations
+
+Stage type: Implementation
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- No
+- Reason: This stage prepares orchestration granularity but should not yet change pair-level policy.
+
+Runner may continue automatically after this stage:
+- Yes
+- Reason: If verification passes and Stage 4 has no new open questions, this is a mechanical precursor to pipelining.
+
+Goal:
+
+Change metadata preparation work so each endpoint/root side can complete independently and be observed as soon as available.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Application/Services/RunPreparationDirector.cs`
+- Modify: `src/AegisSync.Infrastructure/Endpoint/FileEndpointRunPreparationWorker.cs`
+- Test: `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
+- Test: `tests/AegisSync.Infrastructure.Tests/Endpoint/FileEndpointRunPreparationWorkerTests.cs`
+
+Concrete implementation steps:
+
+1. Adjust metadata request construction so each enabled folder pair side is submitted as an independently trackable endpoint operation, normally with one root per operation.
+2. Keep operation ids unique and stable enough for diagnostics, including run id, phase, endpoint id, side, and folder pair id.
+3. Preserve endpoint trust and path policy behavior for each root operation.
+4. Import root manifests independently.
+5. Preserve final plan ordering by storing imported manifests by `(folderPairId, side)`.
+6. Ensure progress snapshots include per-root/pair status when practical; if not practical in this stage, keep aggregate progress truthful and defer richer pair-level UI to Stage 5.
+
+Behavior that must remain unchanged:
+
+- Manifest validation remains fail-closed.
+- Missing right side may still be allowed as empty where current policy allows it.
+- Existing metadata manifest format remains inspectable.
+
+Tests to add/update:
+
+- Metadata requests are one root per operation.
+- Operation ids do not collide across pairs, sides, endpoints, or phases.
+- A fast metadata operation can complete without waiting for another metadata operation in tests.
+- Imported manifests remain keyed to the correct folder pair and side.
+
+Verification commands or manual checks:
+
+- `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests" -nodeReuse:false`
+- `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --no-restore --filter "FullyQualifiedName~FileEndpointRunPreparationWorkerTests" -nodeReuse:false`
+- `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+
+Risks:
+
+- More endpoint-work artifacts per run can expose naming or cleanup assumptions.
+- Aggregation must not lose failures from any individual root.
+
+Rollback point:
+
+- Revert request construction to endpoint/side grouping if Stage 4 is blocked.
+
+Stop/review criteria:
+
+- Stop if root-granular operations require a durable endpoint-work schema change rather than simply more operations.
+
+Documentation impact:
+
+- Document in Stage 6.
+
+Follow-on actions:
+
+- Stage 4 uses root-granular completion to pipeline compare/hash/plan work.
+
+Final user test instructions impact:
+
+- Adds expectation that fast folder pairs can advance before unrelated slow pairs.
+
+Completion criteria:
+
+- Root-granular metadata tests pass.
+- Existing preparation tests pass.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 4 - Pair-Level Orchestrator Pipeline And Targeted Hash Dispatch
+
+Stage type: Implementation
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: Changes preparation workflow ownership, ordering, cancellation, and progress aggregation.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: This is the highest-risk workflow change and must be reviewed.
+
+Goal:
+
+Let the orchestrator advance each folder pair as soon as that pair's metadata is ready, while endpoints continue
+scanning unrelated roots.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Application/Services/RunPreparationDirector.cs`
+- Possibly create: `src/AegisSync.Application/Services/RunPreparationPipeline.cs`
+- Modify: `src/AegisSync.Application/Services/WizardTaskService.cs`
+- Test: `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
+
+Note: If the director implementation becomes materially more complex than current broad-phase orchestration,
+prefer a focused RunPreparationPipeline or state object rather than expanding RunPreparationDirector with
+ad-hoc dictionaries and flags.
+
+Concrete implementation steps:
+
+1. Replace broad `Task.WhenAll` phase waits with pair readiness tracking:
+   - submit metadata operations for all enabled pairs/sides;
+   - wait for whichever operation completes next;
+   - import its manifest;
+   - mark `(pair, side)` ready;
+   - when both sides for a pair are ready, continue that pair.
+2. For Fast pairs:
+   - build the pair plan once both metadata manifests are imported;
+   - do not submit hash work unless a per-file override explicitly requires checksum comparison.
+3. For Checksum pairs:
+   - use metadata manifests to select exactly which endpoint side/files need hashing;
+   - submit targeted hash operations immediately for that pair;
+   - import hash manifests as they finish;
+   - build the pair plan after required hash manifests are ready.
+4. Preserve final `RunPreparationResultDto.Plans` ordering to match the job definition folder-pair order.
+5. Ensure cancellation cancels outstanding metadata/hash operations and leaves durable failures/cancellations in a known state.
+6. Ensure a failure in one required endpoint operation fails preparation closed and reports the endpoint/pair context.
+7. Failure for one endpoint side should not block other pairs from advancing if their required operations succeed.
+   The failed pair should still be included in the final plan with a failure reason, but other pairs should not be delayed
+   from reaching the plan review page.
+8. Update progress snapshots so the UI can show:
+   - metadata scanning/scanned totals;
+   - content hashing/hashed totals;
+   - plans prepared count.
+
+Behavior that must remain unchanged:
+
+- The orchestrator still owns compare/hash selection policy.
+- Endpoints still only execute authorized endpoint-local work.
+- Suspicious-batch and plan-review gates remain after planning.
+- Plan actions and reasons remain policy-driven by Application, not endpoint.
+
+Tests to add/update:
+
+- Fast pair plan is built before an unrelated slow pair finishes metadata.
+- Checksum pair hash request is submitted as soon as that pair's metadata is ready.
+- Hash request is targeted to sender side/files when metadata differs.
+- Hash request targets both sides when metadata matches and checksum compare requires content comparison.
+- Plans are returned in folder-pair order even when operations complete out of order.
+- Failure in one pair fails preparation closed with useful context.
+- Cancellation stops outstanding operations.
+
+Verification commands or manual checks:
+
+- `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore --filter "FullyQualifiedName~RunPreparationDirectorTests" -nodeReuse:false`
+- `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+
+Risks:
+
+- Race conditions in pair readiness tracking.
+- Duplicate hash submissions if progress/completion handling is not idempotent.
+- Plan order instability.
+
+Rollback point:
+
+- Revert to broad phase wait using root-granular operations if needed.
+
+Stop/review criteria:
+
+- Stop if pair-level pipeline requires a new durable run-preparation artifact format.
+- Stop if failure/cancellation semantics become ambiguous.
+
+Documentation impact:
+
+- Document in Stage 6.
+
+Follow-on actions:
+
+- Stage 5 makes the pipelined state comprehensible in the WPF UI.
+
+Final user test instructions impact:
+
+- Adds expectation that a small/fast pair can complete preparation before a slow pair.
+
+Completion criteria:
+
+- Pair-level pipeline tests pass.
+- Build passes.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 5 - WPF Step 1 Progress Projection And Single ETA
+
+Stage type: Implementation
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: User-facing behavior and wording changes need visual/user review.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: The user should test the real Step 1 screen before documentation cleanup.
+
+Goal:
+
+Make Step 1 explain metadata scanning, content hashing, per-endpoint progress, and one ETA without misleading "read" terminology.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+- Modify: `src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml` if layout needs adjustment.
+- Test: `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
+- Test: `tests/AegisSync.Presentation.Wpf.Tests/` if XAML/UI automation coverage exists for the changed labels.
+
+Concrete implementation steps:
+
+1. Replace Step 1 `Read:` headline with separate lines:
+   - metadata line for files scanned and data represented;
+   - hash line for content bytes hashed and expected bytes, only when checksum work exists.
+2. Use endpoint lines that say:
+   - `scanning metadata` / `scanned metadata`;
+   - `hashing content` / `hashed content`.
+3. Keep one ETA line:
+   - metadata ETA uses file-count rate when endpoint metadata totals are known;
+   - hash ETA uses content-byte rate when hash bytes and hash total are known;
+   - when multiple volume lanes are active, the preparation ETA should represent the expected bottleneck lane rather
+	 than summing independent parallel lanes;
+   - if no reliable rate exists, show `ETA: estimating` only while active work remains.
+4. Keep the flowing slider behavior and avoid backwards movement by calculating percent from the split active workload.
+5. Keep per-endpoint counts visible so the user can sanity-check whether expected roots/endpoints are progressing.
+6. Remove or update stale tests that assume "Read/hash progress" or `Read:` wording.
+
+Behavior that must remain unchanged:
+
+- Step 1 still says no files are being copied or changed.
+- Step 2 still shows actual planned copy/overwrite/verify actions.
+- Review plan button behavior remains unchanged.
+
+Tests to add/update:
+
+- Metadata-only Fast preparation displays `Scanning metadata`/`Scanned metadata` and does not display `Read:`.
+- Checksum preparation displays `Hashing content` and content byte totals.
+- Mixed preparation displays both metrics without backwards progress.
+- ETA appears once enough active work has been measured and disappears or changes wording when only plan assembly remains.
+- Endpoint lines use endpoint ids and sides correctly.
+
+Verification commands or manual checks:
+
+- `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore --filter "FullyQualifiedName~WizardStepViewModelsTests" -nodeReuse:false`
+- `dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj --no-restore -nodeReuse:false`
+- `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+- Manual UI run of a mixed Fast/Checksum job.
+
+Risks:
+
+- Too many lines may clutter Step 1.
+- ETA may be less precise while metadata totals are unknown.
+
+Rollback point:
+
+- Revert UI projection to Stage 1 split labels while keeping backend pipeline.
+
+Stop/review criteria:
+
+- Stop if the user finds the wording misleading or the ETA unstable.
+
+Documentation impact:
+
+- Document final wording in Stage 6.
+
+Follow-on actions:
+
+- Stage 6 updates documentation and performs review.
+
+Final user test instructions impact:
+
+- This stage defines the concrete Step 1 text the user will validate.
+
+Completion criteria:
+
+- Presentation tests pass.
+- Build passes.
+- User can visually test Step 1 without seeing `Read:` for metadata.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 6 - Verification, Review, And Documentation Refresh
+
+Stage type: Verification / Review / Documentation
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: Completion requires reporting verification and manual test instructions.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: The plan should be marked complete or moved only with user approval.
+
+Goal:
+
+Verify the full pipeline, refresh durable documentation, and prepare the plan for completion.
+
+Affected files/classes:
+
+- Modify: `docs/AegisSync-SystemArchitecture.md`
+- Modify: `docs/AegisSync-Design.md`
+- Modify: `docs/AegisSync-UIBehaviour.md`
+- Modify: `.ai/context/architecture.md`
+- Modify: `.ai/context/decisions.md`
+- Modify: `.ai/context/progress.md`
+- Modify: this implementation plan's runner state and final user test instructions.
+
+Concrete implementation steps:
+
+1. Run focused tests from Stages 1-5.
+2. Run broader test suites for Application, Infrastructure, Presentation, and Service.
+3. Run solution build.
+4. Perform code review using `.ai/skills/code-review.md`.
+5. Perform architecture review if endpoint/orchestrator ownership changed materially.
+6. Update docs to explain:
+   - endpoint-owned per-volume scheduling;
+   - pair-level preparation pipeline;
+   - metadata scanning versus content hashing;
+   - Step 1 progress terminology and ETA semantics.
+7. Update this plan's `Final User Test Instructions` with exact final wording and paths/logs to inspect.
+8. Recommend moving the plan to `completed/` only after user-facing manual testing is accepted.
+
+Behavior that must remain unchanged:
+
+- All safety invariants from AGENTS.md and `.ai/standards/service-and-job-design.md`.
+
+Tests to add/update:
+
+- No new tests expected in this stage unless review finds a coverage gap.
+
+Verification commands or manual checks:
+
+- `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore -nodeReuse:false`
+- `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --no-restore -nodeReuse:false`
+- `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore -nodeReuse:false`
+- `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj --no-restore -nodeReuse:false`
+- `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
+- Manual mixed Fast/Checksum run.
+
+Risks:
+
+- Documentation may lag the final behavior if updated before implementation stabilizes.
+
+Rollback point:
+
+- Keep docs changes separate where practical so they can be revised without touching code.
+
+Stop/review criteria:
+
+- Stop on failed verification, stale docs, unresolved review findings, or user-facing test failure.
+
+Documentation impact:
+
+- This is the documentation stage.
+
+Follow-on actions:
+
+- Move plan to `completed/` after user approval and update `AegisSync.slnx` folder entries.
+
+Final user test instructions impact:
+
+- Must be updated with exact final behavior before completion.
+
+Completion criteria:
+
+- Automated verification passes.
+- Follow-on reviews are complete or explicitly deferred with reason.
+- Documentation reflects final behavior.
+- Final user test instructions are concrete and current.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+## Overall Verification Strategy
+
+- Use TDD for each behavior change: write failing tests before production code.
+- Verify each stage with focused tests and `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`.
+- For endpoint scheduling, use deterministic fake volume identities and blocking test operations to prove same-lane serialization and cross-lane concurrency.
+- For orchestration, use fake endpoint workers that complete operations out of order to prove pair-level readiness and stable final plan order.
+- For UI, test ViewModel strings and progress math first, then rely on WPF tests/manual checks for rendering.
+- Do not claim verification passed unless it was actually run.
+- Automated verification must be paired with the final user test instructions before this plan is closed.
+
+## Follow-on Reviews and Documentation
+
+- `code-review` is required after Stages 4 or 5 because the changes are non-trivial, service/job-sensitive, endpoint-sensitive, and user-visible.
+- `architecture-review` is required after Stage 4 because orchestration and endpoint scheduling boundaries change.
+- `documentation-refresh` is required in Stage 6 because runtime topology, UI behavior, and progress semantics change.
+
+## Documentation Impact
+
+Update after implementation:
+
+- `docs/AegisSync-SystemArchitecture.md`: endpoint-owned per-volume scheduling and pair-level preparation pipeline.
+- `docs/AegisSync-Design.md`: preparation workflow and progress semantics.
+- `docs/AegisSync-UIBehaviour.md`: Step 1 terminology and ETA behavior.
+- `.ai/context/architecture.md`: endpoint/orchestrator boundary update.
+- `.ai/context/decisions.md`: Windows volume identity primary key with conservative fallback.
+- `.ai/context/progress.md`: current implementation state after completion.
+
+## Open Questions
+
+- None currently. The user has approved Windows volume identity as the primary lane key when possible, with endpoint-owned scheduling and sequential same-volume work.
+
+## Completion Log
+
+- 2026-06-07: Created plan.

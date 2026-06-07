@@ -428,7 +428,7 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
-    public void CompareStep_LiveScanProgress_SpeedStartsAfterTenSecondsAndRecalculatesEveryFiveSeconds()
+    public void CompareStep_LiveScanProgress_SpeedStartsAfterFiveSecondsAndRecalculatesEveryFiveSeconds()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.Parse("2026-06-03T12:00:00Z");
@@ -457,24 +457,24 @@ public sealed class WizardStepViewModelsTests
         var firstSpeed = InvokeRecordProgressSample(vm, task.Progress, startedAt, startedAt);
         var earlySpeed = InvokeRecordProgressSample(
             vm,
-            task.Progress with { BytesProcessed = 900 * mib },
+            task.Progress with { BytesProcessed = 400 * mib },
             startedAt,
-            startedAt + TimeSpan.FromSeconds(9));
+            startedAt + TimeSpan.FromSeconds(4));
         var firstAverage = InvokeRecordProgressSample(
+            vm,
+            task.Progress with { BytesProcessed = 600 * mib },
+            startedAt,
+            startedAt + TimeSpan.FromSeconds(5));
+        var heldAverage = InvokeRecordProgressSample(
             vm,
             task.Progress with { BytesProcessed = 1_100 * mib },
             startedAt,
-            startedAt + TimeSpan.FromSeconds(10));
-        var heldAverage = InvokeRecordProgressSample(
+            startedAt + TimeSpan.FromSeconds(7));
+        var expandedWindowAverage = InvokeRecordProgressSample(
             vm,
             task.Progress with { BytesProcessed = 2_100 * mib },
             startedAt,
-            startedAt + TimeSpan.FromSeconds(12));
-        var expandedWindowAverage = InvokeRecordProgressSample(
-            vm,
-            task.Progress with { BytesProcessed = 3_100 * mib },
-            startedAt,
-            startedAt + TimeSpan.FromSeconds(15));
+            startedAt + TimeSpan.FromSeconds(10));
 
         Assert.Null(firstSpeed);
         Assert.Null(earlySpeed);
@@ -484,7 +484,7 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
-    public void CompareStep_LiveScanProgress_SpeedStartsAfterTenObservedSecondsWhenFirstSampleIsLate()
+    public void CompareStep_LiveScanProgress_SpeedStartsAfterFiveObservedSecondsWhenFirstSampleIsLate()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
         var startedAt = DateTimeOffset.Parse("2026-06-03T12:00:00Z");
@@ -513,14 +513,46 @@ public sealed class WizardStepViewModelsTests
             task.Progress,
             startedAt,
             startedAt + TimeSpan.FromSeconds(20));
-        var observedTenSecondAverage = InvokeRecordProgressSample(
+        var observedFiveSecondAverage = InvokeRecordProgressSample(
             vm,
-            task.Progress with { BytesProcessed = 20_000 * mib },
+            task.Progress with { BytesProcessed = 15_000 * mib },
             startedAt,
-            startedAt + TimeSpan.FromSeconds(30));
+            startedAt + TimeSpan.FromSeconds(25));
 
         Assert.Null(firstSpeed);
-        Assert.Equal(1_000 * mib, observedTenSecondAverage!.Value, precision: 0);
+        Assert.Equal(1_000 * mib, observedFiveSecondAverage!.Value, precision: 0);
+    }
+
+    [Fact]
+    public void CompareStep_LiveScanProgress_ShowsPlanningStateWhenBytesAreCompleteButTaskIsStillRunning()
+    {
+        var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
+        var startedAt = DateTimeOffset.UtcNow - TimeSpan.FromSeconds(20);
+        const long gib = 1024L * 1024 * 1024;
+        var task = new WizardTaskDto(
+            TaskId: "scan-1",
+            Kind: "RunPreparation",
+            Status: "Running",
+            CreatedAt: startedAt,
+            StartedAt: startedAt,
+            CompletedAt: null,
+            Progress: new WizardTaskProgressDto(
+                "Preparing run...",
+                FilesProcessed: 4,
+                ErrorCount: 0,
+                BytesProcessed: 24 * gib,
+                CurrentPath: null,
+                TotalBytesExpected: 24 * gib,
+                TotalFilesExpected: 4),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null);
+
+        InvokeUpdateFromTask(vm, task, "Preparing run...");
+
+        Assert.Contains("Building plan...", vm.ActivitySummaryText);
+        Assert.DoesNotContain("measuring recent average", vm.ActivitySummaryText);
+        Assert.DoesNotContain("ETA: estimating", vm.StatusMessage);
     }
 
     [Fact]
