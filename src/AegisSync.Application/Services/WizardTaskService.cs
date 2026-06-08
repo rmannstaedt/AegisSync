@@ -883,7 +883,45 @@ public sealed class WizardTaskService
             report.Summary.OnlyInRight,
             report.Summary.Unstable,
             report.Summary.Errors,
-            report.Summary.Problems);
+            report.Summary.Problems,
+            DeepVerificationIssues(report));
+
+    private static IReadOnlyList<DeepVerificationIssueDto> DeepVerificationIssues(DeepVerificationReport report)
+    {
+        var issues = new List<DeepVerificationIssueDto>();
+        foreach (var pair in report.Pairs)
+        {
+            foreach (var entry in pair.Entries)
+            {
+                if (entry.Status == DeepVerificationStatus.Matched)
+                    continue;
+
+                issues.Add(new DeepVerificationIssueDto(
+                    issues.Count,
+                    pair.PairId,
+                    pair.DisplayName,
+                    entry.RelativePath,
+                    entry.Status.ToString(),
+                    entry.Side?.ToString(),
+                    entry.Message ?? DeepVerificationIssueMessage(entry),
+                    entry.LeftSizeBytes,
+                    entry.RightSizeBytes));
+            }
+        }
+
+        return issues;
+    }
+
+    private static string DeepVerificationIssueMessage(DeepVerificationEntry entry) =>
+        entry.Status switch
+        {
+            DeepVerificationStatus.Mismatched => "File content or size differs.",
+            DeepVerificationStatus.OnlyInLeft => "File exists only on the left side.",
+            DeepVerificationStatus.OnlyInRight => "File exists only on the right side.",
+            DeepVerificationStatus.Unstable => "At least one side changed while it was being checked.",
+            DeepVerificationStatus.Error => "Unable to read or hash file.",
+            _ => "Deep verification issue."
+        };
 
     private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
     {

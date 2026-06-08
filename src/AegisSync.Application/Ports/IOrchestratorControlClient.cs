@@ -363,7 +363,19 @@ public sealed record DeepVerificationResultDto(
     int OnlyInRight,
     int Unstable,
     int Errors,
-    int Problems);
+    int Problems,
+    IReadOnlyList<DeepVerificationIssueDto>? Issues = null);
+
+public sealed record DeepVerificationIssueDto(
+    int Index,
+    string PairId,
+    string DisplayName,
+    string RelativePath,
+    string Status,
+    string? Side,
+    string Message,
+    long? LeftSizeBytes = null,
+    long? RightSizeBytes = null);
 
 public sealed record ProfileSummaryDto(
     string Name,        // filename without .profile.json

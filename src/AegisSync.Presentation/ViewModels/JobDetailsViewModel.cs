@@ -543,6 +543,14 @@ public partial class JobDetailsViewModel : ObservableObject
 
     private void ApplyDeepVerificationActivity(WizardTaskDto task)
     {
+        if (task.DeepVerificationResult?.Issues is { Count: > 0 } issues)
+        {
+            ClearLiveFileEvents();
+            foreach (var issue in issues)
+                UpsertDeepVerificationIssue(task, issue);
+            return;
+        }
+
         foreach (var activity in task.Activity ?? [])
         {
             var ev = new ActionEventDto(
@@ -560,6 +568,65 @@ public partial class JobDetailsViewModel : ObservableObject
                 moveUpdatedRowToTail: false);
         }
     }
+
+    private void UpsertDeepVerificationIssue(WizardTaskDto task, DeepVerificationIssueDto issue)
+    {
+        var timestamp = task.CompletedAt ?? task.StartedAt ?? task.CreatedAt;
+        var ev = new ActionEventDto(
+            issue.Index,
+            $"deep-verify-issue-{issue.Index:D8}",
+            timestamp,
+            ActionState.DestinationVerifying,
+            ActionState.DestinationVerificationFailed,
+            DeepVerificationIssueMessage(issue),
+            issue.RelativePath);
+        UpsertLiveFileEvent(
+            RunId ?? task.TaskId,
+            ev,
+            scope: DeepVerificationIssueScope(issue),
+            displayStateOverride: DeepVerificationIssueDisplayState(issue.Status),
+            moveUpdatedRowToTail: false);
+    }
+
+    private static string? DeepVerificationIssueScope(DeepVerificationIssueDto issue) =>
+        !string.IsNullOrWhiteSpace(issue.DisplayName)
+            ? issue.DisplayName
+            : !string.IsNullOrWhiteSpace(issue.PairId)
+                ? issue.PairId
+                : null;
+
+    private static string DeepVerificationIssueMessage(DeepVerificationIssueDto issue)
+    {
+        var sizeText = issue is { LeftSizeBytes: { } left, RightSizeBytes: { } right } &&
+            left != right
+                ? $" Left size: {FormatBytes(left)}; right size: {FormatBytes(right)}."
+                : "";
+        return string.IsNullOrWhiteSpace(issue.Message)
+            ? DeepVerificationIssueFallbackMessage(issue.Status) + sizeText
+            : issue.Message + sizeText;
+    }
+
+    private static string DeepVerificationIssueFallbackMessage(string status) =>
+        status switch
+        {
+            "Mismatched" => "File content or size differs.",
+            "OnlyInLeft" => "File exists only on the left side.",
+            "OnlyInRight" => "File exists only on the right side.",
+            "Unstable" => "At least one side changed while it was being checked.",
+            "Error" => "Unable to read or hash file.",
+            _ => "Deep verification issue."
+        };
+
+    private static string DeepVerificationIssueDisplayState(string status) =>
+        status switch
+        {
+            "Mismatched" => "Mismatch",
+            "OnlyInLeft" => "Only in left",
+            "OnlyInRight" => "Only in right",
+            "Unstable" => "Unstable",
+            "Error" => "Error",
+            _ => status
+        };
 
     private static ActionState DeepVerificationActivityState(string state) =>
         state switch

@@ -116,6 +116,26 @@ public sealed class WizardTaskServiceTests
     }
 
     [Fact]
+    public async Task StartDeepVerification_IncludesReportIssuesInResult()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker();
+        var store = new InMemoryWizardTaskStore();
+        var service = CreateService(worker, store, new MissingFileManifestReader());
+
+        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+
+        await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
+
+        var stored = store.Read(task.TaskId);
+        Assert.NotNull(stored);
+        var issue = Assert.Single(stored!.DeepVerificationResult!.Issues ?? []);
+        Assert.Equal("missing.txt", issue.RelativePath);
+        Assert.Equal("OnlyInLeft", issue.Status);
+        Assert.Equal("Left", issue.Side);
+        Assert.Contains("only on the left", issue.Message);
+    }
+
+    [Fact]
     public void BuildRunPreparationProgress_SeparatesMetadataAndHashMetrics()
     {
         var progress = InvokeBuildRunPreparationProgressDetails(new RunPreparationSnapshotDto(
@@ -210,7 +230,8 @@ public sealed class WizardTaskServiceTests
 
     private static WizardTaskService CreateService(
         IEndpointRunPreparationWorker worker,
-        IWizardTaskStore store)
+        IWizardTaskStore store,
+        IManifestReader? deepVerificationManifestReader = null)
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(@"C:\Data");
@@ -244,7 +265,7 @@ public sealed class WizardTaskServiceTests
             new EndpointDeepVerificationService(
                 worker,
                 new EchoManifestImporter(),
-                new TaskManifestReader(),
+                deepVerificationManifestReader ?? new TaskManifestReader(),
                 clock),
             new StubDeepMarkdownReportWriter(),
             new StubDeepJsonReportWriter(),
@@ -595,6 +616,52 @@ public sealed class WizardTaskServiceTests
                     CompletedAt = Now
                 }));
         }
+    }
+
+    private sealed class MissingFileManifestReader : IManifestReader
+    {
+        public Task<ManifestDocument> ReadAsync(
+            string sourcePath,
+            CancellationToken cancellationToken = default)
+        {
+            var side = sourcePath.Contains("-Left.", StringComparison.OrdinalIgnoreCase)
+                ? EndpointSide.Left
+                : EndpointSide.Right;
+            var root = side == EndpointSide.Left ? @"C:\Data" : @"H:\Data";
+            var entries = new List<ManifestFileEntry>
+            {
+                Entry("one.txt", 10, "same")
+            };
+            if (side == EndpointSide.Left)
+                entries.Add(Entry("missing.txt", 12, null));
+
+            return Task.FromResult(new ManifestDocument(
+                new ManifestHeader
+                {
+                    RunId = "task-manifest",
+                    FolderPairId = "pair-1",
+                    RootPath = root,
+                    ScannedAt = Now
+                },
+                entries,
+                [],
+                new ManifestFooter
+                {
+                    TotalFiles = entries.Count,
+                    TotalErrors = 0,
+                    CompletedAt = Now
+                }));
+        }
+
+        private static ManifestFileEntry Entry(string relativePath, long sizeBytes, string? checksum) => new()
+        {
+            RelativePath = RelativeFilePath.Parse(relativePath),
+            SizeBytes = sizeBytes,
+            LastModifiedUtc = Now,
+            Checksum = checksum,
+            ChecksumAlgorithm = checksum is null ? null : "SHA-256",
+            Status = FileStatus.Ok
+        };
     }
 
     private sealed class EchoManifestImporter : IEndpointManifestImporter

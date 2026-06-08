@@ -1067,6 +1067,52 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task SelectingDeepVerification_ShowsCompletedProblemRows()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Succeeded",
+            problems: 2,
+            outputFolder: @"C:\Verify\verify-1",
+            issues:
+            [
+                new DeepVerificationIssueDto(
+                    Index: 0,
+                    PairId: "photos",
+                    DisplayName: "Photos",
+                    RelativePath: @"Brugge\missing.jpg",
+                    Status: "OnlyInLeft",
+                    Side: "Left",
+                    Message: "File exists only on the left side."),
+                new DeepVerificationIssueDto(
+                    Index: 1,
+                    PairId: "large",
+                    DisplayName: "Large files",
+                    RelativePath: "movie.mkv",
+                    Status: "Mismatched",
+                    Side: "Both",
+                    Message: "File sizes differ.",
+                    LeftSizeBytes: 10,
+                    RightSizeBytes: 12)
+            ]));
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+
+        await WaitUntilAsync(() => details.IsDeepVerification && details.LiveFileEvents.Count == 2);
+        Assert.Equal(
+            [@"Photos: Brugge\missing.jpg", "Large files: movie.mkv"],
+            details.LiveFileEvents.Select(row => row.DisplayPath));
+        Assert.Equal(["Only in left", "Mismatch"], details.LiveFileEvents.Select(row => row.DisplayState));
+        Assert.Contains("File exists only on the left side", details.LiveFileEvents[0].DisplayMessage);
+        Assert.Contains("Left size: 10", details.LiveFileEvents[1].DisplayMessage);
+    }
+
+    [Fact]
     public async Task SelectingDeepVerification_UpdatesRowsWithoutReordering()
     {
         var client = new FakeOrchestratorControlClient();
@@ -1179,7 +1225,8 @@ public sealed class JobsListViewModelTests
         string status,
         int problems,
         string outputFolder,
-        IReadOnlyList<WizardTaskActivityDto>? activity = null) =>
+        IReadOnlyList<WizardTaskActivityDto>? activity = null,
+        IReadOnlyList<DeepVerificationIssueDto>? issues = null) =>
         new(
             TaskId: taskId,
             Kind: "DeepVerification",
@@ -1210,7 +1257,8 @@ public sealed class JobsListViewModelTests
                     OnlyInRight: 0,
                     Unstable: 0,
                     Errors: 1,
-                    Problems: problems)
+                    Problems: problems,
+                    Issues: issues)
                 : null,
             JobDefinitionName: jobDefinitionName,
             Activity: activity);
