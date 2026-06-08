@@ -6,6 +6,25 @@ public static class JobExecutionProgressCalculator
     private static readonly TimeSpan CurrentSampleFreshness = TimeSpan.FromSeconds(15);
     private const double Megabyte = 1024d * 1024d;
 
+    public static JobExecutionProgressDto FromPendingPlan(SyncPlan plan)
+    {
+        var totalBytes = plan.Actions
+            .Where(IsRunnableCopyAction)
+            .Sum(a => a.ExpectedSizeBytes ?? 0L);
+
+        return new JobExecutionProgressDto(
+            TotalCopyBytes: totalBytes,
+            CopiedBytes: 0,
+            RemainingCopyBytes: totalBytes,
+            CurrentMegabytesPerSecond: null,
+            OneMinuteAverageMegabytesPerSecond: null,
+            CautiousEtaSeconds: null,
+            LastSampleAt: null,
+            TotalVerifyBytes: totalBytes,
+            VerifiedBytes: 0,
+            RemainingVerifyBytes: totalBytes);
+    }
+
     public static async Task<JobExecutionProgressDto> CalculateAsync(
         JobHandle job,
         DateTimeOffset now,

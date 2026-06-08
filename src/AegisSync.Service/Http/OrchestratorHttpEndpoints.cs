@@ -53,7 +53,14 @@ public static class OrchestratorHttpEndpoints
                 var groups = await groupStore.ListAsync(ct);
                 var dtos = new List<JobGroupSummaryDto>(groups.Count);
                 foreach (var group in groups.OrderByDescending(g => g.CreatedAt))
-                    dtos.Add(await ToGroupDtoAsync(group, jobStore, clock, pause, includeExecutionProgress: false, ct));
+                    dtos.Add(await ToGroupDtoAsync(
+                        group,
+                        jobStore,
+                        clock,
+                        pause,
+                        planReader: null,
+                        includeExecutionProgress: false,
+                        ct));
                 return Results.Ok(dtos);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -68,6 +75,7 @@ public static class OrchestratorHttpEndpoints
             IJobStore jobStore,
             IClock clock,
             IJobPauseController pause,
+            ISyncPlanReader planReader,
             CancellationToken ct) =>
         {
             JobGroupRecord group;
@@ -77,7 +85,14 @@ public static class OrchestratorHttpEndpoints
 
             try
             {
-                return Results.Ok(await ToGroupDtoAsync(group, jobStore, clock, pause, includeExecutionProgress: true, ct));
+                return Results.Ok(await ToGroupDtoAsync(
+                    group,
+                    jobStore,
+                    clock,
+                    pause,
+                    planReader,
+                    includeExecutionProgress: true,
+                    ct));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -755,6 +770,7 @@ public static class OrchestratorHttpEndpoints
         IJobStore jobStore,
         IClock clock,
         IJobPauseController pause,
+        ISyncPlanReader? planReader,
         bool includeExecutionProgress,
         CancellationToken ct)
     {
@@ -786,6 +802,8 @@ public static class OrchestratorHttpEndpoints
             catch (DirectoryNotFoundException)
             {
                 // Submit file has been written but the orchestrator has not claimed it into a job yet.
+                if (includeExecutionProgress && planReader is not null)
+                    await TryAddPendingPlanProgressAsync(planReader, child, progressSnapshots, ct);
             }
 
             children.Add(new JobGroupChildDto(
@@ -812,5 +830,30 @@ public static class OrchestratorHttpEndpoints
                 ? JobExecutionProgressAggregator.Aggregate(progressSnapshots)
                 : null,
             IsPaused: children.Count > 0 && children.All(c => c.IsPaused));
+    }
+
+    private static async Task TryAddPendingPlanProgressAsync(
+        ISyncPlanReader planReader,
+        JobGroupChildRecord child,
+        ICollection<JobExecutionProgressDto> progressSnapshots,
+        CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(child.PlanPath) || !File.Exists(child.PlanPath))
+            return;
+
+        try
+        {
+            var plan = await planReader.ReadAsync(child.PlanPath, ct);
+            progressSnapshots.Add(JobExecutionProgressCalculator.FromPendingPlan(plan));
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Group status must remain readable even if a queued child's plan artifact disappeared
+            // or became unreadable; review-plan loading reports that problem explicitly.
+        }
     }
 }

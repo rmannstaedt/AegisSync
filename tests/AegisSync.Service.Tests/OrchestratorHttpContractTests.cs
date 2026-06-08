@@ -277,6 +277,62 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task GetJobGroup_QueuedChild_IncludesQueuedPlanBytesInExecutionProgress()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        const long mib = 1024L * 1024L;
+        var activePlan = Path.Combine(host.JobsRoot, "active-pair.plan.json");
+        var queuedPlan = Path.Combine(host.JobsRoot, "queued-pair.plan.json");
+        await WriteCopyPlanAsync(activePlan, "active-pair", Path.Combine(host.JobsRoot, "dest-a"), 50 * mib);
+        await WriteCopyPlanAsync(queuedPlan, "queued-pair", Path.Combine(host.JobsRoot, "dest-b"), 100 * mib);
+        var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(activePlan, "photos", "Photos"),
+            new SubmitGroupPlanDto(queuedPlan, "movies", "Movies")
+        ]));
+
+        var activeJob = await host.JobStore.CreateJobAsync(
+            CopyPlan(submit.Children[0].RunId, "a.bin", 50 * mib),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(activeJob, JobStatus.Running);
+        await activeJob.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt.AddSeconds(-4),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Streaming source to destination-volume staging."
+        });
+        await activeJob.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = copiedAt,
+            FromState = ActionState.CopyingToStaging,
+            ToState = ActionState.CopyingToStaging,
+            Message = "Copy progress: 25.0 MB of 50.0 MB staged.",
+            Details = new Dictionary<string, string>
+            {
+                ["bytesCopied"] = (25 * mib).ToString(),
+                ["totalBytes"] = (50 * mib).ToString()
+            }
+        });
+
+        var group = await client.GetJobGroupAsync(submit.GroupId);
+
+        Assert.NotNull(group?.ExecutionProgress);
+        Assert.Equal(150 * mib, group!.ExecutionProgress!.TotalCopyBytes);
+        Assert.Equal(25 * mib, group.ExecutionProgress.CopiedBytes);
+        Assert.Equal(125 * mib, group.ExecutionProgress.RemainingCopyBytes);
+        Assert.Equal(150 * mib, group.ExecutionProgress.TotalVerifyBytes);
+        Assert.Equal(0, group.ExecutionProgress.VerifiedBytes);
+        Assert.Equal(150 * mib, group.ExecutionProgress.RemainingVerifyBytes);
+    }
+
+    [Fact]
     public async Task ListJobGroups_KnownGroup_OmitsExecutionProgressForFastHistoryLoad()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
