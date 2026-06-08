@@ -36,10 +36,21 @@ public sealed class EndpointDeepVerificationService
             ? Guid.NewGuid().ToString("N")
             : runId;
 
-        var endpointRequests = BuildEndpointRequests(effectiveRunId, pairs, workspace.ResolveScratchFolder());
+        var scratch = workspace.ResolveScratchFolder();
+        var endpointRequests = BuildEndpointRequests(effectiveRunId, "metadata", pairs, scratch, hashPathsByPairId: null);
         var endpointResults = await Task.WhenAll(endpointRequests.Select(request =>
             RunEndpointHashAsync(request, progress, cancellationToken)));
-        var manifests = await ImportAndReadManifestsAsync(endpointResults, cancellationToken);
+        var manifests = new Dictionary<ManifestKey, ManifestDocument>(
+            await ImportAndReadManifestsAsync(endpointResults, cancellationToken));
+        var hashPathsByPairId = SelectEqualSizeCounterpartPaths(pairs, manifests);
+        if (hashPathsByPairId.Count > 0)
+        {
+            var hashRequests = BuildEndpointRequests(effectiveRunId, "hash", pairs, scratch, hashPathsByPairId);
+            var hashResults = await Task.WhenAll(hashRequests.Select(request =>
+                RunEndpointHashAsync(request, progress, cancellationToken)));
+            foreach (var manifest in await ImportAndReadManifestsAsync(hashResults, cancellationToken))
+                manifests[manifest.Key] = manifest.Value;
+        }
 
         var pairReports = pairs
             .Select(pair => VerifyPair(pair, RequireManifest(manifests, pair.Id, EndpointSide.Left),
@@ -144,38 +155,46 @@ public sealed class EndpointDeepVerificationService
 
     private IReadOnlyList<EndpointRunPreparationRequest> BuildEndpointRequests(
         string runId,
+        string phase,
         IReadOnlyList<FolderPair> pairs,
-        string scratch)
+        string scratch,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? hashPathsByPairId)
     {
-        var leftGroups = pairs.GroupBy(
+        var selectedPairs = hashPathsByPairId is null
+            ? pairs
+            : pairs.Where(pair => hashPathsByPairId.TryGetValue(pair.Id, out var paths) && paths.Count > 0).ToArray();
+        var leftGroups = selectedPairs.GroupBy(
             pair => string.IsNullOrWhiteSpace(pair.LeftEndpointId) ? DefaultLeftEndpointId : pair.LeftEndpointId!,
             StringComparer.Ordinal);
-        var rightGroups = pairs.GroupBy(
+        var rightGroups = selectedPairs.GroupBy(
             pair => string.IsNullOrWhiteSpace(pair.RightEndpointId) ? DefaultRightEndpointId : pair.RightEndpointId!,
             StringComparer.Ordinal);
 
         return leftGroups
-            .Select(group => BuildEndpointRequest(runId, group.Key, EndpointSide.Left, group, scratch))
-            .Concat(rightGroups.Select(group => BuildEndpointRequest(runId, group.Key, EndpointSide.Right, group, scratch)))
+            .Select(group => BuildEndpointRequest(runId, phase, group.Key, EndpointSide.Left, group, scratch, hashPathsByPairId))
+            .Concat(rightGroups.Select(group => BuildEndpointRequest(runId, phase, group.Key, EndpointSide.Right, group, scratch, hashPathsByPairId)))
             .ToArray();
     }
 
     private EndpointRunPreparationRequest BuildEndpointRequest(
         string runId,
+        string phase,
         string endpointId,
         EndpointSide side,
         IEnumerable<FolderPair> pairs,
-        string scratch)
+        string scratch,
+        IReadOnlyDictionary<string, IReadOnlyList<string>>? hashPathsByPairId)
     {
         var operationId = EndpointOperationId.Parse(
-            $"deep-{Safe(runId)}-{Safe(endpointId)}-{side.ToString().ToLowerInvariant()}");
+            $"deep-{Safe(runId)}-{Safe(phase)}-{Safe(endpointId)}-{side.ToString().ToLowerInvariant()}");
         var identity = EndpointIdentity.Parse(endpointId);
         var roots = pairs
             .Select(pair => new EndpointPreparationRoot(
                 pair.Id,
                 side == EndpointSide.Left ? pair.LeftPath : pair.RightPath,
                 BuildEndpointManifestPath(scratch, runId, endpointId, side, pair.Id),
-                AllowMissingAsEmpty: side == EndpointSide.Right))
+                AllowMissingAsEmpty: side == EndpointSide.Right,
+                HashRelativePaths: hashPathsByPairId is not null ? hashPathsByPairId[pair.Id] : null))
             .ToArray();
 
         return new EndpointRunPreparationRequest(
@@ -183,7 +202,7 @@ public sealed class EndpointDeepVerificationService
             identity,
             side,
             roots,
-            Hash: true);
+            Hash: false);
     }
 
     private string BuildEndpointManifestPath(
@@ -205,12 +224,17 @@ public sealed class EndpointDeepVerificationService
         var entries = new List<DeepVerificationEntry>(left.Errors.Count + right.Errors.Count);
         entries.AddRange(left.Errors.Select(error => ErrorEntry(error.RelativePath, DeepVerificationSide.Left, error.Error)));
         entries.AddRange(right.Errors.Select(error => ErrorEntry(error.RelativePath, DeepVerificationSide.Right, error.Error)));
+        var errorPaths = entries
+            .Where(entry => entry.Status == DeepVerificationStatus.Error)
+            .Select(entry => RelativeFilePath.Parse(entry.RelativePath))
+            .ToHashSet(StringComparerAdapter.Instance);
 
         var leftFiles = left.Entries.ToDictionary(entry => entry.RelativePath, StringComparerAdapter.Instance);
         var rightFiles = right.Entries.ToDictionary(entry => entry.RelativePath, StringComparerAdapter.Instance);
         var paths = leftFiles.Keys
             .Concat(rightFiles.Keys)
             .Distinct(StringComparerAdapter.Instance)
+            .Where(path => !errorPaths.Contains(path))
             .OrderBy(path => path.Value, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
@@ -254,21 +278,43 @@ public sealed class EndpointDeepVerificationService
                 "At least one side changed while it was being hashed.");
         }
 
+        var sameSize = left.SizeBytes == right.SizeBytes;
+        if (!sameSize)
+            return Entry(path, DeepVerificationStatus.Mismatched, left, right, "File sizes differ.");
+
         var sameChecksum = !string.IsNullOrEmpty(left.Checksum)
             && !string.IsNullOrEmpty(right.Checksum)
             && string.Equals(left.Checksum, right.Checksum, StringComparison.OrdinalIgnoreCase);
-        var sameSize = left.SizeBytes == right.SizeBytes;
-
-        if (sameChecksum && sameSize)
-            return Entry(path, DeepVerificationStatus.Matched, left, right, "Checksums match.");
 
         if (sameChecksum)
-        {
-            return Entry(path, DeepVerificationStatus.Mismatched, left, right,
-                "Checksums match but file sizes differ; treating as mismatch.");
-        }
+            return Entry(path, DeepVerificationStatus.Matched, left, right, "Checksums match.");
 
         return Entry(path, DeepVerificationStatus.Mismatched, left, right, "Checksums differ.");
+    }
+
+    private static IReadOnlyDictionary<string, IReadOnlyList<string>> SelectEqualSizeCounterpartPaths(
+        IReadOnlyList<FolderPair> pairs,
+        IReadOnlyDictionary<ManifestKey, ManifestDocument> manifests)
+    {
+        var selected = new Dictionary<string, IReadOnlyList<string>>(StringComparer.Ordinal);
+        foreach (var pair in pairs)
+        {
+            var left = RequireManifest(manifests, pair.Id, EndpointSide.Left);
+            var right = RequireManifest(manifests, pair.Id, EndpointSide.Right);
+            var leftFiles = left.Entries.ToDictionary(entry => entry.RelativePath, StringComparerAdapter.Instance);
+            var rightFiles = right.Entries.ToDictionary(entry => entry.RelativePath, StringComparerAdapter.Instance);
+            var paths = leftFiles
+                .Where(item =>
+                    rightFiles.TryGetValue(item.Key, out var rightFile) &&
+                    item.Value.SizeBytes == rightFile.SizeBytes)
+                .Select(item => item.Key.Value)
+                .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (paths.Length > 0)
+                selected[pair.Id] = paths;
+        }
+
+        return selected;
     }
 
     private static DeepVerificationEntry OnlyIn(

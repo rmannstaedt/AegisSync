@@ -53,7 +53,7 @@ public static class VerifyCommand
             var runId = Guid.NewGuid().ToString("N");
             var outputRoot = outDir?.FullName ?? Path.Combine(DefaultRoot, runId);
 
-            Console.WriteLine("Deep verification is explicit and may be slow: hashing all files in enabled folder pairs.");
+            Console.WriteLine("Deep verification is explicit and may be slow: hashing equal-size counterpart files in enabled folder pairs.");
             var report = await verificationService.VerifyAsync(profile, runId, ct);
 
             Directory.CreateDirectory(outputRoot);

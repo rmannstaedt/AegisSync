@@ -7,7 +7,7 @@ public sealed class DeepVerificationServiceTests
     private static readonly DateTimeOffset Now = new(2026, 5, 26, 12, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task VerifyAsync_HashesAllEnabledPairFilesAndClassifiesResults()
+    public async Task VerifyAsync_HashesOnlyEqualSizeCounterpartsAndClassifiesResults()
     {
         var reader = new RootedReader(new Dictionary<string, IReadOnlyList<FileSystemEntry>>
         {
@@ -15,12 +15,14 @@ public sealed class DeepVerificationServiceTests
             [
                 Entry(@"C:\Left", "matched.txt", 5),
                 Entry(@"C:\Left", "different.txt", 5),
+                Entry(@"C:\Left", "size-different.txt", 5),
                 Entry(@"C:\Left", "left-only.txt", 5)
             ],
             [@"D:\Right"] =
             [
                 Entry(@"D:\Right", "matched.txt", 5),
                 Entry(@"D:\Right", "different.txt", 5),
+                Entry(@"D:\Right", "size-different.txt", 7),
                 Entry(@"D:\Right", "right-only.txt", 5)
             ]
         });
@@ -29,13 +31,12 @@ public sealed class DeepVerificationServiceTests
             [@"C:\Left\matched.txt"] = "same",
             [@"D:\Right\matched.txt"] = "same",
             [@"C:\Left\different.txt"] = "left",
-            [@"D:\Right\different.txt"] = "right",
-            [@"C:\Left\left-only.txt"] = "left-only",
-            [@"D:\Right\right-only.txt"] = "right-only"
+            [@"D:\Right\different.txt"] = "right"
         };
+        var hasher = new FakeHashCalculator(path => new HashOutcome("FAKE", hashes[path], FileStatus.Ok));
         var service = new DeepVerificationService(
             reader,
-            new FakeHashCalculator(path => new HashOutcome("FAKE", hashes[path], FileStatus.Ok)),
+            hasher,
             new FakeClock(Now));
 
         var report = await service.VerifyAsync(Profile(), runId: "verify-run");
@@ -44,14 +45,23 @@ public sealed class DeepVerificationServiceTests
         Assert.Equal(Now, report.GeneratedAt);
         Assert.Equal(1, report.Summary.PairCount);
         Assert.Equal(1, report.Summary.Matched);
-        Assert.Equal(1, report.Summary.Mismatched);
+        Assert.Equal(2, report.Summary.Mismatched);
         Assert.Equal(1, report.Summary.OnlyInLeft);
         Assert.Equal(1, report.Summary.OnlyInRight);
-        Assert.Equal(3, report.Summary.Problems);
+        Assert.Equal(4, report.Summary.Problems);
+        Assert.Equal(
+            [
+                @"C:\Left\matched.txt",
+                @"C:\Left\different.txt",
+                @"D:\Right\matched.txt",
+                @"D:\Right\different.txt"
+            ],
+            hasher.RequestedPaths);
 
         var pair = Assert.Single(report.Pairs);
         Assert.Contains(pair.Entries, e => e.RelativePath == "matched.txt" && e.Status == DeepVerificationStatus.Matched);
         Assert.Contains(pair.Entries, e => e.RelativePath == "different.txt" && e.Status == DeepVerificationStatus.Mismatched);
+        Assert.Contains(pair.Entries, e => e.RelativePath == "size-different.txt" && e.Status == DeepVerificationStatus.Mismatched);
         Assert.Contains(pair.Entries, e => e.RelativePath == "left-only.txt" && e.Status == DeepVerificationStatus.OnlyInLeft);
         Assert.Contains(pair.Entries, e => e.RelativePath == "right-only.txt" && e.Status == DeepVerificationStatus.OnlyInRight);
     }
@@ -90,13 +100,18 @@ public sealed class DeepVerificationServiceTests
                 Entry(@"C:\Left", "bad-hash.txt", 5),
                 new FileSystemEntry(RelativeFilePath.Parse("blocked.txt"), "", 0, default, "access denied")
             ],
-            [@"D:\Right"] = [Entry(@"D:\Right", "good.txt", 5)]
+            [@"D:\Right"] =
+            [
+                Entry(@"D:\Right", "good.txt", 5),
+                Entry(@"D:\Right", "bad-hash.txt", 5)
+            ]
         });
         var service = new DeepVerificationService(
             reader,
             new FakeHashCalculator(path =>
             {
-                if (path.EndsWith("bad-hash.txt", StringComparison.OrdinalIgnoreCase))
+                if (path.StartsWith(@"C:\", StringComparison.OrdinalIgnoreCase) &&
+                    path.EndsWith("bad-hash.txt", StringComparison.OrdinalIgnoreCase))
                     throw new IOException("hash failed");
                 return new HashOutcome("FAKE", "same", FileStatus.Ok);
             }),

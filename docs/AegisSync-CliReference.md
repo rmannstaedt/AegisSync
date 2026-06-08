@@ -132,8 +132,10 @@ Run an explicit verification audit without modifying either side.
 aegissync verify --profile <profile.json> --mode deep-all [--out <folder>]
 ```
 
-`deep-all` computes checksums for every file covered by the profile and writes Markdown and JSON
-verification reports.
+`deep-all` compares every relative path covered by the profile, hashes only files that exist on both
+sides with matching file sizes, and writes Markdown and JSON verification reports. One-sided files
+and size-mismatched counterparts are reported without content hashing because their verification
+outcome is already known.
 
 ## `execute`
 

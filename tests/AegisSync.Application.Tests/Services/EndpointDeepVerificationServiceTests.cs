@@ -5,7 +5,7 @@ public sealed class EndpointDeepVerificationServiceTests
     private static readonly DateTimeOffset Now = new(2026, 6, 6, 14, 0, 0, TimeSpan.Zero);
 
     [Fact]
-    public async Task VerifyAsync_HashesBothSidesThroughEndpointWorkAndComparesImportedManifests()
+    public async Task VerifyAsync_HashesOnlyEqualSizeCounterpartsThroughEndpointWorkAndComparesImportedManifests()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
         var importer = new EchoManifestImporter();
@@ -21,12 +21,14 @@ public sealed class EndpointDeepVerificationServiceTests
             @"D:\Photos",
             ("same.txt", 4, "same"),
             ("different.txt", 4, "left"),
+            ("size-different.txt", 4, null),
             ("left-only.txt", 4, "left-only"));
         reader.Documents["imported/photos-Right.manifest.jsonl"] = Manifest(
             "photos",
             @"H:\Photos",
             ("same.txt", 4, "same"),
             ("different.txt", 4, "right"),
+            ("size-different.txt", 8, null),
             ("right-only.txt", 4, "right-only"));
 
         var report = await service.VerifyAsync(
@@ -34,8 +36,18 @@ public sealed class EndpointDeepVerificationServiceTests
             Workspace(),
             runId: "verify-run");
 
-        var left = Assert.Single(worker.Requests, request => request.Side == EndpointSide.Left);
-        var right = Assert.Single(worker.Requests, request => request.Side == EndpointSide.Right);
+        var metadataLeft = Assert.Single(worker.Requests, request => request.Side == EndpointSide.Left && request.Roots.All(root => root.HashRelativePaths is null));
+        var metadataRight = Assert.Single(worker.Requests, request => request.Side == EndpointSide.Right && request.Roots.All(root => root.HashRelativePaths is null));
+        var hashLeft = Assert.Single(worker.Requests, request => request.Side == EndpointSide.Left && request.Roots.Any(root => root.HashRelativePaths is not null));
+        var hashRight = Assert.Single(worker.Requests, request => request.Side == EndpointSide.Right && request.Roots.Any(root => root.HashRelativePaths is not null));
+        Assert.False(metadataLeft.Hash);
+        Assert.False(metadataRight.Hash);
+        Assert.False(hashLeft.Hash);
+        Assert.False(hashRight.Hash);
+        Assert.Equal(["different.txt", "same.txt"], Assert.Single(hashLeft.Roots).HashRelativePaths);
+        Assert.Equal(["different.txt", "same.txt"], Assert.Single(hashRight.Roots).HashRelativePaths);
+        var left = hashLeft;
+        var right = hashRight;
         Assert.Equal("firebird", left.EndpointId.Value);
         Assert.Equal("aegis", right.EndpointId.Value);
         Assert.Equal(EndpointOperationKind.EnumerateAndHash, left.OperationKind);
@@ -45,10 +57,10 @@ public sealed class EndpointDeepVerificationServiceTests
 
         Assert.Equal("verify-run", report.RunId);
         Assert.Equal(1, report.Summary.Matched);
-        Assert.Equal(1, report.Summary.Mismatched);
+        Assert.Equal(2, report.Summary.Mismatched);
         Assert.Equal(1, report.Summary.OnlyInLeft);
         Assert.Equal(1, report.Summary.OnlyInRight);
-        Assert.Equal(3, report.Summary.Problems);
+        Assert.Equal(4, report.Summary.Problems);
     }
 
     [Fact]
@@ -111,7 +123,7 @@ public sealed class EndpointDeepVerificationServiceTests
     private static ManifestDocument Manifest(
         string folderPairId,
         string root,
-        params (string RelativePath, long SizeBytes, string Checksum)[] files)
+        params (string RelativePath, long SizeBytes, string? Checksum)[] files)
     {
         var entries = files.Select(file => new ManifestFileEntry
         {
@@ -119,7 +131,7 @@ public sealed class EndpointDeepVerificationServiceTests
             SizeBytes = file.SizeBytes,
             LastModifiedUtc = Now,
             Checksum = file.Checksum,
-            ChecksumAlgorithm = "SHA-256",
+            ChecksumAlgorithm = file.Checksum is null ? null : "SHA-256",
             Status = FileStatus.Ok
         }).ToArray();
 
