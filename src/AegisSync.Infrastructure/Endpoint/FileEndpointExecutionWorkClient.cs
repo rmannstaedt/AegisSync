@@ -69,6 +69,63 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             submittedAt);
     }
 
+    public Task<EndpointOperationSubmission> SubmitSourceTransferBatchAsync(
+        EndpointSourceTransferBatchRequest request,
+        CancellationToken cancellationToken = default) =>
+        SubmitSourceTransferBatchCoreAsync(request, cancellationToken);
+
+    private async Task<EndpointOperationSubmission> SubmitSourceTransferBatchCoreAsync(
+        EndpointSourceTransferBatchRequest request,
+        CancellationToken cancellationToken)
+    {
+        request = request.Validate();
+        var submittedAt = _clock.UtcNow;
+        var work = new EndpointWorkRequest
+        {
+            OperationId = request.OperationId,
+            OrchestratorId = _orchestratorId,
+            EndpointId = request.SourceEndpointId,
+            OperationKind = EndpointOperationKind.SourceTransferBatch,
+            RequestedAt = submittedAt,
+            Items = request.Items.Select(item => new EndpointWorkItem
+            {
+                ActionId = item.ActionId,
+                RelativePath = item.RelativePath.Value,
+                SourcePath = item.SourcePath,
+                DestinationPath = item.FinalDestinationPath,
+                StagedPayloadPath = item.DestinationStagedPayloadPath,
+                ExpectedSizeBytes = item.PlanProof.ExpectedSizeBytes,
+                ExpectedLastModifiedUtc = item.PlanProof.ExpectedLastModifiedUtc,
+                ExpectedChecksum = item.PlanProof.ExpectedChecksum,
+                ExpectedChecksumAlgorithm = item.PlanProof.ExpectedChecksumAlgorithm ?? "SHA-256",
+                FinalizationMode = item.FinalizationMode
+            }).ToArray()
+        };
+
+        await PublishAsync(work, cancellationToken);
+        _operations[request.OperationId] = new OperationRecord(
+            request.OperationId,
+            request.SourceEndpointId,
+            request.DestinationEndpointId,
+            request.SourceEndpointId,
+            request.RunId,
+            request.OperationId.Value,
+            EndpointOperationKind.SourceTransferBatch,
+            StagedPayloadPath: null,
+            FinalDestinationPath: null,
+            ExpectedChecksum: null,
+            ExpectedChecksumAlgorithm: "SHA-256",
+            ExpectedSizeBytes: request.Items.Sum(item => item.PlanProof.ExpectedSizeBytes),
+            submittedAt);
+
+        return new EndpointOperationSubmission(
+            request.OperationId,
+            request.SourceEndpointId,
+            EndpointOperationKind.SourceTransferBatch,
+            EndpointOperationStatus.Queued,
+            submittedAt);
+    }
+
     public async Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeAsync(
         EndpointDestinationVerifyFinalizeRequest request,
         CancellationToken cancellationToken = default)
@@ -113,6 +170,64 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             request.OperationId,
             request.DestinationEndpointId,
             EndpointOperationKind.DestinationVerifyFinalize,
+            EndpointOperationStatus.Queued,
+            submittedAt);
+    }
+
+    public Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchAsync(
+        EndpointDestinationVerifyFinalizeBatchRequest request,
+        CancellationToken cancellationToken = default) =>
+        SubmitDestinationVerifyFinalizeBatchCoreAsync(request, cancellationToken);
+
+    private async Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchCoreAsync(
+        EndpointDestinationVerifyFinalizeBatchRequest request,
+        CancellationToken cancellationToken)
+    {
+        request = request.Validate();
+        var submittedAt = _clock.UtcNow;
+        var work = new EndpointWorkRequest
+        {
+            OperationId = request.OperationId,
+            OrchestratorId = _orchestratorId,
+            EndpointId = request.DestinationEndpointId,
+            OperationKind = EndpointOperationKind.DestinationVerifyFinalizeBatch,
+            RequestedAt = submittedAt,
+            Items = request.Items.Select(item => new EndpointWorkItem
+            {
+                ActionId = item.ActionId,
+                RelativePath = item.RelativePath.Value,
+                DestinationPath = item.FinalDestinationPath,
+                StagedPayloadPath = item.StagedPayloadPath,
+                ExpectedSizeBytes = item.ExpectedSizeBytes,
+                ExpectedLastModifiedUtc = item.ExpectedLastModifiedUtc,
+                ExpectedChecksum = item.ExpectedChecksum,
+                ExpectedChecksumAlgorithm = item.ExpectedChecksumAlgorithm,
+                FinalizationMode = item.FinalizationMode,
+                ExpectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
+                ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc
+            }).ToArray()
+        };
+
+        await PublishAsync(work, cancellationToken);
+        _operations[request.OperationId] = new OperationRecord(
+            request.OperationId,
+            request.SourceEndpointId,
+            request.DestinationEndpointId,
+            request.DestinationEndpointId,
+            request.RunId,
+            request.OperationId.Value,
+            EndpointOperationKind.DestinationVerifyFinalizeBatch,
+            StagedPayloadPath: null,
+            FinalDestinationPath: null,
+            ExpectedChecksum: null,
+            ExpectedChecksumAlgorithm: "SHA-256",
+            ExpectedSizeBytes: request.Items.Sum(item => item.ExpectedSizeBytes),
+            submittedAt);
+
+        return new EndpointOperationSubmission(
+            request.OperationId,
+            request.DestinationEndpointId,
+            EndpointOperationKind.DestinationVerifyFinalizeBatch,
             EndpointOperationStatus.Queued,
             submittedAt);
     }
@@ -238,7 +353,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         var status = progress.Status switch
         {
             EndpointOperationStatus.Queued => EndpointExecutionStatus.Queued,
-            EndpointOperationStatus.Running => operation.OperationKind == EndpointOperationKind.SourceTransfer
+            EndpointOperationStatus.Running => operation.OperationKind is EndpointOperationKind.SourceTransfer
+                    or EndpointOperationKind.SourceTransferBatch
                 ? EndpointExecutionStatus.SourceProving
                 : EndpointExecutionStatus.DestinationVerifying,
             EndpointOperationStatus.Succeeded => EndpointExecutionStatus.Succeeded,
@@ -354,6 +470,9 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             : new EndpointFailureClassification(
                 result.FailureKind ?? EndpointFailureKind.EndpointReturnedError,
                 result.Message ?? status.ToString());
+        var items = result.Items?
+            .Select(item => MapResultItem(operation, result, item))
+            .ToArray();
 
         return new EndpointExecutionStatusSnapshot(
             operation.OperationId,
@@ -370,7 +489,45 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             result.ExpectedChecksum ?? operation.ExpectedChecksum,
             result.ActualChecksum,
             result.ChecksumAlgorithm ?? operation.ExpectedChecksumAlgorithm,
-            result.FinalSizeBytes ?? operation.ExpectedSizeBytes);
+            result.FinalSizeBytes ?? operation.ExpectedSizeBytes,
+            BytesProcessed: result.TotalBytes ?? items?.Sum(item => item.FinalSizeBytes ?? 0) ?? 0,
+            TotalBytesExpected: operation.ExpectedSizeBytes,
+            Items: items);
+    }
+
+    private static EndpointExecutionItemStatus MapResultItem(
+        OperationRecord operation,
+        EndpointWorkResult result,
+        EndpointWorkResultItem item)
+    {
+        var status = item.Status switch
+        {
+            EndpointOperationStatus.Succeeded => EndpointExecutionStatus.Succeeded,
+            EndpointOperationStatus.Cancelled => EndpointExecutionStatus.Cancelled,
+            EndpointOperationStatus.Rejected => EndpointExecutionStatus.Rejected,
+            EndpointOperationStatus.Failed when IsDestinationVerificationFailure(operation, item) =>
+                EndpointExecutionStatus.DestinationVerificationFailed,
+            EndpointOperationStatus.Failed => EndpointExecutionStatus.Failed,
+            _ => EndpointExecutionStatus.Failed
+        };
+        var failure = status == EndpointExecutionStatus.Succeeded
+            ? null
+            : new EndpointFailureClassification(
+                item.FailureKind ?? result.FailureKind ?? EndpointFailureKind.EndpointReturnedError,
+                item.Message ?? result.Message ?? status.ToString());
+
+        return new EndpointExecutionItemStatus(
+            item.ActionId,
+            RelativeFilePath.Parse(item.RelativePath),
+            status,
+            result.CompletedAt,
+            failure,
+            item.StagedPayloadPath,
+            item.DestinationPath,
+            item.ExpectedChecksum,
+            item.ActualChecksum,
+            item.ChecksumAlgorithm,
+            item.FinalSizeBytes);
     }
 
     private static bool IsDestinationVerificationFailure(OperationRecord operation, EndpointWorkResult result) =>
@@ -378,6 +535,12 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         !string.IsNullOrWhiteSpace(result.ExpectedChecksum) &&
         !string.IsNullOrWhiteSpace(result.ActualChecksum) &&
         !string.Equals(result.ExpectedChecksum, result.ActualChecksum, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsDestinationVerificationFailure(OperationRecord operation, EndpointWorkResultItem item) =>
+        operation.OperationKind == EndpointOperationKind.DestinationVerifyFinalizeBatch &&
+        !string.IsNullOrWhiteSpace(item.ExpectedChecksum) &&
+        !string.IsNullOrWhiteSpace(item.ActualChecksum) &&
+        !string.Equals(item.ExpectedChecksum, item.ActualChecksum, StringComparison.OrdinalIgnoreCase);
 
     private sealed record OperationRecord(
         EndpointOperationId OperationId,

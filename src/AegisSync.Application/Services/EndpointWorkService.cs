@@ -127,8 +127,12 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     await ProcessEnumerateAndHashAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
                 EndpointOperationKind.SourceTransfer =>
                     await ProcessSourceTransferAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
+                EndpointOperationKind.SourceTransferBatch =>
+                    await ProcessSourceTransferBatchAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
                 EndpointOperationKind.DestinationVerifyFinalize =>
                     await ProcessDestinationVerifyFinalizeAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
+                EndpointOperationKind.DestinationVerifyFinalizeBatch =>
+                    await ProcessDestinationVerifyFinalizeBatchAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
                 EndpointOperationKind.CancelOperation =>
                     await ProcessCancelAsync(endpointJobsFolder, request, workingPath, cancellationToken),
                 _ => await RejectUnsupportedAsync(endpointJobsFolder, request, workingPath, cancellationToken)
@@ -324,6 +328,17 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             work,
             cancellationToken);
 
+    private Task<T> RunScheduledItemAsync<T>(
+        EndpointWorkRequest request,
+        string localPath,
+        EndpointVolumeWorkLaneKind laneKind,
+        Func<CancellationToken, Task<T>> work,
+        CancellationToken cancellationToken) =>
+        _volumeScheduler.RunAsync(
+            new EndpointVolumeWorkItem(request.OperationId, request.OperationKind, localPath, laneKind),
+            work,
+            cancellationToken);
+
     private static EndpointVolumeWorkLaneKind PreparationLaneKind(EndpointWorkRequest request) =>
         request.ComputeHash || request.HashRelativePaths is { Count: > 0 }
             ? EndpointVolumeWorkLaneKind.ContentHash
@@ -447,6 +462,41 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
                 return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Source payload staged.");
             },
+            cancellationToken);
+    }
+
+    private async Task<ProcessOutcome> ProcessSourceTransferBatchAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        string workingPath,
+        IPathAllowlist pathPolicy,
+        CancellationToken cancellationToken)
+    {
+        var items = new List<EndpointWorkResultItem>(request.Items!.Count);
+        foreach (var item in request.Items!)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, cancellationToken))
+            {
+                items.Add(CancelledItem(item, "Endpoint cancellation request was observed before source transfer."));
+                AddCancelledItemsForRemaining(request.Items!, items, "Endpoint cancellation request was observed before source transfer.");
+                break;
+            }
+
+            items.Add(await ProcessSourceTransferItemAsync(
+                endpointJobsFolder,
+                request,
+                item,
+                pathPolicy,
+                cancellationToken));
+        }
+
+        return await CompleteBatchAsync(
+            endpointJobsFolder,
+            request,
+            workingPath,
+            items,
+            "Source transfer batch complete.",
             cancellationToken);
     }
 
@@ -618,6 +668,415 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Finalized.");
             },
             cancellationToken);
+    }
+
+    private async Task<ProcessOutcome> ProcessDestinationVerifyFinalizeBatchAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        string workingPath,
+        IPathAllowlist pathPolicy,
+        CancellationToken cancellationToken)
+    {
+        var items = new List<EndpointWorkResultItem>(request.Items!.Count);
+        foreach (var item in request.Items!)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, cancellationToken))
+            {
+                items.Add(CancelledItem(item, "Endpoint cancellation request was observed before destination finalization."));
+                AddCancelledItemsForRemaining(request.Items!, items, "Endpoint cancellation request was observed before destination finalization.");
+                break;
+            }
+
+            var result = await ProcessDestinationVerifyFinalizeItemAsync(
+                endpointJobsFolder,
+                request,
+                item,
+                pathPolicy,
+                cancellationToken);
+            items.Add(result);
+            if (result.Status == EndpointOperationStatus.Cancelled)
+            {
+                AddCancelledItemsForRemaining(request.Items!, items, "Endpoint cancellation request was observed before destination finalization.");
+                break;
+            }
+        }
+
+        return await CompleteBatchAsync(
+            endpointJobsFolder,
+            request,
+            workingPath,
+            items,
+            "Destination verification and finalization batch complete.",
+            cancellationToken);
+    }
+
+    private async Task<EndpointWorkResultItem> ProcessSourceTransferItemAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        EndpointWorkItem item,
+        IPathAllowlist pathPolicy,
+        CancellationToken cancellationToken)
+    {
+        if (!pathPolicy.IsAllowed(item.SourcePath!))
+            return RejectedItem(item, "Source path is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
+
+        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
+            item.DestinationPath!,
+            _options.DestinationStagingRoot);
+        if (!new PathAllowlist([stagingRoot]).IsAllowed(item.StagedPayloadPath!))
+        {
+            return RejectedItem(
+                item,
+                $"Staged payload is outside expected staging root '{stagingRoot}'.",
+                EndpointFailureKind.PathPolicyRejected);
+        }
+
+        if (pathPolicy.RestrictedModeEnabled && !pathPolicy.IsAllowed(item.StagedPayloadPath!))
+            return RejectedItem(item, "Staged payload is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
+
+        return await RunScheduledItemAsync(
+            request,
+            item.SourcePath!,
+            EndpointVolumeWorkLaneKind.ContentHash,
+            async scheduledToken =>
+            {
+                var meta = _fs.TryGetMetadata(item.SourcePath!);
+                if (meta is null ||
+                    meta.SizeBytes != item.ExpectedSizeBytes ||
+                    meta.LastModifiedUtc != item.ExpectedLastModifiedUtc)
+                {
+                    return FailedItem(
+                        item,
+                        "Source metadata changed since the approved plan.",
+                        EndpointFailureKind.EndpointReturnedError,
+                        actualChecksum: null,
+                        actualSize: meta?.SizeBytes);
+                }
+
+                _fs.EnsureDirectoryFor(item.StagedPayloadPath!);
+                var copyProgress = new EndpointByteProgressPublisher<CopyProgress>(
+                    snapshot => WriteProgressAsync(
+                        endpointJobsFolder,
+                        request,
+                        EndpointOperationStatus.Running,
+                        snapshot.Sequence,
+                        scheduledToken,
+                        filesDiscovered: request.Items!.Count,
+                        filesProcessed: 0,
+                        bytesProcessed: snapshot.BytesProcessed,
+                        totalBytesExpected: snapshot.TotalBytesExpected,
+                        message: "Source payload hashed while staging."));
+                var copy = await _fs.CopyWithHashAsync(
+                    item.SourcePath!,
+                    item.StagedPayloadPath!,
+                    scheduledToken,
+                    copyProgress);
+
+                if (copy.Status != FileStatus.Ok ||
+                    string.IsNullOrWhiteSpace(copy.Hash) ||
+                    (!string.IsNullOrWhiteSpace(item.ExpectedChecksum) &&
+                     !string.Equals(item.ExpectedChecksum, copy.Hash, StringComparison.OrdinalIgnoreCase)))
+                {
+                    TryDelete(item.StagedPayloadPath!);
+                    return FailedItem(
+                        item,
+                        copy.Status == FileStatus.Ok
+                            ? "Source endpoint checksum did not match the approved plan."
+                            : "Source file was unstable during endpoint source transfer.",
+                        EndpointFailureKind.EndpointReturnedError,
+                        copy.Hash,
+                        copy.SizeBytes);
+                }
+
+                return SucceededItem(
+                    item,
+                    "Source payload staged.",
+                    item.ExpectedChecksum,
+                    copy.Hash,
+                    item.ExpectedChecksumAlgorithm,
+                    copy.SizeBytes);
+            },
+            cancellationToken);
+    }
+
+    private async Task<EndpointWorkResultItem> ProcessDestinationVerifyFinalizeItemAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        EndpointWorkItem item,
+        IPathAllowlist pathPolicy,
+        CancellationToken cancellationToken)
+    {
+        if (!pathPolicy.IsAllowed(item.DestinationPath!))
+            return RejectedItem(item, "Destination path is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
+
+        var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
+            item.DestinationPath!,
+            _options.DestinationStagingRoot);
+        if (!new PathAllowlist([stagingRoot]).IsAllowed(item.StagedPayloadPath!))
+        {
+            return RejectedItem(
+                item,
+                $"Staged payload is outside expected staging root '{stagingRoot}'.",
+                EndpointFailureKind.PathPolicyRejected);
+        }
+
+        if (pathPolicy.RestrictedModeEnabled && !pathPolicy.IsAllowed(item.StagedPayloadPath!))
+            return RejectedItem(item, "Staged payload is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
+
+        return await RunScheduledItemAsync(
+            request,
+            item.DestinationPath!,
+            EndpointVolumeWorkLaneKind.ContentHash,
+            async scheduledToken =>
+            {
+                var stagedMeta = _fs.TryGetMetadata(item.StagedPayloadPath!);
+                if (stagedMeta is null)
+                {
+                    return FailedItem(
+                        item,
+                        "Staged payload was missing.",
+                        EndpointFailureKind.EndpointReturnedError,
+                        actualChecksum: null,
+                        actualSize: null);
+                }
+
+                if (stagedMeta.SizeBytes != item.ExpectedSizeBytes)
+                {
+                    MoveFailedPayload(endpointJobsFolder, request.OperationId, item);
+                    return FailedItem(
+                        item,
+                        "Staged payload size did not match expected size.",
+                        EndpointFailureKind.EndpointReturnedError,
+                        actualChecksum: null,
+                        actualSize: stagedMeta.SizeBytes);
+                }
+
+                if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, scheduledToken))
+                    return CancelledItem(item, "Endpoint cancellation request was observed before destination finalization.");
+
+                var hashProgress = new EndpointByteProgressPublisher<HashProgress>(
+                    snapshot => WriteProgressAsync(
+                        endpointJobsFolder,
+                        request,
+                        EndpointOperationStatus.Running,
+                        snapshot.Sequence,
+                        scheduledToken,
+                        filesDiscovered: request.Items!.Count,
+                        filesProcessed: 0,
+                        bytesProcessed: snapshot.BytesProcessed,
+                        totalBytesExpected: snapshot.TotalBytesExpected,
+                        message: "Destination payload verified locally."));
+                var hash = await _hashCalculator.ComputeAsync(
+                    item.StagedPayloadPath!,
+                    scheduledToken,
+                    hashProgress);
+                scheduledToken.ThrowIfCancellationRequested();
+                if (hash.Status != FileStatus.Ok ||
+                    string.IsNullOrWhiteSpace(hash.Hash) ||
+                    !string.Equals(hash.Hash, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
+                {
+                    MoveFailedPayload(endpointJobsFolder, request.OperationId, item);
+                    return FailedItem(
+                        item,
+                        hash.Status == FileStatus.Ok
+                            ? "Endpoint-local hash did not match expected."
+                            : "Staged payload was unstable during endpoint-local hash.",
+                        EndpointFailureKind.EndpointReturnedError,
+                        hash.Hash,
+                        stagedMeta.SizeBytes);
+                }
+
+                var precondition = CheckDestinationPrecondition(ItemRequest(request, item));
+                if (precondition is not null)
+                {
+                    return FailedItem(
+                        item,
+                        precondition,
+                        EndpointFailureKind.EndpointReturnedError,
+                        hash.Hash,
+                        stagedMeta.SizeBytes);
+                }
+
+                _fs.EnsureDirectoryFor(item.DestinationPath!);
+                scheduledToken.ThrowIfCancellationRequested();
+                if (await IsAuthorizedCancelRequestedAsync(endpointJobsFolder, request, scheduledToken))
+                    return CancelledItem(item, "Endpoint cancellation request was observed before destination finalization.");
+
+                _fs.Move(
+                    item.StagedPayloadPath!,
+                    item.DestinationPath!,
+                    overwrite: item.FinalizationMode == FinalizationMode.Overwrite);
+                _fs.SetLastModifiedUtc(item.DestinationPath!, item.ExpectedLastModifiedUtc!.Value);
+
+                return SucceededItem(
+                    item,
+                    "Destination payload verified and finalized.",
+                    item.ExpectedChecksum,
+                    hash.Hash,
+                    item.ExpectedChecksumAlgorithm,
+                    stagedMeta.SizeBytes);
+            },
+            cancellationToken);
+    }
+
+    private async Task<ProcessOutcome> CompleteBatchAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        string workingPath,
+        IReadOnlyList<EndpointWorkResultItem> items,
+        string successMessage,
+        CancellationToken cancellationToken)
+    {
+        var status = AggregateBatchStatus(items);
+        var failed = status is EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected;
+        var firstProblem = items.FirstOrDefault(item => item.Status != EndpointOperationStatus.Succeeded);
+        var message = firstProblem is null
+            ? successMessage
+            : $"{items.Count(item => item.Status != EndpointOperationStatus.Succeeded)} batch item(s) did not complete successfully.";
+
+        var path = failed
+            ? EndpointJobLayout.FailedEndpointWorkFailurePath(endpointJobsFolder, request.OperationId.Value)
+            : EndpointJobLayout.CompletedEndpointWorkResultPath(endpointJobsFolder, request.OperationId.Value);
+        await _artifacts.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.EndpointId,
+            Status = status,
+            CompletedAt = _clock.UtcNow,
+            FailureKind = failed ? firstProblem?.FailureKind ?? EndpointFailureKind.EndpointReturnedError : null,
+            Message = message,
+            FileCount = items.Count,
+            ErrorCount = items.Count(item => item.Status != EndpointOperationStatus.Succeeded),
+            TotalBytes = items.Sum(item => item.FinalSizeBytes ?? 0),
+            Items = items
+        }, path, cancellationToken);
+
+        MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed);
+        return new ProcessOutcome(status, null, request.OperationId.Value, message);
+    }
+
+    private static EndpointOperationStatus AggregateBatchStatus(IReadOnlyList<EndpointWorkResultItem> items)
+    {
+        if (items.Any(item => item.Status == EndpointOperationStatus.Failed))
+            return EndpointOperationStatus.Failed;
+        if (items.Any(item => item.Status == EndpointOperationStatus.Rejected))
+            return EndpointOperationStatus.Rejected;
+        if (items.Any(item => item.Status == EndpointOperationStatus.Cancelled))
+            return EndpointOperationStatus.Cancelled;
+        return EndpointOperationStatus.Succeeded;
+    }
+
+    private static EndpointWorkResultItem SucceededItem(
+        EndpointWorkItem item,
+        string message,
+        string? expectedChecksum,
+        string? actualChecksum,
+        string? checksumAlgorithm,
+        long? finalSizeBytes) =>
+        new()
+        {
+            ActionId = item.ActionId,
+            RelativePath = item.RelativePath,
+            Status = EndpointOperationStatus.Succeeded,
+            Message = message,
+            StagedPayloadPath = item.StagedPayloadPath,
+            DestinationPath = item.DestinationPath,
+            ExpectedChecksum = expectedChecksum,
+            ActualChecksum = actualChecksum,
+            ChecksumAlgorithm = checksumAlgorithm,
+            FinalSizeBytes = finalSizeBytes
+        };
+
+    private static EndpointWorkResultItem FailedItem(
+        EndpointWorkItem item,
+        string message,
+        EndpointFailureKind failureKind,
+        string? actualChecksum,
+        long? actualSize) =>
+        new()
+        {
+            ActionId = item.ActionId,
+            RelativePath = item.RelativePath,
+            Status = EndpointOperationStatus.Failed,
+            FailureKind = failureKind,
+            Message = message,
+            StagedPayloadPath = item.StagedPayloadPath,
+            DestinationPath = item.DestinationPath,
+            ExpectedChecksum = item.ExpectedChecksum,
+            ActualChecksum = actualChecksum,
+            ChecksumAlgorithm = item.ExpectedChecksumAlgorithm,
+            FinalSizeBytes = actualSize
+        };
+
+    private static EndpointWorkResultItem RejectedItem(
+        EndpointWorkItem item,
+        string message,
+        EndpointFailureKind failureKind) =>
+        new()
+        {
+            ActionId = item.ActionId,
+            RelativePath = item.RelativePath,
+            Status = EndpointOperationStatus.Rejected,
+            FailureKind = failureKind,
+            Message = message,
+            StagedPayloadPath = item.StagedPayloadPath,
+            DestinationPath = item.DestinationPath,
+            ExpectedChecksum = item.ExpectedChecksum,
+            ChecksumAlgorithm = item.ExpectedChecksumAlgorithm
+        };
+
+    private static EndpointWorkResultItem CancelledItem(EndpointWorkItem item, string message) =>
+        new()
+        {
+            ActionId = item.ActionId,
+            RelativePath = item.RelativePath,
+            Status = EndpointOperationStatus.Cancelled,
+            Message = message,
+            StagedPayloadPath = item.StagedPayloadPath,
+            DestinationPath = item.DestinationPath,
+            ExpectedChecksum = item.ExpectedChecksum,
+            ChecksumAlgorithm = item.ExpectedChecksumAlgorithm
+        };
+
+    private static void AddCancelledItemsForRemaining(
+        IReadOnlyList<EndpointWorkItem> allItems,
+        List<EndpointWorkResultItem> completedItems,
+        string message)
+    {
+        for (var index = completedItems.Count; index < allItems.Count; index++)
+            completedItems.Add(CancelledItem(allItems[index], message));
+    }
+
+    private EndpointWorkRequest ItemRequest(EndpointWorkRequest request, EndpointWorkItem item) =>
+        request with
+        {
+            DestinationPath = item.DestinationPath,
+            StagedPayloadPath = item.StagedPayloadPath,
+            ExpectedSizeBytes = item.ExpectedSizeBytes,
+            ExpectedLastModifiedUtc = item.ExpectedLastModifiedUtc,
+            ExpectedChecksum = item.ExpectedChecksum,
+            ExpectedChecksumAlgorithm = item.ExpectedChecksumAlgorithm,
+            FinalizationMode = item.FinalizationMode,
+            ExpectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
+            ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc
+        };
+
+    private void MoveFailedPayload(
+        string endpointJobsFolder,
+        EndpointOperationId operationId,
+        EndpointWorkItem item)
+    {
+        if (!_fs.FileExists(item.StagedPayloadPath!))
+            return;
+
+        var failedPayloadPath = Path.Combine(
+            endpointJobsFolder,
+            EndpointJobLayout.FailedDir,
+            operationId.Value,
+            item.ActionId + ".payload.aegissync-failed");
+        _fs.EnsureDirectoryFor(failedPayloadPath);
+        _fs.Move(item.StagedPayloadPath!, failedPayloadPath, overwrite: true);
     }
 
     private async Task<ProcessOutcome> ProcessCancelAsync(

@@ -80,6 +80,55 @@ public sealed record EndpointSourcePushRequest(
     }
 }
 
+public sealed record EndpointSourceTransferItem(
+    string ActionId,
+    RelativeFilePath RelativePath,
+    string SourcePath,
+    string DestinationStagedPayloadPath,
+    string FinalDestinationPath,
+    FinalizationMode FinalizationMode,
+    EndpointSourcePlanProof PlanProof)
+{
+    public EndpointSourceTransferItem Validate()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        ArgumentNullException.ThrowIfNull(RelativePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(DestinationStagedPayloadPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(FinalDestinationPath);
+        EndpointExecutionValidation.ValidateEnum(FinalizationMode, nameof(FinalizationMode));
+        PlanProof.Validate();
+        return this;
+    }
+}
+
+public sealed record EndpointSourceTransferBatchRequest(
+    EndpointOperationId OperationId,
+    EndpointIdentity SourceEndpointId,
+    EndpointIdentity DestinationEndpointId,
+    string RunId,
+    IReadOnlyList<EndpointSourceTransferItem> Items,
+    EndpointExecutionDispatchPreconditions DispatchPreconditions)
+{
+    public EndpointOperationKind OperationKind => EndpointOperationKind.SourceTransferBatch;
+
+    public EndpointSourceTransferBatchRequest Validate()
+    {
+        ArgumentNullException.ThrowIfNull(OperationId);
+        ArgumentNullException.ThrowIfNull(SourceEndpointId);
+        ArgumentNullException.ThrowIfNull(DestinationEndpointId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+        ArgumentNullException.ThrowIfNull(Items);
+        if (Items.Count == 0)
+            throw new ArgumentException("At least one source transfer item is required.", nameof(Items));
+        ArgumentNullException.ThrowIfNull(DispatchPreconditions);
+        foreach (var item in Items)
+            item.Validate();
+        DispatchPreconditions.Validate();
+        return this;
+    }
+}
+
 public sealed record EndpointDestinationVerifyFinalizeRequest(
     EndpointOperationId OperationId,
     EndpointIdentity SourceEndpointId,
@@ -122,6 +171,66 @@ public sealed record EndpointDestinationVerifyFinalizeRequest(
                 "Expected source modified timestamp is required for destination finalization.",
                 nameof(ExpectedLastModifiedUtc));
 
+        return this;
+    }
+}
+
+public sealed record EndpointDestinationVerifyFinalizeItem(
+    string ActionId,
+    RelativeFilePath RelativePath,
+    string StagedPayloadPath,
+    string FinalDestinationPath,
+    long ExpectedSizeBytes,
+    string ExpectedChecksum,
+    string ExpectedChecksumAlgorithm,
+    FinalizationMode FinalizationMode,
+    long? ExpectedDestinationSizeBytes = null,
+    DateTimeOffset? ExpectedDestinationLastModifiedUtc = null,
+    DateTimeOffset? ExpectedLastModifiedUtc = null)
+{
+    public EndpointDestinationVerifyFinalizeItem Validate()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        ArgumentNullException.ThrowIfNull(RelativePath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(FinalDestinationPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksum);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksumAlgorithm);
+        EndpointExecutionValidation.ValidateEnum(FinalizationMode, nameof(FinalizationMode));
+        if (ExpectedSizeBytes < 0)
+            throw new ArgumentOutOfRangeException(
+                nameof(ExpectedSizeBytes),
+                ExpectedSizeBytes,
+                "Expected staged payload size cannot be negative.");
+        if (ExpectedLastModifiedUtc is null)
+            throw new ArgumentException(
+                "Expected source modified timestamp is required for destination finalization.",
+                nameof(ExpectedLastModifiedUtc));
+
+        return this;
+    }
+}
+
+public sealed record EndpointDestinationVerifyFinalizeBatchRequest(
+    EndpointOperationId OperationId,
+    EndpointIdentity SourceEndpointId,
+    EndpointIdentity DestinationEndpointId,
+    string RunId,
+    IReadOnlyList<EndpointDestinationVerifyFinalizeItem> Items)
+{
+    public EndpointOperationKind OperationKind => EndpointOperationKind.DestinationVerifyFinalizeBatch;
+
+    public EndpointDestinationVerifyFinalizeBatchRequest Validate()
+    {
+        ArgumentNullException.ThrowIfNull(OperationId);
+        ArgumentNullException.ThrowIfNull(SourceEndpointId);
+        ArgumentNullException.ThrowIfNull(DestinationEndpointId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+        ArgumentNullException.ThrowIfNull(Items);
+        if (Items.Count == 0)
+            throw new ArgumentException("At least one destination finalize item is required.", nameof(Items));
+        foreach (var item in Items)
+            item.Validate();
         return this;
     }
 }
@@ -203,6 +312,30 @@ public static class EndpointExecutionStatusRules
         };
 }
 
+public sealed record EndpointExecutionItemStatus(
+    string ActionId,
+    RelativeFilePath RelativePath,
+    EndpointExecutionStatus Status,
+    DateTimeOffset UpdatedAt,
+    EndpointFailureClassification? Failure = null,
+    string? StagedPayloadPath = null,
+    string? FinalDestinationPath = null,
+    string? ExpectedChecksum = null,
+    string? ActualChecksum = null,
+    string? ChecksumAlgorithm = null,
+    long? FinalSizeBytes = null)
+{
+    public EndpointExecutionItemStatus Validate()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        ArgumentNullException.ThrowIfNull(RelativePath);
+        EndpointExecutionValidation.ValidateEnum(Status, nameof(Status));
+        if (!EndpointExecutionStatusRules.IsTerminal(Status))
+            throw new ArgumentException("Endpoint execution item status must be terminal.", nameof(Status));
+        return this;
+    }
+}
+
 public sealed record EndpointExecutionStatusSnapshot(
     EndpointOperationId OperationId,
     EndpointIdentity SourceEndpointId,
@@ -220,7 +353,8 @@ public sealed record EndpointExecutionStatusSnapshot(
     string? ChecksumAlgorithm = null,
     long? FinalSizeBytes = null,
     long BytesProcessed = 0,
-    long? TotalBytesExpected = null)
+    long? TotalBytesExpected = null,
+    IReadOnlyList<EndpointExecutionItemStatus>? Items = null)
 {
     public static EndpointExecutionStatusSnapshot Queued(
         EndpointOperationId OperationId,

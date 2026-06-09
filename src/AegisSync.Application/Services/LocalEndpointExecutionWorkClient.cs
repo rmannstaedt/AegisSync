@@ -132,6 +132,11 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
         return Submission(request.OperationId, request.SourceEndpointId, request.OperationKind, EndpointOperationStatus.Succeeded);
     }
 
+    public Task<EndpointOperationSubmission> SubmitSourceTransferBatchAsync(
+        EndpointSourceTransferBatchRequest request,
+        CancellationToken cancellationToken = default) =>
+        SubmitSourceTransferBatchCoreAsync(request, cancellationToken);
+
     public async Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeAsync(
         EndpointDestinationVerifyFinalizeRequest request,
         CancellationToken cancellationToken = default)
@@ -270,6 +275,11 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
         return Submission(request.OperationId, request.DestinationEndpointId, request.OperationKind, EndpointOperationStatus.Succeeded);
     }
 
+    public Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchAsync(
+        EndpointDestinationVerifyFinalizeBatchRequest request,
+        CancellationToken cancellationToken = default) =>
+        SubmitDestinationVerifyFinalizeBatchCoreAsync(request, cancellationToken);
+
     public Task<EndpointExecutionStatusSnapshot?> GetExecutionStatusAsync(
         EndpointOperationId operationId,
         CancellationToken cancellationToken = default)
@@ -333,6 +343,141 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
 
         return Submission(request.OperationId, request.SourceEndpointId, request.OperationKind, EndpointOperationStatus.Failed);
     }
+
+    private async Task<EndpointOperationSubmission> SubmitSourceTransferBatchCoreAsync(
+        EndpointSourceTransferBatchRequest request,
+        CancellationToken cancellationToken)
+    {
+        request = request.Validate();
+        var startedAt = _clock.UtcNow;
+        var itemStatuses = new List<EndpointExecutionItemStatus>(request.Items.Count);
+        foreach (var item in request.Items)
+        {
+            var itemOperationId = EndpointOperationId.Parse($"{request.OperationId.Value}-{item.ActionId}");
+            await SubmitSourcePushAsync(
+                new EndpointSourcePushRequest(
+                    itemOperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    item.ActionId,
+                    item.RelativePath,
+                    item.SourcePath,
+                    item.DestinationStagedPayloadPath,
+                    item.FinalDestinationPath,
+                    item.FinalizationMode,
+                    item.PlanProof,
+                    request.DispatchPreconditions),
+                cancellationToken);
+            var status = await GetExecutionStatusAsync(itemOperationId, cancellationToken) ??
+                throw new InvalidOperationException($"Missing local source item status for '{item.ActionId}'.");
+            itemStatuses.Add(ItemStatusFrom(status, item.RelativePath));
+        }
+
+        _statuses[request.OperationId] = BatchStatus(
+            request.OperationId,
+            request.SourceEndpointId,
+            request.DestinationEndpointId,
+            request.RunId,
+            startedAt,
+            itemStatuses);
+        return Submission(
+            request.OperationId,
+            request.SourceEndpointId,
+            request.OperationKind,
+            itemStatuses.All(item => item.Status == EndpointExecutionStatus.Succeeded)
+                ? EndpointOperationStatus.Succeeded
+                : EndpointOperationStatus.Failed);
+    }
+
+    private async Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchCoreAsync(
+        EndpointDestinationVerifyFinalizeBatchRequest request,
+        CancellationToken cancellationToken)
+    {
+        request = request.Validate();
+        var startedAt = _clock.UtcNow;
+        var itemStatuses = new List<EndpointExecutionItemStatus>(request.Items.Count);
+        foreach (var item in request.Items)
+        {
+            var itemOperationId = EndpointOperationId.Parse($"{request.OperationId.Value}-{item.ActionId}");
+            await SubmitDestinationVerifyFinalizeAsync(
+                new EndpointDestinationVerifyFinalizeRequest(
+                    itemOperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    item.ActionId,
+                    item.RelativePath,
+                    item.StagedPayloadPath,
+                    item.FinalDestinationPath,
+                    item.ExpectedSizeBytes,
+                    item.ExpectedChecksum,
+                    item.ExpectedChecksumAlgorithm,
+                    item.FinalizationMode,
+                    item.ExpectedDestinationSizeBytes,
+                    item.ExpectedDestinationLastModifiedUtc,
+                    item.ExpectedLastModifiedUtc),
+                cancellationToken);
+            var status = await GetExecutionStatusAsync(itemOperationId, cancellationToken) ??
+                throw new InvalidOperationException($"Missing local destination item status for '{item.ActionId}'.");
+            itemStatuses.Add(ItemStatusFrom(status, item.RelativePath));
+        }
+
+        _statuses[request.OperationId] = BatchStatus(
+            request.OperationId,
+            request.SourceEndpointId,
+            request.DestinationEndpointId,
+            request.RunId,
+            startedAt,
+            itemStatuses);
+        return Submission(
+            request.OperationId,
+            request.DestinationEndpointId,
+            request.OperationKind,
+            itemStatuses.All(item => item.Status == EndpointExecutionStatus.Succeeded)
+                ? EndpointOperationStatus.Succeeded
+                : EndpointOperationStatus.Failed);
+    }
+
+    private EndpointExecutionStatusSnapshot BatchStatus(
+        EndpointOperationId operationId,
+        EndpointIdentity sourceEndpointId,
+        EndpointIdentity destinationEndpointId,
+        string runId,
+        DateTimeOffset startedAt,
+        IReadOnlyList<EndpointExecutionItemStatus> items)
+    {
+        var failed = items.FirstOrDefault(item => item.Status != EndpointExecutionStatus.Succeeded);
+        return new EndpointExecutionStatusSnapshot(
+            operationId,
+            sourceEndpointId,
+            destinationEndpointId,
+            runId,
+            operationId.Value,
+            failed is null ? EndpointExecutionStatus.Succeeded : EndpointExecutionStatus.Failed,
+            startedAt,
+            _clock.UtcNow,
+            failed?.Failure,
+            BytesProcessed: items.Sum(item => item.FinalSizeBytes ?? 0),
+            TotalBytesExpected: items.Sum(item => item.FinalSizeBytes ?? 0),
+            Items: items);
+    }
+
+    private static EndpointExecutionItemStatus ItemStatusFrom(
+        EndpointExecutionStatusSnapshot status,
+        RelativeFilePath relativePath) =>
+        new(
+            status.ActionId,
+            relativePath,
+            status.Status,
+            status.UpdatedAt,
+            status.Failure,
+            status.StagedPayloadPath,
+            status.FinalDestinationPath,
+            status.ExpectedChecksum,
+            status.ActualChecksum,
+            status.ChecksumAlgorithm,
+            status.FinalSizeBytes);
 
     private EndpointOperationSubmission CompleteDestinationFailure(
         EndpointDestinationVerifyFinalizeRequest request,

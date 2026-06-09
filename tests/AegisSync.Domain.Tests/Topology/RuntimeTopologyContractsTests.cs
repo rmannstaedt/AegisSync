@@ -38,7 +38,9 @@ public sealed class RuntimeTopologyContractsTests
             "FileStats",
             "EnumerateAndHash",
             "SourceTransfer",
+            "SourceTransferBatch",
             "DestinationVerifyFinalize",
+            "DestinationVerifyFinalizeBatch",
             "CancelOperation"
         ], names);
         Assert.DoesNotContain(names, name => name.Contains("Command", StringComparison.OrdinalIgnoreCase));

@@ -42,6 +42,32 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_MultipleCopyActions_SubmitsEndpointWorkInBuckets()
+    {
+        var first = "first-file"u8.ToArray();
+        var second = "second-file"u8.ToArray();
+        var client = new RecordingEndpointExecutionWorkClient();
+        var executor = BuildExecutor(client);
+        var job = JobWith(
+            CopyAction("act-0001", "a.bin", first),
+            CopyAction("act-0002", "b.bin", second));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        Assert.Empty(client.SourceRequests);
+        Assert.Empty(client.DestinationRequests);
+        var sourceBatch = Assert.Single(client.SourceBatchRequests);
+        Assert.Equal(["act-0001", "act-0002"], sourceBatch.Items.Select(item => item.ActionId).ToArray());
+        var destinationBatch = Assert.Single(client.DestinationBatchRequests);
+        Assert.Equal(["act-0001", "act-0002"], destinationBatch.Items.Select(item => item.ActionId).ToArray());
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
+        Assert.All(states, state => Assert.Equal(ActionState.Finalized, state.State));
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WithoutDispatchPreconditions_FailsClosedBeforeEndpointDispatch()
     {
         var bytes = "blocked"u8.ToArray();
@@ -95,23 +121,28 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         var client = new RecordingEndpointExecutionWorkClient
         {
             SourceStatusFactory = request => SuccessfulSourceStatus(request, checksum),
-            DestinationStatusFactory = request => new EndpointExecutionStatusSnapshot(
+            DestinationBatchStatusFactory = request => new EndpointExecutionStatusSnapshot(
                 request.OperationId,
                 EndpointIdentity.Parse("firebird"),
                 request.DestinationEndpointId,
                 request.RunId,
-                request.ActionId,
-                EndpointExecutionStatus.DestinationVerificationFailed,
+                request.OperationId.Value,
+                EndpointExecutionStatus.Failed,
                 Now,
                 Now,
-                new EndpointFailureClassification(
-                    EndpointFailureKind.EndpointReturnedError,
-                    "Endpoint-local hash did not match expected."),
-                StagedPayloadPath: request.StagedPayloadPath,
-                FinalDestinationPath: request.FinalDestinationPath,
-                ExpectedChecksum: request.ExpectedChecksum,
-                ActualChecksum: "different",
-                ChecksumAlgorithm: request.ExpectedChecksumAlgorithm)
+                Items: request.Items.Select(item => new EndpointExecutionItemStatus(
+                    item.ActionId,
+                    item.RelativePath,
+                    EndpointExecutionStatus.DestinationVerificationFailed,
+                    Now,
+                    new EndpointFailureClassification(
+                        EndpointFailureKind.EndpointReturnedError,
+                        "Endpoint-local hash did not match expected."),
+                    StagedPayloadPath: item.StagedPayloadPath,
+                    FinalDestinationPath: item.FinalDestinationPath,
+                    ExpectedChecksum: item.ExpectedChecksum,
+                    ActualChecksum: "different",
+                    ChecksumAlgorithm: item.ExpectedChecksumAlgorithm)).ToArray())
         };
         var executor = BuildExecutor(client);
         var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
@@ -121,8 +152,8 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             EndpointJobs,
             DispatchProof());
 
-        Assert.Single(client.SourceRequests);
-        Assert.Single(client.DestinationRequests);
+        Assert.Single(client.SourceBatchRequests);
+        Assert.Single(client.DestinationBatchRequests);
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
         Assert.Equal(ActionState.DestinationVerificationFailed, Assert.Single(states).State);
     }
@@ -197,17 +228,10 @@ public sealed class EndpointCoordinatedStagedExecutorTests
 
         var events = Events(job);
         Assert.Contains(events, e =>
-            e.ToState == ActionState.CopyingToStaging &&
-            e.Details?.TryGetValue("bytesCopied", out var copied) == true &&
-            copied == "3" &&
-            e.Details?.TryGetValue("totalBytes", out var copyTotal) == true &&
-            copyTotal == bytes.LongLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Contains(events, e =>
-            e.ToState == ActionState.DestinationVerifying &&
-            e.Details?.TryGetValue("verifyBytes", out var verified) == true &&
-            verified == "4" &&
-            e.Details?.TryGetValue("verifyTotalBytes", out var verifyTotal) == true &&
-            verifyTotal == bytes.LongLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            e.ToState == ActionState.CopiedToStaging &&
+            e.Details?.TryGetValue("bytes", out var copied) == true &&
+            copied == bytes.LongLength.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Contains(events, e => e.ToState == ActionState.Finalized);
     }
 
     [Fact]
@@ -339,11 +363,15 @@ public sealed class EndpointCoordinatedStagedExecutorTests
 
         public List<EndpointSourcePushRequest> SourceRequests { get; } = [];
         public List<EndpointDestinationVerifyFinalizeRequest> DestinationRequests { get; } = [];
+        public List<EndpointSourceTransferBatchRequest> SourceBatchRequests { get; } = [];
+        public List<EndpointDestinationVerifyFinalizeBatchRequest> DestinationBatchRequests { get; } = [];
 
         public Func<EndpointSourcePushRequest, EndpointExecutionStatusSnapshot>? SourceStatusFactory { get; init; }
         public Func<EndpointDestinationVerifyFinalizeRequest, EndpointExecutionStatusSnapshot>? DestinationStatusFactory { get; init; }
         public Func<EndpointSourcePushRequest, IReadOnlyList<EndpointExecutionStatusSnapshot>>? SourceStatusSequenceFactory { get; init; }
         public Func<EndpointDestinationVerifyFinalizeRequest, IReadOnlyList<EndpointExecutionStatusSnapshot>>? DestinationStatusSequenceFactory { get; init; }
+        public Func<EndpointSourceTransferBatchRequest, EndpointExecutionStatusSnapshot>? SourceBatchStatusFactory { get; init; }
+        public Func<EndpointDestinationVerifyFinalizeBatchRequest, EndpointExecutionStatusSnapshot>? DestinationBatchStatusFactory { get; init; }
 
         public Task<EndpointOperationSubmission> SubmitSourcePushAsync(
             EndpointSourcePushRequest request,
@@ -355,6 +383,39 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             else
                 _statuses[request.OperationId] = SourceStatusFactory?.Invoke(request) ??
                     SuccessfulSourceStatus(request, request.PlanProof.ExpectedChecksum ?? "source-hash");
+            return Task.FromResult(new EndpointOperationSubmission(
+                request.OperationId,
+                request.SourceEndpointId,
+                request.OperationKind,
+                EndpointOperationStatus.Running,
+                Now));
+        }
+
+        public Task<EndpointOperationSubmission> SubmitSourceTransferBatchAsync(
+            EndpointSourceTransferBatchRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            SourceBatchRequests.Add(request);
+            _statuses[request.OperationId] = SourceBatchStatusFactory?.Invoke(request) ?? new EndpointExecutionStatusSnapshot(
+                request.OperationId,
+                request.SourceEndpointId,
+                request.DestinationEndpointId,
+                request.RunId,
+                ActionId: request.OperationId.Value,
+                EndpointExecutionStatus.Succeeded,
+                Now,
+                Now,
+                Items: request.Items.Select(item => new EndpointExecutionItemStatus(
+                    item.ActionId,
+                    item.RelativePath,
+                    EndpointExecutionStatus.Succeeded,
+                    Now,
+                    StagedPayloadPath: item.DestinationStagedPayloadPath,
+                    FinalDestinationPath: item.FinalDestinationPath,
+                    ExpectedChecksum: item.PlanProof.ExpectedChecksum,
+                    ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                    ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
+                    FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray());
             return Task.FromResult(new EndpointOperationSubmission(
                 request.OperationId,
                 request.SourceEndpointId,
@@ -387,6 +448,39 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                         ActualChecksum: request.ExpectedChecksum,
                         ChecksumAlgorithm: request.ExpectedChecksumAlgorithm,
                         FinalSizeBytes: request.ExpectedSizeBytes);
+            return Task.FromResult(new EndpointOperationSubmission(
+                request.OperationId,
+                request.DestinationEndpointId,
+                request.OperationKind,
+                EndpointOperationStatus.Running,
+                Now));
+        }
+
+        public Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchAsync(
+            EndpointDestinationVerifyFinalizeBatchRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            DestinationBatchRequests.Add(request);
+            _statuses[request.OperationId] = DestinationBatchStatusFactory?.Invoke(request) ?? new EndpointExecutionStatusSnapshot(
+                request.OperationId,
+                request.SourceEndpointId,
+                request.DestinationEndpointId,
+                request.RunId,
+                ActionId: request.OperationId.Value,
+                EndpointExecutionStatus.Succeeded,
+                Now,
+                Now,
+                Items: request.Items.Select(item => new EndpointExecutionItemStatus(
+                    item.ActionId,
+                    item.RelativePath,
+                    EndpointExecutionStatus.Succeeded,
+                    Now,
+                    StagedPayloadPath: item.StagedPayloadPath,
+                    FinalDestinationPath: item.FinalDestinationPath,
+                    ExpectedChecksum: item.ExpectedChecksum,
+                    ActualChecksum: item.ExpectedChecksum,
+                    ChecksumAlgorithm: item.ExpectedChecksumAlgorithm,
+                    FinalSizeBytes: item.ExpectedSizeBytes)).ToArray());
             return Task.FromResult(new EndpointOperationSubmission(
                 request.OperationId,
                 request.DestinationEndpointId,
@@ -448,8 +542,34 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                 Now));
         }
 
+        public Task<EndpointOperationSubmission> SubmitSourceTransferBatchAsync(
+            EndpointSourceTransferBatchRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            _status = new EndpointExecutionStatusSnapshot(
+                request.OperationId,
+                request.SourceEndpointId,
+                request.DestinationEndpointId,
+                request.RunId,
+                request.OperationId.Value,
+                EndpointExecutionStatus.SourceProving,
+                Now,
+                Now);
+            return Task.FromResult(new EndpointOperationSubmission(
+                request.OperationId,
+                request.SourceEndpointId,
+                request.OperationKind,
+                EndpointOperationStatus.Running,
+                Now));
+        }
+
         public Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeAsync(
             EndpointDestinationVerifyFinalizeRequest request,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchAsync(
+            EndpointDestinationVerifyFinalizeBatchRequest request,
             CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 

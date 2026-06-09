@@ -59,7 +59,9 @@ public enum EndpointOperationKind
     FileStats,
     EnumerateAndHash,
     SourceTransfer,
+    SourceTransferBatch,
     DestinationVerifyFinalize,
+    DestinationVerifyFinalizeBatch,
     CancelOperation
 }
 

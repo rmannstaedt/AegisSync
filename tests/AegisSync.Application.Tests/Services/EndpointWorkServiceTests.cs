@@ -107,6 +107,31 @@ public sealed class EndpointWorkServiceTests
     }
 
     [Fact]
+    public async Task ProcessOneAsync_SourceTransferBatchStagesAllItemsAndWritesOneResult()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        fs.AddFile(@"C:\Left\a.bin", "alpha"u8.ToArray(), Now);
+        fs.AddFile(@"C:\Left\b.bin", "beta"u8.ToArray(), Now);
+        Queue(artifacts, fs, Sign(SourceBatchRequest("op-source-batch")));
+        var service = BuildService(fs, artifacts);
+
+        var outcome = await service.ProcessOneAsync(
+            JobsRoot,
+            EndpointIdentity.Parse("firebird"),
+            UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
+        Assert.True(fs.HasFile(@"H:\.AegisSyncStaging\a.bin"));
+        Assert.True(fs.HasFile(@"H:\.AegisSyncStaging\b.bin"));
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-source-batch"));
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
+        Assert.NotNull(result.Items);
+        Assert.Equal(["act-0001", "act-0002"], result.Items.Select(item => item.ActionId).ToArray());
+        Assert.Equal(2, result.FileCount);
+    }
+
+    [Fact]
     public async Task ProcessOneAsync_SourceStagedPayloadOutsideDestinationStagingRootIsRejectedBeforeCopy()
     {
         var fs = new FakeFileSystem();
@@ -303,6 +328,30 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(
             EndpointOperationStatus.Succeeded,
             artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-dest-success")).Status);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_DestinationVerifyFinalizeBatchFinalizesAllItemsAndWritesOneResult()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        fs.AddFile(@"H:\.AegisSyncStaging\a.bin", "alpha"u8.ToArray(), Now);
+        fs.AddFile(@"H:\.AegisSyncStaging\b.bin", "beta"u8.ToArray(), Now);
+        Queue(artifacts, fs, Sign(DestinationBatchRequest("op-dest-batch")));
+        var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
+
+        var outcome = await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, outcome?.Status);
+        Assert.False(fs.HasFile(@"H:\.AegisSyncStaging\a.bin"));
+        Assert.False(fs.HasFile(@"H:\.AegisSyncStaging\b.bin"));
+        Assert.Equal("alpha"u8.ToArray(), fs.GetContent(@"H:\Right\a.bin"));
+        Assert.Equal("beta"u8.ToArray(), fs.GetContent(@"H:\Right\b.bin"));
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-dest-batch"));
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
+        Assert.NotNull(result.Items);
+        Assert.Equal(["act-0001", "act-0002"], result.Items.Select(item => item.ActionId).ToArray());
+        Assert.Equal(2, result.FileCount);
     }
 
     [Fact]
@@ -734,6 +783,40 @@ public sealed class EndpointWorkServiceTests
         RequestedAt = Now
     };
 
+    private static EndpointWorkRequest SourceBatchRequest(string operationId) => new()
+    {
+        OperationId = EndpointOperationId.Parse(operationId),
+        OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+        EndpointId = EndpointIdentity.Parse("firebird"),
+        OperationKind = EndpointOperationKind.SourceTransferBatch,
+        RequestedAt = Now,
+        Items =
+        [
+            new EndpointWorkItem
+            {
+                ActionId = "act-0001",
+                RelativePath = "a.bin",
+                SourcePath = @"C:\Left\a.bin",
+                DestinationPath = @"H:\Right\a.bin",
+                StagedPayloadPath = @"H:\.AegisSyncStaging\a.bin",
+                ExpectedSizeBytes = 5,
+                ExpectedLastModifiedUtc = Now,
+                FinalizationMode = FinalizationMode.CreateNew
+            },
+            new EndpointWorkItem
+            {
+                ActionId = "act-0002",
+                RelativePath = "b.bin",
+                SourcePath = @"C:\Left\b.bin",
+                DestinationPath = @"H:\Right\b.bin",
+                StagedPayloadPath = @"H:\.AegisSyncStaging\b.bin",
+                ExpectedSizeBytes = 4,
+                ExpectedLastModifiedUtc = Now,
+                FinalizationMode = FinalizationMode.CreateNew
+            }
+        ]
+    };
+
     private static EndpointWorkRequest DestinationRequest(string operationId) => new()
     {
         OperationId = EndpointOperationId.Parse(operationId),
@@ -748,6 +831,42 @@ public sealed class EndpointWorkServiceTests
         ExpectedChecksumAlgorithm = "SHA-256",
         RequestedAt = Now,
         FinalizationMode = FinalizationMode.CreateNew
+    };
+
+    private static EndpointWorkRequest DestinationBatchRequest(string operationId) => new()
+    {
+        OperationId = EndpointOperationId.Parse(operationId),
+        OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+        EndpointId = EndpointIdentity.Parse("aegis"),
+        OperationKind = EndpointOperationKind.DestinationVerifyFinalizeBatch,
+        RequestedAt = Now,
+        Items =
+        [
+            new EndpointWorkItem
+            {
+                ActionId = "act-0001",
+                RelativePath = "a.bin",
+                DestinationPath = @"H:\Right\a.bin",
+                StagedPayloadPath = @"H:\.AegisSyncStaging\a.bin",
+                ExpectedSizeBytes = 5,
+                ExpectedLastModifiedUtc = Now,
+                ExpectedChecksum = "abc",
+                ExpectedChecksumAlgorithm = "SHA-256",
+                FinalizationMode = FinalizationMode.CreateNew
+            },
+            new EndpointWorkItem
+            {
+                ActionId = "act-0002",
+                RelativePath = "b.bin",
+                DestinationPath = @"H:\Right\b.bin",
+                StagedPayloadPath = @"H:\.AegisSyncStaging\b.bin",
+                ExpectedSizeBytes = 4,
+                ExpectedLastModifiedUtc = Now,
+                ExpectedChecksum = "abc",
+                ExpectedChecksumAlgorithm = "SHA-256",
+                FinalizationMode = FinalizationMode.CreateNew
+            }
+        ]
     };
 
     private static EndpointWorkRequest PreparationRequest(string operationId) => new()

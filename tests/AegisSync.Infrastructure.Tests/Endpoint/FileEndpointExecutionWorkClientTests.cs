@@ -50,6 +50,25 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task SubmitSourceTransferBatchAsync_WritesSignedBatchRequestIntoSourceEndpointIncomingRoot()
+    {
+        var client = BuildClient();
+        var request = SourceBatchRequest();
+
+        await client.SubmitSourceTransferBatchAsync(request);
+
+        var written = await _store.ReadRequestAsync(
+            Path.Combine(FirebirdRoot, "incoming", EndpointJobLayout.EndpointWorkRequestFileName("op-source-batch")));
+        Assert.Equal(EndpointOperationKind.SourceTransferBatch, written.OperationKind);
+        Assert.Equal("firebird", written.EndpointId.Value);
+        Assert.NotNull(written.Items);
+        Assert.Equal(["act-0001", "act-0002"], written.Items.Select(item => item.ActionId).ToArray());
+        Assert.True(new HmacEndpointWorkTrustService("orchestrator", "firebird", "k1", "shared-secret")
+            .Validate(written)
+            .IsAuthorized);
+    }
+
+    [Fact]
     public async Task SubmitSourcePushAsync_MissingEndpointRootFailsBeforeWriting()
     {
         var map = EndpointJobRootMap.FromDictionary(
@@ -295,6 +314,61 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task GetExecutionStatusAsync_BatchResultMapsPerItemStatuses()
+    {
+        var client = BuildClient();
+        await client.SubmitDestinationVerifyFinalizeBatchAsync(DestinationBatchRequest());
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = EndpointOperationId.Parse("op-destination-batch"),
+            EndpointId = EndpointIdentity.Parse("aegis"),
+            Status = EndpointOperationStatus.Failed,
+            CompletedAt = Now,
+            FailureKind = EndpointFailureKind.EndpointReturnedError,
+            Message = "1 batch item failed.",
+            TotalBytes = 246,
+            Items =
+            [
+                new EndpointWorkResultItem
+                {
+                    ActionId = "act-0001",
+                    RelativePath = "a.bin",
+                    Status = EndpointOperationStatus.Succeeded,
+                    StagedPayloadPath = @"H:\.AegisSyncStaging\a.bin",
+                    DestinationPath = @"H:\Right\a.bin",
+                    ExpectedChecksum = "abc",
+                    ActualChecksum = "abc",
+                    ChecksumAlgorithm = "SHA-256",
+                    FinalSizeBytes = 123
+                },
+                new EndpointWorkResultItem
+                {
+                    ActionId = "act-0002",
+                    RelativePath = "b.bin",
+                    Status = EndpointOperationStatus.Failed,
+                    FailureKind = EndpointFailureKind.EndpointReturnedError,
+                    Message = "Endpoint-local hash did not match expected.",
+                    StagedPayloadPath = @"H:\.AegisSyncStaging\b.bin",
+                    DestinationPath = @"H:\Right\b.bin",
+                    ExpectedChecksum = "abc",
+                    ActualChecksum = "def",
+                    ChecksumAlgorithm = "SHA-256",
+                    FinalSizeBytes = 123
+                }
+            ]
+        }, EndpointJobLayout.FailedEndpointWorkFailurePath(AegisRoot, "op-destination-batch"));
+
+        var status = await client.GetExecutionStatusAsync(EndpointOperationId.Parse("op-destination-batch"));
+
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.NotNull(status.Items);
+        Assert.Equal(EndpointExecutionStatus.Succeeded, status.Items[0].Status);
+        Assert.Equal(EndpointExecutionStatus.DestinationVerificationFailed, status.Items[1].Status);
+        Assert.Equal("def", status.Items[1].ActualChecksum);
+    }
+
+    [Fact]
     public async Task CancelExecutionAsync_WritesInspectableCancellationRequestForKnownOperation()
     {
         var client = BuildClient();
@@ -363,6 +437,31 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             null),
         new EndpointExecutionDispatchPreconditions(true, true, "proof-1"));
 
+    private static EndpointSourceTransferBatchRequest SourceBatchRequest() => new(
+        EndpointOperationId.Parse("op-source-batch"),
+        EndpointIdentity.Parse("firebird"),
+        EndpointIdentity.Parse("aegis"),
+        "run-1",
+        [
+            new EndpointSourceTransferItem(
+                "act-0001",
+                RelativeFilePath.Parse("a.bin"),
+                @"C:\Left\a.bin",
+                @"H:\.AegisSyncStaging\a.bin",
+                @"H:\Right\a.bin",
+                FinalizationMode.CreateNew,
+                new EndpointSourcePlanProof(123, Now.AddMinutes(-1), "abc", "SHA-256")),
+            new EndpointSourceTransferItem(
+                "act-0002",
+                RelativeFilePath.Parse("b.bin"),
+                @"C:\Left\b.bin",
+                @"H:\.AegisSyncStaging\b.bin",
+                @"H:\Right\b.bin",
+                FinalizationMode.CreateNew,
+                new EndpointSourcePlanProof(456, Now.AddMinutes(-1), "def", "SHA-256"))
+        ],
+        new EndpointExecutionDispatchPreconditions(true, true, "proof-1"));
+
     private static EndpointDestinationVerifyFinalizeRequest DestinationRequest() => new(
         EndpointOperationId.Parse("op-destination"),
         EndpointIdentity.Parse("firebird"),
@@ -377,6 +476,34 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         "SHA-256",
         FinalizationMode.CreateNew,
         ExpectedLastModifiedUtc: Now.AddMinutes(-1));
+
+    private static EndpointDestinationVerifyFinalizeBatchRequest DestinationBatchRequest() => new(
+        EndpointOperationId.Parse("op-destination-batch"),
+        EndpointIdentity.Parse("firebird"),
+        EndpointIdentity.Parse("aegis"),
+        "run-1",
+        [
+            new EndpointDestinationVerifyFinalizeItem(
+                "act-0001",
+                RelativeFilePath.Parse("a.bin"),
+                @"H:\.AegisSyncStaging\a.bin",
+                @"H:\Right\a.bin",
+                123,
+                "abc",
+                "SHA-256",
+                FinalizationMode.CreateNew,
+                ExpectedLastModifiedUtc: Now.AddMinutes(-1)),
+            new EndpointDestinationVerifyFinalizeItem(
+                "act-0002",
+                RelativeFilePath.Parse("b.bin"),
+                @"H:\.AegisSyncStaging\b.bin",
+                @"H:\Right\b.bin",
+                123,
+                "abc",
+                "SHA-256",
+                FinalizationMode.CreateNew,
+                ExpectedLastModifiedUtc: Now.AddMinutes(-1))
+        ]);
 
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {

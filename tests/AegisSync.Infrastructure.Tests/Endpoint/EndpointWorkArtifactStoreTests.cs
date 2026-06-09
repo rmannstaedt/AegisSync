@@ -180,6 +180,17 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         {
             ExpectedDestinationSizeBytes = 100
         };
+        var signedBatch = trust.Sign(SampleSourceTransferBatchRequest());
+        var tamperedBatch = signedBatch with
+        {
+            Items =
+            [
+                signedBatch.Items![0] with
+                {
+                    StagedPayloadPath = @"D:\.aegissync-staging\tampered.bin"
+                }
+            ]
+        };
 
         Assert.False(trust.Validate(request).IsAuthorized);
         Assert.False(wrongEndpoint.Validate(signed).IsAuthorized);
@@ -187,6 +198,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Assert.False(trust.Validate(tamperedMissingPolicy).IsAuthorized);
         Assert.False(trust.Validate(tamperedSourceTransfer).IsAuthorized);
         Assert.False(trust.Validate(tamperedDestinationFinalize).IsAuthorized);
+        Assert.False(trust.Validate(tamperedBatch).IsAuthorized);
         Assert.True(trust.Validate(signed).IsAuthorized);
     }
 
@@ -232,5 +244,30 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         ExpectedDestinationSizeBytes = 11,
         ExpectedDestinationLastModifiedUtc = Now.AddMinutes(-1),
         RequestedAt = Now
+    };
+
+    private static EndpointWorkRequest SampleSourceTransferBatchRequest() => new()
+    {
+        OperationId = EndpointOperationId.Parse("op-source-batch-1"),
+        OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+        EndpointId = EndpointIdentity.Parse("firebird"),
+        OperationKind = EndpointOperationKind.SourceTransferBatch,
+        RequestedAt = Now,
+        Items =
+        [
+            new EndpointWorkItem
+            {
+                ActionId = "act-0001",
+                RelativePath = "file.bin",
+                SourcePath = @"C:\Source\file.bin",
+                DestinationPath = @"D:\Target\file.bin",
+                StagedPayloadPath = @"D:\.aegissync-staging\file.bin",
+                ExpectedSizeBytes = 12,
+                ExpectedLastModifiedUtc = Now,
+                ExpectedChecksum = "abc",
+                ExpectedChecksumAlgorithm = "SHA-256",
+                FinalizationMode = FinalizationMode.CreateNew
+            }
+        ]
     };
 }

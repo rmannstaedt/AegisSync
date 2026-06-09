@@ -38,6 +38,21 @@ public static class EndpointWorkTrustCanonicalizer
         static string Instant(DateTimeOffset? value) => value?.ToUniversalTime().ToString("O") ?? "";
         static string StringList(IReadOnlyList<string>? values) =>
             values is null ? "" : string.Join("\u001F", values);
+        static string Item(EndpointWorkItem item) => string.Join("\u001E",
+            Text(item.ActionId),
+            Text(item.RelativePath),
+            Text(item.SourcePath),
+            Text(item.DestinationPath),
+            Text(item.StagedPayloadPath),
+            Number(item.ExpectedSizeBytes),
+            Instant(item.ExpectedLastModifiedUtc),
+            Text(item.ExpectedChecksum),
+            Text(item.ExpectedChecksumAlgorithm),
+            item.FinalizationMode?.ToString() ?? "",
+            Number(item.ExpectedDestinationSizeBytes),
+            Instant(item.ExpectedDestinationLastModifiedUtc));
+        static string Items(IReadOnlyList<EndpointWorkItem>? values) =>
+            values is null ? "" : string.Join("\u001F", values.Select(Item));
 
         return string.Join("\n",
             request.SchemaVersion,
@@ -61,6 +76,7 @@ public static class EndpointWorkTrustCanonicalizer
             request.FinalizationMode?.ToString() ?? "",
             Number(request.ExpectedDestinationSizeBytes),
             Instant(request.ExpectedDestinationLastModifiedUtc),
+            Items(request.Items),
             request.RequestedAt.ToUniversalTime().ToString("O"),
             Text(orchestratorId),
             Text(endpointId),

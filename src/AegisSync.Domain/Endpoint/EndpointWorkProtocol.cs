@@ -1,5 +1,58 @@
 namespace AegisSync.Domain;
 
+public sealed record EndpointWorkItem
+{
+    public required string ActionId { get; init; }
+    public required string RelativePath { get; init; }
+    public string? SourcePath { get; init; }
+    public string? DestinationPath { get; init; }
+    public string? StagedPayloadPath { get; init; }
+    public long? ExpectedSizeBytes { get; init; }
+    public DateTimeOffset? ExpectedLastModifiedUtc { get; init; }
+    public string? ExpectedChecksum { get; init; }
+    public string ExpectedChecksumAlgorithm { get; init; } = "SHA-256";
+    public FinalizationMode? FinalizationMode { get; init; }
+    public long? ExpectedDestinationSizeBytes { get; init; }
+    public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
+
+    public EndpointWorkItem Validate(EndpointOperationKind operationKind)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RelativePath);
+        switch (operationKind)
+        {
+            case EndpointOperationKind.SourceTransferBatch:
+                ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
+                ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
+                ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
+                if (ExpectedSizeBytes is null or < 0)
+                    throw new ArgumentException("ExpectedSizeBytes is required for source transfer items.", nameof(ExpectedSizeBytes));
+                if (ExpectedLastModifiedUtc is null)
+                    throw new ArgumentException("ExpectedLastModifiedUtc is required for source transfer items.", nameof(ExpectedLastModifiedUtc));
+                if (FinalizationMode is null)
+                    throw new ArgumentException("FinalizationMode is required for source transfer items.", nameof(FinalizationMode));
+                EndpointWorkRequest.ValidateEnum(FinalizationMode.Value, nameof(FinalizationMode));
+                break;
+            case EndpointOperationKind.DestinationVerifyFinalizeBatch:
+                ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
+                ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
+                ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksum);
+                if (ExpectedLastModifiedUtc is null)
+                    throw new ArgumentException("ExpectedLastModifiedUtc is required for destination finalization items.", nameof(ExpectedLastModifiedUtc));
+                if (ExpectedSizeBytes is null or < 0)
+                    throw new ArgumentException("ExpectedSizeBytes is required for destination verification items.", nameof(ExpectedSizeBytes));
+                if (FinalizationMode is null)
+                    throw new ArgumentException("FinalizationMode is required for destination verification items.", nameof(FinalizationMode));
+                EndpointWorkRequest.ValidateEnum(FinalizationMode.Value, nameof(FinalizationMode));
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(operationKind), operationKind, "Endpoint operation kind does not support batch items.");
+        }
+
+        return this;
+    }
+}
+
 public sealed record EndpointWorkRequest
 {
     public const string CurrentSchemaVersion = "1";
@@ -25,6 +78,7 @@ public sealed record EndpointWorkRequest
     public FinalizationMode? FinalizationMode { get; init; }
     public long? ExpectedDestinationSizeBytes { get; init; }
     public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
+    public IReadOnlyList<EndpointWorkItem>? Items { get; init; }
     public required DateTimeOffset RequestedAt { get; init; }
     public EndpointWorkAuthorization? Authorization { get; init; }
 
@@ -59,6 +113,13 @@ public sealed record EndpointWorkRequest
                     throw new ArgumentException("ExpectedSizeBytes is required for source transfer.", nameof(ExpectedSizeBytes));
                 if (ExpectedLastModifiedUtc is null)
                     throw new ArgumentException("ExpectedLastModifiedUtc is required for source transfer.", nameof(ExpectedLastModifiedUtc));
+                break;
+            case EndpointOperationKind.SourceTransferBatch:
+            case EndpointOperationKind.DestinationVerifyFinalizeBatch:
+                if (Items is not { Count: > 0 })
+                    throw new ArgumentException("At least one endpoint-work item is required for batch work.", nameof(Items));
+                foreach (var item in Items)
+                    item.Validate(OperationKind);
                 break;
             case EndpointOperationKind.DestinationVerifyFinalize:
                 ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
@@ -157,6 +218,33 @@ public sealed record EndpointWorkActivity
     }
 }
 
+public sealed record EndpointWorkResultItem
+{
+    public required string ActionId { get; init; }
+    public required string RelativePath { get; init; }
+    public required EndpointOperationStatus Status { get; init; }
+    public EndpointFailureKind? FailureKind { get; init; }
+    public string? Message { get; init; }
+    public string? StagedPayloadPath { get; init; }
+    public string? DestinationPath { get; init; }
+    public string? ExpectedChecksum { get; init; }
+    public string? ActualChecksum { get; init; }
+    public string? ChecksumAlgorithm { get; init; }
+    public long? FinalSizeBytes { get; init; }
+
+    public EndpointWorkResultItem Validate()
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RelativePath);
+        EndpointWorkRequest.ValidateEnum(Status, nameof(Status));
+        if (!EndpointOperationStatusRules.IsTerminal(Status))
+            throw new InvalidOperationException("Endpoint work result items must be terminal.");
+        if (FailureKind is not null)
+            EndpointWorkRequest.ValidateEnum(FailureKind.Value, nameof(FailureKind));
+        return this;
+    }
+}
+
 public sealed record EndpointWorkResult
 {
     public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
@@ -174,6 +262,7 @@ public sealed record EndpointWorkResult
     public string? ActualChecksum { get; init; }
     public string? ChecksumAlgorithm { get; init; }
     public long? FinalSizeBytes { get; init; }
+    public IReadOnlyList<EndpointWorkResultItem>? Items { get; init; }
 
     public EndpointWorkResult Validate()
     {
@@ -185,6 +274,11 @@ public sealed record EndpointWorkResult
             throw new InvalidOperationException("Endpoint work results must be terminal.");
         if (FailureKind is not null)
             EndpointWorkRequest.ValidateEnum(FailureKind.Value, nameof(FailureKind));
+        if (Items is not null)
+        {
+            foreach (var item in Items)
+                item.Validate();
+        }
         return this;
     }
 }
