@@ -68,6 +68,49 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_SourceBatchCanReusePreflightChecksumForDestinationProof()
+    {
+        var bytes = "prehashed"u8.ToArray();
+        var expectedHash = Sha256Hex(bytes);
+        var client = new RecordingEndpointExecutionWorkClient
+        {
+            SourceBatchStatusFactory = request => new EndpointExecutionStatusSnapshot(
+                request.OperationId,
+                request.SourceEndpointId,
+                request.DestinationEndpointId,
+                request.RunId,
+                request.OperationId.Value,
+                EndpointExecutionStatus.Succeeded,
+                Now,
+                Now,
+                Items: request.Items.Select(item => new EndpointExecutionItemStatus(
+                    item.ActionId,
+                    item.RelativePath,
+                    EndpointExecutionStatus.Succeeded,
+                    Now,
+                    StagedPayloadPath: item.DestinationStagedPayloadPath,
+                    FinalDestinationPath: item.FinalDestinationPath,
+                    ExpectedChecksum: item.PlanProof.ExpectedChecksum,
+                    ActualChecksum: null,
+                    ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
+                    FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
+        };
+        var executor = BuildExecutor(client);
+        var job = JobWith(CopyAction("act-0001", "a.bin", bytes));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        var destinationItem = Assert.Single(Assert.Single(client.DestinationBatchRequests).Items);
+        Assert.Equal(expectedHash, destinationItem.ExpectedChecksum);
+        Assert.Equal("SHA-256", destinationItem.ExpectedChecksumAlgorithm);
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
+        Assert.Equal(ActionState.Finalized, Assert.Single(states).State);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WithoutDispatchPreconditions_FailsClosedBeforeEndpointDispatch()
     {
         var bytes = "blocked"u8.ToArray();
@@ -87,7 +130,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_SourceChecksumMismatch_FailsBeforeDestinationWork()
+    public async Task ExecuteAsync_PreflightChecksumMismatchFailsDuringDestinationVerification()
     {
         var approvedBytes = "approved"u8.ToArray();
         var actualBytes = "changed!"u8.ToArray();
@@ -106,11 +149,11 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             DispatchProof());
 
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
-        Assert.Equal(ActionState.Failed, Assert.Single(states).State);
+        Assert.Equal(ActionState.DestinationVerificationFailed, Assert.Single(states).State);
         Assert.False(fs.HasFile(Path.Combine(RightRoot, "file.bin")));
         Assert.Contains(Events(job), e =>
-            e.ToState == ActionState.Failed &&
-            (e.Message ?? "").Contains("source endpoint", StringComparison.OrdinalIgnoreCase));
+            e.ToState == ActionState.DestinationVerificationFailed &&
+            (e.Message ?? "").Contains("hash", StringComparison.OrdinalIgnoreCase));
     }
 
     [Fact]

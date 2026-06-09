@@ -8,6 +8,7 @@ public sealed class RunPreparationDirectorTests
     public async Task PrepareAsync_SubmitsMetadataPerRootAndBuildsPlansInFolderPairOrder()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
+        worker.SetEntries("photos", EndpointSide.Right, Entry("photos.txt", 10, Now, "right-hash"));
         var importer = new DeterministicManifestImporter();
         var planWriter = new RecordingPlanWriter();
         var service = CreateDirector(worker, importer, planWriter);
@@ -16,7 +17,7 @@ public sealed class RunPreparationDirectorTests
             Request(),
             Workspace());
 
-        Assert.Equal(5, worker.Requests.Count);
+        Assert.Equal(6, worker.Requests.Count);
         var metadataRequests = worker.Requests
             .Where(request => request.Roots.All(root => root.HashRelativePaths is null))
             .ToArray();
@@ -35,10 +36,16 @@ public sealed class RunPreparationDirectorTests
         Assert.Contains(metadataRequests, r => r.Side == EndpointSide.Right && Assert.Single(r.Roots).RootPath == @"H:\Photos");
         Assert.Contains(metadataRequests, r => r.Side == EndpointSide.Right && Assert.Single(r.Roots).RootPath == @"H:\Docs");
 
-        var checksumLeftHash = Assert.Single(worker.Requests, r => r.Roots.Any(root => root.HashRelativePaths is not null));
-        Assert.Equal("firebird", checksumLeftHash.EndpointId.Value);
-        Assert.False(checksumLeftHash.Hash);
-        Assert.Equal(["photos.txt"], Assert.Single(checksumLeftHash.Roots).HashRelativePaths);
+        var checksumHashes = worker.Requests
+            .Where(r => r.Roots.Any(root => root.HashRelativePaths is not null))
+            .ToArray();
+        Assert.Equal(2, checksumHashes.Length);
+        Assert.Contains(checksumHashes, request =>
+            request.Side == EndpointSide.Left &&
+            Assert.Single(request.Roots).HashRelativePaths!.SequenceEqual(["photos.txt"]));
+        Assert.Contains(checksumHashes, request =>
+            request.Side == EndpointSide.Right &&
+            Assert.Single(request.Roots).HashRelativePaths!.SequenceEqual(["photos.txt"]));
         Assert.Equal(
             worker.Requests.Count,
             worker.Requests.Select(request => request.OperationId.Value).Distinct(StringComparer.Ordinal).Count());
@@ -60,6 +67,7 @@ public sealed class RunPreparationDirectorTests
             BlockFolderPairId = "docs",
             BlockSide = EndpointSide.Right
         };
+        worker.SetEntries("photos", EndpointSide.Right, Entry("photos.txt", 10, Now, "abc"));
         var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
         var snapshots = new List<RunPreparationSnapshotDto>();
         using var cts = new CancellationTokenSource();
@@ -119,6 +127,7 @@ public sealed class RunPreparationDirectorTests
         var worker = new RecordingEndpointRunPreparationWorker(Now);
         worker.SetEntries("fast", EndpointSide.Left, Entry("small.jpg", 1, Now, "fast-hash"));
         worker.SetEntries("checksum", EndpointSide.Left, Entry("large.mkv", 100, Now, "large-hash"));
+        worker.SetEntries("checksum", EndpointSide.Right, Entry("large.mkv", 100, Now, "large-hash"));
         var planWriter = new RecordingPlanWriter
         {
             BlockWrites = true
@@ -156,6 +165,7 @@ public sealed class RunPreparationDirectorTests
             BlockFolderPairId = "docs",
             BlockSide = EndpointSide.Right
         };
+        worker.SetEntries("photos", EndpointSide.Right, Entry("photos.txt", 10, Now, "abc"));
         var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
         using var cts = new CancellationTokenSource();
 
@@ -185,7 +195,9 @@ public sealed class RunPreparationDirectorTests
             BlockSide = EndpointSide.Right
         };
         worker.SetEntries("photos", EndpointSide.Left, Entry("photos.txt", 10, Now, "photos-hash"));
+        worker.SetEntries("photos", EndpointSide.Right, Entry("photos.txt", 10, Now, "photos-hash"));
         worker.SetEntries("docs", EndpointSide.Left, Entry("docs.bin", 100, Now, "docs-hash"));
+        worker.SetEntries("docs", EndpointSide.Right, Entry("docs.bin", 100, Now, "docs-hash"));
         var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
         var snapshots = new List<RunPreparationSnapshotDto>();
         using var cts = new CancellationTokenSource();
@@ -202,8 +214,8 @@ public sealed class RunPreparationDirectorTests
             cts.Token);
 
         var hashSnapshot = snapshots.Last(snapshot => snapshot.ContentBytesHashed > 0);
-        Assert.Equal(110, hashSnapshot.MetadataBytesScanned);
-        Assert.Equal(110, hashSnapshot.ContentBytesExpected);
+        Assert.Equal(120, hashSnapshot.MetadataBytesScanned);
+        Assert.Equal(20, hashSnapshot.ContentBytesExpected);
 
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => running);
@@ -329,19 +341,20 @@ public sealed class RunPreparationDirectorTests
     public async Task PrepareAsync_MixedFastAndChecksumProgressSeparatesMetadataAndHashMetrics()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
+        worker.SetEntries("photos", EndpointSide.Right, Entry("photos.txt", 10, Now, "abc"));
         var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
 
         var result = await service.PrepareAsync(
             Request(),
             Workspace());
 
-        Assert.Equal(2, result.Snapshot.MetadataFilesScanned);
-        Assert.Equal(20, result.Snapshot.MetadataBytesScanned);
-        Assert.Equal(1, result.Snapshot.ContentFilesHashed);
-        Assert.Equal(10, result.Snapshot.ContentBytesHashed);
-        Assert.Equal(10, result.Snapshot.ContentBytesExpected);
-        Assert.Equal(1, result.Snapshot.FilesHashed);
-        Assert.Equal(10, result.Snapshot.BytesHashed);
+        Assert.Equal(3, result.Snapshot.MetadataFilesScanned);
+        Assert.Equal(30, result.Snapshot.MetadataBytesScanned);
+        Assert.Equal(2, result.Snapshot.ContentFilesHashed);
+        Assert.Equal(20, result.Snapshot.ContentBytesHashed);
+        Assert.Equal(20, result.Snapshot.ContentBytesExpected);
+        Assert.Equal(2, result.Snapshot.FilesHashed);
+        Assert.Equal(20, result.Snapshot.BytesHashed);
     }
 
     [Fact]
@@ -369,7 +382,7 @@ public sealed class RunPreparationDirectorTests
     }
 
     [Fact]
-    public async Task PrepareAsync_ChecksumCompareDoesNotHashReceivingSideWhenMetadataDiffers()
+    public async Task PrepareAsync_ChecksumCompareSkipsPreflightHashWhenSizeDiffers()
     {
         var worker = new RecordingEndpointRunPreparationWorker(Now);
         worker.SetEntries("photos", EndpointSide.Left, Entry("changed.txt", 10, Now.AddMinutes(1), "left-hash"));
@@ -383,10 +396,49 @@ public sealed class RunPreparationDirectorTests
         var hashRequests = worker.Requests
             .Where(request => request.Hash || request.Roots.Any(root => root.HashRelativePaths is not null))
             .ToArray();
-        var hashRequest = Assert.Single(hashRequests);
-        Assert.Equal(EndpointSide.Left, hashRequest.Side);
-        Assert.False(hashRequest.Hash);
-        Assert.Equal(["changed.txt"], Assert.Single(hashRequest.Roots).HashRelativePaths);
+        Assert.Empty(hashRequests);
+    }
+
+    [Fact]
+    public async Task PrepareAsync_ChecksumCompareHashesBothSidesWhenSameSizeModifiedDateDiffers()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now);
+        worker.SetEntries("photos", EndpointSide.Left, Entry("changed.txt", 10, Now.AddMinutes(1), "left-hash"));
+        worker.SetEntries("photos", EndpointSide.Right, Entry("changed.txt", 10, Now, "right-hash"));
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+
+        await service.PrepareAsync(
+            Request(singlePairId: "photos", compareMode: "Checksum"),
+            Workspace());
+
+        var hashRequests = worker.Requests
+            .Where(request => request.Hash || request.Roots.Any(root => root.HashRelativePaths is not null))
+            .ToArray();
+        Assert.Equal(2, hashRequests.Length);
+        Assert.Contains(hashRequests, request =>
+            request.Side == EndpointSide.Left &&
+            Assert.Single(request.Roots).HashRelativePaths!.SequenceEqual(["changed.txt"]));
+        Assert.Contains(hashRequests, request =>
+            request.Side == EndpointSide.Right &&
+            Assert.Single(request.Roots).HashRelativePaths!.SequenceEqual(["changed.txt"]));
+    }
+
+    [Fact]
+    public async Task PrepareAsync_ChecksumCompareSkipsPreflightHashWhenCounterpartIsMissing()
+    {
+        var worker = new RecordingEndpointRunPreparationWorker(Now);
+        worker.SetEntries("photos", EndpointSide.Left, Entry("new.txt", 10, Now, "left-hash"));
+        worker.SetEntries("photos", EndpointSide.Right);
+        var service = CreateDirector(worker, new DeterministicManifestImporter(), new RecordingPlanWriter());
+
+        await service.PrepareAsync(
+            Request(singlePairId: "photos", compareMode: "Checksum"),
+            Workspace());
+
+        var hashRequests = worker.Requests
+            .Where(request => request.Hash || request.Roots.Any(root => root.HashRelativePaths is not null))
+            .ToArray();
+        Assert.Empty(hashRequests);
     }
 
     [Fact]

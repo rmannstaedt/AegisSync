@@ -128,7 +128,9 @@ public sealed class LocalSyncExecutor
         CopyOutcome outcome;
         try
         {
-            outcome = await _fs.CopyWithHashAsync(sourcePath, stagingPath, ct);
+            outcome = string.IsNullOrWhiteSpace(action.ExpectedChecksum)
+                ? await _fs.CopyWithHashAsync(sourcePath, stagingPath, ct)
+                : await _fs.CopyAsync(sourcePath, stagingPath, ct);
         }
         catch
         {

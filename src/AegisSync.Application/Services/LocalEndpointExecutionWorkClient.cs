@@ -81,36 +81,35 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
         _statuses[request.OperationId] = _statuses[request.OperationId]
             .TransitionTo(EndpointExecutionStatus.StagingPayload, _clock.UtcNow);
 
-        var copy = await _fs.CopyWithHashAsync(
-            request.SourcePath,
-            request.DestinationStagedPayloadPath,
-            cancellationToken,
-            new ImmediateProgress<CopyProgress>(progress =>
+        var shouldHashWhileStaging = string.IsNullOrWhiteSpace(request.PlanProof.ExpectedChecksum);
+        var copyProgress = new ImmediateProgress<CopyProgress>(progress =>
             {
                 _statuses[request.OperationId] = _statuses[request.OperationId] with
                 {
                     BytesProcessed = progress.BytesCopied,
                     TotalBytesExpected = progress.TotalBytes
                 };
-            }));
+            });
+        var copy = shouldHashWhileStaging
+            ? await _fs.CopyWithHashAsync(
+                request.SourcePath,
+                request.DestinationStagedPayloadPath,
+                cancellationToken,
+                copyProgress)
+            : await _fs.CopyAsync(
+                request.SourcePath,
+                request.DestinationStagedPayloadPath,
+                cancellationToken,
+                copyProgress);
 
-        if (copy.Status != FileStatus.Ok || string.IsNullOrWhiteSpace(copy.Hash))
+        if (copy.Status != FileStatus.Ok ||
+            (shouldHashWhileStaging && string.IsNullOrWhiteSpace(copy.Hash)))
         {
             TryDelete(request.DestinationStagedPayloadPath);
             return CompleteSourceFailure(
                 request,
                 startedAt,
                 "Source file was unstable during endpoint source push.");
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.PlanProof.ExpectedChecksum) &&
-            !string.Equals(request.PlanProof.ExpectedChecksum, copy.Hash, StringComparison.OrdinalIgnoreCase))
-        {
-            TryDelete(request.DestinationStagedPayloadPath);
-            return CompleteSourceFailure(
-                request,
-                startedAt,
-                "Source endpoint checksum did not match the approved plan.");
         }
 
         _statuses[request.OperationId] = new EndpointExecutionStatusSnapshot(
@@ -125,8 +124,8 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
             StagedPayloadPath: request.DestinationStagedPayloadPath,
             FinalDestinationPath: request.FinalDestinationPath,
             ExpectedChecksum: request.PlanProof.ExpectedChecksum,
-            ActualChecksum: copy.Hash,
-            ChecksumAlgorithm: copy.AlgorithmName,
+            ActualChecksum: shouldHashWhileStaging ? copy.Hash : null,
+            ChecksumAlgorithm: shouldHashWhileStaging ? copy.AlgorithmName : request.PlanProof.ExpectedChecksumAlgorithm,
             FinalSizeBytes: copy.SizeBytes);
 
         return Submission(request.OperationId, request.SourceEndpointId, request.OperationKind, EndpointOperationStatus.Succeeded);

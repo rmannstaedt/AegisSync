@@ -184,9 +184,16 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 continue;
             }
 
+            var proofChecksum = string.IsNullOrWhiteSpace(item.ActualChecksum)
+                ? action.ExpectedChecksum
+                : item.ActualChecksum;
+            var proofChecksumAlgorithm = string.IsNullOrWhiteSpace(item.ChecksumAlgorithm)
+                ? action.ExpectedChecksumAlgorithm
+                : item.ChecksumAlgorithm;
+
             if (item.Status != EndpointExecutionStatus.Succeeded ||
-                string.IsNullOrWhiteSpace(item.ActualChecksum) ||
-                string.IsNullOrWhiteSpace(item.ChecksumAlgorithm))
+                string.IsNullOrWhiteSpace(proofChecksum) ||
+                string.IsNullOrWhiteSpace(proofChecksumAlgorithm))
             {
                 await EmitAsync(
                     job,
@@ -200,6 +207,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             }
 
             if (!string.IsNullOrWhiteSpace(action.ExpectedChecksum) &&
+                !string.IsNullOrWhiteSpace(item.ActualChecksum) &&
                 !string.Equals(action.ExpectedChecksum, item.ActualChecksum, StringComparison.OrdinalIgnoreCase))
             {
                 await EmitAsync(
@@ -219,14 +227,14 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 action,
                 ActionState.CopyingToStaging,
                 ActionState.CopiedToStaging,
-                $"Source endpoint staged {finalSize} bytes; hash={item.ActualChecksum}.",
+                $"Source endpoint staged {finalSize} bytes; hash={proofChecksum}.",
                 new Dictionary<string, string>
                 {
                     ["sourceEndpointId"] = _options.SourceEndpointId.Value,
                     ["destinationEndpointId"] = _options.DestinationEndpointId.Value,
                     ["sourceOperationId"] = sourceOperationId.Value,
                     ["stagingPath"] = item.StagedPayloadPath ?? "",
-                    ["stagingHash"] = item.ActualChecksum,
+                    ["stagingHash"] = proofChecksum,
                     ["bytes"] = finalSize.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 },
                 cancellationToken);
@@ -246,8 +254,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 item.StagedPayloadPath ?? "",
                 item.FinalDestinationPath ?? CombineUnderRoot(job.Plan.RightRoot, action.RelativePath),
                 finalSize,
-                item.ActualChecksum,
-                item.ChecksumAlgorithm,
+                proofChecksum,
+                proofChecksumAlgorithm,
                 action.Type == SyncActionType.CopyOverwrite ? FinalizationMode.Overwrite : FinalizationMode.CreateNew,
                 action.ExpectedDestinationSizeBytes,
                 action.ExpectedDestinationLastModifiedUtc,
@@ -566,7 +574,9 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             return;
         }
 
-        var sourceChecksum = sourceStatus.ActualChecksum;
+        var sourceChecksum = string.IsNullOrWhiteSpace(sourceStatus.ActualChecksum)
+            ? action.ExpectedChecksum
+            : sourceStatus.ActualChecksum;
         var checksumAlgorithm = sourceStatus.ChecksumAlgorithm ?? action.ExpectedChecksumAlgorithm;
         if (string.IsNullOrWhiteSpace(sourceChecksum) || string.IsNullOrWhiteSpace(checksumAlgorithm))
         {
@@ -583,6 +593,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         }
 
         if (!string.IsNullOrWhiteSpace(action.ExpectedChecksum) &&
+            !string.IsNullOrWhiteSpace(sourceStatus.ActualChecksum) &&
             !string.Equals(action.ExpectedChecksum, sourceChecksum, StringComparison.OrdinalIgnoreCase))
         {
             await EmitAndTrackAsync(

@@ -393,6 +393,12 @@ public sealed class ExecuteCommandTests
             CancellationToken cancellationToken = default,
             IProgress<CopyProgress>? progress = null) =>
             throw new NotSupportedException();
+        public Task<CopyOutcome> CopyAsync(
+            string sourcePath,
+            string destinationStagingPath,
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
+            throw new NotSupportedException();
         public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
         public void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc) =>
             throw new NotSupportedException();
@@ -410,6 +416,12 @@ public sealed class ExecuteCommandTests
         public bool DirectoryExists(string absolutePath) => true;
         public FileMetadataSnapshot? TryGetMetadata(string absolutePath) => null;
         public Task<CopyOutcome> CopyWithHashAsync(
+            string sourcePath,
+            string destinationStagingPath,
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
+            throw new NotSupportedException();
+        public Task<CopyOutcome> CopyAsync(
             string sourcePath,
             string destinationStagingPath,
             CancellationToken cancellationToken = default,

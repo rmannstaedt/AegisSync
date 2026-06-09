@@ -13,6 +13,11 @@ public interface IFileSystem
         string destinationStagingPath,
         CancellationToken cancellationToken = default,
         IProgress<CopyProgress>? progress = null);
+    Task<CopyOutcome> CopyAsync(
+        string sourcePath,
+        string destinationStagingPath,
+        CancellationToken cancellationToken = default,
+        IProgress<CopyProgress>? progress = null);
     void Move(string fromPath, string toPath, bool overwrite);
     void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc);
     void Delete(string absolutePath);

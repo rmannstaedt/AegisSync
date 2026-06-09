@@ -409,6 +409,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 }
 
                 _fs.EnsureDirectoryFor(request.StagedPayloadPath!);
+                var shouldHashWhileStaging = string.IsNullOrWhiteSpace(request.ExpectedChecksum);
                 var copyProgress = new EndpointByteProgressPublisher<CopyProgress>(
                     snapshot => WriteProgressAsync(
                         endpointJobsFolder,
@@ -420,17 +421,23 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                         filesProcessed: 0,
                         bytesProcessed: snapshot.BytesProcessed,
                         totalBytesExpected: snapshot.TotalBytesExpected,
-                        message: "Source payload hashed while staging."));
-                var copy = await _fs.CopyWithHashAsync(
-                    request.SourcePath!,
-                    request.StagedPayloadPath!,
-                    scheduledToken,
-                    copyProgress);
+                        message: shouldHashWhileStaging
+                            ? "Source payload hashed while staging."
+                            : "Source payload staged using approved preflight hash."));
+                var copy = shouldHashWhileStaging
+                    ? await _fs.CopyWithHashAsync(
+                        request.SourcePath!,
+                        request.StagedPayloadPath!,
+                        scheduledToken,
+                        copyProgress)
+                    : await _fs.CopyAsync(
+                        request.SourcePath!,
+                        request.StagedPayloadPath!,
+                        scheduledToken,
+                        copyProgress);
 
                 if (copy.Status != FileStatus.Ok ||
-                    string.IsNullOrWhiteSpace(copy.Hash) ||
-                    (!string.IsNullOrWhiteSpace(request.ExpectedChecksum) &&
-                     !string.Equals(request.ExpectedChecksum, copy.Hash, StringComparison.OrdinalIgnoreCase)))
+                    (shouldHashWhileStaging && string.IsNullOrWhiteSpace(copy.Hash)))
                 {
                     TryDelete(request.StagedPayloadPath!);
                     return await FailAsync(
@@ -456,7 +463,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     failureKind: null,
                     cancellationToken: scheduledToken,
                     expectedChecksum: request.ExpectedChecksum,
-                    actualChecksum: copy.Hash,
+                    actualChecksum: shouldHashWhileStaging ? copy.Hash : null,
                     checksumAlgorithm: request.ExpectedChecksumAlgorithm,
                     finalSizeBytes: copy.SizeBytes);
                 MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
@@ -755,6 +762,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 }
 
                 _fs.EnsureDirectoryFor(item.StagedPayloadPath!);
+                var shouldHashWhileStaging = string.IsNullOrWhiteSpace(item.ExpectedChecksum);
                 var copyProgress = new EndpointByteProgressPublisher<CopyProgress>(
                     snapshot => WriteProgressAsync(
                         endpointJobsFolder,
@@ -766,17 +774,23 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                         filesProcessed: 0,
                         bytesProcessed: snapshot.BytesProcessed,
                         totalBytesExpected: snapshot.TotalBytesExpected,
-                        message: "Source payload hashed while staging."));
-                var copy = await _fs.CopyWithHashAsync(
-                    item.SourcePath!,
-                    item.StagedPayloadPath!,
-                    scheduledToken,
-                    copyProgress);
+                        message: shouldHashWhileStaging
+                            ? "Source payload hashed while staging."
+                            : "Source payload staged using approved preflight hash."));
+                var copy = shouldHashWhileStaging
+                    ? await _fs.CopyWithHashAsync(
+                        item.SourcePath!,
+                        item.StagedPayloadPath!,
+                        scheduledToken,
+                        copyProgress)
+                    : await _fs.CopyAsync(
+                        item.SourcePath!,
+                        item.StagedPayloadPath!,
+                        scheduledToken,
+                        copyProgress);
 
                 if (copy.Status != FileStatus.Ok ||
-                    string.IsNullOrWhiteSpace(copy.Hash) ||
-                    (!string.IsNullOrWhiteSpace(item.ExpectedChecksum) &&
-                     !string.Equals(item.ExpectedChecksum, copy.Hash, StringComparison.OrdinalIgnoreCase)))
+                    (shouldHashWhileStaging && string.IsNullOrWhiteSpace(copy.Hash)))
                 {
                     TryDelete(item.StagedPayloadPath!);
                     return FailedItem(
@@ -793,7 +807,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     item,
                     "Source payload staged.",
                     item.ExpectedChecksum,
-                    copy.Hash,
+                    shouldHashWhileStaging ? copy.Hash : null,
                     item.ExpectedChecksumAlgorithm,
                     copy.SizeBytes);
             },

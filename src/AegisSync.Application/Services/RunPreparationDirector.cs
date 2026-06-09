@@ -100,10 +100,7 @@ public sealed class RunPreparationDirector
             runId,
             endpointRequests.Count,
             overall.ElapsedMilliseconds);
-        var checksumPairSyncModes = pairs
-            .Where(pair => pair.CompareMode == CompareMode.Checksum)
-            .ToDictionary(pair => pair.Id, pair => pair.SyncMode, StringComparer.Ordinal);
-        var snapshot = new SnapshotTracker(runId, pairs.Length, _clock.UtcNow, endpointRequests, checksumPairSyncModes);
+        var snapshot = new SnapshotTracker(runId, pairs.Length, _clock.UtcNow, endpointRequests);
         progress?.Report(snapshot.Build("Running"));
 
         var imports = new Dictionary<ManifestKey, EndpointManifestImportResult>();
@@ -678,7 +675,7 @@ public sealed class RunPreparationDirector
             var rightImport = RequireImport(imports, pair.Id, EndpointSide.Right);
             var left = await _manifestReader.ReadAsync(leftImport.ImportedManifestPath, cancellationToken);
             var right = await _manifestReader.ReadAsync(rightImport.ImportedManifestPath, cancellationToken);
-            var selection = SelectHashPaths(pair, left.Entries, right.Entries);
+            var selection = SelectHashPaths(left.Entries, right.Entries);
             if (selection.Left.Count > 0)
             {
                 roots.Add(new EndpointHashRootSelection(
@@ -708,7 +705,6 @@ public sealed class RunPreparationDirector
     }
 
     private static HashPathSelection SelectHashPaths(
-        FolderPair pair,
         IReadOnlyList<ManifestFileEntry> left,
         IReadOnlyList<ManifestFileEntry> right)
     {
@@ -720,63 +716,16 @@ public sealed class RunPreparationDirector
         foreach (var (path, l) in leftByPath)
         {
             if (!rightByPath.TryGetValue(path, out var r))
-            {
-                AddSenderPath(pair, l, null, path.Value, leftPaths, rightPaths);
                 continue;
-            }
 
-            if (l.SizeBytes == r.SizeBytes && l.LastModifiedUtc == r.LastModifiedUtc)
+            if (l.SizeBytes == r.SizeBytes)
             {
                 leftPaths.Add(path.Value);
                 rightPaths.Add(path.Value);
             }
-            else
-            {
-                AddSenderPath(pair, l, r, path.Value, leftPaths, rightPaths);
-            }
-        }
-
-        foreach (var (path, r) in rightByPath)
-        {
-            if (!leftByPath.ContainsKey(path))
-                AddRightOnlySenderPath(pair, path.Value, rightPaths);
         }
 
         return new HashPathSelection(leftPaths.ToArray(), rightPaths.ToArray());
-    }
-
-    private static void AddSenderPath(
-        FolderPair pair,
-        ManifestFileEntry left,
-        ManifestFileEntry? right,
-        string relativePath,
-        ISet<string> leftPaths,
-        ISet<string> rightPaths)
-    {
-        switch (pair.SyncMode)
-        {
-            case SyncMode.OneWayLeftToRight:
-                leftPaths.Add(relativePath);
-                break;
-            case SyncMode.OneWayRightToLeft:
-                rightPaths.Add(relativePath);
-                break;
-            case SyncMode.TwoWay when right is not null && right.LastModifiedUtc > left.LastModifiedUtc:
-                rightPaths.Add(relativePath);
-                break;
-            case SyncMode.TwoWay:
-                leftPaths.Add(relativePath);
-                break;
-        }
-    }
-
-    private static void AddRightOnlySenderPath(
-        FolderPair pair,
-        string relativePath,
-        ISet<string> rightPaths)
-    {
-        if (pair.SyncMode is SyncMode.OneWayRightToLeft or SyncMode.TwoWay)
-            rightPaths.Add(relativePath);
     }
 
     private static EndpointManifestImportResult RequireImport(
@@ -1044,7 +993,6 @@ public sealed class RunPreparationDirector
         private readonly object _gate = new();
         private readonly string _runId;
         private readonly int _totalPairs;
-        private readonly IReadOnlyDictionary<string, SyncMode> _checksumPairSyncModes;
         private readonly Dictionary<string, EndpointTracker> _operations;
         private int _plansPrepared;
 
@@ -1052,12 +1000,10 @@ public sealed class RunPreparationDirector
             string runId,
             int totalPairs,
             DateTimeOffset now,
-            IReadOnlyList<EndpointRunPreparationRequest> requests,
-            IReadOnlyDictionary<string, SyncMode> checksumPairSyncModes)
+            IReadOnlyList<EndpointRunPreparationRequest> requests)
         {
             _runId = runId;
             _totalPairs = totalPairs;
-            _checksumPairSyncModes = checksumPairSyncModes;
             _operations = new Dictionary<string, EndpointTracker>(StringComparer.Ordinal);
             foreach (var request in requests)
                 Register(request, now);
@@ -1076,7 +1022,6 @@ public sealed class RunPreparationDirector
                     request.EndpointId,
                     request.Side,
                     request.Roots.Count,
-                    ContributesChecksumContentExpected(request),
                     now);
             }
         }
@@ -1093,7 +1038,6 @@ public sealed class RunPreparationDirector
                         progress.EndpointId,
                         progress.Side,
                         rootCount: 0,
-                        contributesChecksumContentExpected: false,
                         progress.UpdatedAt);
                 var metadataBytesScanned = progress.BytesHashed;
                 var metadataBytesExpected = progress.BytesDiscovered;
@@ -1123,7 +1067,6 @@ public sealed class RunPreparationDirector
                     isContentHashRequest
                         ? MaxKnown(existing.ContentBytesExpected, contentBytesExpected)
                         : existing.ContentBytesExpected,
-                    existing.ContributesChecksumContentExpected,
                     progress.UpdatedAt,
                     progress.Failure);
             }
@@ -1141,7 +1084,6 @@ public sealed class RunPreparationDirector
                         result.EndpointId,
                         result.Side,
                         result.Manifests.Count,
-                        contributesChecksumContentExpected: false,
                         result.Manifests.Count == 0
                             ? DateTimeOffset.UtcNow
                             : result.Manifests.Max(manifest => manifest.CompletedAt));
@@ -1186,7 +1128,6 @@ public sealed class RunPreparationDirector
                         endpointId,
                         side,
                         rootCount: 0,
-                        contributesChecksumContentExpected: false,
                         DateTimeOffset.UtcNow);
                 _operations[key] = existing with
                 {
@@ -1258,7 +1199,6 @@ public sealed class RunPreparationDirector
             EndpointIdentity endpointId,
             EndpointSide side,
             int rootCount,
-            bool contributesChecksumContentExpected,
             DateTimeOffset updatedAt) =>
             new(
                 operationId,
@@ -1278,7 +1218,6 @@ public sealed class RunPreparationDirector
                 ContentFilesHashed: 0,
                 ContentBytesHashed: 0,
                 ContentBytesExpected: null,
-                contributesChecksumContentExpected,
                 UpdatedAt: updatedAt,
                 Failure: null);
 
@@ -1290,16 +1229,7 @@ public sealed class RunPreparationDirector
             var metadataBytesScanned = operations.Sum(operation => operation.MetadataBytesScanned);
             var bytesDiscovered = metadataBytesExpected ?? (metadataBytesScanned > 0 ? metadataBytesScanned : (long?)null);
             var failure = operations.FirstOrDefault(operation => operation.Failure is not null)?.Failure;
-            var checksumMetadataOperations = operations
-                .Where(operation => operation.ContributesChecksumContentExpected)
-                .ToArray();
-            var checksumContentBytesExpected =
-                checksumMetadataOperations.Length > 0 &&
-                checksumMetadataOperations.All(operation => operation.Status == EndpointOperationStatus.Succeeded)
-                    ? SumKnown(checksumMetadataOperations.Select(operation => operation.MetadataBytesExpected))
-                    : null;
-            var contentBytesExpected = checksumContentBytesExpected ??
-                SumKnown(operations.Select(operation => operation.ContentBytesExpected));
+            var contentBytesExpected = SumKnown(operations.Select(operation => operation.ContentBytesExpected));
 
             return new RunPreparationEndpointSnapshotDto(
                 first.EndpointId,
@@ -1321,20 +1251,6 @@ public sealed class RunPreparationDirector
                 operations.Sum(operation => operation.ContentBytesHashed),
                 contentBytesExpected);
         }
-
-        private bool ContributesChecksumContentExpected(EndpointRunPreparationRequest request) =>
-            !IsContentHashRequest(request) &&
-            request.Roots.Any(root => ChecksumMetadataSideContributes(root.FolderPairId, request.Side));
-
-        private bool ChecksumMetadataSideContributes(string folderPairId, EndpointSide side) =>
-            _checksumPairSyncModes.TryGetValue(folderPairId, out var syncMode) &&
-            syncMode switch
-            {
-                SyncMode.OneWayLeftToRight => side == EndpointSide.Left,
-                SyncMode.OneWayRightToLeft => side == EndpointSide.Right,
-                SyncMode.TwoWay => true,
-                _ => false
-            };
 
         private static EndpointOperationStatus AggregateStatus(IReadOnlyList<EndpointTracker> operations)
         {
@@ -1377,7 +1293,6 @@ public sealed class RunPreparationDirector
         long ContentFilesHashed,
         long ContentBytesHashed,
         long? ContentBytesExpected,
-        bool ContributesChecksumContentExpected,
         DateTimeOffset UpdatedAt,
         EndpointFailureClassification? Failure);
 }

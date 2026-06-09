@@ -142,6 +142,12 @@ public sealed class CurrentTopologyCommandTests
             CancellationToken cancellationToken = default,
             IProgress<CopyProgress>? progress = null) =>
             throw new NotSupportedException();
+        public Task<CopyOutcome> CopyAsync(
+            string sourcePath,
+            string destinationStagingPath,
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
+            throw new NotSupportedException();
         public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
         public void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc) =>
             throw new NotSupportedException();

@@ -15,6 +15,8 @@ public sealed class FakeFileSystem : IFileSystem
     private readonly HashSet<string> _directories = new(StringComparer.OrdinalIgnoreCase);
 
     public Func<string, string, byte[]>? ContentMutatorBeforeCopy { get; set; }
+    public int CopyWithHashCallCount { get; private set; }
+    public int CopyWithoutHashCallCount { get; private set; }
 
     public void AddFile(string path, byte[] content, DateTimeOffset mtime)
     {
@@ -62,6 +64,28 @@ public sealed class FakeFileSystem : IFileSystem
         CancellationToken cancellationToken = default,
         IProgress<CopyProgress>? progress = null)
     {
+        CopyWithHashCallCount++;
+        var outcome = CopyCore(sourcePath, destinationStagingPath, progress, hashContent: true);
+        return Task.FromResult(outcome);
+    }
+
+    public Task<CopyOutcome> CopyAsync(
+        string sourcePath,
+        string destinationStagingPath,
+        CancellationToken cancellationToken = default,
+        IProgress<CopyProgress>? progress = null)
+    {
+        CopyWithoutHashCallCount++;
+        var outcome = CopyCore(sourcePath, destinationStagingPath, progress, hashContent: false);
+        return Task.FromResult(outcome);
+    }
+
+    private CopyOutcome CopyCore(
+        string sourcePath,
+        string destinationStagingPath,
+        IProgress<CopyProgress>? progress,
+        bool hashContent)
+    {
         byte[] bytesToWrite;
         long beforeSize;
         DateTimeOffset beforeMtime;
@@ -84,12 +108,15 @@ public sealed class FakeFileSystem : IFileSystem
         {
             var src = _files[sourcePath];
             if (src.Content.LongLength != beforeSize || src.Mtime != beforeMtime)
-                return Task.FromResult(new CopyOutcome(bytesToWrite.LongLength, null, "SHA-256", FileStatus.Unstable));
+                return new CopyOutcome(bytesToWrite.LongLength, null, "SHA-256", FileStatus.Unstable);
         }
+
+        if (!hashContent)
+            return new CopyOutcome(bytesToWrite.LongLength, null, "SHA-256", FileStatus.Ok);
 
         var hash = System.Security.Cryptography.SHA256.HashData(bytesToWrite);
         var hex = Convert.ToHexString(hash).ToLowerInvariant();
-        return Task.FromResult(new CopyOutcome(bytesToWrite.LongLength, hex, "SHA-256", FileStatus.Ok));
+        return new CopyOutcome(bytesToWrite.LongLength, hex, "SHA-256", FileStatus.Ok);
     }
 
     public void Move(string fromPath, string toPath, bool overwrite)

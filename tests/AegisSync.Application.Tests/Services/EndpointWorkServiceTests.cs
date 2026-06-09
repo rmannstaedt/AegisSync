@@ -67,7 +67,7 @@ public sealed class EndpointWorkServiceTests
     }
 
     [Fact]
-    public async Task ProcessOneAsync_SourceChecksumMismatchDeletesStagedPayloadAndWritesFailure()
+    public async Task ProcessOneAsync_SourceTransferWithExpectedChecksumLeavesChecksumValidationToDestination()
     {
         var fs = new FakeFileSystem();
         var artifacts = new FakeEndpointWorkArtifactStore();
@@ -82,10 +82,11 @@ public sealed class EndpointWorkServiceTests
 
         await service.ProcessOneAsync(JobsRoot, EndpointIdentity.Parse("firebird"), UnrestrictedEndpointPathPolicy.Instance);
 
-        Assert.False(fs.HasFile(ExpectedSourceStagedPath()));
-        var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, "op-source-hash"));
-        Assert.Equal(EndpointOperationStatus.Failed, result.Status);
-        Assert.Contains("checksum", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.True(fs.HasFile(ExpectedSourceStagedPath()));
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-source-hash"));
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
+        Assert.Equal("not-the-actual-hash", result.ExpectedChecksum);
+        Assert.Null(result.ActualChecksum);
     }
 
     [Fact]
@@ -104,6 +105,31 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(7, progress.BytesProcessed);
         Assert.Equal(7, progress.TotalBytesExpected);
         Assert.Contains("hashed", progress.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task ProcessOneAsync_SourceTransferWithExpectedChecksumStagesWithoutHashingAgain()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var payload = "payload"u8.ToArray();
+        var expectedHash = Sha256Hex(payload);
+        fs.AddFile(@"C:\Left\file.bin", payload, Now);
+        Queue(artifacts, fs, Sign(SourceRequest("op-source-prehashed") with
+        {
+            ExpectedChecksum = expectedHash,
+            ExpectedChecksumAlgorithm = "SHA-256"
+        }));
+        var service = BuildService(fs, artifacts);
+
+        await service.ProcessOneAsync(JobsRoot, EndpointIdentity.Parse("firebird"), UnrestrictedEndpointPathPolicy.Instance);
+
+        Assert.Equal(0, fs.CopyWithHashCallCount);
+        Assert.Equal(1, fs.CopyWithoutHashCallCount);
+        Assert.True(fs.HasFile(ExpectedSourceStagedPath()));
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, "op-source-prehashed"));
+        Assert.Equal(expectedHash, result.ExpectedChecksum);
+        Assert.Null(result.ActualChecksum);
     }
 
     [Fact]
@@ -766,6 +792,9 @@ public sealed class EndpointWorkServiceTests
 
     private static EndpointWorkRequest Sign(EndpointWorkRequest request) =>
         new FakeEndpointWorkTrustService().Sign(request);
+
+    private static string Sha256Hex(byte[] bytes) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
 
     private static EndpointWorkRequest SourceRequest(string operationId) => new()
     {

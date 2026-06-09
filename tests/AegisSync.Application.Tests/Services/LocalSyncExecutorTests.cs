@@ -79,6 +79,35 @@ public class LocalSyncExecutorTests
         Assert.Equal(bytes, fs.GetContent(@"C:\Left\a.txt"));
         // Last event reaches Finalized.
         Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+        Assert.Equal(0, fs.CopyWithHashCallCount);
+        Assert.Equal(1, fs.CopyWithoutHashCallCount);
+    }
+
+    [Fact]
+    public async Task Execute_CopyNewWithoutExpectedChecksum_HashesWhileStaging()
+    {
+        var bytes = "hello"u8.ToArray();
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.MissingRight,
+            ExpectedSizeBytes = bytes.Length,
+            ExpectedLastModifiedUtc = T1
+        };
+
+        var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
+        {
+            seed.AddFile(@"C:\Left\a.txt", bytes, T1);
+        });
+
+        await executor.ExecuteAsync(job);
+
+        Assert.True(fs.HasFile(@"C:\Right\a.txt"));
+        Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+        Assert.Equal(1, fs.CopyWithHashCallCount);
+        Assert.Equal(0, fs.CopyWithoutHashCallCount);
     }
 
     [Fact]
