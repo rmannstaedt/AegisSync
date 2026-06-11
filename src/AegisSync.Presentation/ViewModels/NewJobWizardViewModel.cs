@@ -64,6 +64,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private RetainedReviewLiveRun? _retainedReviewLiveRun;
     private readonly Dictionary<string, int> _retainedReviewLastEventIndexes = new(StringComparer.Ordinal);
     private bool _isRefreshingRetainedReviewExecution;
+    private string? _retainedReviewTerminalMessageRunId;
 
     public FolderPairsStepViewModel PairsStep { get; }
     public PreflightStepViewModel PreflightStep { get; }
@@ -412,6 +413,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             {
                 _retainedReviewLiveRun = new RetainedReviewLiveRun(LastSubmittedRunId, submittedChildren);
                 _retainedReviewLastEventIndexes.Clear();
+                _retainedReviewTerminalMessageRunId = null;
             }
             else
             {
@@ -962,6 +964,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             WizardStatusText = "Retained review plan loaded with live execution state. This view is for inspection; it will not submit another run.";
             _retainedReviewLiveRun = await BuildRetainedReviewLiveRunAsync(runId, review, ct);
             _retainedReviewLastEventIndexes.Clear();
+            _retainedReviewTerminalMessageRunId = null;
             CurrentStep = WizardStep.PlanReview;
             await RefreshReviewedRunExecutionAsync(ct);
         }
@@ -1040,6 +1043,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                 foreach (var ev in events)
                     PlanReviewStep.ApplyExecutionEvent(child.PlanIndex, ev);
             }
+
+            await RefreshReviewedRunTerminalMessageAsync(liveRun, ct);
         }
         catch (OperationCanceledException)
         {
@@ -1049,6 +1054,51 @@ public partial class NewJobWizardViewModel : ObservableObject
         {
             _isRefreshingRetainedReviewExecution = false;
         }
+    }
+
+    private async Task RefreshReviewedRunTerminalMessageAsync(
+        RetainedReviewLiveRun liveRun,
+        CancellationToken ct)
+    {
+        if (string.Equals(_retainedReviewTerminalMessageRunId, liveRun.RunId, StringComparison.Ordinal))
+            return;
+
+        var group = await _client.GetJobGroupAsync(liveRun.RunId, ct);
+        if (group is not null)
+        {
+            ApplyReviewedRunTerminalMessage(
+                liveRun.RunId,
+                group.Status,
+                failedActions: group.Children.Count(c => c.Status == JobStatus.Failed),
+                verificationFailures: 0);
+            return;
+        }
+
+        var status = await _client.GetJobAsync(liveRun.RunId, ct);
+        if (status is null)
+            return;
+
+        ApplyReviewedRunTerminalMessage(
+            liveRun.RunId,
+            status.Status,
+            status.Failed,
+            status.VerificationFailed);
+    }
+
+    private void ApplyReviewedRunTerminalMessage(
+        string runId,
+        JobStatus status,
+        int failedActions,
+        int verificationFailures)
+    {
+        if (!JobStatuses.IsTerminal(status))
+            return;
+
+        SubmitMessage = status == JobStatus.Completed && failedActions == 0 && verificationFailures == 0
+            ? $"Run succeeded: {runId}."
+            : $"Run failed: {runId}.";
+        AppendWizardStatus(SubmitMessage);
+        _retainedReviewTerminalMessageRunId = runId;
     }
 
     private async Task<RetainedReviewLiveRun> BuildRetainedReviewLiveRunAsync(

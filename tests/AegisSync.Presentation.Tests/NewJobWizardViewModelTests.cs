@@ -777,6 +777,99 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task RefreshReviewedRunExecution_ReplacesStartedMessageWhenSingleRunCompletes()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        var vm = new NewJobWizardViewModel(client)
+        {
+            CurrentStep = WizardStep.PlanReview,
+            JobName = "Photos"
+        };
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: @"C:\scratch\reviewed.plan.json",
+            LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 10,
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]));
+
+        await vm.SubmitAsync();
+        var runId = vm.LastSubmittedRunId!;
+        client.JobStatuses[runId] = new JobStatusDto(
+            runId,
+            JobStatus.Completed,
+            now,
+            now,
+            TotalActions: 1,
+            Approved: 0,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 1,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false);
+
+        await vm.RefreshReviewedRunExecutionAsync();
+
+        Assert.Equal($"Run succeeded: {runId}.", vm.SubmitMessage);
+    }
+
+    [Fact]
+    public async Task RefreshReviewedRunExecution_ReplacesStartedMessageWhenGroupFails()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        client.ReviewPlans["group-1"] = new JobReviewPlansDto(
+            "group-1",
+            "Photos",
+            "photos",
+            [
+                new JobReviewPlanDto(
+                0,
+                "pair-1",
+                "Pair 1",
+                new PlanResultDto(
+                    PlanPath: @"C:\scratch\pair-1.plan.json",
+                    LeftRoot: "L1", RightRoot: "R1",
+                    SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalCopyBytes: 10,
+                    Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)])),
+                new JobReviewPlanDto(
+                1,
+                "pair-2",
+                "Pair 2",
+                new PlanResultDto(
+                    PlanPath: @"C:\scratch\pair-2.plan.json",
+                    LeftRoot: "L2", RightRoot: "R2",
+                    SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+                    TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                    TotalCopyBytes: 10,
+                    Actions: [new PlanActionDto("act-0002", "b.bin", "CopyNew", "MissingRight", 10)]))
+            ]);
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            now,
+            now,
+            JobStatus.Failed,
+            @"C:\jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", @"C:\scratch\pair-1.plan.json", "pair-1", "Pair 1", JobStatus.Failed, @"C:\jobs\child-1", now),
+                new JobGroupChildDto("child-2", @"C:\scratch\pair-2.plan.json", "pair-2", "Pair 2", JobStatus.Completed, @"C:\jobs\child-2", now)
+            ],
+            DisplayName: "Photos"));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("group-1");
+        await vm.RefreshReviewedRunExecutionAsync();
+
+        Assert.Equal("Run failed: group-1.", vm.SubmitMessage);
+    }
+
+    [Fact]
     public async Task Submit_ReviewedPlan_DoesNotFailWhenNewRunEventsAreNotReadyYet()
     {
         var client = new FakeOrchestratorControlClient
