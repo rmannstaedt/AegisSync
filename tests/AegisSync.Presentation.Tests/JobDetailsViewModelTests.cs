@@ -728,21 +728,6 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
-    public async Task RunDetails_RaisesSelectedRunId()
-    {
-        var client = new FakeOrchestratorControlClient();
-        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
-        var vm = new JobDetailsViewModel(client);
-        string? requestedRunId = null;
-        vm.RunDetailsRequested += (_, runId) => requestedRunId = runId;
-
-        await vm.LoadAsync("run-1");
-        vm.OpenRunDetails();
-
-        Assert.Equal("run-1", requestedRunId);
-    }
-
-    [Fact]
     public async Task PauseAndResume_RoundTripThroughClient()
     {
         var client = new FakeOrchestratorControlClient();

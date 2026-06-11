@@ -44,7 +44,7 @@ verification, endpoint finalization, durable job execution, or resume logic.
 - Status distinguishes copy, verification, finalization, skip, fail, pending, mismatch, cancellation, and completion.
 - Copy success and verification success are distinct.
 - The focused run shell treats the main window title-bar close button as navigation back to Jobs
-  during Prepare, Plan review, Run details, and retained submitted-run views. Do not use this as a
+  during Prepare, Plan review, and retained submitted-run views. Do not use this as a
   backend cancellation mechanism; running jobs remain service-owned.
 - For normal sync runs, Review plan is the primary inspection surface before, during, and after
   execution. It should keep planned action and execution state separate. Technical artifact access

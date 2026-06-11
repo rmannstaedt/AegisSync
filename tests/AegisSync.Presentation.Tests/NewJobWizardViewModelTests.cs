@@ -723,7 +723,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task Submit_ReviewedPlan_SendsSafetyOverrideApproval()
+    public async Task Submit_ReviewedPlan_StaysOnReviewPlanAndAppliesLiveExecutionState()
     {
         var client = new FakeOrchestratorControlClient();
         var vm = new NewJobWizardViewModel(client)
@@ -746,10 +746,34 @@ public sealed class NewJobWizardViewModelTests
         var sent = Assert.Single(client.Submissions);
         Assert.Equal(@"C:\scratch\reviewed.plan.json", sent.PlanPath);
         Assert.True(sent.SafetyOverrideApproved);
-        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.False(vm.ShowRunButton);
+        Assert.False(vm.CanSubmit);
         Assert.NotNull(submitted);
         Assert.False(submitted.IsGroup);
         Assert.Equal(vm.LastSubmittedRunId, submitted.RunId);
+
+        var action = Assert.Single(vm.PlanReviewStep.Actions);
+        Assert.Equal("Copy left to right", action.OperationLabel);
+        Assert.Equal("Missing: right", action.StateLabel);
+
+        client.EventsByRun[vm.LastSubmittedRunId!] =
+        [
+            new ActionEventDto(
+                0,
+                "act-0001",
+                DateTimeOffset.UtcNow,
+                ActionState.Approved,
+                ActionState.Finalized,
+                "done",
+                "a.bin")
+        ];
+
+        await vm.RefreshReviewedRunExecutionAsync();
+
+        Assert.Equal("Copy left to right", action.OperationLabel);
+        Assert.Equal("Done", action.StateLabel);
+        Assert.Equal("Done", action.ExecutionStateText);
     }
 
     [Fact]
@@ -1378,55 +1402,6 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task OpenFocusedRunDetails_FromReviewedPlan_LoadsMatchingRunDetails()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var client = new FakeOrchestratorControlClient();
-        SeedReviewPlan(client, "group-1");
-        client.JobGroups.Add(new JobGroupSummaryDto(
-            "group-1",
-            now,
-            now,
-            JobStatus.Completed,
-            @"C:\Jobs\_groups\group-1",
-            [],
-            DisplayName: "Backup",
-            JobDefinitionName: "backup"));
-        var vm = new NewJobWizardViewModel(client);
-
-        await vm.LoadReviewedRunAsync("group-1");
-        await vm.OpenFocusedRunDetailsAsync();
-
-        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
-        Assert.Equal("group-1", vm.RunDetails.RunId);
-    }
-
-    [Fact]
-    public async Task OpenFocusedReviewPlan_FromRunDetails_LoadsMatchingRetainedPlan()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var client = new FakeOrchestratorControlClient();
-        SeedReviewPlan(client, "group-1");
-        client.JobGroups.Add(new JobGroupSummaryDto(
-            "group-1",
-            now,
-            now,
-            JobStatus.Completed,
-            @"C:\Jobs\_groups\group-1",
-            [],
-            DisplayName: "Backup",
-            JobDefinitionName: "backup"));
-        var vm = new NewJobWizardViewModel(client);
-
-        await vm.LoadRunDetailsAsync("group-1");
-        await vm.OpenFocusedReviewPlanAsync();
-
-        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
-        Assert.Equal("group-1", vm.LastSubmittedRunId);
-        Assert.True(vm.PlanReviewStep.HasPlan);
-    }
-
-    [Fact]
     public async Task LoadReviewedRun_ForRunningGroup_AppliesLiveExecutionStatePerFolderPair()
     {
         var client = new FakeOrchestratorControlClient();
@@ -1521,60 +1496,6 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task LoadRunDetails_LoadsExistingGroupRunIntoSubmitStep()
-    {
-        var now = DateTimeOffset.UtcNow;
-        var client = new FakeOrchestratorControlClient();
-        client.JobGroups.Add(new JobGroupSummaryDto(
-            "group-1",
-            now,
-            now,
-            JobStatus.Completed,
-            @"C:\Jobs\_groups\group-1",
-            [
-                new JobGroupChildDto(
-                    "child-1",
-                    @"C:\Jobs\child-1\plan.json",
-                    "photos",
-                    "Photos",
-                    JobStatus.Completed,
-                    @"C:\Jobs\child-1",
-                    now)
-            ],
-            DisplayName: "Backup",
-            JobDefinitionName: "backup"));
-        client.JobStatuses["child-1"] = new JobStatusDto(
-            "child-1",
-            JobStatus.Completed,
-            now,
-            now,
-            TotalActions: 1,
-            Approved: 0,
-            CopyingToStaging: 0,
-            DestinationVerifying: 0,
-            Finalized: 1,
-            Skipped: 0,
-            Failed: 0,
-            VerificationFailed: 0,
-            IsPaused: false,
-            IsCancelRequested: false);
-
-        var vm = new NewJobWizardViewModel(client);
-
-        await vm.LoadRunDetailsAsync("group-1");
-
-        Assert.Equal(WizardStep.Submit, vm.CurrentStep);
-        Assert.Equal("Backup", vm.JobName);
-        Assert.Equal("Step 3 - Run: Backup", vm.RunProgressTitle);
-        Assert.Equal("group-1", vm.LastSubmittedRunId);
-        Assert.True(vm.RunDetails.IsGroup);
-        Assert.Equal("group-1", vm.RunDetails.RunId);
-        Assert.Equal(JobStatus.Completed, vm.RunDetails.Status?.Status);
-        Assert.False(vm.ShowRunButton);
-        Assert.False(vm.CanSubmit);
-    }
-
-    [Fact]
     public async Task LoadDeepVerificationDetails_LoadsFocusedDeepVerificationSurface()
     {
         var now = DateTimeOffset.UtcNow;
@@ -1618,8 +1539,6 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("verify-1", vm.RunDetails.RunId);
         Assert.Equal(25.0, vm.RunDetails.ProgressPercent);
         Assert.Single(vm.RunDetails.LiveFileEvents);
-        Assert.False(vm.CanOpenFocusedReviewPlan);
-        Assert.False(vm.ShowFocusedReviewPlanButton);
     }
 
     private static void SeedReviewPlan(FakeOrchestratorControlClient client, string runId)

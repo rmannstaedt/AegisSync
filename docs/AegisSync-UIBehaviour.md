@@ -68,8 +68,8 @@ When a run is started from a selected named job, Back from the first Prepare-run
 the Jobs page. The older ad-hoc folder-pair entry form is not part of the normal run flow; named job
 creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
 
-When the focused named-job run shell is showing Stage 1/Prepare, Stage 2/Plan review, Stage 3/Run
-details, or a retained submitted-run view, closing the main window with the title-bar close button
+When the focused named-job run shell is showing Stage 1/Prepare, Stage 2/Plan review, submitted
+live Plan review, or a retained submitted-run view, closing the main window with the title-bar close button
 should behave as "return to Jobs" rather than closing the application. This close-as-navigation
 rule applies only to the focused run shell. Closing from the Jobs page still exits the UI normally,
 and the older folder-pair entry step is not intercepted.

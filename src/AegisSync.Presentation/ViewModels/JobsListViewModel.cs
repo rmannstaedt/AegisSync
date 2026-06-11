@@ -61,7 +61,6 @@ public partial class JobsListViewModel : ObservableObject
     public event EventHandler<ProfileSummaryDto>? RunRequested;
     public event EventHandler<ProfileSummaryDto>? RunWithDeepVerifyRequested;
     public event EventHandler<string>? ReviewPlanRequested;
-    public event EventHandler<string>? RunDetailsRequested;
     public event EventHandler<DeepVerificationDetailsRequestedEventArgs>? DeepVerificationDetailsRequested;
 
     public JobsListViewModel(
@@ -84,7 +83,6 @@ public partial class JobsListViewModel : ObservableObject
             Details.BeforeUserActionAsync = SaveInlineDefinitionEditsIfNeededAsync;
             Details.PlayCompletionSounds = PlayCompletionSounds;
             Details.ReviewPlanRequested += OnDetailsReviewPlanRequested;
-            Details.RunDetailsRequested += OnDetailsRunDetailsRequested;
         }
     }
 
@@ -211,7 +209,7 @@ public partial class JobsListViewModel : ObservableObject
     public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanDeleteDefinition => SelectedDefinition is not null;
     public bool CanRunWithDeepVerify => SelectedDefinition?.IsReadyToRun == true;
-    public bool CanOpenSelectedRunDetails => SelectedRun is not null;
+    public bool CanOpenSelectedRun => SelectedRun is not null;
     public bool CanEditInlineDefinition => !InlineDefinitionEditor.IsBusy &&
         !string.IsNullOrWhiteSpace(InlineDefinitionEditor.ProfileName);
     public bool CanRemoveInlineFolderPair => CanEditInlineDefinition && InlineDefinitionEditor.SelectedPair is not null;
@@ -347,8 +345,8 @@ public partial class JobsListViewModel : ObservableObject
         CurrentJobActionErrorMessage = "Complete the folder-pair edits before continuing, or use Reload to discard them.";
     }
 
-    [RelayCommand(CanExecute = nameof(CanOpenSelectedRunDetails))]
-    public void OpenSelectedRunDetails()
+    [RelayCommand(CanExecute = nameof(CanOpenSelectedRun))]
+    public void OpenSelectedRun()
     {
         if (SelectedRun is not { } selected)
             return;
@@ -359,7 +357,7 @@ public partial class JobsListViewModel : ObservableObject
             return;
         }
 
-        RunDetailsRequested?.Invoke(this, selected.RunId);
+        ReviewPlanRequested?.Invoke(this, selected.RunId);
     }
 
     public void AbandonInlineDefinitionChanges()
@@ -447,8 +445,8 @@ public partial class JobsListViewModel : ObservableObject
         OnPropertyChanged(nameof(CanCopyDefinition));
         OnPropertyChanged(nameof(CanDeleteDefinition));
         OnPropertyChanged(nameof(CanRunWithDeepVerify));
-        OnPropertyChanged(nameof(CanOpenSelectedRunDetails));
-        OpenSelectedRunDetailsCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanOpenSelectedRun));
+        OpenSelectedRunCommand.NotifyCanExecuteChanged();
         NotifyInlineDefinitionCommandState();
 
         if (_isRefreshingRows)
@@ -462,8 +460,8 @@ public partial class JobsListViewModel : ObservableObject
         if (!_isRefreshingRows)
             _selectionChangeVersion++;
 
-        OnPropertyChanged(nameof(CanOpenSelectedRunDetails));
-        OpenSelectedRunDetailsCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanOpenSelectedRun));
+        OpenSelectedRunCommand.NotifyCanExecuteChanged();
 
         if (_isRefreshingRows)
             return;
@@ -481,37 +479,8 @@ public partial class JobsListViewModel : ObservableObject
         BeginSelectedRunLoad(value);
     }
 
-    public async Task<JobDetailsViewModel?> CreateDetachedDetailsAsync(CancellationToken ct = default)
-    {
-        if (SelectedRun is not { } selected)
-            return null;
-
-        var details = new JobDetailsViewModel(_client, _fileOpener)
-        {
-            PlayCompletionSounds = PlayCompletionSounds
-        };
-        details.ReviewPlanRequested += OnDetailsReviewPlanRequested;
-        details.RunDetailsRequested += OnDetailsRunDetailsRequested;
-        var selectedDisplayName = DisplayNameForRunDetails(selected);
-
-        if (selected.IsDeepVerification)
-            await details.LoadDeepVerificationAsync(selected.RunId, selectedDisplayName, ct);
-        else if (selected.IsGroup)
-            await details.LoadGroupAsync(selected.RunId, ct);
-        else
-            await details.LoadAsync(selected.RunId, ct);
-
-        if (!string.IsNullOrWhiteSpace(selected.JobFolder))
-            details.JobFolder = selected.JobFolder;
-
-        return details;
-    }
-
     private void OnDetailsReviewPlanRequested(object? sender, string runId) =>
         ReviewPlanRequested?.Invoke(this, runId);
-
-    private void OnDetailsRunDetailsRequested(object? sender, string runId) =>
-        RunDetailsRequested?.Invoke(this, runId);
 
     private void RequestDeepVerificationDetails(string taskId, string? displayName) =>
         DeepVerificationDetailsRequested?.Invoke(

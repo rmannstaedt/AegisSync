@@ -2561,6 +2561,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string DifferenceText => BuildDifferenceText(includeValues: false);
     public string ReasonLabel => ToReasonLabel(Reason);
     public string ReasonHoverInfoText => BuildReasonHoverInfoText();
+    public string StateLabel => HasExecutionState ? ExecutionStateText : ReasonLabel;
+    public string StateHoverInfoText => HasExecutionState ? ExecutionToolTip : ReasonHoverInfoText;
     public string OperationGlyph => Type switch
     {
         "CopyNew" => "->",
@@ -2767,6 +2769,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
         OnPropertyChanged(nameof(ExecutionStateText));
         OnPropertyChanged(nameof(ExecutionStateTone));
         OnPropertyChanged(nameof(ExecutionToolTip));
+        OnPropertyChanged(nameof(StateLabel));
+        OnPropertyChanged(nameof(StateHoverInfoText));
     }
 
     private string BuildDifferentReasonExplanation(string summary)

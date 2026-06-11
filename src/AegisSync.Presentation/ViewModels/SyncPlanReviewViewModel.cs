@@ -52,6 +52,8 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual bool UseCompactPathRow => false;
     public virtual string ReasonLabel => "";
     public virtual string ReasonHoverInfoText => "";
+    public virtual string StateLabel => "";
+    public virtual string StateHoverInfoText => "";
     public virtual string OperationLabel => "";
     public virtual string OperationToolTip => "";
     public virtual bool HasExecutionState => Action?.HasExecutionState ?? false;
@@ -267,6 +269,8 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     public override bool UseCompactPathRow { get; }
     public override string ReasonLabel => Action.ReasonLabel;
     public override string ReasonHoverInfoText => Action.ReasonHoverInfoText;
+    public override string StateLabel => Action.StateLabel;
+    public override string StateHoverInfoText => Action.StateHoverInfoText;
     public override string OperationLabel => Action.OperationLabel;
     public override string OperationToolTip => Action.OperationToolTip;
     public override string HoverInfoText => Action.BuildHoverInfoText(ContainingFolderDisplayName);
@@ -301,6 +305,7 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
         OnPropertyChanged(nameof(IsIncluded));
         OnPropertyChanged(nameof(IsSkipped));
         OnPropertyChanged(nameof(ReasonLabel));
+        OnPropertyChanged(nameof(StateLabel));
     }
 
     private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
@@ -311,13 +316,17 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
             or nameof(PlanActionReviewViewModel.HasExecutionState)
             or nameof(PlanActionReviewViewModel.ExecutionStateText)
             or nameof(PlanActionReviewViewModel.ExecutionStateTone)
-            or nameof(PlanActionReviewViewModel.ExecutionToolTip))
+            or nameof(PlanActionReviewViewModel.ExecutionToolTip)
+            or nameof(PlanActionReviewViewModel.StateLabel)
+            or nameof(PlanActionReviewViewModel.StateHoverInfoText))
         {
             OnPropertyChanged(nameof(HasExecutionState));
             OnPropertyChanged(nameof(ExecutionState));
             OnPropertyChanged(nameof(ExecutionStateText));
             OnPropertyChanged(nameof(ExecutionStateTone));
             OnPropertyChanged(nameof(ExecutionToolTip));
+            OnPropertyChanged(nameof(StateLabel));
+            OnPropertyChanged(nameof(StateHoverInfoText));
             OnPropertyChanged(nameof(OperationToolTip));
             OnPropertyChanged(nameof(HoverInfoText));
         }

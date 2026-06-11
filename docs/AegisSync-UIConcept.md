@@ -59,7 +59,7 @@ visible while per-action state updates.
 compare for that preparation only. The saved named job definition is not modified by this override.
 
 The focused run shell treats the main window title-bar close button as navigation back to Jobs
-while the user is in Prepare run, Plan review, Run details, or a retained submitted-run view. This
+while the user is in Prepare run, Plan review, or a retained submitted-run view. This
 keeps the desktop UI centered on the Jobs hub and avoids accidentally exiting the control surface
 when the user reflexively closes a focused run surface. Closing from the Jobs page still closes the
 application normally.

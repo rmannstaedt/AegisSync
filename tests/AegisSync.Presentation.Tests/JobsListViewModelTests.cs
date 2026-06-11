@@ -302,36 +302,6 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task CreateDetachedDetails_LoadsSelectedRunWithoutFollowingLaterSelection()
-    {
-        var client = new FakeOrchestratorControlClient();
-        SeedDefinition(client, "photos", "Photos backup");
-        client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now.AddMinutes(2), Now.AddMinutes(2), JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos"));
-        client.Jobs.Add(new JobSummaryDto(
-            "run-2", Now, Now, JobStatus.Completed, @"C:\Jobs\run-2", "Photos backup", "photos"));
-        client.JobStatuses["run-1"] = new JobStatusDto(
-            "run-1", JobStatus.Completed, Now.AddMinutes(2), Now.AddMinutes(2), 1, 1, 0, 0, 1, 0, 0, 0, false, false);
-        client.JobStatuses["run-2"] = new JobStatusDto(
-            "run-2", JobStatus.Completed, Now, Now, 1, 1, 0, 0, 1, 0, 0, 0, false, false);
-        var mainDetails = new JobDetailsViewModel(client);
-        var vm = new JobsListViewModel(client, mainDetails);
-
-        await vm.RefreshAsync();
-        await WaitUntilAsync(() => mainDetails.RunId == "run-1");
-
-        var detached = await vm.CreateDetachedDetailsAsync();
-        Assert.NotNull(detached);
-        Assert.NotSame(mainDetails, detached);
-        Assert.Equal("run-1", detached!.RunId);
-
-        vm.SelectedRun = vm.SelectedDefinition!.Runs.First(r => r.RunId == "run-2");
-        await WaitUntilAsync(() => mainDetails.RunId == "run-2");
-
-        Assert.Equal("run-1", detached.RunId);
-    }
-
-    [Fact]
     public async Task FastSelectionChange_CancelsStaleDetailsLoad()
     {
         var client = new FakeOrchestratorControlClient();
@@ -629,7 +599,7 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task OpenSelectedRunDetails_RaisesSelectedRunDetailsRequest()
+    public async Task OpenSelectedRun_ForNormalRun_RaisesSelectedReviewPlanRequest()
     {
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
@@ -638,11 +608,11 @@ public sealed class JobsListViewModelTests
             @"C:\Jobs\run-1", "Photos backup", "photos"));
         var vm = new JobsListViewModel(client);
         string? requestedRunId = null;
-        vm.RunDetailsRequested += (_, runId) => requestedRunId = runId;
+        vm.ReviewPlanRequested += (_, runId) => requestedRunId = runId;
 
         await vm.RefreshAsync();
 
-        vm.OpenSelectedRunDetails();
+        vm.OpenSelectedRun();
 
         Assert.Equal("run-1", requestedRunId);
     }

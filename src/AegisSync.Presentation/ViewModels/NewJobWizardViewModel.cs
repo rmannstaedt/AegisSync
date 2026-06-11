@@ -233,15 +233,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         (PlanReviewStep.HasActions || PlanReviewStep.HasPreparationWarning);
     public string BackButtonText => CurrentStep == WizardStep.Submit ? "Close" : "Back";
     public bool CanCloseFocusedSurface => CurrentStep is not WizardStep.Pairs;
-    public bool CanOpenFocusedRunDetails =>
-        CurrentStep == WizardStep.PlanReview &&
-        !string.IsNullOrWhiteSpace(LastSubmittedRunId);
-    public bool CanOpenFocusedReviewPlan =>
-        CurrentStep == WizardStep.Submit &&
-        !RunDetails.IsDeepVerification &&
-        !string.IsNullOrWhiteSpace(RunDetails.RunId);
-    public bool ShowFocusedRunDetailsButton => CanOpenFocusedRunDetails;
-    public bool ShowFocusedReviewPlanButton => CanOpenFocusedReviewPlan;
 
     public NewJobWizardViewModel(
         IOrchestratorControlClient client,
@@ -333,25 +324,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         NotifyAllCanExecute();
     }
 
-    [RelayCommand(CanExecute = nameof(CanOpenFocusedRunDetails))]
-    public async Task OpenFocusedRunDetailsAsync(CancellationToken ct = default)
-    {
-        if (string.IsNullOrWhiteSpace(LastSubmittedRunId))
-            return;
-
-        await LoadRunDetailsAsync(LastSubmittedRunId, ct);
-    }
-
-    [RelayCommand(CanExecute = nameof(CanOpenFocusedReviewPlan))]
-    public async Task OpenFocusedReviewPlanAsync(CancellationToken ct = default)
-    {
-        var runId = RunDetails.RunId;
-        if (string.IsNullOrWhiteSpace(runId))
-            return;
-
-        await LoadReviewedRunAsync(runId, ct);
-    }
-
     [RelayCommand(CanExecute = nameof(CanSubmit))]
     public async Task SubmitAsync(CancellationToken ct = default)
     {
@@ -391,6 +363,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 : [PlanPath!];
             var safetyOverrideApproved = CurrentStep == WizardStep.PlanReview && PlanReviewStep.HasActions;
             var submittedRunIsGroup = false;
+            IReadOnlyList<RetainedReviewLiveChild> submittedChildren = [];
 
             if (planPaths.Length == 1)
             {
@@ -402,6 +375,10 @@ public partial class NewJobWizardViewModel : ObservableObject
                 LastSubmittedRunId = result.RunId;
                 SubmitMessage = $"Run started: {result.RunId}.";
                 AppendWizardStatus(SubmitMessage);
+                var planIndex = reviewedPlansToSubmit.Length == 1
+                    ? reviewedPlansToSubmit[0].PairIndex
+                    : 0;
+                submittedChildren = [new RetainedReviewLiveChild(planIndex, result.RunId)];
             }
             else
             {
@@ -424,18 +401,27 @@ public partial class NewJobWizardViewModel : ObservableObject
                     $"Run group started: {group.GroupId} with {group.Children.Count} folder-pair runs: " +
                     $"{string.Join(", ", group.Children.Select(c => c.RunId))}.";
                 AppendWizardStatus(SubmitMessage);
+                submittedChildren = group.Children
+                    .Select((child, index) => new RetainedReviewLiveChild(
+                        reviewedPlansToSubmit.ElementAtOrDefault(index)?.PairIndex ?? index,
+                        child.RunId))
+                    .ToArray();
             }
             _definitionSubmitted = true;
-            CurrentStep = WizardStep.Submit;
+            if (CurrentStep == WizardStep.PlanReview && PlanReviewStep.HasPlan && !string.IsNullOrWhiteSpace(LastSubmittedRunId))
+            {
+                _retainedReviewLiveRun = new RetainedReviewLiveRun(LastSubmittedRunId, submittedChildren);
+                _retainedReviewLastEventIndexes.Clear();
+                await RefreshReviewedRunExecutionAsync(ct);
+            }
+            else
+            {
+                CurrentStep = WizardStep.Submit;
+            }
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
             if (!string.IsNullOrWhiteSpace(LastSubmittedRunId))
             {
-                if (submittedRunIsGroup)
-                    await RunDetails.LoadGroupAsync(LastSubmittedRunId, ct);
-                else
-                    await RunDetails.LoadAsync(LastSubmittedRunId, ct);
-
                 RunSubmitted?.Invoke(
                     this,
                     new SubmittedRunEventArgs(
@@ -717,14 +703,10 @@ public partial class NewJobWizardViewModel : ObservableObject
         NextCommand.NotifyCanExecuteChanged();
         BackCommand.NotifyCanExecuteChanged();
         CloseFocusedSurfaceCommand.NotifyCanExecuteChanged();
-        OpenFocusedRunDetailsCommand.NotifyCanExecuteChanged();
-        OpenFocusedReviewPlanCommand.NotifyCanExecuteChanged();
         SubmitCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanGoNext));
         OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(CanCloseFocusedSurface));
-        OnPropertyChanged(nameof(CanOpenFocusedRunDetails));
-        OnPropertyChanged(nameof(CanOpenFocusedReviewPlan));
         OnPropertyChanged(nameof(CanSubmit));
         OnPropertyChanged(nameof(HasPreparedPlanResult));
         OnPropertyChanged(nameof(PreparedPlanStatusText));
@@ -745,8 +727,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(RunProgressTitle));
         OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
         OnPropertyChanged(nameof(BackButtonText));
-        OnPropertyChanged(nameof(ShowFocusedRunDetailsButton));
-        OnPropertyChanged(nameof(ShowFocusedReviewPlanButton));
     }
 
     /// <summary>Refreshes service-derived defaults needed while preparing a run.</summary>
@@ -990,46 +970,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         catch (Exception ex)
         {
             WizardStatusText = $"Could not load retained review plan for run '{runId}': {ex.Message}";
-        }
-        finally
-        {
-            NotifyAllCanExecute();
-            NotifyDefinitionStateChanged();
-        }
-    }
-
-    public async Task LoadRunDetailsAsync(string runId, CancellationToken ct = default)
-    {
-        BeginFreshDefinition();
-        _backFromFirstPrepareReturnsToJobs = true;
-        _definitionSubmitted = true;
-        LastSubmittedRunId = runId;
-        CurrentStep = WizardStep.Submit;
-        WizardStatusText = $"Loading run details for run '{runId}'...";
-        NotifyAllCanExecute();
-
-        try
-        {
-            var group = await _client.GetJobGroupAsync(runId, ct);
-            if (group is not null)
-            {
-                JobName = group.DisplayName;
-                _currentJobDefinitionName = group.JobDefinitionName;
-                await RunDetails.LoadGroupAsync(runId, ct);
-            }
-            else
-            {
-                await RunDetails.LoadAsync(runId, ct);
-                JobName = RunDetails.Status?.DisplayName;
-                _currentJobDefinitionName = RunDetails.Status?.JobDefinitionName;
-            }
-
-            WizardStatusText = $"Run details loaded for run '{runId}'.";
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            WizardStatusText = $"Could not load run details for run '{runId}': {ex.Message}";
         }
         finally
         {

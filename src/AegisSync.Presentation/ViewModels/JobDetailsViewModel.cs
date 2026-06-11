@@ -33,7 +33,6 @@ public partial class JobDetailsViewModel : ObservableObject
     public ObservableCollection<JobGroupChildRowViewModel> GroupChildren { get; } = [];
     public event EventHandler<string>? RunAgainRequested;
     public event EventHandler<string>? ReviewPlanRequested;
-    public event EventHandler<string>? RunDetailsRequested;
     public event EventHandler? LiveFileEventsChanged;
     public event EventHandler? LiveRunTerminalStatusReached;
     public Func<CancellationToken, Task<bool>>? BeforeUserActionAsync { get; set; }
@@ -284,7 +283,6 @@ public partial class JobDetailsViewModel : ObservableObject
         : Status is { } s && !JobStatuses.IsTerminal(s.Status);
     public bool CanRunAgain => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
     public bool CanReviewPlan => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
-    public bool CanOpenRunDetails => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
     public string OpenJobFolderButtonText => IsGroup ? "Open artifact folders" : "Open artifact folder";
     public string OpenReportButtonText => IsGroup ? "Open report folder" : "Open report";
 
@@ -664,15 +662,6 @@ public partial class JobDetailsViewModel : ObservableObject
         ReviewPlanRequested?.Invoke(this, RunId);
     }
 
-    [RelayCommand(CanExecute = nameof(CanOpenRunDetails))]
-    public void OpenRunDetails()
-    {
-        if (string.IsNullOrWhiteSpace(RunId))
-            return;
-
-        RunDetailsRequested?.Invoke(this, RunId);
-    }
-
     [RelayCommand(CanExecute = nameof(HasJobFolder))]
     public async Task OpenJobFolderAsync(CancellationToken ct = default)
     {
@@ -730,11 +719,9 @@ public partial class JobDetailsViewModel : ObservableObject
         RefreshUserActionCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
         ReviewPlanCommand.NotifyCanExecuteChanged();
-        OpenRunDetailsCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasRunId));
         OnPropertyChanged(nameof(CanRunAgain));
         OnPropertyChanged(nameof(CanReviewPlan));
-        OnPropertyChanged(nameof(CanOpenRunDetails));
         OnPropertyChanged(nameof(RunIdText));
     }
 
@@ -785,10 +772,8 @@ public partial class JobDetailsViewModel : ObservableObject
         CancelCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
         ReviewPlanCommand.NotifyCanExecuteChanged();
-        OpenRunDetailsCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRunAgain));
         OnPropertyChanged(nameof(CanReviewPlan));
-        OnPropertyChanged(nameof(CanOpenRunDetails));
         OnPropertyChanged(nameof(OpenJobFolderButtonText));
         OnPropertyChanged(nameof(OpenReportButtonText));
     }
@@ -800,10 +785,8 @@ public partial class JobDetailsViewModel : ObservableObject
         CancelCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
         ReviewPlanCommand.NotifyCanExecuteChanged();
-        OpenRunDetailsCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRunAgain));
         OnPropertyChanged(nameof(CanReviewPlan));
-        OnPropertyChanged(nameof(CanOpenRunDetails));
         NotifyStatusProjectionChanged();
     }
 

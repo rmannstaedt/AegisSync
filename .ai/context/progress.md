@@ -78,7 +78,10 @@ The active topology cleanup removed transitional compatibility surfaces:
 - Metadata-only endpoint preparation progress is throttled and does not write per-file hash activity
   rows. Final manifest totals remain durable and are still published when enumeration completes.
 - Review-plan UI polish improved folder rows, reason labels, selected-row/detail behavior, folder
-  bulk include/skip controls, and metadata/hash detail display.
+  context, bulk include/skip controls, and metadata/hash detail display.
+- Normal sync execution now stays on the retained Review plan surface. The planned `Action` column
+  remains stable before/during/after execution, and the former `Reason` column is now `State`,
+  showing the compare reason before submission and per-file execution state once events arrive.
 - `Run with deep verify` now uses the normal run preparation and plan-review flow with every
   enabled folder pair overridden to checksum compare for that preparation only. The saved job
   definition is not mutated by the override.

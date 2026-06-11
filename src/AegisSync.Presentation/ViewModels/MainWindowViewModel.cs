@@ -45,7 +45,6 @@ public partial class MainWindowViewModel : ObservableObject
         NewJob.PropertyChanged += OnNewJobPropertyChanged;
         JobDetails.RunAgainRequested += OnRunAgainRequested;
         JobsList.ReviewPlanRequested += OnReviewPlanRequested;
-        JobsList.RunDetailsRequested += OnRunDetailsRequested;
         JobsList.DeepVerificationDetailsRequested += OnDeepVerificationDetailsRequested;
         Profiles.RunWithDeepVerifyRequested += OnRunWithDeepVerifyRequested;
         Settings.DataCleared += OnDataCleared;
@@ -117,15 +116,6 @@ public partial class MainWindowViewModel : ObservableObject
         await LoadNewJobViewAsync(
             () => NewJob.LoadReviewedRunAsync(runId),
             $"Could not load retained review plan for run '{runId}'");
-    }
-
-    private async void OnRunDetailsRequested(object? sender, string runId)
-    {
-        _newJobReturnPage = AppPage.Jobs;
-        CurrentPage = AppPage.NewJob;
-        await LoadNewJobViewAsync(
-            () => NewJob.LoadRunDetailsAsync(runId),
-            $"Could not load run details for run '{runId}'");
     }
 
     private async void OnDeepVerificationDetailsRequested(

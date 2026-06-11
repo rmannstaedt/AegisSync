@@ -1164,22 +1164,6 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <Grid>
-                                            <Border x:Name="ExecutionStatePanel"
-                                                    HorizontalAlignment="Center"
-                                                    MinWidth="62"
-                                                    Padding="6,2"
-                                                    CornerRadius="2"
-                                                    Background="#EEF0F2"
-                                                    BorderBrush="#D0D7DE"
-                                                    BorderThickness="1"
-                                                    Visibility="Collapsed"
-                                                    ToolTip="{Binding ExecutionToolTip}">
-                                                <TextBlock Text="{Binding ExecutionStateText}"
-                                                           FontSize="12"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="#24292F"
-                                                           TextAlignment="Center" />
-                                            </Border>
                                             <StackPanel x:Name="ActionPanel"
                                                         Orientation="Horizontal"
                                                         HorizontalAlignment="Center"
@@ -1229,26 +1213,6 @@
                                             </StackPanel>
                                         </Grid>
                                         <DataTemplate.Triggers>
-                                            <DataTrigger Binding="{Binding HasExecutionState}" Value="True">
-                                                <Setter TargetName="ActionPanel" Property="Visibility" Value="Collapsed" />
-                                                <Setter TargetName="ExecutionStatePanel" Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Active">
-                                                <Setter TargetName="ExecutionStatePanel" Property="Background" Value="#DDFBE7" />
-                                                <Setter TargetName="ExecutionStatePanel" Property="BorderBrush" Value="#7CE38B" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Done">
-                                                <Setter TargetName="ExecutionStatePanel" Property="Background" Value="#B9F4CC" />
-                                                <Setter TargetName="ExecutionStatePanel" Property="BorderBrush" Value="#4AC26B" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Error">
-                                                <Setter TargetName="ExecutionStatePanel" Property="Background" Value="#FFEBE9" />
-                                                <Setter TargetName="ExecutionStatePanel" Property="BorderBrush" Value="#FF8182" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Muted">
-                                                <Setter TargetName="ExecutionStatePanel" Property="Background" Value="#F6F8FA" />
-                                                <Setter TargetName="ExecutionStatePanel" Property="BorderBrush" Value="#D0D7DE" />
-                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding Type}" Value="CopyNew">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#B9F4CC" />
                                                 <Setter TargetName="RightDirectionArrow" Property="Visibility" Value="Visible" />
@@ -1441,13 +1405,13 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Reason"
+                            <DataGridTemplateColumn Header="State"
                                                     Width="Auto"
                                                     MinWidth="92"
                                                     IsReadOnly="True">
                                 <DataGridTemplateColumn.CellStyle>
                                     <Style TargetType="DataGridCell" BasedOn="{StaticResource PlanReviewCellStyle}">
-                                        <Setter Property="ToolTip" Value="{Binding ReasonHoverInfoText}" />
+                                        <Setter Property="ToolTip" Value="{Binding StateHoverInfoText}" />
                                         <Style.Triggers>
                                             <MultiDataTrigger>
                                                 <MultiDataTrigger.Conditions>
@@ -1461,16 +1425,28 @@
                                 </DataGridTemplateColumn.CellStyle>
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock x:Name="ReasonText"
-                                                   Text="{Binding ReasonLabel}"
+                                        <TextBlock x:Name="StateText"
+                                                   Text="{Binding StateLabel}"
                                                    Margin="2,0"
                                                    VerticalAlignment="Center"
                                                    Foreground="#24292F"
-                                                   ToolTip="{Binding ReasonHoverInfoText}"
+                                                   ToolTip="{Binding StateHoverInfoText}"
                                                    TextWrapping="NoWrap" />
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
-                                                <Setter TargetName="ReasonText" Property="Visibility" Value="Collapsed" />
+                                                <Setter TargetName="StateText" Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Done">
+                                                <Setter TargetName="StateText" Property="Foreground" Value="#116329" />
+                                                <Setter TargetName="StateText" Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Error">
+                                                <Setter TargetName="StateText" Property="Foreground" Value="#A40E26" />
+                                                <Setter TargetName="StateText" Property="FontWeight" Value="SemiBold" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Active">
+                                                <Setter TargetName="StateText" Property="Foreground" Value="#0969DA" />
+                                                <Setter TargetName="StateText" Property="FontWeight" Value="SemiBold" />
                                             </DataTrigger>
                                         </DataTemplate.Triggers>
                                     </DataTemplate>
@@ -1988,25 +1964,6 @@
                 </TextBlock>
 
                 <Button Grid.Column="2"
-                        AutomationProperties.AutomationId="NewJob.RunDetails"
-                        Content="Run details"
-                        Command="{Binding OpenFocusedRunDetailsCommand}"
-                        MinWidth="118"
-                        Padding="14,4"
-                        VerticalAlignment="Center">
-                    <Button.Style>
-                        <Style TargetType="Button">
-                            <Setter Property="Visibility" Value="Collapsed" />
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding ShowFocusedRunDetailsButton}" Value="True">
-                                    <Setter Property="Visibility" Value="Visible" />
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Button.Style>
-                </Button>
-
-                <Button Grid.Column="2"
                         AutomationProperties.AutomationId="NewJob.Run"
                         Content="Run"
                         Command="{Binding SubmitCommand}"
@@ -2038,26 +1995,6 @@
                             </Style.Triggers>
                         </Style>
                     </StackPanel.Style>
-                    <Button AutomationProperties.AutomationId="NewJob.ReviewPlan"
-                            Content="Review plan"
-                            Command="{Binding OpenFocusedReviewPlanCommand}"
-                            Margin="0,0,8,0"
-                            Padding="14,4"
-                            VerticalAlignment="Center">
-                        <Button.Style>
-                            <Style TargetType="Button">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding ShowFocusedReviewPlanButton}" Value="True">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding RunDetails.IsDeepVerification}" Value="True">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </Button.Style>
-                    </Button>
                     <Button Content="Pause"
                             Command="{Binding RunDetails.PauseCommand}"
                             Margin="0,0,8,0"
