@@ -46,7 +46,8 @@ verification, endpoint finalization, durable job execution, or resume logic.
 - The focused run shell treats the main window title-bar close button as navigation back to Jobs
   during Prepare, Plan review, Run details, and retained submitted-run views. Do not use this as a
   backend cancellation mechanism; running jobs remain service-owned.
-- Run details and Review plan are separate primary inspection commands. Technical artifact access
+- For normal sync runs, Review plan is the primary inspection surface before, during, and after
+  execution. It should keep planned action and execution state separate. Technical artifact access
   such as artifact folders, report folders/files, and retained preparation tasks belongs behind a
   secondary menu.
 

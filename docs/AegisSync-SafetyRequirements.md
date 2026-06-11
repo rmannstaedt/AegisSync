@@ -41,9 +41,11 @@ Modified and new files must be checksum-verified by default.
 
 Destination finalization must be blocked unless destination-local checksum verification succeeds.
 
-### SR-VERIFY-004 - Deep verification is explicit
+### SR-VERIFY-004 - Run with deep verify is explicit
 
-Deep verification must be an explicit operator action or configuration.
+Run with deep verify must be an explicit operator action or configuration. It may override compare
+settings to checksum for preparation, but destination mutation still requires the normal generated
+plan, operator review, approval, and execution safety gates.
 
 ### SR-VERIFY-005 - No-verification mode is non-default
 

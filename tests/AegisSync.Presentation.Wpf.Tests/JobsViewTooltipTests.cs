@@ -13,9 +13,8 @@ public sealed class JobsViewTooltipTests
         "Prepare a review plan for this job, then run the approved actions through the orchestrator. " +
         "No files are changed until the plan is approved.";
 
-    private const string DeepVerifyToolTip =
-        "Ask each endpoint to hash every readable file on its local side of each enabled folder pair, then compare the endpoint results. " +
-        "Reports mismatches, left-only/right-only files, unstable files, and read/hash errors without copying, deleting, or modifying files.";
+    private const string RunWithDeepVerifyToolTip =
+        "Prepare this job with checksum compare for every enabled folder pair, then show the normal review plan before any files are changed.";
 
     [Fact]
     public void SelectedJobCommandButtons_DescribeTheirActions()
@@ -38,11 +37,11 @@ public sealed class JobsViewTooltipTests
                 PumpDispatcher();
 
                 var runButton = FindButtonByAutomationId(view, "Jobs.Run");
-                var deepVerifyButton = FindButtonByAutomationId(view, "Jobs.DeepVerify");
+                var deepVerifyButton = FindButtonByAutomationId(view, "Jobs.RunWithDeepVerify");
 
                 Assert.Equal(RunToolTip, runButton.ToolTip);
                 Assert.True(ToolTipService.GetShowOnDisabled(runButton));
-                Assert.Equal(DeepVerifyToolTip, deepVerifyButton.ToolTip);
+                Assert.Equal(RunWithDeepVerifyToolTip, deepVerifyButton.ToolTip);
                 Assert.True(ToolTipService.GetShowOnDisabled(deepVerifyButton));
             }
             finally

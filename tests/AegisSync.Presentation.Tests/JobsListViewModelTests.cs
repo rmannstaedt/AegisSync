@@ -934,45 +934,42 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task StartDeepVerification_QueuesSelectedDefinition()
+    public async Task RunWithDeepVerify_RaisesSelectedDefinitionWithoutQueuingDeepVerificationTask()
     {
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var tasks = new WizardTasksViewModel(client);
         var vm = new JobsListViewModel(client, wizardTasks: tasks);
-        DeepVerificationDetailsRequestedEventArgs? requested = null;
-        vm.DeepVerificationDetailsRequested += (_, args) => requested = args;
+        ProfileSummaryDto? requested = null;
+        vm.RunWithDeepVerifyRequested += (_, definition) => requested = definition;
 
         await vm.RefreshAsync();
-        await vm.StartDeepVerificationAsync();
+        await vm.RunWithDeepVerifyAsync();
 
-        var request = Assert.Single(client.DeepVerificationCalls);
-        Assert.Equal("photos", request.ProfileName);
-        Assert.Contains("deep verification", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
-        Assert.Single(tasks.Tasks);
-        var run = Assert.Single(vm.SelectedDefinition!.Runs);
-        Assert.Equal("Deep verify", run.Kind);
-        Assert.Equal(run, vm.SelectedRun);
-        Assert.NotNull(requested);
-        Assert.Equal(run.RunId, requested!.TaskId);
-        Assert.Equal("Photos backup", requested.DisplayName);
+        Assert.Equal("photos", requested?.Name);
+        Assert.Empty(client.DeepVerificationCalls);
+        Assert.Empty(tasks.Tasks);
+        Assert.Empty(vm.SelectedDefinition!.Runs);
     }
 
     [Fact]
-    public async Task StartDeepVerification_SavesInlineFolderPairEditsBeforeQueuing()
+    public async Task RunWithDeepVerify_SavesInlineFolderPairEditsBeforeRequestingRun()
     {
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
+        ProfileSummaryDto? requested = null;
+        vm.RunWithDeepVerifyRequested += (_, definition) => requested = definition;
 
         await vm.RefreshAsync();
         vm.InlineDefinitionEditor.FolderPairs[0].LeftPath = @"D:\Changed";
-        await vm.StartDeepVerificationAsync();
+        await vm.RunWithDeepVerifyAsync();
 
         var saved = Assert.Single(client.SaveProfileCalls);
         Assert.Equal(@"D:\Changed", Assert.Single(saved.Profile.FolderPairs).LeftPath);
-        Assert.Single(client.DeepVerificationCalls);
+        Assert.Empty(client.DeepVerificationCalls);
         Assert.False(vm.InlineDefinitionEditor.IsDirty);
+        Assert.Equal("photos", requested?.Name);
     }
 
     [Fact]

@@ -471,9 +471,9 @@
                                 ToolTipService.ShowOnDisabled="True"
                                 Cursor="Arrow"
                                 Margin="0,0,8,0" Padding="10,3" />
-                        <Button AutomationProperties.AutomationId="Jobs.DeepVerify"
-                                Content="Deep verify" Command="{Binding StartDeepVerificationCommand}"
-                                ToolTip="Ask each endpoint to hash every readable file on its local side of each enabled folder pair, then compare the endpoint results. Reports mismatches, left-only/right-only files, unstable files, and read/hash errors without copying, deleting, or modifying files."
+                        <Button AutomationProperties.AutomationId="Jobs.RunWithDeepVerify"
+                                Content="Run with deep verify" Command="{Binding RunWithDeepVerifyCommand}"
+                                ToolTip="Prepare this job with checksum compare for every enabled folder pair, then show the normal review plan before any files are changed."
                                 ToolTipService.ShowOnDisabled="True"
                                 Cursor="Arrow"
                                 Padding="10,3" />

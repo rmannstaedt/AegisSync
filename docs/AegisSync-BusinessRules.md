@@ -55,9 +55,11 @@ Compare decides what appears different. Verification proves copied or existing c
 
 Default verification covers modified and new files.
 
-### BR-VERIFY-003 - Deep verification scope
+### BR-VERIFY-003 - Run with deep verify scope
 
-Deep verification covers all files in scope and is explicit.
+Run with deep verify is explicit and prepares every enabled folder pair with checksum compare for
+the current run only. It uses the normal plan review and execution gates before any repair actions
+can mutate a destination.
 
 ## Plan rules
 

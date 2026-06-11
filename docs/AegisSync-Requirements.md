@@ -87,8 +87,9 @@ hashes. Filesize-only compare shall not be added.
 
 ### FR-011 - Verification modes
 
-Default verification shall verify modified and new files by checksum. Deep verification shall be
-explicit and shall checksum all covered files.
+Default verification shall verify modified and new files by checksum. `Run with deep verify` shall
+be explicit and shall prepare the selected named job with checksum compare for every enabled folder
+pair.
 
 ### FR-012 - Preflight stage
 
@@ -160,9 +161,11 @@ Endpoint services shall perform endpoint-local hashing/verification where practi
 
 Modified and new files shall be checksum-verified by default.
 
-### FR-029 - Deep verification
+### FR-029 - Run with deep verify
 
-Deep verification shall be explicit and shall not mutate either side.
+Run with deep verify shall override the selected job's compare settings to checksum for the
+current preparation only. It shall not mutate either side during preparation or plan review. If the
+checksum review produces actions, the operator may approve and run the resulting normal sync plan.
 
 ### FR-030 - Checksum mismatch reporting
 

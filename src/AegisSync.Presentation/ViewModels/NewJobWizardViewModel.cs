@@ -788,6 +788,19 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public async Task StartRunFromProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
     {
+        await StartRunFromProfileAsync(summary, forceChecksumCompare: false, ct);
+    }
+
+    public async Task StartRunFromProfileWithDeepVerifyAsync(ProfileSummaryDto summary, CancellationToken ct = default)
+    {
+        await StartRunFromProfileAsync(summary, forceChecksumCompare: true, ct);
+    }
+
+    private async Task StartRunFromProfileAsync(
+        ProfileSummaryDto summary,
+        bool forceChecksumCompare,
+        CancellationToken ct)
+    {
         var displayName = string.IsNullOrWhiteSpace(summary.DisplayName)
             ? summary.Name
             : summary.DisplayName;
@@ -806,6 +819,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         await ApplyProfileAsync(summary, ct);
         if (PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName))
         {
+            if (forceChecksumCompare)
+                ForceLoadedPairsToChecksumCompare();
+
             await StartPreparedRunAsync(saveDefinition: false, ct);
             return;
         }
@@ -816,6 +832,14 @@ public partial class NewJobWizardViewModel : ObservableObject
         WizardStatusText = PairsStep.ProfileErrorMessage ??
             $"Could not load job '{displayName}' for run.";
         CompareStep.StatusMessage = WizardStatusText;
+    }
+
+    private void ForceLoadedPairsToChecksumCompare()
+    {
+        var pairs = PairsStep.ToPairs()
+            .Select(WithChecksumCompare)
+            .ToArray();
+        PairsStep.LoadPairs(pairs);
     }
 
     private async Task ClearCompletedWizardTasksBestEffortAsync(CancellationToken ct)
@@ -1424,6 +1448,20 @@ public partial class NewJobWizardViewModel : ObservableObject
             SyncMode = pair.SyncMode,
             CompareMode = pair.CompareMode,
             ProfilePath = null
+        };
+
+    private static WizardPair WithChecksumCompare(WizardPair pair) =>
+        new()
+        {
+            Id = pair.Id,
+            DisplayName = pair.DisplayName,
+            LeftPath = pair.LeftPath,
+            RightPath = pair.RightPath,
+            LeftEndpointId = pair.LeftEndpointId,
+            RightEndpointId = pair.RightEndpointId,
+            SyncMode = pair.SyncMode,
+            CompareMode = CompareMode.Checksum,
+            ProfilePath = pair.ProfilePath
         };
 
     private static string? CleanJobName(string? name) =>

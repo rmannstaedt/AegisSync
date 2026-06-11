@@ -243,6 +243,10 @@ The Jobs page should also provide a clear `Run` action for the selected named jo
 preflight/compare/plan-review/submission flow for a fresh run; it must not bypass mandatory review
 or submit directly without an approved plan.
 
+The Jobs page may also provide `Run with deep verify`. This starts the same mandatory
+preflight/compare/plan-review flow, but overrides every enabled folder pair's compare mode to
+checksum for that preparation only. The saved job definition is not changed by this override.
+
 ## Progress and status behaviour
 
 ### UI-STATUS-001 — Progress distinguishes workflow stage
@@ -275,17 +279,15 @@ throughput, last-minute average throughput, and cautious ETA from the orchestrat
 snapshot. The UI must not parse event-log message text or inspect files to reconstruct transfer,
 verification, or ETA policy.
 
-### UI-STATUS-007 — Run details follow the selected run unless detached
+### UI-STATUS-007 — Reviewed plans show execution state
 
-The embedded Run details pane should follow the currently selected job/run. A detached Run details
-window should remain pinned to the run snapshot it was created for, so users can compare multiple
-runs without later selection changes rewriting older detached windows.
+The retained review plan should be the primary normal-run inspection surface. It should show the
+planned action separately from current execution state so users can still see what was supposed to
+happen after a row is done, failed, skipped, or still pending.
 
-The Jobs page should provide both `Run details` and `Review plan` commands for a selected run when
-the corresponding artifacts are available. `Run details` opens the live or retained execution
-details surface, including after success; `Review plan` opens the retained plan review so the user
-can inspect which files and folders were selected. Detached Run details windows should expose the
-same run-details and review-plan navigation commands as the embedded details pane.
+The Jobs page should provide `Review plan` for a selected normal run when retained plan artifacts
+are available. Review plan opens the live or retained execution state on top of the selected plan
+so the user can inspect which files and folders were selected, why, and what happened to each row.
 
 Technical artifact commands such as opening job artifact folders, opening report files/folders, and
 opening retained preparation task details should be grouped behind a secondary `More` menu. They

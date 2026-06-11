@@ -59,6 +59,7 @@ public partial class JobsListViewModel : ObservableObject
     private bool _playCompletionSounds = true;
 
     public event EventHandler<ProfileSummaryDto>? RunRequested;
+    public event EventHandler<ProfileSummaryDto>? RunWithDeepVerifyRequested;
     public event EventHandler<string>? ReviewPlanRequested;
     public event EventHandler<string>? RunDetailsRequested;
     public event EventHandler<DeepVerificationDetailsRequestedEventArgs>? DeepVerificationDetailsRequested;
@@ -209,7 +210,7 @@ public partial class JobsListViewModel : ObservableObject
     public bool CanEditDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanDeleteDefinition => SelectedDefinition is not null;
-    public bool CanDeepVerify => SelectedDefinition is not null;
+    public bool CanRunWithDeepVerify => SelectedDefinition?.IsReadyToRun == true;
     public bool CanOpenSelectedRunDetails => SelectedRun is not null;
     public bool CanEditInlineDefinition => !InlineDefinitionEditor.IsBusy &&
         !string.IsNullOrWhiteSpace(InlineDefinitionEditor.ProfileName);
@@ -412,42 +413,25 @@ public partial class JobsListViewModel : ObservableObject
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanDeepVerify))]
-    public async Task StartDeepVerificationAsync(CancellationToken ct = default)
+    [RelayCommand(CanExecute = nameof(CanRunWithDeepVerify))]
+    public async Task RunWithDeepVerifyAsync(CancellationToken ct = default)
     {
         if (SelectedDefinition is null)
             return;
 
+        if (!SelectedDefinition.IsReadyToRun)
+        {
+            CurrentJobActionErrorMessage = $"Job '{SelectedDefinition.Name}' is {SelectedDefinition.StatusText.ToLowerInvariant()} and cannot start yet.";
+            return;
+        }
+
         if (!await SaveInlineDefinitionEditsIfNeededAsync(ct))
             return;
 
-        var definitionKey = SelectedDefinition.Key;
-        var displayName = SelectedDefinition.Name;
         ErrorMessage = null;
-        StatusMessage = "Starting deep verification...";
-        try
-        {
-            var task = await _client.StartDeepVerificationTaskAsync(
-                new DeepVerificationRequestDto(definitionKey),
-                ct);
-            StatusMessage = $"Deep verification queued: {task.TaskId}";
-            _pendingRunSelection = new PendingRunSelection(
-                task.TaskId,
-                IsGroup: false,
-                definitionKey,
-                displayName);
-
-            if (WizardTasks is not null)
-                await WizardTasks.RefreshAsync(ct);
-            await RefreshAsync(ct);
-            RequestDeepVerificationDetails(task.TaskId, displayName);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            StatusMessage = null;
-            ErrorMessage = ex.Message;
-        }
+        CurrentJobActionErrorMessage = null;
+        StatusMessage = $"Preparing '{SelectedDefinition.Name}' with checksum compare for every folder pair...";
+        RunWithDeepVerifyRequested?.Invoke(this, SelectedDefinition.ToProfileSummary());
     }
 
     partial void OnSelectedDefinitionChanged(JobDefinitionRowViewModel? value)
@@ -457,12 +441,12 @@ public partial class JobsListViewModel : ObservableObject
 
         RunCommand.NotifyCanExecuteChanged();
         DeleteSelectedDefinitionCommand.NotifyCanExecuteChanged();
-        StartDeepVerificationCommand.NotifyCanExecuteChanged();
+        RunWithDeepVerifyCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRun));
         OnPropertyChanged(nameof(CanEditDefinition));
         OnPropertyChanged(nameof(CanCopyDefinition));
         OnPropertyChanged(nameof(CanDeleteDefinition));
-        OnPropertyChanged(nameof(CanDeepVerify));
+        OnPropertyChanged(nameof(CanRunWithDeepVerify));
         OnPropertyChanged(nameof(CanOpenSelectedRunDetails));
         OpenSelectedRunDetailsCommand.NotifyCanExecuteChanged();
         NotifyInlineDefinitionCommandState();
@@ -911,7 +895,9 @@ public partial class JobsListViewModel : ObservableObject
     private void NotifyJobDefinitionCommandState()
     {
         RunCommand.NotifyCanExecuteChanged();
+        RunWithDeepVerifyCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRun));
+        OnPropertyChanged(nameof(CanRunWithDeepVerify));
     }
 
     private static IReadOnlyList<JobRunRowViewModel> BuildRunRows(

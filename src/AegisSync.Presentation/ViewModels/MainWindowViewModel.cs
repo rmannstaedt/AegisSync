@@ -38,6 +38,7 @@ public partial class MainWindowViewModel : ObservableObject
         Reports = reports;
         Settings = settings;
         JobsList.RunRequested += OnRunRequested;
+        JobsList.RunWithDeepVerifyRequested += OnRunWithDeepVerifyRequested;
         NewJob.JobDefinitionSaved += OnJobDefinitionSaved;
         NewJob.ReturnToJobsRequested += (_, _) => CurrentPage = _newJobReturnPage;
         NewJob.RunSubmitted += OnRunSubmitted;
@@ -46,6 +47,7 @@ public partial class MainWindowViewModel : ObservableObject
         JobsList.ReviewPlanRequested += OnReviewPlanRequested;
         JobsList.RunDetailsRequested += OnRunDetailsRequested;
         JobsList.DeepVerificationDetailsRequested += OnDeepVerificationDetailsRequested;
+        Profiles.RunWithDeepVerifyRequested += OnRunWithDeepVerifyRequested;
         Settings.DataCleared += OnDataCleared;
         Settings.ConfigurationChanged += OnConfigurationChanged;
     }
@@ -142,15 +144,24 @@ public partial class MainWindowViewModel : ObservableObject
         await StartRunFromProfileRequestAsync(definition);
     }
 
+    private async void OnRunWithDeepVerifyRequested(object? sender, ProfileSummaryDto definition)
+    {
+        await StartRunFromProfileRequestAsync(definition, forceChecksumCompare: true);
+    }
+
     public async Task StartRunFromProfileRequestAsync(
         ProfileSummaryDto definition,
+        bool forceChecksumCompare = false,
         CancellationToken ct = default)
     {
         _newJobReturnPage = AppPage.Jobs;
         CurrentPage = AppPage.NewJob;
         try
         {
-            await NewJob.StartRunFromProfileAsync(definition, ct);
+            if (forceChecksumCompare)
+                await NewJob.StartRunFromProfileWithDeepVerifyAsync(definition, ct);
+            else
+                await NewJob.StartRunFromProfileAsync(definition, ct);
         }
         catch (OperationCanceledException)
         {

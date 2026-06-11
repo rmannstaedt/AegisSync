@@ -42,7 +42,7 @@ Primary surfaces:
 The normal WPF run flow is:
 
 ```text
-selected named job -> prepare run -> combined plan review -> Run -> Jobs/run details
+selected named job -> prepare run -> combined plan review -> Run -> retained review plan with execution state
 ```
 
 Preparation is orchestrator-service-owned. Preflight runs before scan/compare/plan work. Blocking
@@ -52,7 +52,11 @@ cancel, and display activity without owning the work.
 
 The plan review page is the final review surface. There is no separate user-facing Submit page in
 the primary WPF flow. Pressing `Run` submits the reviewed plan artifacts to the orchestrator service and
-navigates back to Jobs with the new run selected.
+navigates to the retained review plan for the submitted run, where the planned actions remain
+visible while per-action state updates.
+
+`Run with deep verify` follows the same flow, but overrides all enabled folder pairs to checksum
+compare for that preparation only. The saved named job definition is not modified by this override.
 
 The focused run shell treats the main window title-bar close button as navigation back to Jobs
 while the user is in Prepare run, Plan review, Run details, or a retained submitted-run view. This
@@ -114,29 +118,26 @@ Plan editing is limited to safe choices exposed by the Application/orchestrator 
 There is no ambiguous "keep both" command. Future preservation actions use explicit wording such
 as "rename incoming file" or "copy incoming as numbered duplicate."
 
-## 7. Jobs and run details
+## 7. Jobs and run inspection
 
 The Jobs page is organized around saved named jobs rather than raw run IDs. Selecting a named job
-shows its folder pairs and run history. Selecting a run shows live or completed run details.
+shows its folder pairs and run history. Selecting a run allows the retained review plan to be
+opened for live or completed inspection.
 
-Run details show:
+The retained review plan shows:
 
 - workflow stage;
 - action counts and byte progress;
 - current and last-minute copy/verify throughput;
 - cautious ETA supplied by Application/orchestrator code;
 - latest activity;
-- per-action rows when useful;
+- per-action rows with the planned action and current state kept separate;
 - pause/resume/cancel availability;
 - report access when available.
 
-Embedded run details follow the selected job/run. Detached run-details windows remain pinned to the
-run snapshot selected at the time they were opened.
-
-The Jobs page exposes `Run details` for live or retained execution details and `Review plan` for
-the retained submitted plan. The two commands are intentionally separate: run details answer "what
-is happening or what happened," while review plan answers "which files/folders were selected and
-why." Detached Run details windows expose the same navigation commands as the embedded pane.
+The Jobs page exposes `Review plan` for a selected run when retained plan artifacts are available.
+That surface answers both "which files/folders were selected and why" and "what is happening or
+what happened."
 
 Operational artifact commands are secondary. Opening job artifact folders, opening report
 files/folders, and opening retained preparation task details live behind a `More` menu because they

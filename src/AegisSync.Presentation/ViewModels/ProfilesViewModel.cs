@@ -5,7 +5,6 @@ namespace AegisSync.Presentation;
 public partial class ProfilesViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;
-    private readonly WizardTasksViewModel? _wizardTasks;
 
     public ObservableCollection<ProfileSummaryDto> Profiles { get; } = [];
 
@@ -30,8 +29,9 @@ public partial class ProfilesViewModel : ObservableObject
     {
         _client = client;
         Editor = editor;
-        _wizardTasks = wizardTasks;
     }
+
+    public event EventHandler<ProfileSummaryDto>? RunWithDeepVerifyRequested;
 
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
@@ -94,28 +94,13 @@ public partial class ProfilesViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
-    public async Task StartDeepVerificationAsync(CancellationToken ct = default)
+    public void RunWithDeepVerify()
     {
         if (SelectedProfile is null) return;
 
         ErrorMessage = null;
-        StatusMessage = "Starting deep verification...";
-        try
-        {
-            var task = await _client.StartDeepVerificationTaskAsync(
-                new DeepVerificationRequestDto(SelectedProfile.Name),
-                ct);
-            StatusMessage = $"Deep verification queued: {task.TaskId}";
-
-            if (_wizardTasks is not null)
-                await _wizardTasks.RefreshAsync(ct);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            StatusMessage = null;
-            ErrorMessage = ex.Message;
-        }
+        StatusMessage = $"Preparing '{SelectedProfile.DisplayName}' with checksum compare for every folder pair...";
+        RunWithDeepVerifyRequested?.Invoke(this, SelectedProfile);
     }
 
     public bool HasSelectedProfile => SelectedProfile is not null;
@@ -124,7 +109,7 @@ public partial class ProfilesViewModel : ObservableObject
     {
         LoadSelectedIntoEditorCommand.NotifyCanExecuteChanged();
         CopySelectedForNewJobCommand.NotifyCanExecuteChanged();
-        StartDeepVerificationCommand.NotifyCanExecuteChanged();
+        RunWithDeepVerifyCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasSelectedProfile));
     }
 

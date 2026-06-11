@@ -83,9 +83,9 @@
                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,4">
                     <Button Content="Open in editor" Padding="10,2"
                             Command="{Binding LoadSelectedIntoEditorCommand}" />
-                    <Button Content="Deep verify all" Margin="4,0,0,0" Padding="10,2"
-                            AutomationProperties.AutomationId="Profiles.DeepVerify"
-                            Command="{Binding StartDeepVerificationCommand}" />
+                    <Button Content="Run with deep verify" Margin="4,0,0,0" Padding="10,2"
+                            AutomationProperties.AutomationId="Profiles.RunWithDeepVerify"
+                            Command="{Binding RunWithDeepVerifyCommand}" />
                 </StackPanel>
                 <DataGrid ItemsSource="{Binding Profiles}" AutoGenerateColumns="False"
                           IsReadOnly="True"

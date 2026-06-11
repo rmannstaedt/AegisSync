@@ -79,8 +79,11 @@ The active topology cleanup removed transitional compatibility surfaces:
   rows. Final manifest totals remain durable and are still published when enumeration completes.
 - Review-plan UI polish improved folder rows, reason labels, selected-row/detail behavior, folder
   bulk include/skip controls, and metadata/hash detail display.
-- Deep verification now uses endpoint-local endpoint-work rather than orchestrator-local hashing
-  and opens a Step 3-style details surface.
+- `Run with deep verify` now uses the normal run preparation and plan-review flow with every
+  enabled folder pair overridden to checksum compare for that preparation only. The saved job
+  definition is not mutated by the override.
+- Legacy deep-verification task/report artifacts may still be inspected when present, but they are
+  no longer the primary user path for starting a deep verification from the Jobs or Profiles pages.
 
 ## Active implementation plan
 

@@ -476,6 +476,32 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task StartRunFromProfileWithDeepVerify_PreparesEveryFolderPairAsChecksumWithoutSavingProfile()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 2);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                Pair("photos", "Photos", @"D:\Photos", @"H:\Photos") with { CompareMode = "Fast" },
+                Pair("large", "Large files", @"D:\Large", @"H:\Large") with { CompareMode = "Fast" }
+            ],
+            Endpoints: []);
+
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.StartRunFromProfileWithDeepVerifyAsync(summary);
+
+        var preparation = Assert.Single(client.RunPreparationCalls);
+        Assert.Equal(["Checksum", "Checksum"], preparation.FolderPairs.Select(pair => pair.CompareMode).ToArray());
+        Assert.Equal("Fast", client.ProfilesByName["backup"].FolderPairs[0].CompareMode);
+        Assert.Equal("Fast", client.ProfilesByName["backup"].FolderPairs[1].CompareMode);
+        Assert.Empty(client.SaveProfileCalls);
+        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+    }
+
+    [Fact]
     public async Task NextAsync_FromPairs_WithOnlySkippedFailureAndZeroActionPlan_AllowsReviewButNotRun()
     {
         var client = new FakeOrchestratorControlClient();

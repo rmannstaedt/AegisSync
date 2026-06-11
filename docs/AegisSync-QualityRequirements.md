@@ -58,9 +58,11 @@ AegisSync shall avoid reading all destination file contents over the network for
 
 Fast compare should rely on metadata and avoid unnecessary content reads.
 
-### QR-PERF-002 — Deep verification is allowed to be slow
+### QR-PERF-002 — Run with deep verify is allowed to be slow
 
-Deep verification is intentionally slower and should be explicit to the user.
+Run with deep verify is intentionally slower because it uses checksum compare for every enabled
+folder pair in the current preparation. The UI should label it explicitly and route the user to the
+normal review plan before execution.
 
 ## Maintainability
 
