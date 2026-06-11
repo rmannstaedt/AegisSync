@@ -965,7 +965,8 @@
 
                         <DataGrid AutomationProperties.AutomationId="JobDetails.GroupChildrenGrid"
                                   Grid.Row="2" ItemsSource="{Binding GroupChildren}" AutoGenerateColumns="False"
-                                  IsReadOnly="True" HeadersVisibility="Column">
+                                  IsReadOnly="True" HeadersVisibility="Column"
+                                  MouseDoubleClick="OnJobDetailsGroupChildrenMouseDoubleClick">
                             <DataGrid.Style>
                                 <Style TargetType="DataGrid">
                                     <Setter Property="Visibility" Value="Collapsed" />

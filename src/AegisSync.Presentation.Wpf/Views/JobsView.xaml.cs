@@ -451,6 +451,18 @@ public partial class JobsView : UserControl
             vm.OpenSelectedRunCommand.Execute(null);
     }
 
+    private void OnJobDetailsGroupChildrenMouseDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (DataContext is not JobsListViewModel { Details: { } details } ||
+            FindVisualParent<DataGridRow>(e.OriginalSource as DependencyObject)?.Item is not JobGroupChildRowViewModel)
+        {
+            return;
+        }
+
+        if (details.ReviewPlanCommand.CanExecute(null))
+            details.ReviewPlanCommand.Execute(null);
+    }
+
     private void OnFolderPairDragHandlePreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
         _folderPairDragStart = null;
