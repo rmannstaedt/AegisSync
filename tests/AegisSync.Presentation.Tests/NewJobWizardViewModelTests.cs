@@ -777,6 +777,36 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task Submit_ReviewedPlan_DoesNotFailWhenNewRunEventsAreNotReadyYet()
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            ThrowOnAnyEventRequest = true
+        };
+        var vm = new NewJobWizardViewModel(client)
+        {
+            CurrentStep = WizardStep.PlanReview,
+            JobName = "Photos"
+        };
+        vm.PlanReviewStep.Load(new PlanResultDto(
+            PlanPath: @"C:\scratch\reviewed.plan.json",
+            LeftRoot: "L", RightRoot: "R",
+            SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+            TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 10,
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]));
+
+        await vm.SubmitAsync();
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.False(vm.ShowRunButton);
+        Assert.Contains("Run started", vm.SubmitMessage);
+        Assert.DoesNotContain("Run failed", vm.SubmitMessage);
+        Assert.Empty(client.EventRequests);
+        Assert.Equal("Missing: right", Assert.Single(vm.PlanReviewStep.Actions).StateLabel);
+    }
+
+    [Fact]
     public async Task Submit_NormalizesManualSubmitPaths()
     {
         var client = new FakeOrchestratorControlClient();

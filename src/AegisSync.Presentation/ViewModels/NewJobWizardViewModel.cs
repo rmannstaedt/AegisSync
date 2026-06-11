@@ -412,7 +412,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             {
                 _retainedReviewLiveRun = new RetainedReviewLiveRun(LastSubmittedRunId, submittedChildren);
                 _retainedReviewLastEventIndexes.Clear();
-                await RefreshReviewedRunExecutionAsync(ct);
             }
             else
             {

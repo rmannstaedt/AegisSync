@@ -23,6 +23,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Dictionary<string, JobRunDefinitionDto> JobDefinitions { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, JobReviewPlansDto> ReviewPlans { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
+    public bool ThrowOnAnyEventRequest { get; set; }
+    public HashSet<string> EventRunsThatThrow { get; } = new(StringComparer.Ordinal);
     public List<(string RunId, int Since)> EventRequests { get; } = [];
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, TaskCompletionSource> JobStatusDelayGates { get; } = new(StringComparer.Ordinal);
@@ -110,6 +112,9 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         string runId, int since = 0, CancellationToken cancellationToken = default)
     {
         EventRequests.Add((runId, since));
+        if (ThrowOnAnyEventRequest || EventRunsThatThrow.Contains(runId))
+            throw new HttpRequestException("Response status code does not indicate success: 404 (Not Found).");
+
         if (!EventsByRun.TryGetValue(runId, out var list))
             return Task.FromResult<IReadOnlyList<ActionEventDto>>([]);
         return Task.FromResult<IReadOnlyList<ActionEventDto>>(list.Skip(since).ToList());
