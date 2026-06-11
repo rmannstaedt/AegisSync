@@ -59,6 +59,28 @@ public sealed class MainWindowViewModelTests
         Assert.Equal("Run preparation was cancelled.", vm.NewJob.WizardStatusText);
     }
 
+    [Fact]
+    public async Task InitializeStartup_LoadsJobsBeforeNewJobCleanupCompletes()
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            ClearWizardTasksDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            ClearWizardTasksRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        SeedRunnableProfile(client);
+        var vm = CreateViewModel(client);
+
+        await vm.InitializeStartupAsync();
+        await client.ClearWizardTasksRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.False(vm.JobsList.IsLoading);
+        Assert.Single(vm.JobsList.JobDefinitions);
+        Assert.Equal(0, client.ClearWizardTaskCalls);
+
+        client.ClearWizardTasksDelayGate.SetResult();
+        await WaitUntilAsync(() => client.ClearWizardTaskCalls == 1);
+    }
+
     private static MainWindowViewModel CreateViewModel(FakeOrchestratorControlClient client)
     {
         var wizardTasks = new WizardTasksViewModel(client);
@@ -100,5 +122,19 @@ public sealed class MainWindowViewModelTests
             ],
             Endpoints: []);
         return summary;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(2);
+        while (DateTimeOffset.UtcNow < deadline)
+        {
+            if (condition())
+                return;
+
+            await Task.Delay(10);
+        }
+
+        Assert.True(condition());
     }
 }

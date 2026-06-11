@@ -54,6 +54,15 @@ public partial class MainWindowViewModel : ObservableObject
     public bool ShowShellChrome => CurrentPage != AppPage.NewJob || !NewJob.UseFocusedRunShell;
     public bool ShouldNavigateToJobsForWindowClose => CurrentPage == AppPage.NewJob && NewJob.UseFocusedRunShell;
 
+    public async Task InitializeStartupAsync(CancellationToken ct = default)
+    {
+        await Task.WhenAll(
+            RefreshServiceStatusForStartupAsync(ct),
+            RefreshJobsForStartupAsync(ct));
+
+        _ = InitializeNewJobForStartupAsync();
+    }
+
     public async Task<bool> TryNavigateToJobsForWindowCloseAsync(CancellationToken ct = default)
     {
         if (!ShouldNavigateToJobsForWindowClose)
@@ -67,6 +76,33 @@ public partial class MainWindowViewModel : ObservableObject
         }
 
         return true;
+    }
+
+    private async Task RefreshServiceStatusForStartupAsync(CancellationToken ct)
+    {
+        try { await ServiceStatus.RefreshAsync(ct); }
+        catch
+        {
+            // ServiceStatus owns connection state and error text for user-visible startup failures.
+        }
+    }
+
+    private async Task RefreshJobsForStartupAsync(CancellationToken ct)
+    {
+        try { await JobsList.RefreshAsync(ct); }
+        catch
+        {
+            // JobsList exposes refresh errors on the Jobs page.
+        }
+    }
+
+    private async Task InitializeNewJobForStartupAsync()
+    {
+        try { await NewJob.InitializeFreshDefinitionAsync(); }
+        catch
+        {
+            // Startup cleanup/profile defaults are best effort; the Jobs page must remain usable.
+        }
     }
 
     [RelayCommand]

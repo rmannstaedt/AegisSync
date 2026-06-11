@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel;
+using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -16,12 +17,14 @@ public partial class JobsView : UserControl
     private const string PaneDragFormat = "AegisSync.JobsPane";
     private const double PaneTitleDragHeight = 30;
     private static readonly PaneId[] DefaultLeftPaneOrder = [PaneId.NamedJobs];
-    private static readonly PaneId[] DefaultRightPaneOrder = [PaneId.SelectedJob, PaneId.Runs];
+    private static readonly PaneId[] DefaultRightPaneOrder = [PaneId.SelectedJob, PaneId.Runs, PaneId.RunDetails];
     private static readonly string[] DefaultJobDefinitionColumnOrder =
         ["Name", "Kind", "Pairs", "Status", "LastRun", "TotalRuns"];
+    private readonly DispatcherTimer _timer;
     private bool _layoutApplied;
     private bool _isRefreshing;
     private Window? _ownerWindow;
+    private JobDetailsViewModel? _subscribedRunDetails;
     private JobsListViewModel? _subscribedJobsList;
     private bool _isApplyingDefinitionSelection;
     private bool _isClosingAfterUnsavedDecision;
@@ -35,6 +38,10 @@ public partial class JobsView : UserControl
     public JobsView()
     {
         InitializeComponent();
+        // Poll only live run details. The job list/editor refresh is user-triggered so editing
+        // controls, drop-downs, and context menus keep ownership of their interaction state.
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        _timer.Tick += OnTimerTick;
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
@@ -44,24 +51,29 @@ public partial class JobsView : UserControl
     {
         ApplySavedLayout();
         AttachOwnerWindow();
+        SubscribeToRunDetails();
         SubscribeToJobsList(DataContext as JobsListViewModel);
         ResetFolderPairsPaneHeight();
+        _timer.Start();
         await RefreshJobsViewAsync();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _timer.Stop();
         SaveLayout();
         if (_ownerWindow is not null)
         {
             _ownerWindow.Closing -= OnOwnerWindowClosing;
             _ownerWindow = null;
         }
+        SubscribeToRunDetails(null);
         SubscribeToJobsList(null);
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        SubscribeToRunDetails();
         SubscribeToJobsList(DataContext as JobsListViewModel);
     }
 
@@ -180,6 +192,44 @@ public partial class JobsView : UserControl
         e.Handled = true;
     }
 
+    private void SubscribeToRunDetails()
+    {
+        var details = DataContext is JobsListViewModel vm ? vm.Details : null;
+        SubscribeToRunDetails(details);
+    }
+
+    private void SubscribeToRunDetails(JobDetailsViewModel? details)
+    {
+        if (ReferenceEquals(_subscribedRunDetails, details))
+            return;
+
+        if (_subscribedRunDetails is not null)
+        {
+            _subscribedRunDetails.LiveFileEventsChanged -= OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached -= OnLiveRunTerminalStatusReached;
+        }
+
+        _subscribedRunDetails = details;
+
+        if (_subscribedRunDetails is not null)
+        {
+            _subscribedRunDetails.LiveFileEventsChanged += OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached += OnLiveRunTerminalStatusReached;
+        }
+    }
+
+    private void OnLiveRunTerminalStatusReached(object? sender, EventArgs e)
+    {
+        if (sender is JobDetailsViewModel { PlayCompletionSounds: true })
+            PlayCompletionSound();
+    }
+
+    private static void PlayCompletionSound()
+    {
+        try { SystemSounds.Asterisk.Play(); }
+        catch { }
+    }
+
     private void SubscribeToJobsList(JobsListViewModel? jobsList)
     {
         if (ReferenceEquals(_subscribedJobsList, jobsList))
@@ -208,6 +258,17 @@ public partial class JobsView : UserControl
             return;
 
         FolderPairsPaneRow.Height = GridLength.Auto;
+    }
+
+    private void OnLiveFileEventsChanged(object? sender, EventArgs e)
+    {
+        if (sender is not JobDetailsViewModel { IsRunning: true, IsDeepVerification: false, LiveFileEvents.Count: > 0 } details)
+            return;
+
+        var last = details.LiveFileEvents[details.LiveFileEvents.Count - 1];
+        Dispatcher.BeginInvoke(
+            () => JobDetailsEventsGrid.ScrollIntoView(last),
+            DispatcherPriority.Background);
     }
 
     private async void OnAddDefinitionClick(object sender, RoutedEventArgs e) =>
@@ -535,6 +596,12 @@ public partial class JobsView : UserControl
         menu.IsOpen = true;
     }
 
+    private void OnJobDetailsMoreClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button button)
+            OpenButtonContextMenu(button);
+    }
+
     private async void OnOpenWizardTasksClick(object sender, RoutedEventArgs e)
     {
         var tasks = sender is FrameworkElement { Tag: WizardTasksViewModel taggedTasks }
@@ -577,6 +644,41 @@ public partial class JobsView : UserControl
         };
 
         window.Show();
+    }
+
+    private async void OnTimerTick(object? sender, EventArgs e)
+    {
+        if (ShouldDeferAutoRefresh())
+            return;
+
+        await RefreshLiveRunDetailsAsync();
+    }
+
+    private bool ShouldDeferAutoRefresh() =>
+        _openInlineDropDowns > 0 ||
+        (FolderPairsExpander.IsExpanded && FolderPairsExpander.IsKeyboardFocusWithin);
+
+    private async Task RefreshLiveRunDetailsAsync()
+    {
+        if (_isRefreshing)
+            return;
+
+        if (DataContext is not JobsListViewModel { Details: { IsRunning: true } details })
+            return;
+
+        _isRefreshing = true;
+        try
+        {
+            await details.RefreshAsync();
+        }
+        catch
+        {
+            // Live refresh errors are surfaced inside the run details view model.
+        }
+        finally
+        {
+            _isRefreshing = false;
+        }
     }
 
     private async Task RefreshJobsViewAsync()
@@ -704,6 +806,7 @@ public partial class JobsView : UserControl
         PaneId.NamedJobs => NamedJobsPane,
         PaneId.SelectedJob => SelectedJobPane,
         PaneId.Runs => RunsPane,
+        PaneId.RunDetails => RunDetailsPane,
         _ => throw new ArgumentOutOfRangeException(nameof(paneId), paneId, null)
     };
 
@@ -712,6 +815,7 @@ public partial class JobsView : UserControl
         PaneId.SelectedJob => GridLength.Auto,
         PaneId.Runs => new GridLength(170),
         PaneId.NamedJobs => isLast ? new GridLength(1, GridUnitType.Star) : new GridLength(240),
+        PaneId.RunDetails => isLast ? new GridLength(1, GridUnitType.Star) : new GridLength(280),
         _ => new GridLength(1, GridUnitType.Star)
     };
 
@@ -720,6 +824,7 @@ public partial class JobsView : UserControl
         PaneId.SelectedJob => 110,
         PaneId.Runs => 100,
         PaneId.NamedJobs => 140,
+        PaneId.RunDetails => 170,
         _ => 100
     };
 
@@ -911,6 +1016,7 @@ public partial class JobsView : UserControl
     {
         NamedJobs,
         SelectedJob,
-        Runs
+        Runs,
+        RunDetails
     }
 }

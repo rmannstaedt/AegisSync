@@ -64,9 +64,6 @@ public sealed class WpfSmokeTests
                 "plan review to enable Run");
 
             Click(window, "NewJob.Run");
-            WaitUntil(() => WaitForElement(window, "NewJob.RunProgressStatus").Name.Contains("Status:",
-                    StringComparison.OrdinalIgnoreCase),
-                "live run progress view to appear");
 
             var submittedRunId = "";
             WaitUntil(() =>
@@ -75,10 +72,11 @@ public sealed class WpfSmokeTests
                     return submittedRunId.Length > 0;
                 },
                 "orchestrator to claim submitted run");
+            WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted run id to appear in the retained review plan");
             await harness.WaitForJobAsync(submittedRunId, AegisSync.Domain.JobStatus.Completed);
 
-            WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted run id to appear in the live run view");
-            WaitUntil(() => WindowContainsText(window, "hello.txt"), "live file activity to be visible");
+            WaitUntil(() => WindowContainsText(window, "Done"), "retained review plan to show completed action state");
+            WaitUntil(() => WindowContainsText(window, "hello.txt"), "retained review plan to keep the file action visible");
         }
         finally
         {

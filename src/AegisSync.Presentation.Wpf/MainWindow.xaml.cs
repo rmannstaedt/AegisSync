@@ -25,11 +25,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             if (DataContext is MainWindowViewModel vm)
-            {
-                await vm.ServiceStatus.RefreshAsync();
-                await vm.NewJob.InitializeFreshDefinitionAsync();
-                await vm.JobsList.RefreshAsync();
-            }
+                await vm.InitializeStartupAsync();
         };
         Closing += OnClosing;
     }

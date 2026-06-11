@@ -274,6 +274,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public bool CancelWizardTaskLeavesTaskCancelling { get; set; }
     public int ClearWizardTaskCalls { get; private set; }
     public int ClearCompletedWizardTaskCalls { get; private set; }
+    public TaskCompletionSource? ClearWizardTasksDelayGate { get; set; }
+    public TaskCompletionSource? ClearWizardTasksRequestedSignal { get; set; }
     public TaskCompletionSource? ClearCompletedWizardTasksDelayGate { get; set; }
     public Func<string, CancellationToken, Task<WizardTaskDto?>>? GetWizardTaskFactory { get; set; }
     public TaskCompletionSource? ClearCompletedWizardTasksRequestedSignal { get; set; }
@@ -571,12 +573,16 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return deleted;
     }
 
-    public Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
     {
+        ClearWizardTasksRequestedSignal?.TrySetResult();
+        if (ClearWizardTasksDelayGate is not null)
+            await ClearWizardTasksDelayGate.Task.WaitAsync(cancellationToken);
+
         ClearWizardTaskCalls++;
         var deleted = WizardTasks.Count;
         WizardTasks.Clear();
-        return Task.FromResult(deleted);
+        return deleted;
     }
 
     private static WizardTaskDto CompletedTask(
