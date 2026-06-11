@@ -92,7 +92,9 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         string runId, int since = 0, CancellationToken cancellationToken = default)
     {
         var path = $"jobs/{Uri.EscapeDataString(runId)}/events?since={since}";
-        return (await _http.GetFromJsonAsync<ActionEventDto[]>(path, JsonOptions, cancellationToken)) ?? [];
+        var response = await _http.GetAsync(path, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ActionEventDto[]>(JsonOptions, cancellationToken)) ?? [];
     }
 
     public async Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default)

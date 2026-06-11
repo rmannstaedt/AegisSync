@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace AegisSync.Presentation;
 
 public enum WizardStep
@@ -1035,7 +1037,18 @@ public partial class NewJobWizardViewModel : ObservableObject
             foreach (var child in liveRun.Children)
             {
                 var since = _retainedReviewLastEventIndexes.GetValueOrDefault(child.RunId);
-                var events = await _client.GetEventsAsync(child.RunId, since, ct);
+                IReadOnlyList<ActionEventDto> events;
+                try
+                {
+                    events = await _client.GetEventsAsync(child.RunId, since, ct);
+                }
+                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+                {
+                    // A group child can be submitted before the orchestrator has claimed it into
+                    // a durable job folder. Other children may already be running, so keep polling them.
+                    continue;
+                }
+
                 _retainedReviewLastEventIndexes[child.RunId] = since + events.Count;
 
                 foreach (var ev in events)

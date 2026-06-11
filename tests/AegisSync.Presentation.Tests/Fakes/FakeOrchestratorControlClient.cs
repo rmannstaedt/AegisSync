@@ -1,3 +1,5 @@
+using System.Net;
+
 namespace AegisSync.Presentation.Tests;
 
 public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
@@ -113,7 +115,10 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     {
         EventRequests.Add((runId, since));
         if (ThrowOnAnyEventRequest || EventRunsThatThrow.Contains(runId))
-            throw new HttpRequestException("Response status code does not indicate success: 404 (Not Found).");
+            throw new HttpRequestException(
+                "Response status code does not indicate success: 404 (Not Found).",
+                null,
+                HttpStatusCode.NotFound);
 
         if (!EventsByRun.TryGetValue(runId, out var list))
             return Task.FromResult<IReadOnlyList<ActionEventDto>>([]);

@@ -870,6 +870,95 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task LoadReviewedRun_GroupChildEventsNotReadyStillAppliesSiblingEvents()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        client.ReviewPlans["group-1"] = new JobReviewPlansDto(
+            "group-1",
+            "Backup",
+            "backup",
+            [
+                new JobReviewPlanDto(
+                    0,
+                    "photos",
+                    "Photos",
+                    new PlanResultDto(
+                        PlanPath: @"C:\Jobs\child-1\plan.json",
+                        LeftRoot: @"D:\Photos",
+                        RightRoot: @"H:\Photos",
+                        SyncMode: "OneWayLeftToRight",
+                        CompareMode: "Checksum",
+                        TotalActions: 1,
+                        CopyNew: 1,
+                        CopyOverwrite: 0,
+                        Verify: 0,
+                        Report: 0,
+                        TotalCopyBytes: 10,
+                        Actions:
+                        [
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)
+                        ])),
+                new JobReviewPlanDto(
+                    1,
+                    "docs",
+                    "Docs",
+                    new PlanResultDto(
+                        PlanPath: @"C:\Jobs\child-2\plan.json",
+                        LeftRoot: @"D:\Docs",
+                        RightRoot: @"H:\Docs",
+                        SyncMode: "OneWayLeftToRight",
+                        CompareMode: "Checksum",
+                        TotalActions: 1,
+                        CopyNew: 1,
+                        CopyOverwrite: 0,
+                        Verify: 0,
+                        Report: 0,
+                        TotalCopyBytes: 10,
+                        Actions:
+                        [
+                            new PlanActionDto("act-0001", "doc.txt", "CopyNew", "MissingRight", 10)
+                        ]))
+            ]);
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            now,
+            now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", @"C:\Jobs\child-1\plan.json", "photos", "Photos", JobStatus.Created, null, null),
+                new JobGroupChildDto("child-2", @"C:\Jobs\child-2\plan.json", "docs", "Docs", JobStatus.Running, @"C:\Jobs\child-2", now)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.EventRunsThatThrow.Add("child-1");
+        client.EventsByRun["child-2"] =
+        [
+            new ActionEventDto(
+                0,
+                "act-0001",
+                now,
+                ActionState.Approved,
+                ActionState.CopyingToStaging,
+                "copying",
+                "doc.txt")
+        ];
+
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("group-1");
+
+        var photosAction = vm.PlanReviewStep.Actions.Single(a => a.PlanIndex == 0);
+        var docsAction = vm.PlanReviewStep.Actions.Single(a => a.PlanIndex == 1);
+        Assert.Null(photosAction.ExecutionState);
+        Assert.Equal(ActionState.CopyingToStaging, docsAction.ExecutionState);
+        Assert.Equal("Copying", docsAction.StateLabel);
+        Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 0);
+        Assert.Contains(client.EventRequests, r => r.RunId == "child-2" && r.Since == 0);
+    }
+
+    [Fact]
     public async Task Submit_ReviewedPlan_DoesNotFailWhenNewRunEventsAreNotReadyYet()
     {
         var client = new FakeOrchestratorControlClient
