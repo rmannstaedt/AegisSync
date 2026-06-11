@@ -374,7 +374,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                     JobDefinitionName: _currentJobDefinitionName,
                     JobName: JobName), ct);
                 LastSubmittedRunId = result.RunId;
-                SubmitMessage = $"Run started: {result.RunId}.";
+                SubmitMessage = "Run started.";
                 AppendWizardStatus(SubmitMessage);
                 var planIndex = reviewedPlansToSubmit.Length == 1
                     ? reviewedPlansToSubmit[0].PairIndex
@@ -398,9 +398,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 var group = await _client.SubmitGroupAsync(new SubmitGroupDto(plans), ct);
                 LastSubmittedRunId = group.GroupId;
                 submittedRunIsGroup = true;
-                SubmitMessage =
-                    $"Run group started: {group.GroupId} with {group.Children.Count} folder-pair runs: " +
-                    $"{string.Join(", ", group.Children.Select(c => c.RunId))}.";
+                SubmitMessage = $"Run started for {FormatCount(group.Children.Count, "folder pair", "folder pairs")}.";
                 AppendWizardStatus(SubmitMessage);
                 submittedChildren = group.Children
                     .Select((child, index) => new RetainedReviewLiveChild(
@@ -1095,8 +1093,8 @@ public partial class NewJobWizardViewModel : ObservableObject
             return;
 
         SubmitMessage = status == JobStatus.Completed && failedActions == 0 && verificationFailures == 0
-            ? $"Run succeeded: {runId}."
-            : $"Run failed: {runId}.";
+            ? "Run succeeded."
+            : "Run failed. Review the State column for failed actions.";
         AppendWizardStatus(SubmitMessage);
         _retainedReviewTerminalMessageRunId = runId;
     }

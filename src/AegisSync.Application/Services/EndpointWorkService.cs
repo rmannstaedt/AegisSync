@@ -774,6 +774,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                         filesProcessed: 0,
                         bytesProcessed: snapshot.BytesProcessed,
                         totalBytesExpected: snapshot.TotalBytesExpected,
+                        currentActionId: item.ActionId,
+                        currentPath: item.RelativePath,
                         message: shouldHashWhileStaging
                             ? "Source payload hashed while staging."
                             : "Source payload staged using approved preflight hash."));
@@ -880,6 +882,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                         filesProcessed: 0,
                         bytesProcessed: snapshot.BytesProcessed,
                         totalBytesExpected: snapshot.TotalBytesExpected,
+                        currentActionId: item.ActionId,
+                        currentPath: item.RelativePath,
                         message: "Destination payload verified locally."));
                 var hash = await _hashCalculator.ComputeAsync(
                     item.StagedPayloadPath!,
@@ -1265,6 +1269,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         long filesProcessed = 0,
         long bytesProcessed = 0,
         long? totalBytesExpected = null,
+        string? currentActionId = null,
+        string? currentPath = null,
         string? message = null)
     {
         var path = Path.Combine(
@@ -1282,6 +1288,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 FilesProcessed = filesProcessed,
                 BytesProcessed = bytesProcessed,
                 TotalBytesExpected = totalBytesExpected,
+                CurrentActionId = currentActionId,
+                CurrentPath = currentPath,
                 Message = message,
                 UpdatedAt = _clock.UtcNow
             }, path, cancellationToken);

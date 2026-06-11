@@ -379,7 +379,11 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             ChecksumAlgorithm: operation.ExpectedChecksumAlgorithm,
             FinalSizeBytes: operation.ExpectedSizeBytes,
             BytesProcessed: progress.BytesProcessed,
-            TotalBytesExpected: progress.TotalBytesExpected);
+            TotalBytesExpected: progress.TotalBytesExpected,
+            CurrentActionId: progress.CurrentActionId,
+            CurrentRelativePath: string.IsNullOrWhiteSpace(progress.CurrentPath)
+                ? null
+                : RelativeFilePath.Parse(progress.CurrentPath));
     }
 
     private static bool MatchesOperation(

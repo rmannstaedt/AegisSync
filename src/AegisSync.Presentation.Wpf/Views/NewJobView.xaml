@@ -1795,13 +1795,18 @@
             </Border>
 
             <Grid Grid.Row="5" Margin="0,12,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Orientation="Horizontal">
+                <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal">
                     <Button AutomationProperties.AutomationId="NewJob.Back"
                             Content="{Binding BackButtonText}"
                             IsEnabled="{Binding CanGoBack}"
@@ -1840,35 +1845,42 @@
                             </Style>
                         </Button.Style>
                     </Button>
-                    <TextBlock AutomationProperties.AutomationId="NewJob.SubmitMessage"
-                               Text="{Binding SubmitMessage}"
-                               Foreground="#0969DA"
-                               Margin="16,0,0,0"
-                               VerticalAlignment="Center">
-                        <TextBlock.Style>
-                            <Style TargetType="TextBlock">
-                                <Setter Property="Visibility" Value="Collapsed" />
-                                <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasSubmitMessage}" Value="True">
-                                        <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
-                                    <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}">
-                                        <Setter Property="Visibility" Value="Collapsed" />
-                                    </DataTrigger>
-                                </Style.Triggers>
-                            </Style>
-                        </TextBlock.Style>
-                    </TextBlock>
                 </StackPanel>
 
-                <TextBlock Grid.Column="1"
+                <TextBlock Grid.Row="1"
+                           Grid.Column="0"
+                           Grid.ColumnSpan="3"
+                           AutomationProperties.AutomationId="NewJob.SubmitMessage"
+                           Text="{Binding SubmitMessage}"
+                           Foreground="#0969DA"
+                           Margin="0,6,0,0"
+                           TextWrapping="Wrap"
+                           HorizontalAlignment="Left">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasSubmitMessage}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+
+                <TextBlock Grid.Row="2"
+                           Grid.Column="0"
+                           Grid.ColumnSpan="3"
                            Text="{Binding PlanReviewStep.RunDirectionText}"
                            Foreground="#57606A"
                            TextAlignment="Center"
                            TextWrapping="Wrap"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
-                           Margin="24,0">
+                           Margin="24,6,24,0">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Visibility" Value="Collapsed" />
@@ -1887,14 +1899,16 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <TextBlock Grid.Column="1"
+                <TextBlock Grid.Row="2"
+                           Grid.Column="0"
+                           Grid.ColumnSpan="3"
                            Text="{Binding PlanReviewStep.ExecutionBlockText}"
                            Foreground="DarkRed"
                            TextAlignment="Center"
                            TextWrapping="Wrap"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
-                           Margin="24,0">
+                           Margin="24,6,24,0">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Visibility" Value="Collapsed" />
@@ -1911,14 +1925,16 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <TextBlock Grid.Column="1"
+                <TextBlock Grid.Row="2"
+                           Grid.Column="0"
+                           Grid.ColumnSpan="3"
                            Text="Checking destination-space safety..."
                            Foreground="#57606A"
                            TextAlignment="Center"
                            TextWrapping="Wrap"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
-                           Margin="24,0">
+                           Margin="24,6,24,0">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Visibility" Value="Collapsed" />
@@ -1935,13 +1951,15 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <TextBlock Grid.Column="1"
+                <TextBlock Grid.Row="2"
+                           Grid.Column="0"
+                           Grid.ColumnSpan="3"
                            Text="{Binding RunDetails.TerminalStatusText}"
                            TextAlignment="Center"
                            TextWrapping="Wrap"
                            HorizontalAlignment="Center"
                            VerticalAlignment="Center"
-                           Margin="24,0"
+                           Margin="24,6,24,0"
                            FontWeight="SemiBold">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
@@ -1963,7 +1981,8 @@
                     </TextBlock.Style>
                 </TextBlock>
 
-                <Button Grid.Column="2"
+                <Button Grid.Row="0"
+                        Grid.Column="2"
                         AutomationProperties.AutomationId="NewJob.Run"
                         Content="Run"
                         Command="{Binding SubmitCommand}"
@@ -1982,7 +2001,8 @@
                     </Button.Style>
                 </Button>
 
-                <StackPanel Grid.Column="2"
+                <StackPanel Grid.Row="0"
+                            Grid.Column="2"
                             Orientation="Horizontal"
                             HorizontalAlignment="Right">
                     <StackPanel.Style>

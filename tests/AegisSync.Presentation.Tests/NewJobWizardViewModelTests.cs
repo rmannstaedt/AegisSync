@@ -814,7 +814,7 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.RefreshReviewedRunExecutionAsync();
 
-        Assert.Equal($"Run succeeded: {runId}.", vm.SubmitMessage);
+        Assert.Equal("Run succeeded.", vm.SubmitMessage);
     }
 
     [Fact]
@@ -866,7 +866,7 @@ public sealed class NewJobWizardViewModelTests
         await vm.LoadReviewedRunAsync("group-1");
         await vm.RefreshReviewedRunExecutionAsync();
 
-        Assert.Equal("Run failed: group-1.", vm.SubmitMessage);
+        Assert.Equal("Run failed. Review the State column for failed actions.", vm.SubmitMessage);
     }
 
     [Fact]
@@ -1364,7 +1364,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.All(group.Plans, plan => Assert.Equal("backup", plan.JobDefinitionName));
         Assert.All(group.Plans, plan => Assert.Equal("Backup", plan.JobName));
         Assert.StartsWith("group-", vm.LastSubmittedRunId);
-        Assert.Contains("Run group started", vm.SubmitMessage);
+        Assert.Equal("Run started for 2 folder pairs.", vm.SubmitMessage);
         Assert.NotNull(submitted);
         Assert.True(submitted.IsGroup);
         Assert.Equal("backup", submitted.JobDefinitionName);

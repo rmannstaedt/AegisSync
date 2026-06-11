@@ -354,7 +354,9 @@ public sealed record EndpointExecutionStatusSnapshot(
     long? FinalSizeBytes = null,
     long BytesProcessed = 0,
     long? TotalBytesExpected = null,
-    IReadOnlyList<EndpointExecutionItemStatus>? Items = null)
+    IReadOnlyList<EndpointExecutionItemStatus>? Items = null,
+    string? CurrentActionId = null,
+    RelativeFilePath? CurrentRelativePath = null)
 {
     public static EndpointExecutionStatusSnapshot Queued(
         EndpointOperationId OperationId,

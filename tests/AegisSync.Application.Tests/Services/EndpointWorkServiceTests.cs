@@ -155,6 +155,9 @@ public sealed class EndpointWorkServiceTests
         Assert.NotNull(result.Items);
         Assert.Equal(["act-0001", "act-0002"], result.Items.Select(item => item.ActionId).ToArray());
         Assert.Equal(2, result.FileCount);
+        var progress = artifacts.ProgressAt(EndpointWorkProgressPath("op-source-batch"));
+        Assert.Equal("act-0002", progress.CurrentActionId);
+        Assert.Equal("b.bin", progress.CurrentPath);
     }
 
     [Fact]
