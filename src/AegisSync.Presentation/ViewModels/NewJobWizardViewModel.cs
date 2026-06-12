@@ -1084,6 +1084,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                     p.Plan))
                 .ToArray());
             PlanPath = PlanReviewStep.PlanPath;
+            SetPreparationSummaryAvailable(true);
             SetSubmitMessage("Showing the retained review plan with live execution state for an already-submitted run. This view will not submit another run.");
             WizardStatusText = "Retained review plan loaded with live execution state. This view is for inspection; it will not submit another run.";
             _retainedReviewLiveRun = await BuildRetainedReviewLiveRunAsync(runId, review, ct);

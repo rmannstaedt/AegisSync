@@ -1660,6 +1660,11 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Photos", vm.CurrentPairLabel);
         Assert.False(vm.ShowRunButton);
         Assert.False(vm.CanSubmit);
+        Assert.True(vm.ShowPreparationSummaryBand);
+        Assert.True(vm.ShowPreparationSummaryDetails);
+        Assert.Equal("Preparation complete.", vm.PreparationSummaryTitle);
+        Assert.Contains("1 action", vm.PreparationSummaryText);
+        Assert.Contains("data", vm.PreparationSummaryText);
         Assert.Contains("Retained review plan", vm.WizardStatusText);
         Assert.Contains("will not submit another run", vm.SubmitMessage);
     }

@@ -54,12 +54,11 @@ public sealed class WpfSmokeTests
 
             WaitUntil(() => WindowContainsText(window, "Smoke test job"), "smoke job to appear");
             Click(window, "Jobs.Run");
-            WaitUntil(() => WaitForElement(window, "NewJob.Next").IsEnabled,
-                "preparation to finish and review-plan button to enable",
+            WaitUntil(() => WindowContainsText(window, "Preparation complete."),
+                "preparation summary to appear in the merged review screen",
                 () => BuildWpfDiagnosticSnapshot(app, window) +
                     Environment.NewLine +
                     harness.BuildDiagnosticSnapshot());
-            Click(window, "NewJob.Next");
             WaitUntil(() => WaitForElement(window, "NewJob.Run").IsEnabled,
                 "plan review to enable Run");
 
