@@ -71,6 +71,7 @@ public static class OrchestratorHttpEndpoints
 
         app.MapGet("/job-groups/{groupId}", async (
             string groupId,
+            bool? includeExecutionProgress,
             IJobGroupStore groupStore,
             IJobStore jobStore,
             IClock clock,
@@ -91,7 +92,7 @@ public static class OrchestratorHttpEndpoints
                     clock,
                     pause,
                     planReader,
-                    includeExecutionProgress: true,
+                    includeExecutionProgress: includeExecutionProgress == true,
                     ct));
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

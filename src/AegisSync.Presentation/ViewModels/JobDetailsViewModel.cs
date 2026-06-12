@@ -866,6 +866,9 @@ public partial class JobDetailsViewModel : ObservableObject
         if (childStatuses.Count == 0)
             return ToStatus(group);
 
+        var executionProgress = JobExecutionProgressAggregator.Aggregate(
+            childStatuses.Select(s => s.ExecutionProgress)) ?? group.ExecutionProgress;
+
         return new JobStatusDto(
             RunId: group.GroupId,
             Status: group.Status,
@@ -887,7 +890,7 @@ public partial class JobDetailsViewModel : ObservableObject
             IsCancelRequested: childStatuses.Any(s => s.IsCancelRequested),
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
-            ExecutionProgress: group.ExecutionProgress,
+            ExecutionProgress: executionProgress,
             DestinationFreeSpace: CombineDestinationFreeSpace(childStatuses),
             Finalizing: childStatuses.Sum(s => s.Finalizing));
     }

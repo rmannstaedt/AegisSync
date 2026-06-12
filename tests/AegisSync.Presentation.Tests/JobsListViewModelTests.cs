@@ -68,6 +68,35 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_LoadsTerminalRunStatusHintsConcurrently()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now.AddHours(-2), Now.AddHours(-1), JobStatus.Completed,
+            @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.Jobs.Add(new JobSummaryDto(
+            "run-2", Now.AddHours(-3), Now.AddHours(-2), JobStatus.Completed,
+            @"C:\Jobs\run-2", "Photos backup", "photos"));
+        client.JobStatusDelayGates["run-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusDelayGates["run-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["run-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["run-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = new JobsListViewModel(client);
+
+        var refresh = vm.RefreshAsync();
+
+        await client.JobStatusRequestedSignals["run-1"].Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await client.JobStatusRequestedSignals["run-2"].Task.WaitAsync(TimeSpan.FromSeconds(2));
+        client.JobStatusDelayGates["run-1"].SetResult();
+        client.JobStatusDelayGates["run-2"].SetResult();
+        await refresh;
+
+        Assert.False(vm.IsRunsLoading);
+        Assert.Equal(2, vm.SelectedDefinition?.Runs.Count);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsNamedJobDefinitionsWithAggregatedRunState()
     {
         var client = new FakeOrchestratorControlClient();
@@ -299,6 +328,71 @@ public sealed class JobsListViewModelTests
         await WaitUntilAsync(() => details.Status is not null);
         Assert.Equal("run-1", details.RunId);
         Assert.Equal(JobStatus.Running, details.Status?.Status);
+    }
+
+    [Fact]
+    public async Task SelectedRun_TerminalDetailsRefresh_RefreshesRunRowStatus()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan.json",
+                    "photos",
+                    "Photos",
+                    JobStatus.Running,
+                    @"C:\Jobs\child-1",
+                    Now)
+            ],
+            DisplayName: "Photos backup",
+            JobDefinitionName: "photos"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+        await WaitUntilAsync(() => details.Status?.Status == JobStatus.Running);
+
+        client.JobGroups.Clear();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now.AddMinutes(1),
+            JobStatus.Failed,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan.json",
+                    "photos",
+                    "Photos",
+                    JobStatus.Failed,
+                    @"C:\Jobs\child-1",
+                    Now.AddMinutes(1))
+            ],
+            DisplayName: "Photos backup",
+            JobDefinitionName: "photos"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Failed, Now, Now.AddMinutes(1),
+            TotalActions: 1, Approved: 1, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 1, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+
+        await details.RefreshAsync();
+
+        await WaitUntilAsync(() => vm.SelectedRun?.Status == JobStatus.Failed);
+        Assert.Equal(NamedJobStatus.Failed, vm.SelectedDefinition?.Status);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Net.Http.Json;
 using AegisSync.Infrastructure;
 
 namespace AegisSync.Service.Tests;
@@ -261,7 +262,13 @@ public sealed class OrchestratorHttpContractTests
             }
         });
 
-        var group = await client.GetJobGroupAsync(submit.GroupId);
+        var defaultGroup = await client.GetJobGroupAsync(submit.GroupId);
+        Assert.NotNull(defaultGroup);
+        Assert.Null(defaultGroup!.ExecutionProgress);
+
+        using var http = new HttpClient { BaseAddress = new Uri(host.BaseAddress) };
+        var group = await http.GetFromJsonAsync<JobGroupSummaryDto>(
+            $"job-groups/{submit.GroupId}?includeExecutionProgress=true");
 
         Assert.NotNull(group?.ExecutionProgress);
         Assert.Equal(150 * mib, group!.ExecutionProgress!.TotalCopyBytes);
@@ -321,7 +328,9 @@ public sealed class OrchestratorHttpContractTests
             }
         });
 
-        var group = await client.GetJobGroupAsync(submit.GroupId);
+        using var http = new HttpClient { BaseAddress = new Uri(host.BaseAddress) };
+        var group = await http.GetFromJsonAsync<JobGroupSummaryDto>(
+            $"job-groups/{submit.GroupId}?includeExecutionProgress=true");
 
         Assert.NotNull(group?.ExecutionProgress);
         Assert.Equal(150 * mib, group!.ExecutionProgress!.TotalCopyBytes);

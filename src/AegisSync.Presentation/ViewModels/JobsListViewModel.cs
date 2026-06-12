@@ -24,6 +24,7 @@ public partial class JobsListViewModel : ObservableObject
     private int _inlineEditorLoadVersion;
     private CancellationTokenSource? _inlineEditorLoadCts;
     private string? _inlineEditorDefinitionKey;
+    private bool _isRefreshingAfterTerminalDetails;
     private bool _isRefreshingRows;
     private bool _hasCompletedInitialRefresh;
     private PendingRunSelection? _pendingRunSelection;
@@ -83,6 +84,7 @@ public partial class JobsListViewModel : ObservableObject
             Details.BeforeUserActionAsync = SaveInlineDefinitionEditsIfNeededAsync;
             Details.PlayCompletionSounds = PlayCompletionSounds;
             Details.ReviewPlanRequested += OnDetailsReviewPlanRequested;
+            Details.LiveRunTerminalStatusReached += OnDetailsLiveRunTerminalStatusReached;
         }
     }
 
@@ -482,6 +484,32 @@ public partial class JobsListViewModel : ObservableObject
     private void OnDetailsReviewPlanRequested(object? sender, string runId) =>
         ReviewPlanRequested?.Invoke(this, runId);
 
+    private async void OnDetailsLiveRunTerminalStatusReached(object? sender, EventArgs e)
+    {
+        if (_isRefreshingAfterTerminalDetails ||
+            sender is not JobDetailsViewModel details ||
+            !ReferenceEquals(details, Details) ||
+            SelectedRun is not { } selected ||
+            selected.IsDeepVerification ||
+            details.IsDeepVerification ||
+            details.IsGroup != selected.IsGroup ||
+            !string.Equals(details.RunId, selected.RunId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _isRefreshingAfterTerminalDetails = true;
+        try
+        {
+            await RefreshAsync();
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            _isRefreshingAfterTerminalDetails = false;
+        }
+    }
+
     private void RequestDeepVerificationDetails(string taskId, string? displayName) =>
         DeepVerificationDetailsRequested?.Invoke(
             this,
@@ -819,15 +847,30 @@ public partial class JobsListViewModel : ObservableObject
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         var result = new Dictionary<string, JobStatusDto>(StringComparer.Ordinal);
+        using var throttle = new SemaphoreSlim(initialCount: 4);
+        var statusTasks = runIds.Select(LoadStatusHintAsync).ToArray();
+        var statuses = await Task.WhenAll(statusTasks);
 
-        foreach (var runId in runIds)
+        foreach (var status in statuses)
         {
-            var status = await _client.GetJobAsync(runId, ct);
             if (status is not null)
-                result[runId] = status;
+                result[status.RunId] = status;
         }
 
         return result;
+
+        async Task<JobStatusDto?> LoadStatusHintAsync(string runId)
+        {
+            await throttle.WaitAsync(ct);
+            try
+            {
+                return await _client.GetJobAsync(runId, ct);
+            }
+            finally
+            {
+                throttle.Release();
+            }
+        }
     }
 
     private void ApplyDefinitionRows(IReadOnlyList<JobDefinitionSnapshot> definitions)
