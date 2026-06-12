@@ -1925,10 +1925,11 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     public bool ApplyExecutionEvent(int planIndex, ActionEventDto ev)
     {
-        if (string.IsNullOrWhiteSpace(ev.ActionId))
-            return false;
+        PlanActionReviewViewModel? action = null;
+        if (!string.IsNullOrWhiteSpace(ev.ActionId))
+            _actionsByExecutionKey.TryGetValue(BuildExecutionKey(planIndex, ev.ActionId), out action);
 
-        if (!_actionsByExecutionKey.TryGetValue(BuildExecutionKey(planIndex, ev.ActionId), out var action))
+        if (action is null)
         {
             action = Actions.FirstOrDefault(a =>
                 a.PlanIndex == planIndex &&
@@ -1940,6 +1941,30 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
         action.ApplyExecutionEvent(ev);
         return true;
+    }
+
+    public int ReconcileSuccessfulExecutionCompletion()
+    {
+        var reconciled = 0;
+        var now = DateTimeOffset.UtcNow;
+        foreach (var action in Actions)
+        {
+            if (!ShouldReconcileSuccessfulCompletion(action))
+                continue;
+
+            var currentState = action.ExecutionState ?? ActionState.Approved;
+            action.ApplyExecutionEvent(new ActionEventDto(
+                -1,
+                action.ActionId,
+                now,
+                currentState,
+                ActionState.Finalized,
+                "Run completed successfully; final row state reconciled from orchestrator status.",
+                action.RelativePath));
+            reconciled++;
+        }
+
+        return reconciled;
     }
 
     public bool HasPlan => Review.HasPlan;
@@ -2395,6 +2420,15 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     private static string BuildExecutionKey(int planIndex, string actionId) =>
         $"{planIndex}\u001F{actionId}";
+
+    private static bool ShouldReconcileSuccessfulCompletion(PlanActionReviewViewModel action) =>
+        action.IsIncluded &&
+        action.ExecutionState is
+            ActionState.Approved or
+            ActionState.CopyingToStaging or
+            ActionState.CopiedToStaging or
+            ActionState.DestinationVerifying or
+            ActionState.Finalizing;
 
     private int CountType(string type) =>
         Actions.Count(a => string.Equals(a.Type, type, StringComparison.OrdinalIgnoreCase));

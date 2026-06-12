@@ -1144,6 +1144,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         if (status == JobStatus.Completed && failedActions == 0 && verificationFailures == 0)
         {
+            PlanReviewStep.ReconcileSuccessfulExecutionCompletion();
             SetSubmitMessage("Run succeeded.", SubmitMessagePresentation.Success);
         }
         else

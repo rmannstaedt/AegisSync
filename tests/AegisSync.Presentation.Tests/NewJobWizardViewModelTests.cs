@@ -1712,6 +1712,61 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task LoadReviewedRun_ForCompletedGroup_ReconcilesActiveRowsToDone()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.ReviewPlans["group-1"] = new JobReviewPlansDto(
+            "group-1",
+            "Backup",
+            "backup",
+            [
+                new JobReviewPlanDto(
+                    0,
+                    "photos",
+                    "Photos",
+                    new PlanResultDto(
+                        PlanPath: @"C:\Jobs\child-1\plan.json",
+                        LeftRoot: @"D:\Photos",
+                        RightRoot: @"H:\Photos",
+                        SyncMode: "OneWayLeftToRight",
+                        CompareMode: "Checksum",
+                        TotalActions: 1,
+                        CopyNew: 1,
+                        CopyOverwrite: 0,
+                        Verify: 0,
+                        Report: 0,
+                        TotalCopyBytes: 10,
+                        Actions:
+                        [
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)
+                        ]))
+            ]);
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            DateTimeOffset.UtcNow,
+            DateTimeOffset.UtcNow,
+            JobStatus.Completed,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", @"C:\Jobs\child-1\plan.json", "photos", "Photos", JobStatus.Completed, @"C:\Jobs\child-1", DateTimeOffset.UtcNow)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.EventsByRun["child-1"] =
+        [
+            new ActionEventDto(0, "act-0001", DateTimeOffset.UtcNow, ActionState.CopiedToStaging, ActionState.DestinationVerifying, "verifying", "photo.jpg")
+        ];
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("group-1");
+
+        var action = Assert.Single(vm.PlanReviewStep.Actions);
+        Assert.Equal(ActionState.Finalized, action.ExecutionState);
+        Assert.Equal("Done", action.ExecutionStateText);
+        Assert.Equal("Run succeeded.", vm.SubmitMessage);
+    }
+
+    [Fact]
     public async Task LoadDeepVerificationDetails_LoadsFocusedDeepVerificationSurface()
     {
         var now = DateTimeOffset.UtcNow;

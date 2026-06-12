@@ -79,6 +79,54 @@ public sealed class WizardStepViewModelsTests
     }
 
     [Fact]
+    public void PlanReviewStep_ApplyExecutionEvent_FallsBackToRelativePathWhenActionIdIsMissing()
+    {
+        var vm = new PlanReviewStepViewModel();
+        vm.Load(new PlanResultDto(
+            PlanPath: "p",
+            LeftRoot: "L",
+            RightRoot: "R",
+            SyncMode: "OneWayLeftToRight",
+            CompareMode: "Checksum",
+            TotalActions: 1,
+            CopyNew: 1,
+            CopyOverwrite: 0,
+            Verify: 0,
+            Report: 0,
+            TotalCopyBytes: 100,
+            Actions: [new PlanActionDto("act-0001", "photos/a.jpg", "CopyNew", "MissingRight", 100)]));
+
+        var started = DateTimeOffset.UtcNow;
+        Assert.True(vm.ApplyExecutionEvent(
+            0,
+            new ActionEventDto(
+                0,
+                "act-0001",
+                started,
+                ActionState.Approved,
+                ActionState.CopyingToStaging,
+                "copying",
+                "photos/a.jpg")));
+
+        Assert.True(vm.ApplyExecutionEvent(
+            0,
+            new ActionEventDto(
+                1,
+                "",
+                started.AddSeconds(1),
+                ActionState.CopyingToStaging,
+                ActionState.Finalized,
+                "done",
+                "photos/a.jpg")));
+
+        var action = Assert.Single(vm.Actions);
+        Assert.Equal(ActionState.Finalized, action.ExecutionState);
+        Assert.Equal("Done", action.ExecutionStateText);
+        var row = Assert.Single(vm.ReviewRows.OfType<FileSyncRowViewModel>());
+        Assert.Equal("Done", row.StateLabel);
+    }
+
+    [Fact]
     public void CompareStep_LiveScanProgress_ShowsEtaWhenDiscoveredBytesRemain()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());
