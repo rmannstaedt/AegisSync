@@ -212,6 +212,86 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_SourceBatchProgressDoesNotReopenCompletedCurrentItem()
+    {
+        var first = "first-file"u8.ToArray();
+        var second = "second-file"u8.ToArray();
+        var client = new RecordingEndpointExecutionWorkClient
+        {
+            SourceBatchStatusSequenceFactory = request =>
+            [
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.OperationId.Value,
+                    EndpointExecutionStatus.SourceProving,
+                    Now,
+                    Now.AddSeconds(1),
+                    BytesProcessed: first.LongLength,
+                    TotalBytesExpected: first.LongLength + second.LongLength,
+                    CurrentActionId: "act-0001",
+                    CurrentRelativePath: RelativeFilePath.Parse("a.bin"),
+                    Items:
+                    [
+                        new EndpointExecutionItemStatus(
+                            "act-0001",
+                            RelativeFilePath.Parse("a.bin"),
+                            EndpointExecutionStatus.Succeeded,
+                            Now.AddSeconds(1),
+                            StagedPayloadPath: request.Items[0].DestinationStagedPayloadPath,
+                            FinalDestinationPath: request.Items[0].FinalDestinationPath,
+                            ExpectedChecksum: request.Items[0].PlanProof.ExpectedChecksum,
+                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? "source-hash",
+                            ChecksumAlgorithm: request.Items[0].PlanProof.ExpectedChecksumAlgorithm,
+                            FinalSizeBytes: request.Items[0].PlanProof.ExpectedSizeBytes)
+                    ]),
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.OperationId.Value,
+                    EndpointExecutionStatus.Succeeded,
+                    Now,
+                    Now.AddSeconds(2),
+                    Items: request.Items.Select(item => new EndpointExecutionItemStatus(
+                        item.ActionId,
+                        item.RelativePath,
+                        EndpointExecutionStatus.Succeeded,
+                        Now.AddSeconds(2),
+                        StagedPayloadPath: item.DestinationStagedPayloadPath,
+                        FinalDestinationPath: item.FinalDestinationPath,
+                        ExpectedChecksum: item.PlanProof.ExpectedChecksum,
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
+                        FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
+            ]
+        };
+        var executor = BuildExecutor(client);
+        var job = JobWith(
+            CopyAction("act-0001", "a.bin", first),
+            CopyAction("act-0002", "b.bin", second));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        var transitions = Events(job)
+            .Select((ev, index) => new { ev.ActionId, ev.ToState, Index = index })
+            .ToArray();
+        var copied = Assert.Single(transitions, ev =>
+            ev.ActionId == "act-0001" &&
+            ev.ToState == ActionState.CopiedToStaging);
+        Assert.DoesNotContain(transitions, ev =>
+            ev.ActionId == "act-0001" &&
+            ev.ToState == ActionState.CopyingToStaging &&
+            ev.Index > copied.Index);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_SourceBatchCanReusePreflightChecksumForDestinationProof()
     {
         var bytes = "prehashed"u8.ToArray();
@@ -343,6 +423,88 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         Assert.Single(client.DestinationBatchRequests);
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
         Assert.Equal(ActionState.DestinationVerificationFailed, Assert.Single(states).State);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_DestinationBatchProgressDoesNotReopenFinalizedCurrentItem()
+    {
+        var first = "first-file"u8.ToArray();
+        var second = "second-file"u8.ToArray();
+        var client = new RecordingEndpointExecutionWorkClient
+        {
+            DestinationBatchStatusSequenceFactory = request =>
+            [
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    EndpointIdentity.Parse("firebird"),
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.OperationId.Value,
+                    EndpointExecutionStatus.DestinationVerifying,
+                    Now,
+                    Now.AddSeconds(1),
+                    BytesProcessed: first.LongLength,
+                    TotalBytesExpected: first.LongLength + second.LongLength,
+                    CurrentActionId: "act-0001",
+                    CurrentRelativePath: RelativeFilePath.Parse("a.bin"),
+                    Items:
+                    [
+                        new EndpointExecutionItemStatus(
+                            "act-0001",
+                            RelativeFilePath.Parse("a.bin"),
+                            EndpointExecutionStatus.Succeeded,
+                            Now.AddSeconds(1),
+                            StagedPayloadPath: request.Items[0].StagedPayloadPath,
+                            FinalDestinationPath: request.Items[0].FinalDestinationPath,
+                            ExpectedChecksum: request.Items[0].ExpectedChecksum,
+                            ActualChecksum: request.Items[0].ExpectedChecksum ?? "destination-hash",
+                            ChecksumAlgorithm: request.Items[0].ExpectedChecksumAlgorithm,
+                            FinalSizeBytes: request.Items[0].ExpectedSizeBytes)
+                    ]),
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    EndpointIdentity.Parse("firebird"),
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.OperationId.Value,
+                    EndpointExecutionStatus.Succeeded,
+                    Now,
+                    Now.AddSeconds(2),
+                    Items: request.Items.Select(item => new EndpointExecutionItemStatus(
+                        item.ActionId,
+                        item.RelativePath,
+                        EndpointExecutionStatus.Succeeded,
+                        Now.AddSeconds(2),
+                        StagedPayloadPath: item.StagedPayloadPath,
+                        FinalDestinationPath: item.FinalDestinationPath,
+                        ExpectedChecksum: item.ExpectedChecksum,
+                        ActualChecksum: item.ExpectedChecksum ?? "destination-hash",
+                        ChecksumAlgorithm: item.ExpectedChecksumAlgorithm,
+                        FinalSizeBytes: item.ExpectedSizeBytes)).ToArray())
+            ]
+        };
+        var executor = BuildExecutor(client);
+        var job = JobWith(
+            CopyAction("act-0001", "a.bin", first),
+            CopyAction("act-0002", "b.bin", second));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
+        Assert.All(states, state => Assert.Equal(ActionState.Finalized, state.State));
+        var transitions = Events(job)
+            .Select((ev, index) => new { ev.ActionId, ev.ToState, Index = index })
+            .ToArray();
+        var finalized = Assert.Single(transitions, ev =>
+            ev.ActionId == "act-0001" &&
+            ev.ToState == ActionState.Finalized);
+        Assert.DoesNotContain(transitions, ev =>
+            ev.ActionId == "act-0001" &&
+            ev.ToState == ActionState.DestinationVerifying &&
+            ev.Index > finalized.Index);
     }
 
     [Fact]

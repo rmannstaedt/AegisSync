@@ -878,6 +878,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         var action = CurrentAction(actionsById, status);
         if (action is null)
             return;
+        if (resultEmittedActionIds.Contains(action.ActionId))
+            return;
 
         var from = observedActionIds.Add(action.ActionId)
             ? ActionState.Approved
@@ -959,6 +961,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
 
         var action = CurrentAction(actionsById, status);
         if (action is null)
+            return;
+        if (resultEmittedActionIds.Contains(action.ActionId))
             return;
 
         var from = observedActionIds.Add(action.ActionId)
