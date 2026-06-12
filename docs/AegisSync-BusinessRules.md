@@ -47,6 +47,17 @@ Filesize-only compare is not an accepted compare mode.
 
 Checksum compare uses content hashes.
 
+### BR-COMPARE-004 - Fast preparation is metadata-only
+
+Fast preparation uses metadata only. It must not hash file contents during preparation.
+
+### BR-COMPARE-005 - Checksum preparation hashes only decision-relevant counterparts
+
+Checksum preparation hashes same-size counterpart files when the hash can change the generated
+plan. Missing counterparts and size-different counterparts are already known mismatches and must
+not be hashed during preparation merely to prove that they differ. Same-size counterpart files are
+hashed even when only modified timestamp differs.
+
 ### BR-VERIFY-001 - Verification is separate from compare
 
 Compare decides what appears different. Verification proves copied or existing content.
@@ -60,6 +71,14 @@ Default verification covers modified and new files.
 Run with deep verify is explicit and prepares every enabled folder pair with checksum compare for
 the current run only. It uses the normal plan review and execution gates before any repair actions
 can mutate a destination.
+
+### BR-VERIFY-004 - Copied payloads require source and destination proof
+
+Every copied file requires source-side checksum proof and destination-local staged-payload checksum
+verification. Source-side checksum proof is produced exactly once for the copied payload: execution
+reuses an approved preparation checksum when one exists for that source file, otherwise the source
+endpoint hashes while staging. The destination endpoint always verifies the staged payload locally
+before finalization.
 
 ## Plan rules
 
@@ -159,6 +178,13 @@ Endpoint services execute approved local work; they do not choose sync policy.
 ### BR-SERVICE-005 - Automation obeys safety gates
 
 Automation must obey the same safety gates as interactive runs.
+
+### BR-SERVICE-006 - Endpoint execution batches are endpoint-owned
+
+The orchestrator submits approved work in endpoint action batches, such as the actions for a
+folder pair. Endpoints own local ordering and resource scheduling inside those approved batches.
+The orchestrator observes progress and reconciles terminal evidence; it must not micromanage copied
+files one at a time.
 
 ## Staging and finalization rules
 

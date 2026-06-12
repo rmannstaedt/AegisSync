@@ -184,3 +184,77 @@ Implications:
 - One preparation ETA should remain, but it should be based on the active preparation work model.
 - Step 1 must warn about skipped failed folder pairs before the user advances to Plan review.
 - Implemented in the run-preparation path on 2026-06-07.
+
+## ADR-013 - Checksum Preparation Hashes Only Plan-Relevant Counterparts
+
+Decision: Fast preparation is metadata-only. Checksum preparation and `Run with deep verify` hash
+same-size counterpart files where the hash can affect whether the generated plan contains a copy or
+no-op action. Missing counterparts and size-different counterparts are known mismatches and are not
+hashed during preparation merely to prove that they differ.
+
+Rationale: Hashing missing or size-different pairs cannot change the plan decision and wastes time,
+especially for large files. Same-size counterpart files can still match even when modified
+timestamps differ, so their hashes can affect the plan.
+
+Implications:
+
+- Destination-missing files in checksum roots skip preparation hashing and become copy actions.
+- Size-different counterpart files skip preparation hashing and become copy/overwrite actions.
+- Same-size counterpart files are hashed during checksum preparation, including files where only
+  modified timestamp differs.
+- Run with deep verify uses the same normal plan-review path with checksum compare temporarily
+  applied to every enabled folder pair.
+
+## ADR-014 - Copied Payload Source Proof Is Produced Exactly Once
+
+Decision: Every copied file requires source-side checksum proof and destination-local staged-payload
+verification. Source-side proof is produced exactly once for the copied payload: execution reuses an
+approved preparation checksum when one exists for that source file, otherwise the source endpoint
+hashes while staging. The destination endpoint always verifies the staged payload locally before
+finalization.
+
+Rationale: Source rehashing after checksum preparation provides no additional proof for the same
+approved source content and can be expensive. Destination-local verification is still required
+because copy completion alone is not proof.
+
+Implications:
+
+- Plans/actions must carry enough checksum evidence for execution to reuse approved source hashes.
+- Destination verification remains mandatory for copied payloads.
+- Source proof reuse must not weaken source-drift checks around approved preparation evidence.
+
+## ADR-015 - Endpoint Execution Batches Are Endpoint-Owned
+
+Decision: The orchestrator submits approved execution work in endpoint-owned batches, usually by
+folder pair. Endpoints own local ordering and resource scheduling within approved batches. The
+orchestrator observes progress and reconciles terminal evidence instead of submitting one file at a
+time.
+
+Rationale: Endpoints have the local disk/resource context and should be able to optimize work
+without the orchestrator micromanaging file order. This preserves the topology while improving
+throughput and responsiveness.
+
+Implications:
+
+- Orchestrator remains policy owner: plan generation, approval, safety gates, and terminal
+  reconciliation stay orchestrator-side.
+- Endpoint progress/result artifacts need item-level state so the UI can show what the endpoint is
+  currently processing.
+- Future endpoint scheduling changes should stay inside endpoint-owned execution boundaries.
+
+## ADR-016 - Review Plan Is The Primary Run Inspection Surface
+
+Decision: Normal sync execution stays on the retained Review plan surface before, during, and after
+submission. The planned Action column remains stable. The State column shows plan reasons before
+submission and execution state after submission.
+
+Rationale: Users need to see both what was planned and what happened without switching to a
+separate run details screen that loses plan context.
+
+Implications:
+
+- Per-action execution states should map onto retained plan rows.
+- Long copy/verify states may show State-cell progress bars; short operations should remain text
+  only.
+- Technical artifact commands belong behind secondary actions such as `More`, not in the primary
+  inspection path.

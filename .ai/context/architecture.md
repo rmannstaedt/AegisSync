@@ -33,8 +33,9 @@ Current implementation:
 - Windows volume identity is the preferred lane key when available. Drive roots, UNC/share roots,
   or normalized root keys are conservative fallbacks.
 - Selective checksum work is dispatched per folder pair after that pair's metadata import. Fast
-  compare uses metadata only; checksum compare asks endpoints to hash content where policy requires
-  it.
+  compare uses metadata only. Checksum compare asks endpoints to hash same-size counterpart files
+  where the hash can affect the plan; missing counterparts and size-different counterparts are
+  known mismatches and skip preparation hashing.
 - Failed folder pairs are returned as skipped pair results, omitted from generated review plans,
   and surfaced to the user on the Prepare screen before Plan review.
 - Metadata scanning and content hashing are separate progress concepts. Fast compare scans metadata
@@ -68,6 +69,10 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 Endpoint communication is file-based. The orchestrator is configured with an endpoint root map such
 as `firebird=<path>` and `aegis=<path>`. Each endpoint process has one local `--jobs <folder>` root.
 
+Approved sync execution is submitted as endpoint-owned batches, normally scoped to a folder pair.
+The orchestrator decides approved actions and safety gates; endpoints own local ordering, resource
+scheduling, and progress/result artifacts inside the batch.
+
 Endpoint-work roots contain:
 
 - `incoming/*.endpoint-work.json` request artifacts;
@@ -86,6 +91,8 @@ source, payload, or destination access.
 - Plans before actions.
 - UI controls; services execute.
 - Copy completion alone is not proof.
+- Source-side proof for a copied payload is produced exactly once: execution reuses an approved
+  preparation checksum when available, otherwise the source endpoint hashes while staging.
 - Destination-local checksum verification is required before finalization.
 - Source proof must detect source drift where endpoint-source work is used.
 - Destination preconditions are rechecked before finalization.

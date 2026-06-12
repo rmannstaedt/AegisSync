@@ -289,6 +289,17 @@ The Jobs page should provide `Review plan` for a selected normal run when retain
 are available. Review plan opens the live or retained execution state on top of the selected plan
 so the user can inspect which files and folders were selected, why, and what happened to each row.
 
+On the review plan grid, the `Action` column shows the planned action and must remain stable before,
+during, and after execution. The `State` column shows the plan reason before submission, then shows
+per-action execution state while a retained plan is running or after it has completed.
+
+For active copy and verify operations, the State cell may show an inline progress bar. Short
+operations should show only text such as `Copying` or `Verifying`. If the operation is estimated to
+last more than five seconds, the State cell should add a progress bar using the same cautious
+throughput/projection model as the rest of the UI, with sampling allowed from the first second. A
+row should expand only while its progress bar is visible and shrink back to normal once the active
+operation leaves the progress state.
+
 Technical artifact commands such as opening job artifact folders, opening report files/folders, and
 opening retained preparation task details should be grouped behind a secondary `More` menu. They
 are useful for diagnostics and audit, but should not compete with the primary run control and

@@ -83,7 +83,8 @@ Two-way sync shall require stored baseline state before it can generate conflict
 ### FR-010 - Compare modes
 
 Fast compare shall mean file size plus modified timestamp. Checksum compare shall compare content
-hashes. Filesize-only compare shall not be added.
+hashes only where those hashes can affect the generated plan. Filesize-only compare shall not be
+added.
 
 ### FR-011 - Verification modes
 
@@ -228,7 +229,8 @@ Destination payloads should stage on the same volume as the final destination.
 ### FR-043 - Source hash during transfer
 
 When source-side endpoint work reads a source file for transfer/proof, it shall compute source hash
-evidence where practical.
+evidence where practical. If an approved preparation checksum already exists for the copied source
+file, execution may reuse that checksum as source proof instead of hashing the source file again.
 
 ### FR-044 - Endpoint-work request protocol
 
@@ -239,6 +241,13 @@ is known. Endpoints shall process only valid signed requests addressed to their 
 
 Endpoint services shall verify staged payload checksums locally and recheck destination preconditions
 before finalization.
+
+### FR-045A - Endpoint-owned execution batches
+
+The orchestrator shall submit approved endpoint work in batches rather than as one-file
+micromanagement. Endpoint services shall own local ordering and resource scheduling inside an
+approved batch while the orchestrator remains responsible for policy, safety gates, progress
+aggregation, and terminal reconciliation.
 
 ### FR-046 - Failed staged files
 

@@ -39,18 +39,28 @@ local filesystem work. The orchestrator owns policy and coordination.
 
 ## Execution design
 
-The orchestrator turns approved actions into endpoint-work operations. It signs each endpoint-work
-request and writes it into the target endpoint-work root for the addressed endpoint id.
+The orchestrator turns approved actions into endpoint-work operations. It signs endpoint-work
+requests and writes them into the target endpoint-work root for the addressed endpoint id.
+
+Approved work is submitted in endpoint-owned batches, typically scoped to a folder pair. The
+orchestrator decides what work is approved and observes progress and terminal evidence. Endpoints
+decide the local order and resource scheduling inside an approved batch; the orchestrator does not
+drip-feed copy actions one file at a time.
 
 Endpoint services:
 
 - validate trust before local I/O;
 - optionally enforce restricted path roots;
-- calculate local hashes;
+- calculate local hashes when required;
 - verify staged payloads;
 - recheck destination preconditions;
 - finalize only after verification succeeds;
 - write terminal results.
+
+Copied payloads always require content proof. If checksum preparation already produced an approved
+source checksum for the file being copied, execution reuses that checksum as the source proof and
+copies without rehashing the source. Otherwise the source endpoint hashes while staging. The
+destination endpoint always hashes the staged payload locally before finalization.
 
 The orchestrator reconciles those terminal results into job/action state and reports.
 
@@ -67,10 +77,14 @@ Preparation work is endpoint-local where possible:
 The orchestrator aggregates progress and produces the reviewable plan. The UI displays progress and
 results but does not perform preparation I/O.
 
-Fast compare means metadata comparison: relative path, file size, and modified timestamp. It should
-not require endpoint-local content hashing unless an explicit per-file checksum comparison override
-requires it. Checksum compare and deep verification read file contents endpoint-locally to compute
-hashes.
+Fast compare means metadata comparison: relative path, file size, and modified timestamp. It does
+not hash file contents during preparation.
+
+Checksum compare and `Run with deep verify` use endpoint-local content hashes only where the hash
+can change the generated plan: same-size counterpart files are hashed, including files where only
+modified timestamp differs. Missing counterparts and size-different counterparts are known
+mismatches, so preparation skips their content hashes and leaves proof hashing to execution if the
+operator approves a copy action.
 
 Preparation uses a pair-level pipeline. Each endpoint schedules local preparation work by volume:
 same endpoint-local volume work is serialized, independent endpoint-local volumes may run

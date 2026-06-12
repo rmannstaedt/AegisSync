@@ -75,7 +75,10 @@ Current run preparation is orchestrator-coordinated and endpoint-executed:
   hash work for checksum compare where required;
 - completed Fast pairs can advance to plan assembly while unrelated slow pairs are still scanning;
 - Fast compare uses relative path, file size, and modified timestamp metadata;
-- checksum compare uses endpoint-local content hashes only where policy requires them.
+- checksum compare uses endpoint-local content hashes only where policy requires them: same-size
+  counterpart files are hashed because the hash can change the plan, while missing counterparts
+  and size-different counterparts are already known mismatches and are not hashed during
+  preparation merely to confirm that they differ.
 
 Preparation failures are pair-scoped when possible. A failed folder pair is returned as
 `SkippedFailed`, omitted from generated review plans, and therefore has no submitted job actions.
@@ -113,13 +116,15 @@ Presentation owns ViewModels. Executable projects wire dependencies.
 ## Endpoint-work lifecycle
 
 1. Orchestrator validates an approved plan and creates durable job/action state.
-2. Orchestrator selects endpoint roots by endpoint id.
-3. Orchestrator writes a signed request to `<endpoint-root>\incoming\<operationId>.endpoint-work.json`.
+2. Orchestrator groups approved actions into endpoint-owned work batches, usually by folder pair,
+   and selects endpoint roots by endpoint id.
+3. Orchestrator writes signed requests to `<endpoint-root>\incoming\<operationId>.endpoint-work.json`.
 4. Endpoint validates the request schema, signature, endpoint id, operation shape, and path policy.
 5. Endpoint claims the request into `working`.
-6. Endpoint writes progress to `working\<operationId>.endpoint-progress.json`.
+6. Endpoint writes batch and item progress to `working\<operationId>.endpoint-progress.json`.
 7. Endpoint performs local work:
-   - source proof and metadata/hash evidence for source-side work;
+   - source proof and metadata/hash evidence for source-side work, reusing approved preparation
+     checksums where available and hashing while staging otherwise;
    - staged payload verification, destination precondition recheck, and finalization for
      destination-side work.
 8. Endpoint publishes one terminal artifact:

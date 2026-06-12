@@ -1,6 +1,6 @@
 # AegisSync Progress Context
 
-Current date: 2026-06-07
+Current date: 2026-06-12
 
 ## Current state
 
@@ -14,15 +14,16 @@ Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 
 Implemented for the current product surface:
 
-- core scan, compare, plan, local execute, report, and deep verification CLI flows;
+- core scan, compare, plan, local execute, report, and diagnostic CLI flows;
 - WPF control surface for profiles, folder pairs, preparation tasks, combined plan review, run
-  approval, progress/status, reports, and setup cleanup;
+  approval, live retained-plan execution state, reports, and setup cleanup;
 - console-runnable service host with `orchestrator` and `endpoint` roles;
 - endpoint-id-rooted file-based endpoint-work protocol;
 - signed trusted-orchestrator endpoint-work requests;
 - endpoint-local file stats, enumeration, hashing, source proof, destination verification, and
   finalization;
-- endpoint-work progress, completed result, failed result, and failed payload artifacts;
+- endpoint-work progress, completed result, failed result, failed payload, and item-result
+  artifacts;
 - orchestrator durable job state, recovery, reconciliation, progress aggregation, reports, and
   failed-submission handling;
 - destination-space proof before copy-action execution;
@@ -31,93 +32,59 @@ Implemented for the current product surface:
 - Visual Studio launch profiles for Orchestrator plus a local endpoint-pair helper that hosts both
   Endpoint.Firebird and Endpoint.Aegis in one endpoint console.
 
-## Recent cleanup progress
+## Recent implementation progress
 
-The active topology cleanup removed transitional compatibility surfaces:
-
-- only `orchestrator` and `endpoint` service roles remain;
-- WPF uses `--orchestrator-url`;
-- CLI exposes current helper commands only;
-- endpoint services process endpoint-work artifacts only;
-- service startup uses endpoint root maps such as `firebird=<path>` and `aegis=<path>`;
-- orchestration, recovery, status, setup cleanup, and tests use Orchestrator/Endpoint terminology.
-
-## Recent version/documentation progress
-
-- Application package, assembly, file, and informational versions were updated to `0.8 beta`.
-- Presentation test fixtures that surface orchestrator health versions now use `0.8 beta`.
-- Root README and project guide now document the current application version.
-- `.ai/context/HANDOFF.md` was refreshed after the topology cleanup plan was completed.
-
-## Recent UI and preparation progress
-
-- Step 1 and Step 2 labels were simplified:
-  - `Prepare run`;
-  - `Build plan`;
-  - `Review: <job name>`.
-- Step 1 rolling average preparation speed now starts after 5 seconds and grows toward a rolling
-  60-second window. The UI suppresses ETA once endpoint preparation has completed and only plan
-  assembly remains.
+- The endpoint preparation pipeline plan is complete and archived under
+  `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
+- Active implementation plans: none.
 - Endpoint preparation now runs as a folder-pair/root-granular pipeline:
   - endpoints schedule scan/hash work through endpoint-owned volume lanes;
   - metadata enumeration uses a distinct priority lane and does not wait behind content hashing for
     the same endpoint-local volume;
-  - heavier content-hash, transfer, and verification work remains bounded through endpoint I/O lanes;
-  - Fast pairs can advance after metadata manifests are imported;
-  - Checksum pairs dispatch targeted endpoint-local hash work only where policy requires it;
+  - heavier content-hash, transfer, and verification work remains bounded through endpoint I/O
+    lanes;
+  - Fast pairs advance from metadata only;
+  - Checksum pairs hash only same-size counterpart files where hash can affect the plan;
   - failed pairs are returned as skipped pair results, omitted from generated review plans, and
     shown on the Prepare screen before Plan review.
-- Step 1 preparation progress now separates metadata scanning from content hashing. It avoids the
-  `Read:` label for metadata enumeration and uses one ETA based on the active preparation work
-  exposed by the service. During checksum preparation, the determinate progress bar is based on
-  content-hash work once hash work is known; metadata-represented bytes remain visible in the text
-  summary but are not counted as completed hash progress. For one-way checksum pairs, the
-  authoritative side's discovered metadata contributes the expected hash-work lower bound, so the
-  first ready checksum pair is not presented as the final hash total. Receiving-side content is
-  hashed only when metadata matches and a content-hash comparison is needed.
-- Metadata-only endpoint preparation progress is throttled and does not write per-file hash activity
-  rows. Final manifest totals remain durable and are still published when enumeration completes.
-- Review-plan UI polish improved folder rows, reason labels, selected-row/detail behavior, folder
-  context, bulk include/skip controls, and metadata/hash detail display.
-- Normal sync execution now stays on the retained Review plan surface. The planned `Action` column
-  remains stable before/during/after execution, and the former `Reason` column is now `State`,
-  showing the compare reason before submission and per-file execution state once events arrive.
-- `Run with deep verify` now uses the normal run preparation and plan-review flow with every
-  enabled folder pair overridden to checksum compare for that preparation only. The saved job
-  definition is not mutated by the override.
-- Legacy deep-verification task/report artifacts may still be inspected when present, but they are
-  no longer the primary user path for starting a deep verification from the Jobs or Profiles pages.
+- Preparation progress separates metadata scanning from content hashing. Metadata-represented bytes
+  are shown separately from hashed-content bytes so progress bars do not treat discovered metadata
+  as completed content hashing.
+- Normal sync execution now submits endpoint-owned action batches instead of micromanaging one file
+  at a time. Endpoints report item-level progress/results so the orchestrator and UI can show
+  per-file execution state.
+- Copied payload proof hashing now distinguishes preparation compare evidence from execution proof:
+  source-side proof is produced exactly once for a copied payload, reusing an approved preparation
+  checksum when available and hashing while staging otherwise. Destination staged-payload
+  verification remains mandatory before finalization.
+- `Run with deep verify` now uses the normal run preparation and plan-review flow with every enabled
+  folder pair temporarily overridden to checksum compare. The saved job definition is not mutated.
+- Normal sync execution stays on the retained Review plan surface. The planned `Action` column stays
+  stable; the `State` column shows review reasons before submission and execution state after
+  submission.
+- Review plan State cells can show inline progress bars for longer copy/verify operations. Short
+  operations remain text-only; rows expand only while a progress bar is visible and shrink back when
+  the active operation leaves that progress state.
+- The Jobs page still has a summary/details pane for selected runs and technical diagnostics, but
+  Review plan is the primary normal-run inspection surface.
+- Orchestrator HTTP event polling now treats request cancellation during shutdown/client disconnect
+  as a client-closed response instead of surfacing a developer exception.
 
-## Active implementation plan
+## Recent documentation progress
 
-There are no active implementation plans at this time.
-
-Recently completed plan:
-
-- `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
-
-Current plan status:
-
-Implementation stages 1-6 are complete and the plan has been archived under `completed/`.
-
-Implemented from the plan:
-
-- endpoint-owned per-volume preparation scheduling;
-- Windows volume identity as the preferred lane key with conservative fallbacks;
-- root/folder-pair granular metadata operations;
-- pair-level orchestrator pipelining;
-- skipped failed-pair reporting before Plan review;
-- separate metadata-scan and content-hash progress metrics;
-- Step 1 terminology that avoids calling metadata enumeration `Read`;
-- a single preparation ETA based on active preparation lanes exposed by the service.
+- Business rules now record selective checksum preparation, execution proof hashing, and
+  endpoint-owned execution batches.
+- Design, requirements, architecture, UI behavior, standards, decisions, progress, and handoff
+  context were refreshed to match the implementation contract above.
 
 ## Known future work
 
-- bounded concurrent endpoint-coordinated execution;
 - delete, quarantine, rename-incoming, and other non-copy action phases;
 - two-way sync with baseline state and conflict handling;
 - Windows service installation/operator documentation;
-- broader performance history and dashboarding beyond the current progress display.
+- broader performance history and dashboarding beyond the current progress display;
+- possible naming cleanup so the Jobs summary/details pane is not confused with the old separate
+  Run details screen.
 
 ## Verification expectations
 
@@ -142,3 +109,8 @@ $env:AEGISSYNC_RUN_UI_TESTS = "1"
 dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
 Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
 ```
+
+Recent source verification before this documentation-only pass included Application,
+Infrastructure, WPF, and Service test coverage plus solution builds. A full service test run using
+a temporary output directory had known characterization-test failures tied to output-location
+repository-file lookup; service tests excluding those characterization cases passed.

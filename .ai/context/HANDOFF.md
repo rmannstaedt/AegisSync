@@ -2,16 +2,18 @@
 
 ## Current Objective
 
-AegisSync has completed implementation stages 1-6 of the endpoint preparation pipeline plan:
+The endpoint preparation pipeline plan is complete and archived:
 
 `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 
-Post-completion user testing found progress and scheduling regressions. The current implementation
-has been corrected so metadata progress without explicit totals stays partial, and metadata-only
-endpoint preparation uses a distinct priority lane that does not wait behind same-volume content
-hashing.
+There are currently no active implementation plans under `.ai/implementation-plans/active/`.
 
 Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
+
+The current handoff focus is post-implementation stabilization: keep documentation and agent
+context aligned with the completed preparation pipeline, endpoint-owned execution batches,
+selective checksum preparation, retained Review plan execution state, and recent shutdown
+cancellation handling.
 
 ## Architecture State
 
@@ -25,16 +27,22 @@ Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 - Optional restricted-path policy remains endpoint-local and fail-closed.
 - Destination finalization requires destination-local checksum verification and destination
   precondition recheck.
-- Run preparation is now folder-pair/root granular. Endpoints schedule scan/hash work through
+- Run preparation is folder-pair/root granular. Endpoints schedule scan/hash work through
   endpoint-owned volume lanes. Metadata enumeration uses a distinct priority lane and does not wait
-  behind content hashing for the same endpoint-local volume; heavier content-hash, transfer, and
-  verification work remains bounded through endpoint I/O lanes.
-- Windows volume identity is the preferred lane key when available; drive root, UNC/share root, or
-  a conservative normalized root key are fallbacks.
-- The orchestrator owns preparation policy: which roots to scan, when pairs are ready, which
-  targeted hashes are required, skipped-pair reporting, and final plan assembly.
-- Step 1 preparation progress distinguishes metadata scanning from content hashing and avoids
-  `Read` for metadata enumeration.
+  behind content hashing for the same endpoint-local volume.
+- Fast preparation is metadata-only.
+- Checksum preparation and `Run with deep verify` hash same-size counterpart files where hash can
+  affect the plan. Missing counterparts and size-different counterparts are known mismatches and
+  skip preparation hashing.
+- Approved sync execution is submitted as endpoint-owned action batches, normally by folder pair.
+  Endpoints own local ordering/resource scheduling; the orchestrator observes progress and
+  reconciles terminal evidence.
+- Copied payloads require source-side proof and destination-local staged-payload verification.
+  Source-side proof is produced exactly once: execution reuses an approved preparation checksum
+  when available, otherwise the source endpoint hashes while staging.
+- Normal sync execution stays on the retained Review plan surface. The planned `Action` column
+  remains stable; the `State` column shows plan reasons before submission and execution state after
+  submission.
 
 ## Recent Completed Work
 
@@ -44,16 +52,19 @@ Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 - Endpoint role runs endpoint-work processing and recovery only.
 - Setup cleanup and reports describe endpoint-work artifacts.
 - Application version metadata and presentation test health fixtures were updated to `0.8 beta`.
-- Recent WPF polish simplified Step 1/Step 2 labels, improved plan-review row/detail behavior, and
-  moved deep verification into an endpoint-local, Step 3-style details surface.
-- Endpoint preparation pipeline stages 1-5 were implemented:
-  - explicit metadata-scan/content-hash progress contract;
-  - endpoint-owned per-volume preparation scheduling;
-  - root-granular endpoint preparation requests;
-  - pair-level orchestrator preparation pipelining;
-  - skipped failed-pair results that are shown before Plan review and omitted from submitted
-    actions;
-  - Step 1 wording and ETA projection that no longer labels metadata enumeration as `Read`.
+- Endpoint preparation pipeline stages 1-6 were implemented and archived.
+- Preparation progress distinguishes metadata scanning from content hashing and warns about skipped
+  failed folder pairs before Plan review.
+- `Run with deep verify` now prepares a normal reviewed plan with checksum compare temporarily
+  applied to every enabled folder pair.
+- Endpoint-coordinated execution now uses endpoint-owned batches and item-level progress/result
+  reporting.
+- The retained Review plan is the primary normal-run inspection surface, with stable planned
+  actions and live/retained execution state.
+- Review plan State cells can show progress bars for long copy/verify operations and shrink back
+  when the active progress state ends.
+- Orchestrator event polling cancellation during UI shutdown/client disconnect no longer surfaces
+  as a developer exception.
 
 ## Important Files
 
@@ -63,6 +74,7 @@ Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 - `docs/AegisSync-Design.md`
 - `docs/AegisSync-Requirements.md`
 - `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-BusinessRules.md`
 - `docs/AegisSync-UIBehaviour.md`
 - `.ai/context/architecture.md`
 - `.ai/context/decisions.md`
@@ -70,58 +82,57 @@ Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
 - `.ai/standards/service-and-job-design.md`
 - `.ai/standards/ui-mechanics.md`
 - `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
-- `src/AegisSync.Application/Services/EndpointVolumeWorkScheduler.cs`
-- `src/AegisSync.Application/Services/EndpointWorkRunner.cs`
+- `src/AegisSync.Application/Services/EndpointCoordinatedStagedExecutor.cs`
 - `src/AegisSync.Application/Services/EndpointWorkService.cs`
-- `src/AegisSync.Application/Services/RunPreparationDirector.cs`
-- `src/AegisSync.Application/Services/WizardTaskService.cs`
-- `src/AegisSync.Infrastructure/FileSystem/WindowsVolumeIdentityResolver.cs`
-- `src/AegisSync.Infrastructure/Endpoint/FileEndpointRunPreparationWorker.cs`
-- `src/AegisSync.Presentation/ViewModels/NewJobWizardViewModel.cs`
+- `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+- `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+- `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+- `src/AegisSync.Presentation/ViewModels/JobsViewModel.cs`
 - `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
-- `tests/AegisSync.Application.Tests/Services/EndpointVolumeWorkSchedulerTests.cs`
-- `tests/AegisSync.Application.Tests/Services/RunPreparationDirectorTests.cs`
-- `tests/AegisSync.Presentation.Tests/NewJobWizardViewModelTests.cs`
-- `tests/AegisSync.Presentation.Tests/WizardStepViewModelsTests.cs`
-- `tests/AegisSync.Presentation.Wpf.Tests/RunPreparationViewModelSmokeTests.cs`
-- `tests/AegisSync.Service.Tests/OrchestratorEngineHttpContractTests.cs`
+- `src/AegisSync.Presentation.Wpf/Views/JobsView.xaml`
+- `src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml`
+- `src/AegisSync.Service/Http/OrchestratorHttpEndpoints.cs`
+- `tests/AegisSync.Application.Tests/Services/EndpointCoordinatedStagedExecutorTests.cs`
+- `tests/AegisSync.Infrastructure.Tests/Endpoint/FileEndpointExecutionWorkClientTests.cs`
+- `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
+- `tests/AegisSync.Presentation.Wpf.Tests/PlanReviewStateProgressRowTests.cs`
+- `tests/AegisSync.Service.Tests/OrchestratorHttpCancellationTests.cs`
 
 ## Verification Already Performed
 
-For Stage 6:
+Recent verification before this documentation-only handoff included:
 
-- `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6Application\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
-  passed: 335 passed, 0 skipped.
-- `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6Infrastructure\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
-  passed: 129 passed, 1 skipped.
-- `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6Presentation\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
-  passed: 242 passed, 0 skipped.
-- `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj --no-restore -p:OutDir="D:\Visual Studio\AegisSync\.tmp\AegisSyncStage6Service\" -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
-  passed: 52 passed, 0 skipped.
-- Opt-in WPF smoke initially had one transient timeout in the full suite after job submission, then
-  the isolated failing test passed and the full suite rerun passed: 8 passed, 0 skipped.
-- `dotnet build AegisSync.slnx --no-restore -p:OutDir=C:\Tmp\AegisSyncBuild\ -p:UseSharedCompilation=false -m:1 -nodeReuse:false`
-  passed with 0 warnings and 0 errors.
+- Application test project passing.
+- Infrastructure test project passing with the known skipped test.
+- Opt-in WPF tests passing.
+- Focused service cancellation test passing.
+- Service tests passing when excluding known output-location characterization failures.
+- Solution build passing with a temporary output directory.
+
+Documentation-only refresh after those source changes used consistency searches and `git diff --check`;
+no build was required for the documentation edits themselves.
 
 ## Known Risks / Gaps
 
-- The WPF smoke suite had one transient timeout waiting for a submitted job to reach `Completed`;
-  it passed on immediate isolated and full reruns. Treat this as a UI smoke stability caveat, not a
-  known product regression.
-- The Step 1 ETA uses endpoint preparation lanes exposed by current DTOs. A future UI that needs
-  raw volume-lane display would require additional service telemetry.
-- Bounded concurrent endpoint-coordinated execution remains future work.
+- The Jobs page still contains a summary/details pane for selected runs. The old separate Run
+  details inspection path should not be reintroduced as the primary workflow; Review plan is the
+  normal-run inspection surface.
+- Full service tests using a temporary output directory can fail characterization tests that expect
+  repository-relative files next to normal build output. Treat this as a test-harness/output-location
+  caveat unless reproduced in normal output.
 - Delete/quarantine/rename action phases remain future work.
 - Two-way sync with baseline state remains future work.
+- Windows service installation/operator documentation remains future work.
+- Restart running app/service processes after code changes before judging UI behavior; several
+  issues during testing were stale-binary observations.
 
 ## Recommended Next Steps
 
-1. Finish Stage 6 by updating the active plan's runner completion block and final user test
-   instructions.
-2. Run documentation consistency checks and `git diff --check`.
-3. Ask Ruben to approve moving the active plan to `completed/`.
-4. After approval, move the plan from `active/` to `completed/` and update solution/documentation
-   bookkeeping if needed.
+1. Continue user testing around retained Review plan execution state and endpoint batch progress.
+2. Decide whether to rename or visually de-emphasize the Jobs summary/details pane to avoid
+   confusion with the removed separate Run details workflow.
+3. Run a focused code review before committing the accumulated implementation work.
+4. When ready, run the standard build/test set and prepare a commit or PR.
 
 ## Pitfalls
 
@@ -130,3 +141,5 @@ For Stage 6:
 - Do not let endpoints decide sync policy.
 - Do not mark endpoint success without terminal endpoint-work result evidence.
 - Do not call metadata enumeration `Read` in user-facing Step 1 wording.
+- Do not rehash copied source files during execution when an approved preparation checksum already
+  exists for the copied source payload.

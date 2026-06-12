@@ -68,7 +68,11 @@ preflight -> compare -> plan review -> sync execution -> endpoint verification -
 - Destructive operations require explicit planned actions and approval.
 - Suspicious batches are blocked or escalated before execution.
 - Fast compare means file size plus modified timestamp.
-- Checksum compare and deep verification use content hashes.
+- Checksum compare and `Run with deep verify` use content hashes only where they can affect the
+  generated plan: same-size counterparts are hashed, while missing or size-different counterparts
+  are already known mismatches.
+- Copied payloads still require source proof and destination-local staged-payload checksum
+  verification before finalization.
 - Destination finalization requires destination-local checksum verification.
 - Destination preconditions are rechecked before finalization.
 - Endpoint work must be signed by the trusted orchestrator and match the local endpoint id.

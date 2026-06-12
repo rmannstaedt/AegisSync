@@ -13,6 +13,9 @@ restricted-path policy, suspicious-batch guards, or resumability.
 - Endpoint services own trusted-orchestrator authorization, optional restricted-path enforcement,
   local file stats, enumeration, hashing, staged payload verification, source proof,
   finalization, failed payload handling, and result artifacts.
+- Endpoint services own local ordering and resource scheduling inside approved endpoint work
+  batches. The orchestrator chooses the policy and approved actions; endpoints decide how to chew
+  through approved local work.
 - Orchestrator owns suspicious-batch detection because planning, approval, submission, and
   automation policy are orchestrator-side responsibilities.
 - Public service roles are `orchestrator` and `endpoint`.
@@ -68,6 +71,9 @@ unreadable claims should move to `failed-submissions/<timestamp-safe-id>/` with 
 - Endpoint verifies staged payloads locally.
 - Finalization requires checksum match.
 - Destination preconditions must be revalidated before finalization.
+- Source-side proof for a copied file should be produced exactly once. If checksum preparation
+  already produced an approved source checksum for that action, execution should reuse it; otherwise
+  the source endpoint hashes while staging.
 - Existing destination files are replaced/quarantined only according to approved plan policy.
 - Failures write durable failure metadata.
 - Deletes, overwrites, replacements, and quarantine moves must be explicit approved plan actions.
