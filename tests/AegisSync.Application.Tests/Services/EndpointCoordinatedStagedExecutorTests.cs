@@ -132,6 +132,86 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_SourceBatchProgressPublishesCompletedItemsBeforeTerminalBatch()
+    {
+        var first = "first-file"u8.ToArray();
+        var second = "second-file"u8.ToArray();
+        var client = new RecordingEndpointExecutionWorkClient
+        {
+            SourceBatchStatusSequenceFactory = request =>
+            [
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.OperationId.Value,
+                    EndpointExecutionStatus.SourceProving,
+                    Now,
+                    Now.AddSeconds(1),
+                    BytesProcessed: 4,
+                    TotalBytesExpected: second.LongLength,
+                    CurrentActionId: "act-0002",
+                    CurrentRelativePath: RelativeFilePath.Parse("b.bin"),
+                    Items:
+                    [
+                        new EndpointExecutionItemStatus(
+                            "act-0001",
+                            RelativeFilePath.Parse("a.bin"),
+                            EndpointExecutionStatus.Succeeded,
+                            Now.AddSeconds(1),
+                            StagedPayloadPath: request.Items[0].DestinationStagedPayloadPath,
+                            FinalDestinationPath: request.Items[0].FinalDestinationPath,
+                            ExpectedChecksum: request.Items[0].PlanProof.ExpectedChecksum,
+                            ActualChecksum: request.Items[0].PlanProof.ExpectedChecksum ?? "source-hash",
+                            ChecksumAlgorithm: request.Items[0].PlanProof.ExpectedChecksumAlgorithm,
+                            FinalSizeBytes: request.Items[0].PlanProof.ExpectedSizeBytes)
+                    ]),
+                new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.OperationId.Value,
+                    EndpointExecutionStatus.Succeeded,
+                    Now,
+                    Now.AddSeconds(2),
+                    Items: request.Items.Select(item => new EndpointExecutionItemStatus(
+                        item.ActionId,
+                        item.RelativePath,
+                        EndpointExecutionStatus.Succeeded,
+                        Now.AddSeconds(2),
+                        StagedPayloadPath: item.DestinationStagedPayloadPath,
+                        FinalDestinationPath: item.FinalDestinationPath,
+                        ExpectedChecksum: item.PlanProof.ExpectedChecksum,
+                        ActualChecksum: item.PlanProof.ExpectedChecksum ?? "source-hash",
+                        ChecksumAlgorithm: item.PlanProof.ExpectedChecksumAlgorithm,
+                        FinalSizeBytes: item.PlanProof.ExpectedSizeBytes)).ToArray())
+            ]
+        };
+        var executor = BuildExecutor(client);
+        var job = JobWith(
+            CopyAction("act-0001", "a.bin", first),
+            CopyAction("act-0002", "b.bin", second));
+
+        await ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+            job,
+            EndpointJobs,
+            DispatchProof());
+
+        var transitions = Events(job)
+            .Select((ev, index) => new { ev.ActionId, ev.ToState, Index = index })
+            .ToArray();
+        var firstCopied = Assert.Single(transitions, ev =>
+            ev.ActionId == "act-0001" &&
+            ev.ToState == ActionState.CopiedToStaging);
+        var secondCopying = Assert.Single(transitions, ev =>
+            ev.ActionId == "act-0002" &&
+            ev.ToState == ActionState.CopyingToStaging);
+        Assert.True(firstCopied.Index < secondCopying.Index);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_SourceBatchCanReusePreflightChecksumForDestinationProof()
     {
         var bytes = "prehashed"u8.ToArray();

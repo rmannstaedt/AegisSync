@@ -59,6 +59,21 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
             FilesProcessed = 8,
             BytesProcessed = 4096,
             TotalBytesExpected = 8192,
+            Items =
+            [
+                new EndpointWorkResultItem
+                {
+                    ActionId = "act-0001",
+                    RelativePath = "a.bin",
+                    Status = EndpointOperationStatus.Succeeded,
+                    StagedPayloadPath = @"E:\.aegissync\incoming\a.bin",
+                    DestinationPath = @"E:\Right\a.bin",
+                    ExpectedChecksum = "expected-item-hash",
+                    ActualChecksum = "actual-item-hash",
+                    ChecksumAlgorithm = "SHA-256",
+                    FinalSizeBytes = 4096
+                }
+            ],
             UpdatedAt = Now
         };
         var result = new EndpointWorkResult
@@ -86,6 +101,11 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Assert.Equal(3, readProgress.SequenceNumber);
         Assert.Equal(EndpointOperationStatus.Running, readProgress.Status);
         Assert.Equal(8192, readProgress.TotalBytesExpected);
+        Assert.NotNull(readProgress.Items);
+        var progressItem = Assert.Single(readProgress.Items);
+        Assert.Equal("act-0001", progressItem.ActionId);
+        Assert.Equal("actual-item-hash", progressItem.ActualChecksum);
+        Assert.Equal(4096, progressItem.FinalSizeBytes);
         Assert.Equal(EndpointOperationStatus.Succeeded, readResult.Status);
         Assert.Equal(20, readResult.FileCount);
         Assert.Equal("expected-hash", readResult.ExpectedChecksum);

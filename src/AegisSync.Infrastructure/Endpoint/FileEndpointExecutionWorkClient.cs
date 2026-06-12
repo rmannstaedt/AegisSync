@@ -364,6 +364,15 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             _ => EndpointExecutionStatus.Failed
         };
 
+        var items = progress.Items?
+            .Select(item => MapResultItem(
+                operation,
+                progress.UpdatedAt,
+                fallbackFailureKind: null,
+                fallbackMessage: progress.Message,
+                item))
+            .ToArray();
+
         return new EndpointExecutionStatusSnapshot(
             operation.OperationId,
             operation.SourceEndpointId,
@@ -383,7 +392,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             CurrentActionId: progress.CurrentActionId,
             CurrentRelativePath: string.IsNullOrWhiteSpace(progress.CurrentPath)
                 ? null
-                : RelativeFilePath.Parse(progress.CurrentPath));
+                : RelativeFilePath.Parse(progress.CurrentPath),
+            Items: items);
     }
 
     private static bool MatchesOperation(
@@ -475,7 +485,12 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 result.FailureKind ?? EndpointFailureKind.EndpointReturnedError,
                 result.Message ?? status.ToString());
         var items = result.Items?
-            .Select(item => MapResultItem(operation, result, item))
+            .Select(item => MapResultItem(
+                operation,
+                result.CompletedAt,
+                result.FailureKind,
+                result.Message,
+                item))
             .ToArray();
 
         return new EndpointExecutionStatusSnapshot(
@@ -501,7 +516,9 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
 
     private static EndpointExecutionItemStatus MapResultItem(
         OperationRecord operation,
-        EndpointWorkResult result,
+        DateTimeOffset updatedAt,
+        EndpointFailureKind? fallbackFailureKind,
+        string? fallbackMessage,
         EndpointWorkResultItem item)
     {
         var status = item.Status switch
@@ -517,14 +534,14 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         var failure = status == EndpointExecutionStatus.Succeeded
             ? null
             : new EndpointFailureClassification(
-                item.FailureKind ?? result.FailureKind ?? EndpointFailureKind.EndpointReturnedError,
-                item.Message ?? result.Message ?? status.ToString());
+                item.FailureKind ?? fallbackFailureKind ?? EndpointFailureKind.EndpointReturnedError,
+                item.Message ?? fallbackMessage ?? status.ToString());
 
         return new EndpointExecutionItemStatus(
             item.ActionId,
             RelativeFilePath.Parse(item.RelativePath),
             status,
-            result.CompletedAt,
+            updatedAt,
             failure,
             item.StagedPayloadPath,
             item.DestinationPath,

@@ -315,44 +315,7 @@ public static class OrchestratorHttpEndpoints
                 ]));
         });
 
-        app.MapGet("/jobs/{runId}/events", async (
-            string runId, int? since, IJobStore jobStore, CancellationToken ct) =>
-        {
-            JobHandle job;
-            try { job = await jobStore.LoadJobAsync(runId, ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                return Results.StatusCode(ClientClosedRequestStatusCode);
-            }
-            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
-
-            var skip = since.GetValueOrDefault(0);
-            var pathByActionId = job.Plan.Actions.ToDictionary(
-                action => action.ActionId,
-                action => action.RelativePath.Value,
-                StringComparer.Ordinal);
-            var events = new List<ActionEventDto>();
-            var idx = 0;
-            await foreach (var ev in job.EventLog.ReadAllAsync(ct))
-            {
-                if (idx >= skip)
-                {
-                    var progress = ReadActionProgress(ev);
-                    events.Add(new ActionEventDto(
-                        Index: idx,
-                        ActionId: ev.ActionId,
-                        Timestamp: ev.Timestamp,
-                        FromState: ev.FromState,
-                        ToState: ev.ToState,
-                        Message: ev.Message,
-                        RelativePath: pathByActionId.GetValueOrDefault(ev.ActionId),
-                        BytesProcessed: progress.BytesProcessed,
-                        TotalBytes: progress.TotalBytes));
-                }
-                idx++;
-            }
-            return Results.Ok(events);
-        });
+        app.MapGet("/jobs/{runId}/events", GetJobEventsAsync);
 
         app.MapGet("/jobs/{runId}/report", async (
             string runId, IJobStore jobStore, CancellationToken ct) =>
@@ -708,6 +671,55 @@ public static class OrchestratorHttpEndpoints
             outcome,
             targetRunIds.All(pause.IsPaused),
             targetRunIds.Any(pause.IsCancelRequested)));
+    }
+
+    internal static async Task<IResult> GetJobEventsAsync(
+        string runId,
+        int? since,
+        IJobStore jobStore,
+        CancellationToken ct)
+    {
+        JobHandle job;
+        try { job = await jobStore.LoadJobAsync(runId, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return Results.StatusCode(ClientClosedRequestStatusCode);
+        }
+        catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+
+        try
+        {
+            var skip = since.GetValueOrDefault(0);
+            var pathByActionId = job.Plan.Actions.ToDictionary(
+                action => action.ActionId,
+                action => action.RelativePath.Value,
+                StringComparer.Ordinal);
+            var events = new List<ActionEventDto>();
+            var idx = 0;
+            await foreach (var ev in job.EventLog.ReadAllAsync(ct))
+            {
+                if (idx >= skip)
+                {
+                    var progress = ReadActionProgress(ev);
+                    events.Add(new ActionEventDto(
+                        Index: idx,
+                        ActionId: ev.ActionId,
+                        Timestamp: ev.Timestamp,
+                        FromState: ev.FromState,
+                        ToState: ev.ToState,
+                        Message: ev.Message,
+                        RelativePath: pathByActionId.GetValueOrDefault(ev.ActionId),
+                        BytesProcessed: progress.BytesProcessed,
+                        TotalBytes: progress.TotalBytes));
+                }
+                idx++;
+            }
+            return Results.Ok(events);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return Results.StatusCode(ClientClosedRequestStatusCode);
+        }
     }
 
     private static string DisplayVersion =>

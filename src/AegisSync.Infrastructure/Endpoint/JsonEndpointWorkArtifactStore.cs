@@ -84,6 +84,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             CurrentActionId = ReadNullableString(root, "currentActionId"),
             CurrentPath = ReadNullableString(root, "currentPath"),
             Message = ReadNullableString(root, "message"),
+            Items = ReadResultItems(root),
             UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset()
         }.Validate();
     }
@@ -451,6 +452,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         currentActionId = progress.CurrentActionId,
         currentPath = progress.CurrentPath,
         message = progress.Message,
+        items = progress.Items?.Select(ResultItemDto).ToArray(),
         updatedAt = progress.UpdatedAt
     };
 

@@ -2,6 +2,8 @@ namespace AegisSync.Application;
 
 public sealed class EndpointWorkService : IEndpointWorkProcessor
 {
+    private const int BatchProgressResultWindowSize = 256;
+
     private readonly IFileSystem _fs;
     private readonly IHashCalculator _hashCalculator;
     private readonly ScanService _scanService;
@@ -494,8 +496,15 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 endpointJobsFolder,
                 request,
                 item,
+                items,
                 pathPolicy,
                 cancellationToken));
+            await WriteBatchProgressAsync(
+                endpointJobsFolder,
+                request,
+                items,
+                "Source transfer batch progress.",
+                cancellationToken);
         }
 
         return await CompleteBatchAsync(
@@ -699,9 +708,16 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 endpointJobsFolder,
                 request,
                 item,
+                items,
                 pathPolicy,
                 cancellationToken);
             items.Add(result);
+            await WriteBatchProgressAsync(
+                endpointJobsFolder,
+                request,
+                items,
+                "Destination verification and finalization batch progress.",
+                cancellationToken);
             if (result.Status == EndpointOperationStatus.Cancelled)
             {
                 AddCancelledItemsForRemaining(request.Items!, items, "Endpoint cancellation request was observed before destination finalization.");
@@ -722,6 +738,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         string endpointJobsFolder,
         EndpointWorkRequest request,
         EndpointWorkItem item,
+        IReadOnlyList<EndpointWorkResultItem> completedBatchItems,
         IPathAllowlist pathPolicy,
         CancellationToken cancellationToken)
     {
@@ -776,6 +793,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                         totalBytesExpected: snapshot.TotalBytesExpected,
                         currentActionId: item.ActionId,
                         currentPath: item.RelativePath,
+                        items: RecentBatchItems(completedBatchItems),
                         message: shouldHashWhileStaging
                             ? "Source payload hashed while staging."
                             : "Source payload staged using approved preflight hash."));
@@ -820,6 +838,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         string endpointJobsFolder,
         EndpointWorkRequest request,
         EndpointWorkItem item,
+        IReadOnlyList<EndpointWorkResultItem> completedBatchItems,
         IPathAllowlist pathPolicy,
         CancellationToken cancellationToken)
     {
@@ -884,6 +903,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                         totalBytesExpected: snapshot.TotalBytesExpected,
                         currentActionId: item.ActionId,
                         currentPath: item.RelativePath,
+                        items: RecentBatchItems(completedBatchItems),
                         message: "Destination payload verified locally."));
                 var hash = await _hashCalculator.ComputeAsync(
                     item.StagedPayloadPath!,
@@ -1271,7 +1291,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         long? totalBytesExpected = null,
         string? currentActionId = null,
         string? currentPath = null,
-        string? message = null)
+        string? message = null,
+        IReadOnlyList<EndpointWorkResultItem>? items = null)
     {
         var path = Path.Combine(
             EndpointJobLayout.Working(endpointJobsFolder),
@@ -1291,6 +1312,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 CurrentActionId = currentActionId,
                 CurrentPath = currentPath,
                 Message = message,
+                Items = items,
                 UpdatedAt = _clock.UtcNow
             }, path, cancellationToken);
         }
@@ -1298,6 +1320,44 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         {
             // Progress artifacts are observational only; terminal result artifacts remain authoritative.
         }
+    }
+
+    private Task WriteBatchProgressAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        IReadOnlyList<EndpointWorkResultItem> items,
+        string message,
+        CancellationToken cancellationToken)
+    {
+        var currentItem = items.Count > 0 ? items[^1] : null;
+        var recentItems = RecentBatchItems(items);
+        return WriteProgressAsync(
+            endpointJobsFolder,
+            request,
+            EndpointOperationStatus.Running,
+            items.Count,
+            cancellationToken,
+            filesDiscovered: request.Items?.Count ?? items.Count,
+            filesProcessed: items.Count,
+            bytesProcessed: currentItem?.FinalSizeBytes ?? 0,
+            totalBytesExpected: currentItem?.FinalSizeBytes,
+            currentActionId: currentItem?.ActionId,
+            currentPath: currentItem?.RelativePath,
+            items: recentItems,
+            message: message);
+    }
+
+    private static EndpointWorkResultItem[]? RecentBatchItems(IReadOnlyList<EndpointWorkResultItem> items)
+    {
+        if (items.Count == 0)
+            return null;
+
+        if (items.Count <= BatchProgressResultWindowSize)
+            return items.ToArray();
+
+        return items
+            .Skip(items.Count - BatchProgressResultWindowSize)
+            .ToArray();
     }
 
     private async Task RecordResultAsync(

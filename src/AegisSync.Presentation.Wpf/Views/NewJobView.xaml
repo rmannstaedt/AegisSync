@@ -189,6 +189,9 @@
                 <DataTrigger Binding="{Binding UseCompactPathRow}" Value="True">
                     <Setter Property="Height" Value="28" />
                 </DataTrigger>
+                <DataTrigger Binding="{Binding ShowStateProgressBar}" Value="True">
+                    <Setter Property="Height" Value="42" />
+                </DataTrigger>
                 <DataTrigger Binding="{Binding IsFolderTreeHeader}" Value="True">
                     <Setter Property="Background" Value="#F6F8FA" />
                     <Setter Property="FontWeight" Value="SemiBold" />

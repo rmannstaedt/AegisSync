@@ -221,6 +221,21 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
             SequenceNumber = 2,
             BytesProcessed = 45,
             TotalBytesExpected = 123,
+            Items =
+            [
+                new EndpointWorkResultItem
+                {
+                    ActionId = "act-0001",
+                    RelativePath = "file.bin",
+                    Status = EndpointOperationStatus.Succeeded,
+                    StagedPayloadPath = @"E:\.aegissync\incoming\file.bin",
+                    DestinationPath = @"H:\Right\file.bin",
+                    ExpectedChecksum = "expected",
+                    ActualChecksum = "actual",
+                    ChecksumAlgorithm = "SHA-256",
+                    FinalSizeBytes = 45
+                }
+            ],
             Message = "Source payload hashed while staging.",
             UpdatedAt = Now
         }, progressPath);
@@ -231,6 +246,11 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Equal(EndpointExecutionStatus.SourceProving, status.Status);
         Assert.Equal(45, status.BytesProcessed);
         Assert.Equal(123, status.TotalBytesExpected);
+        Assert.NotNull(status.Items);
+        var item = Assert.Single(status.Items);
+        Assert.Equal("act-0001", item.ActionId);
+        Assert.Equal(EndpointExecutionStatus.Succeeded, item.Status);
+        Assert.Equal("actual", item.ActualChecksum);
     }
 
     [Fact]

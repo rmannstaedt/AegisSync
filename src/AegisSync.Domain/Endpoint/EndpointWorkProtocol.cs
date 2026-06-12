@@ -179,6 +179,7 @@ public sealed record EndpointWorkProgress
     public string? CurrentActionId { get; init; }
     public string? CurrentPath { get; init; }
     public string? Message { get; init; }
+    public IReadOnlyList<EndpointWorkResultItem>? Items { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
 
     public EndpointWorkProgress Validate()
@@ -193,6 +194,11 @@ public sealed record EndpointWorkProgress
             throw new ArgumentOutOfRangeException(nameof(BytesProcessed), "Progress counters cannot be negative.");
         if (CurrentActionId is not null && string.IsNullOrWhiteSpace(CurrentActionId))
             throw new ArgumentException("Current action id cannot be blank when present.", nameof(CurrentActionId));
+        if (Items is not null)
+        {
+            foreach (var item in Items)
+                item.Validate();
+        }
         return this;
     }
 }
