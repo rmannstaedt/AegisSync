@@ -281,16 +281,16 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains("Plan ready", vm.WizardStatusText);
         Assert.Contains("Preparation complete", vm.WizardStatusText);
         Assert.True(vm.ShowPreparationSummaryBand);
-        Assert.False(vm.ShowPreparationSummaryDetails);
+        Assert.True(vm.ShowPreparationSummaryDetails);
         Assert.Equal("Preparation complete.", vm.PreparationSummaryTitle);
         Assert.Contains("3 actions", vm.PreparationSummaryText);
         Assert.Contains("0 warnings", vm.PreparationSummaryText);
-        Assert.Equal("Details", vm.PreparationSummaryToggleText);
+        Assert.Equal("Hide details", vm.PreparationSummaryToggleText);
 
         vm.TogglePreparationSummaryCommand.Execute(null);
 
-        Assert.True(vm.ShowPreparationSummaryDetails);
-        Assert.Equal("Hide details", vm.PreparationSummaryToggleText);
+        Assert.False(vm.ShowPreparationSummaryDetails);
+        Assert.Equal("Details", vm.PreparationSummaryToggleText);
     }
 
     [Fact]
@@ -1183,7 +1183,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Single(client.PreflightCalls);
         Assert.Single(client.RunPreparationCalls);
         Assert.Single(client.PlanCalls);
-        Assert.Equal(1, client.ClearCompletedWizardTaskCalls);
+        Assert.Equal(0, client.ClearCompletedWizardTaskCalls);
         Assert.Empty(client.SaveProfileCalls);
         Assert.Equal("Backup", vm.JobName);
         Assert.Equal("Run: Backup", vm.PageTitle);
@@ -1194,12 +1194,51 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task StartRunFromProfile_ShowsPrepareScreenBeforeStartupCleanupCompletes()
+    public async Task StartRunFromProfile_DoesNotClearTerminalWizardTasksBeforePreparingRun()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
+        client.Profiles.Add(summary);
+        client.ProfilesByName["backup"] = new ProfileDto(
+            "1", "p1", "Backup",
+            FolderPairs:
+            [
+                new FolderPairDto(
+                    "pair-1", "First", true,
+                    @"D:\Photos", @"H:\Backup\Photos",
+                    null, null,
+                    "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                    "ReportOnly", "LeaveUnresolved")
+            ],
+            Endpoints: []);
+        client.WizardTasks.Add(new WizardTaskDto(
+            "completed-preparation",
+            "RunPreparation",
+            "Succeeded",
+            now,
+            now,
+            now,
+            new WizardTaskProgressDto("Preparation complete.", 0, 0, 0, null),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null));
+
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.StartRunFromProfileAsync(summary);
+
+        Assert.Contains(client.WizardTasks, task => task.TaskId == "completed-preparation");
+        Assert.Equal(0, client.ClearCompletedWizardTaskCalls);
+    }
+
+    [Fact]
+    public async Task StartRunFromProfile_ShowsPrepareScreenBeforeProfileLoadCompletes()
     {
         var client = new FakeOrchestratorControlClient
         {
-            ClearCompletedWizardTasksDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
-            ClearCompletedWizardTasksRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+            GetProfileDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            GetProfileRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         };
         var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
         client.Profiles.Add(summary);
@@ -1218,7 +1257,7 @@ public sealed class NewJobWizardViewModelTests
         var vm = new NewJobWizardViewModel(client);
 
         var startTask = vm.StartRunFromProfileAsync(summary);
-        await client.ClearCompletedWizardTasksRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await client.GetProfileRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
         Assert.Equal(WizardStep.Compare, vm.CurrentStep);
         Assert.Equal("Backup", vm.JobName);
@@ -1233,7 +1272,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains("Loading job 'Backup'", vm.WizardStatusText);
         Assert.False(startTask.IsCompleted);
 
-        client.ClearCompletedWizardTasksDelayGate.SetResult();
+        client.GetProfileDelayGate.SetResult();
         await startTask;
     }
 

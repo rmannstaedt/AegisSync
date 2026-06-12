@@ -57,11 +57,11 @@ public partial class MainWindowViewModel : ObservableObject
 
     public async Task InitializeStartupAsync(CancellationToken ct = default)
     {
+        _newJobStartupInitialization = InitializeNewJobForStartupAsync();
+
         await Task.WhenAll(
             RefreshServiceStatusForStartupAsync(ct),
             RefreshJobsForStartupAsync(ct));
-
-        _newJobStartupInitialization = InitializeNewJobForStartupAsync();
     }
 
     public async Task<bool> TryNavigateToJobsForWindowCloseAsync(CancellationToken ct = default)

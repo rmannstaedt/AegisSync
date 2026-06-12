@@ -886,7 +886,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         NotifyAllCanExecute();
         await Task.Yield();
 
-        await ClearCompletedWizardTasksBestEffortAsync(ct);
         await ApplyProfileAsync(summary, ct);
         if (PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName))
         {
@@ -911,15 +910,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             .Select(WithChecksumCompare)
             .ToArray();
         PairsStep.LoadPairs(pairs);
-    }
-
-    private async Task ClearCompletedWizardTasksBestEffortAsync(CancellationToken ct)
-    {
-        try { await _client.ClearCompletedWizardTasksAsync(ct); }
-        catch
-        {
-            // Completed-task cleanup is best effort; a fresh run can still prepare normally.
-        }
     }
 
     public void BeginFreshDefinition()
@@ -1698,8 +1688,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private void SetPreparationSummaryAvailable(bool isAvailable)
     {
         _hasPreparationSummaryForPlanReview = isAvailable;
-        if (!isAvailable || IsPreparationSummaryExpanded)
-            IsPreparationSummaryExpanded = false;
+        IsPreparationSummaryExpanded = isAvailable;
         NotifyPreparationSummaryChanged();
     }
 
