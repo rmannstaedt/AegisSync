@@ -744,6 +744,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
                         <RowDefinition Height="*" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
@@ -792,7 +793,100 @@
                         </TextBlock>
                     </Grid>
 
-                    <WrapPanel Grid.Row="1" Margin="0,0,0,8">
+                    <Border Grid.Row="1"
+                            BorderBrush="#D0D7DE"
+                            BorderThickness="1"
+                            Background="#F6F8FA"
+                            Padding="8"
+                            Margin="0,0,0,8">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DataContext.ShowPreparationSummaryBand, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <WrapPanel Grid.Row="0"
+                                       Grid.Column="0"
+                                       VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DataContext.PreparationSummaryTitle, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                           FontWeight="SemiBold"
+                                           Margin="0,0,12,0" />
+                                <TextBlock Text="{Binding DataContext.PreparationSummaryText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                           Foreground="#57606A"
+                                           TextWrapping="Wrap" />
+                            </WrapPanel>
+                            <Button Grid.Row="0"
+                                    Grid.Column="1"
+                                    Width="86"
+                                    Margin="12,-2,0,-2"
+                                    Padding="6,2"
+                                    Command="{Binding DataContext.TogglePreparationSummaryCommand, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    Content="{Binding DataContext.PreparationSummaryToggleText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                    ToolTip="Show or hide preparation details." />
+
+                            <StackPanel Grid.Row="1"
+                                        Grid.ColumnSpan="2"
+                                        Margin="0,8,0,0">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding DataContext.ShowPreparationSummaryDetails, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <ItemsControl ItemsSource="{Binding DataContext.PreflightStep.Issues, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                              Margin="0,0,0,8">
+                                    <ItemsControl.Style>
+                                        <Style TargetType="ItemsControl">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding DataContext.PreflightStep.HasIssues, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </ItemsControl.Style>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate>
+                                            <Grid Margin="0,0,0,4">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="92" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="{Binding Severity}"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="#9A3412" />
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding Message}"
+                                                           TextWrapping="Wrap" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <TextBlock Text="{Binding DataContext.WizardStatusText, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                           Foreground="#57606A"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <WrapPanel Grid.Row="2" Margin="0,0,0,8">
                         <WrapPanel.Style>
                             <Style TargetType="WrapPanel">
                                 <Setter Property="Visibility" Value="Visible" />
@@ -856,7 +950,7 @@
                         </ComboBox>
                     </WrapPanel>
 
-                    <Border Grid.Row="1"
+                    <Border Grid.Row="2"
                             Grid.RowSpan="2"
                             BorderBrush="#D0D7DE"
                             BorderThickness="1"
@@ -885,7 +979,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Grid Grid.Row="2">
+                    <Grid Grid.Row="3">
                         <DataGrid x:Name="PlanReviewGrid"
                                   ItemsSource="{Binding ReviewRows}"
                                   SelectedItem="{Binding SelectedReviewRow, Mode=TwoWay}"
@@ -1483,7 +1577,7 @@
                                 Visibility="Collapsed" />
                     </Grid>
 
-                    <Border Grid.Row="3"
+                    <Border Grid.Row="4"
                             BorderBrush="#D0D7DE"
                             BorderThickness="1"
                             Background="#F6F8FA"

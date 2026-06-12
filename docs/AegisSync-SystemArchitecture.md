@@ -82,8 +82,9 @@ Current run preparation is orchestrator-coordinated and endpoint-executed:
 
 Preparation failures are pair-scoped when possible. A failed folder pair is returned as
 `SkippedFailed`, omitted from generated review plans, and therefore has no submitted job actions.
-The Prepare screen surfaces the skipped-pair warning before the user advances to Plan review; the
-user chooses whether to continue reviewing the successful pairs.
+The UI surfaces the skipped-pair warning before `Run` can be used, either on the Prepare screen or
+on the automatically revealed Plan review summary/warning area; the user chooses whether to run the
+successful pairs.
 
 The preparation scheduler is endpoint-owned:
 

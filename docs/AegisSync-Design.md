@@ -93,7 +93,7 @@ soon as that pair's metadata is available.
 
 Preparation failures are scoped to the affected folder pair when possible. Failed pairs are skipped
 from the generated review plans and from submitted job actions, while successful pairs can continue
-to Plan review after the user sees the warning on the Prepare screen.
+to Plan review after the UI surfaces the warning before `Run`.
 
 Preparation progress terminology distinguishes metadata scanning from content hashing. UI text must
 not label metadata enumeration as file content being read.

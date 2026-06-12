@@ -74,9 +74,10 @@ should behave as "return to Jobs" rather than closing the application. This clos
 rule applies only to the focused run shell. Closing from the Jobs page still exits the UI normally,
 and the older folder-pair entry step is not intercepted.
 
-When preparation produces proposed actions, the UI should pause on the Prepare-run screen with the
-combined review ready, then let the user explicitly advance to Plan review. This keeps preflight,
-scan, and plan-generation results readable instead of flashing directly into the action grid.
+When preparation produces proposed actions, the UI may automatically reveal the combined Plan
+review instead of requiring a separate "Review plan" click. Preflight, scan, and plan-generation
+results must remain readable on Plan review through a compact preparation summary with expandable
+details, so the user still sees the safety context before choosing whether to run.
 
 For checksum one-way preparation, the UI may run a metadata-only empty-destination capacity check
 before expensive hash compare. This early check may block only when destination scanning proves
@@ -91,10 +92,11 @@ metadata-represented bytes with content-hashed bytes. The single preparation ETA
 the slowest active preparation lane that the service exposes; while active work exists but no
 reliable rate is available, the UI may show an estimating message.
 
-When preparation fails for one or more folder pairs but other pairs produce review plans, the
-Prepare screen must tell the user which pairs were skipped before the user advances to Plan review.
-Skipped failed pairs must not contribute plan actions or submitted job actions. The user decides
-whether to continue to Plan review for the successful pairs.
+When preparation fails for one or more folder pairs but other pairs produce review plans, the UI
+must tell the user which pairs were skipped before `Run` can be used. This may appear in the
+preparation summary and Plan review warning area after automatic Plan review reveal. Skipped failed
+pairs must not contribute plan actions or submitted job actions. The user decides whether to run
+the successful pairs.
 
 ### UI-PREFLIGHT-001 — Preflight problems are separated by severity
 

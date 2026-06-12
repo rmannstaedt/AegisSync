@@ -6,6 +6,7 @@ namespace AegisSync.Presentation;
 public partial class MainWindowViewModel : ObservableObject
 {
     private AppPage _newJobReturnPage = AppPage.Jobs;
+    private Task _newJobStartupInitialization = Task.CompletedTask;
 
     [ObservableProperty]
     private AppPage _currentPage = AppPage.Jobs;
@@ -60,7 +61,7 @@ public partial class MainWindowViewModel : ObservableObject
             RefreshServiceStatusForStartupAsync(ct),
             RefreshJobsForStartupAsync(ct));
 
-        _ = InitializeNewJobForStartupAsync();
+        _newJobStartupInitialization = InitializeNewJobForStartupAsync();
     }
 
     public async Task<bool> TryNavigateToJobsForWindowCloseAsync(CancellationToken ct = default)
@@ -181,9 +182,11 @@ public partial class MainWindowViewModel : ObservableObject
         CancellationToken ct = default)
     {
         _newJobReturnPage = AppPage.Jobs;
-        CurrentPage = AppPage.NewJob;
         try
         {
+            await EnsureNewJobStartupInitializedAsync(ct);
+            CurrentPage = AppPage.NewJob;
+
             if (forceChecksumCompare)
                 await NewJob.StartRunFromProfileWithDeepVerifyAsync(definition, ct);
             else
@@ -208,6 +211,7 @@ public partial class MainWindowViewModel : ObservableObject
     {
         try
         {
+            await EnsureNewJobStartupInitializedAsync(CancellationToken.None);
             await loadAsync();
         }
         catch (OperationCanceledException)
@@ -220,6 +224,15 @@ public partial class MainWindowViewModel : ObservableObject
             NewJob.WizardStatusText = $"{failurePrefix}: {ex.Message}";
             NewJob.NotifyAllCanExecute();
         }
+    }
+
+    private async Task EnsureNewJobStartupInitializedAsync(CancellationToken ct)
+    {
+        var initialization = _newJobStartupInitialization;
+        if (initialization.IsCompleted)
+            return;
+
+        await initialization.WaitAsync(ct);
     }
 
     private async void OnRunSubmitted(object? sender, SubmittedRunEventArgs run)

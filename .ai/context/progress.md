@@ -46,7 +46,7 @@ Implemented for the current product surface:
   - Fast pairs advance from metadata only;
   - Checksum pairs hash only same-size counterpart files where hash can affect the plan;
   - failed pairs are returned as skipped pair results, omitted from generated review plans, and
-    shown on the Prepare screen before Plan review.
+    shown before `Run` in the preparation summary / Plan review warning surface.
 - Preparation progress separates metadata scanning from content hashing. Metadata-represented bytes
   are shown separately from hashed-content bytes so progress bars do not treat discovered metadata
   as completed content hashing.
@@ -59,6 +59,8 @@ Implemented for the current product surface:
   verification remains mandatory before finalization.
 - `Run with deep verify` now uses the normal run preparation and plan-review flow with every enabled
   folder pair temporarily overridden to checksum compare. The saved job definition is not mutated.
+- Prepared runs with reviewable actions now auto-reveal Plan review and keep preflight/plan context
+  in a compact expandable preparation summary band.
 - Normal sync execution stays on the retained Review plan surface. The planned `Action` column stays
   stable; the `State` column shows review reasons before submission and execution state after
   submission.

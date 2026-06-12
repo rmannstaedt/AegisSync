@@ -37,7 +37,7 @@ Current implementation:
   where the hash can affect the plan; missing counterparts and size-different counterparts are
   known mismatches and skip preparation hashing.
 - Failed folder pairs are returned as skipped pair results, omitted from generated review plans,
-  and surfaced to the user on the Prepare screen before Plan review.
+  and surfaced to the user before `Run` through preparation summary / Plan review warning context.
 - Metadata scanning and content hashing are separate progress concepts. Fast compare scans metadata
   only; checksum compare hashes content endpoint-locally only when required by policy.
 - The orchestrator remains the policy owner. Endpoints own local execution ordering and resource

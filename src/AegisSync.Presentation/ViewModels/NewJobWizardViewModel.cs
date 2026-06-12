@@ -75,6 +75,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private readonly Dictionary<string, int> _retainedReviewLastEventIndexes = new(StringComparer.Ordinal);
     private bool _isRefreshingRetainedReviewExecution;
     private string? _retainedReviewTerminalMessageRunId;
+    private bool _hasPreparationSummaryForPlanReview;
     private SubmitMessagePresentation _submitMessagePresentation = SubmitMessagePresentation.None;
 
     public FolderPairsStepViewModel PairsStep { get; }
@@ -110,6 +111,9 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     [ObservableProperty]
     private bool _playCompletionSounds = true;
+
+    [ObservableProperty]
+    private bool _isPreparationSummaryExpanded;
 
     public bool HasWizardStatus => !string.IsNullOrWhiteSpace(WizardStatusText);
     public bool HasSubmitMessage => !string.IsNullOrWhiteSpace(SubmitMessage);
@@ -242,6 +246,43 @@ public partial class NewJobWizardViewModel : ObservableObject
                 : "This job is already up to date. There is no plan review needed.";
         }
     }
+    public bool ShowPreparationSummaryBand =>
+        CurrentStep == WizardStep.PlanReview && _hasPreparationSummaryForPlanReview;
+    public bool ShowPreparationSummaryDetails =>
+        ShowPreparationSummaryBand && IsPreparationSummaryExpanded;
+    public string PreparationSummaryTitle =>
+        ShowPreparationSummaryBand ? "Preparation complete." : "";
+    public string PreparationSummaryToggleText =>
+        IsPreparationSummaryExpanded ? "Hide details" : "Details";
+    public string PreparationSummaryText
+    {
+        get
+        {
+            if (!ShowPreparationSummaryBand)
+                return "";
+
+            var actionCount = _reviewedPlans.Sum(p => p.TotalActions);
+            var totalBytes = _reviewedPlans.Sum(p => p.TotalCopyBytes);
+            var parts = new List<string>
+            {
+                FormatCount(PreflightStep.ErrorCount, "error", "errors"),
+                FormatCount(PreflightStep.WarningCount, "warning", "warnings")
+            };
+
+            if (_reviewedPlans.Count > 0)
+                parts.Add(FormatCount(_reviewedPlans.Count, "folder pair", "folder pairs"));
+
+            var skippedPairCount = PreparationSkippedPairCount;
+            if (skippedPairCount > 0)
+                parts.Add($"{FormatCount(skippedPairCount, "folder pair", "folder pairs")} skipped");
+            else if (PlanReviewStep.HasPreparationWarning)
+                parts.Add("skipped folder-pair warning");
+
+            parts.Add(FormatCount(actionCount, "action", "actions"));
+            parts.Add($"data≈{PlanReviewDisplayFormatter.FormatDisplayBytes(totalBytes)}");
+            return string.Join(" · ", parts);
+        }
+    }
     public bool IsPreparedReviewReady =>
         CurrentStep == WizardStep.Compare &&
         !CompareStep.IsRunning &&
@@ -322,6 +363,12 @@ public partial class NewJobWizardViewModel : ObservableObject
                 break;
         }
         NotifyAllCanExecute();
+    }
+
+    [RelayCommand]
+    private void TogglePreparationSummary()
+    {
+        IsPreparationSummaryExpanded = !IsPreparationSummaryExpanded;
     }
 
     public async Task BackFromUserAsync(CancellationToken ct = default)
@@ -707,7 +754,12 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(HasWizardStatus));
         OnPropertyChanged(nameof(ShowPrepareWizardStatusPanel));
+        NotifyPreparationSummaryChanged();
         NotifyDefinitionStateChanged();
+    }
+    partial void OnIsPreparationSummaryExpandedChanged(bool value)
+    {
+        NotifyPreparationSummaryChanged();
     }
     partial void OnSubmitMessageChanged(string? value) => OnPropertyChanged(nameof(HasSubmitMessage));
 
@@ -762,6 +814,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowBuildReviewPlanPanel));
         OnPropertyChanged(nameof(ShowPreflightChecksPanel));
         OnPropertyChanged(nameof(ShowPrepareWizardStatusPanel));
+        NotifyPreparationSummaryChanged();
         OnPropertyChanged(nameof(RunProgressTitle));
         OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
         OnPropertyChanged(nameof(BackButtonText));
@@ -880,6 +933,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         _reviewedPlans.Clear();
         _reviewedPlanPairIndexes.Clear();
         _preparationWarningText = null;
+        SetPreparationSummaryAvailable(false);
         _currentPairIndex = 0;
         PairsStep.Reset();
         JobName = null;
@@ -1193,6 +1247,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         _reviewedPlans.Clear();
         _reviewedPlanPairIndexes.Clear();
         _preparationWarningText = null;
+        SetPreparationSummaryAvailable(false);
         _currentPairIndex = 0;
         if (_jobPairs.Count == 0) return;
         if (saveDefinition && !await SaveCurrentJobDefinitionAsync(ct)) return;
@@ -1205,6 +1260,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         _reviewedPlans.Clear();
         _reviewedPlanPairIndexes.Clear();
         _preparationWarningText = null;
+        SetPreparationSummaryAvailable(false);
         PlanReviewStep.Reset();
         PreflightStep.Reset();
         CompareStep.Reset();
@@ -1281,7 +1337,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                 ? "Preparation complete."
                 : "Preparation complete with skipped folder pairs.";
             AppendWizardStatus("Preparation complete. Review the generated plan before running.");
-            CurrentStep = WizardStep.Compare;
+            SetPreparationSummaryAvailable(true);
+            CurrentStep = WizardStep.PlanReview;
             NotifyAllCanExecute();
             PreparationCompleted?.Invoke(this, EventArgs.Empty);
         }
@@ -1515,6 +1572,11 @@ public partial class NewJobWizardViewModel : ObservableObject
     private static string FormatCount(long count, string singular, string plural) =>
         $"{count:N0} {(count == 1 ? singular : plural)}";
 
+    private int PreparationSkippedPairCount =>
+        string.IsNullOrWhiteSpace(_preparationWarningText)
+            ? 0
+            : Math.Max(0, _jobPairs.Count - _reviewedPlans.Count);
+
     private static string CreateJobDefinitionStorageName(string displayName)
     {
         var builder = new System.Text.StringBuilder();
@@ -1580,6 +1642,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             or nameof(PlanReviewStepViewModel.PreparationWarningText))
         {
             NotifyAllCanExecute();
+            NotifyPreparationSummaryChanged();
         }
 
         if (e.PropertyName == nameof(PlanReviewStepViewModel.ApprovalRevision))
@@ -1600,6 +1663,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             OnPropertyChanged(nameof(ShowPreflightChecksPanel));
             OnPropertyChanged(nameof(ShowPrepareWizardStatusPanel));
             OnPropertyChanged(nameof(ShowBuildReviewPlanPanel));
+            NotifyPreparationSummaryChanged();
         }
     }
 
@@ -1629,6 +1693,23 @@ public partial class NewJobWizardViewModel : ObservableObject
         WizardStatusText = string.IsNullOrWhiteSpace(WizardStatusText)
             ? message
             : WizardStatusText + Environment.NewLine + message;
+    }
+
+    private void SetPreparationSummaryAvailable(bool isAvailable)
+    {
+        _hasPreparationSummaryForPlanReview = isAvailable;
+        if (!isAvailable || IsPreparationSummaryExpanded)
+            IsPreparationSummaryExpanded = false;
+        NotifyPreparationSummaryChanged();
+    }
+
+    private void NotifyPreparationSummaryChanged()
+    {
+        OnPropertyChanged(nameof(ShowPreparationSummaryBand));
+        OnPropertyChanged(nameof(ShowPreparationSummaryDetails));
+        OnPropertyChanged(nameof(PreparationSummaryTitle));
+        OnPropertyChanged(nameof(PreparationSummaryText));
+        OnPropertyChanged(nameof(PreparationSummaryToggleText));
     }
 
     private void NotifyDefinitionStateChanged()

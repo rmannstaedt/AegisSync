@@ -182,7 +182,8 @@ Implications:
 - Fast compare progress should use terms such as `Scanning metadata` and `Scanned metadata`.
 - Checksum compare progress should use terms such as `Hashing content` and `Hashed content`.
 - One preparation ETA should remain, but it should be based on the active preparation work model.
-- Step 1 must warn about skipped failed folder pairs before the user advances to Plan review.
+- The UI must warn about skipped failed folder pairs before `Run` can be used, including when Plan
+  review is automatically revealed after preparation.
 - Implemented in the run-preparation path on 2026-06-07.
 
 ## ADR-013 - Checksum Preparation Hashes Only Plan-Relevant Counterparts

@@ -81,6 +81,35 @@ public sealed class MainWindowViewModelTests
         await WaitUntilAsync(() => client.ClearWizardTaskCalls == 1);
     }
 
+    [Fact]
+    public async Task StartRunFromProfileRequest_WaitsForStartupCleanupBeforeStartingPreparation()
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            ClearWizardTasksDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            ClearWizardTasksRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            RunPreparationTaskStartedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var summary = SeedRunnableProfile(client);
+        client.StartRunPreparationTaskFactory = request =>
+            Task.FromResult(SucceededRunPreparationTask(request));
+        var vm = CreateViewModel(client);
+
+        await vm.InitializeStartupAsync();
+        await client.ClearWizardTasksRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        var runTask = vm.StartRunFromProfileRequestAsync(summary);
+        var startedBeforeCleanupFinished = await Task.WhenAny(
+            client.RunPreparationTaskStartedSignal.Task,
+            Task.Delay(100)) == client.RunPreparationTaskStartedSignal.Task;
+
+        Assert.False(startedBeforeCleanupFinished);
+
+        client.ClearWizardTasksDelayGate.SetResult();
+        await client.RunPreparationTaskStartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        await runTask;
+    }
+
     private static MainWindowViewModel CreateViewModel(FakeOrchestratorControlClient client)
     {
         var wizardTasks = new WizardTasksViewModel(client);
@@ -122,6 +151,61 @@ public sealed class MainWindowViewModelTests
             ],
             Endpoints: []);
         return summary;
+    }
+
+    private static WizardTaskDto SucceededRunPreparationTask(RunPreparationRequestDto request)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var plan = new PlanResultDto(
+            @"C:\scratch\photos.plan.json",
+            @"D:\Photos",
+            @"E:\Backup\Photos",
+            request.FolderPairs[0].SyncMode,
+            request.FolderPairs[0].CompareMode,
+            TotalActions: 1,
+            CopyNew: 1,
+            CopyOverwrite: 0,
+            Verify: 0,
+            Report: 0,
+            TotalCopyBytes: 10,
+            Actions:
+            [
+                new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)
+            ]);
+        var result = new RunPreparationResultDto(
+            [plan],
+            new PreflightResultDto([]),
+            new RunPreparationSnapshotDto(
+                "prep-1",
+                "Succeeded",
+                TotalPairs: 1,
+                PlansPrepared: 1,
+                FilesHashed: 0,
+                BytesHashed: 0,
+                Endpoints: []),
+            [
+                new RunPreparationPairResultDto(
+                    request.FolderPairs[0].Id,
+                    request.FolderPairs[0].DisplayName,
+                    request.FolderPairs[0].LeftPath,
+                    request.FolderPairs[0].RightPath,
+                    "Planned",
+                    plan)
+            ]);
+
+        return new WizardTaskDto(
+            "wiz-started",
+            "RunPreparation",
+            "Succeeded",
+            now,
+            now,
+            now,
+            new WizardTaskProgressDto("Preparation complete.", 1, 0, 10, null),
+            PlanResult: null,
+            PreflightResult: result.Preflight,
+            ErrorMessage: null,
+            RunPreparationResult: result,
+            PreparationSnapshot: result.Snapshot);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

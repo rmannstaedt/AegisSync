@@ -242,7 +242,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task NextAsync_FromPairs_RunsPreflightThenCompare_AndWaitsBeforePlanReview()
+    public async Task NextAsync_FromPairs_RunsPreparationAndShowsPlanReview()
     {
         var client = new FakeOrchestratorControlClient
         {
@@ -265,11 +265,12 @@ public sealed class NewJobWizardViewModelTests
         vm.PairsStep.LeftPath = @"C:\Source";
         vm.PairsStep.RightPath = @"H:\Dest";
 
-        await vm.NextAsync();   // prepare run: preflight, compare, then wait before combined review
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.Equal("Prepare", vm.CurrentStepLabel);
-        Assert.True(vm.CanGoNext);
-        Assert.Equal("Review plan", vm.NextButtonText);
+        await vm.NextAsync();   // prepare run: preflight, compare, then show combined review
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal("Plan review", vm.CurrentStepLabel);
+        Assert.False(vm.CanGoNext);
+        Assert.False(vm.ShowNextButton);
+        Assert.True(vm.ShowRunButton);
         Assert.True(vm.HasWizardStatus);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Single(client.RunPreparationCalls);
@@ -279,12 +280,17 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(3, vm.PlanReviewStep.Review.Summary.TotalActions);
         Assert.Contains("Plan ready", vm.WizardStatusText);
         Assert.Contains("Preparation complete", vm.WizardStatusText);
+        Assert.True(vm.ShowPreparationSummaryBand);
+        Assert.False(vm.ShowPreparationSummaryDetails);
+        Assert.Equal("Preparation complete.", vm.PreparationSummaryTitle);
+        Assert.Contains("3 actions", vm.PreparationSummaryText);
+        Assert.Contains("0 warnings", vm.PreparationSummaryText);
+        Assert.Equal("Details", vm.PreparationSummaryToggleText);
 
-        await vm.NextAsync();
+        vm.TogglePreparationSummaryCommand.Execute(null);
 
-        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
-        Assert.Equal("Plan review", vm.CurrentStepLabel);
-        Assert.False(vm.CanGoNext);
+        Assert.True(vm.ShowPreparationSummaryDetails);
+        Assert.Equal("Hide details", vm.PreparationSummaryToggleText);
     }
 
     [Fact]
@@ -328,7 +334,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task NextAsync_FromPairs_PreparesAllPairsThenWaitsBeforeCombinedReview()
+    public async Task NextAsync_FromPairs_PreparesAllPairsThenShowsCombinedReview()
     {
         NewJobWizardViewModel? vm = null;
         var client = new FakeOrchestratorControlClient();
@@ -367,11 +373,10 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync();
 
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.True(vm.CanGoNext);
-        Assert.True(vm.ShowNextButton);
-        Assert.False(vm.ShowRunButton);
-        Assert.Equal("Review plan", vm.NextButtonText);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.False(vm.CanGoNext);
+        Assert.False(vm.ShowNextButton);
+        Assert.True(vm.ShowRunButton);
         var preparation = Assert.Single(client.RunPreparationCalls);
         Assert.Equal(["photos", "docs"], preparation.FolderPairs.Select(pair => pair.Id).ToArray());
         Assert.Equal(2, client.PreflightCalls.Count);
@@ -383,12 +388,9 @@ public sealed class NewJobWizardViewModelTests
         Assert.Single(vm.PlanReviewStep.Actions);
         Assert.Equal("docs", Assert.Single(vm.PlanReviewStep.Actions).FolderPairId);
         Assert.Equal(1, vm.PlanReviewStep.Review.Summary.TotalActions);
-
-        await vm.NextAsync();
-
-        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
-        Assert.False(vm.ShowNextButton);
-        Assert.True(vm.ShowRunButton);
+        Assert.True(vm.ShowPreparationSummaryBand);
+        Assert.Contains("2 folder pairs", vm.PreparationSummaryText);
+        Assert.Contains("1 action", vm.PreparationSummaryText);
     }
 
     [Fact]
@@ -447,9 +449,10 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync();
 
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.True(vm.CanGoNext);
-        Assert.Equal("Review plan", vm.NextButtonText);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.False(vm.CanGoNext);
+        Assert.False(vm.ShowNextButton);
+        Assert.True(vm.ShowRunButton);
         Assert.Single(vm.PlanReviewStep.Actions);
         Assert.Equal("photos", Assert.Single(vm.PlanReviewStep.Actions).FolderPairId);
         Assert.True(vm.PlanReviewStep.HasPreparationWarning);
@@ -457,16 +460,10 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains("skipped", vm.PlanReviewStep.PreparationWarningText, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("Endpoint scan failed", vm.PlanReviewStep.PreparationWarningText);
         Assert.Contains("Endpoint scan failed", vm.WizardStatusText);
-        Assert.Equal(
-            "Review the skipped folder-pair warning before continuing to plan review for the remaining prepared actions.",
-            vm.PreparedPlanGuidanceText);
-
-        await vm.NextAsync();
-
-        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
-        Assert.True(vm.ShowRunButton);
         Assert.True(vm.PlanReviewStep.HasPreparationWarning);
         Assert.Contains("Docs", vm.PlanReviewStep.PreparationWarningText);
+        Assert.True(vm.ShowPreparationSummaryBand);
+        Assert.Contains("1 folder pair skipped", vm.PreparationSummaryText);
 
         await vm.SubmitAsync();
 
@@ -557,17 +554,13 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync();
 
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.True(vm.CanGoNext);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.False(vm.CanGoNext);
+        Assert.False(vm.ShowRunButton);
         Assert.True(vm.PlanReviewStep.HasPreparationWarning);
         Assert.Contains("Endpoint scan failed", vm.WizardStatusText);
-        Assert.Equal(
-            "Review the skipped folder-pair warning before continuing to plan review.",
-            vm.PreparedPlanGuidanceText);
-
-        await vm.NextAsync();
-
-        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.True(vm.ShowPreparationSummaryBand);
+        Assert.Contains("1 folder pair skipped", vm.PreparationSummaryText);
         Assert.False(vm.ShowRunButton);
         Assert.False(vm.CanSubmit);
         Assert.True(vm.PlanReviewStep.HasNoActions);
@@ -1197,6 +1190,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Review: Backup", vm.PlanReviewTitle);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
+        Assert.False(vm.ShowPreparationSummaryBand);
     }
 
     [Fact]
@@ -1273,6 +1267,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Empty(client.SaveProfileCalls);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
+        Assert.False(vm.ShowPreparationSummaryBand);
     }
 
     [Fact]
@@ -1420,18 +1415,13 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.Equal(2, vm.PairsStep.JobPairs.Count);
 
-        await vm.NextAsync(); // prepare both pairs, then wait before showing the combined review
-
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-        Assert.True(vm.CanGoNext);
-        Assert.Equal("Review plan", vm.NextButtonText);
-        Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
-
-        await vm.NextAsync();
+        await vm.NextAsync(); // prepare both pairs, then show the combined review
 
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.False(vm.ShowNextButton);
         Assert.True(vm.ShowRunButton);
+        Assert.Equal("2 folder pairs prepared", vm.CurrentPairLabel);
+        Assert.True(vm.ShowPreparationSummaryBand);
         Assert.Equal(2, vm.PlanReviewStep.Actions.Count);
         Assert.Equal(2, client.PreflightCalls.Count);
         Assert.Single(client.RunPreparationCalls);
@@ -1511,7 +1501,6 @@ public sealed class NewJobWizardViewModelTests
 
         var vm = new NewJobWizardViewModel(client);
         await vm.ApplyProfileAsync(summary);
-        await vm.NextAsync();
         await vm.NextAsync();
 
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
