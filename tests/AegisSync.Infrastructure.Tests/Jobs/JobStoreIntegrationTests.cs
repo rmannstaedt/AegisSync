@@ -54,6 +54,21 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task ListJobs_ReturnsMetadataReadFromJobJson()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("summary-metadata"), profileId: "p1", displayName: "Photos");
+
+        var summaries = await store.ListJobsAsync();
+
+        var summary = Assert.Single(summaries);
+        Assert.Equal(created.RunId, summary.RunId);
+        Assert.Equal(created.Metadata.LastUpdatedAt, summary.LastUpdatedAt);
+        Assert.Equal("Photos", summary.DisplayName);
+        Assert.Equal("p1", summary.JobDefinitionName);
+    }
+
+    [Fact]
     public async Task LoadJob_NumericStatus_Throws()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());

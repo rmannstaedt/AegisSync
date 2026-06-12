@@ -124,6 +124,45 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
     }
 
     [Fact]
+    public async Task Writer_ReplacesPlanWhileExistingReaderAllowsDeleteSharing()
+    {
+        var path = PlanPath();
+        await _writer.WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = "old-plan",
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        }, path);
+
+        await using var existingReader = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+
+        await _writer.WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = "new-plan",
+            LeftRoot = "L",
+            RightRoot = "R",
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        }, path);
+
+        var read = await _reader.ReadAsync(path);
+
+        Assert.Equal("new-plan", read.RunIdCandidate);
+    }
+
+    [Fact]
     public async Task Reader_UnknownSchemaVersion_Throws()
     {
         var path = PlanPath();

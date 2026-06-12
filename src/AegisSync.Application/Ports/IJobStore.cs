@@ -49,4 +49,11 @@ public sealed class JobHandle
     public required IActionEventLog EventLog { get; init; }
 }
 
-public sealed record JobSummary(string RunId, DateTimeOffset CreatedAt, string JobFolder, JobStatus Status);
+public sealed record JobSummary(
+    string RunId,
+    DateTimeOffset CreatedAt,
+    string JobFolder,
+    JobStatus Status,
+    DateTimeOffset? LastUpdatedAt = null,
+    string? DisplayName = null,
+    string? JobDefinitionName = null);

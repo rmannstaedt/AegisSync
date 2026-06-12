@@ -40,14 +40,36 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
             }).ToArray()
         };
 
-        await using var stream = new FileStream(
-            outputPath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            bufferSize: 4096,
-            useAsync: true);
+        var fullOutputPath = Path.GetFullPath(outputPath);
+        var outputDirectory = Path.GetDirectoryName(fullOutputPath)
+            ?? throw new InvalidDataException($"Plan path '{outputPath}' does not have a parent directory.");
+        var tempPath = Path.Combine(
+            outputDirectory,
+            $".{Path.GetFileName(fullOutputPath)}.{Guid.NewGuid():N}.tmp");
 
-        await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
+        try
+        {
+            await using (var stream = new FileStream(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 4096,
+                useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+            }
+
+            if (File.Exists(fullOutputPath))
+                File.Replace(tempPath, fullOutputPath, destinationBackupFileName: null);
+            else
+                File.Move(tempPath, fullOutputPath);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
     }
 }

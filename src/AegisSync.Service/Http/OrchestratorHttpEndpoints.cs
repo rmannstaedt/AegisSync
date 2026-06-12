@@ -20,17 +20,14 @@ public static class OrchestratorHttpEndpoints
                 var dtos = new List<JobSummaryDto>(summaries.Count);
                 foreach (var s in summaries.OrderByDescending(s => s.CreatedAt))
                 {
-                    // CreatedAt is the only timestamp the JobSummary carries today;
-                    // LastUpdatedAt requires loading job metadata.
-                    var job = await jobStore.LoadJobAsync(s.RunId, ct);
                     dtos.Add(new JobSummaryDto(
                         RunId: s.RunId,
                         CreatedAt: s.CreatedAt,
-                        LastUpdatedAt: job.Metadata.LastUpdatedAt,
+                        LastUpdatedAt: s.LastUpdatedAt,
                         Status: s.Status,
                         JobFolder: s.JobFolder,
-                        DisplayName: job.Metadata.DisplayName,
-                        JobDefinitionName: job.Metadata.ProfileId,
+                        DisplayName: s.DisplayName,
+                        JobDefinitionName: s.JobDefinitionName,
                         IsPaused: pause.IsPaused(s.RunId)));
                 }
                 return Results.Ok(dtos);
@@ -127,7 +124,7 @@ public static class OrchestratorHttpEndpoints
                         child.FolderPairId ?? $"pair-{pairs.Count + 1}",
                         child.DisplayName ?? $"Pair {pairs.Count + 1}"));
                 }
-                catch (DirectoryNotFoundException)
+                catch (Exception ex) when (IsJobArtifactNotMaterialized(ex))
                 {
                     // A submit file can exist before the corresponding child job is claimed.
                 }
@@ -171,7 +168,7 @@ public static class OrchestratorHttpEndpoints
                     plan = job.Plan;
                     planPath = Path.Combine(job.JobFolder, "plan.json");
                 }
-                catch (DirectoryNotFoundException)
+                catch (Exception ex) when (IsJobArtifactNotMaterialized(ex))
                 {
                     if (string.IsNullOrWhiteSpace(child.PlanPath) || !File.Exists(child.PlanPath))
                         return Results.NotFound(new { error = "review-plan-not-found", groupId, runId = child.RunId });
@@ -181,14 +178,14 @@ public static class OrchestratorHttpEndpoints
                         plan = await planReader.ReadAsync(child.PlanPath, ct);
                         planPath = child.PlanPath;
                     }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    catch (Exception readEx) when (readEx is not OperationCanceledException)
                     {
                         return Results.BadRequest(new
                         {
                             error = "review-plan-read-failed",
                             groupId,
                             runId = child.RunId,
-                            detail = ex.Message
+                            detail = readEx.Message
                         });
                     }
                 }
@@ -229,7 +226,7 @@ public static class OrchestratorHttpEndpoints
             {
                 return Results.StatusCode(ClientClosedRequestStatusCode);
             }
-            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex)) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             try
             {
@@ -272,7 +269,7 @@ public static class OrchestratorHttpEndpoints
             {
                 return Results.StatusCode(ClientClosedRequestStatusCode);
             }
-            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex)) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var displayName = !string.IsNullOrWhiteSpace(job.Metadata.DisplayName)
                 ? job.Metadata.DisplayName!
@@ -296,7 +293,7 @@ public static class OrchestratorHttpEndpoints
             {
                 return Results.StatusCode(ClientClosedRequestStatusCode);
             }
-            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex)) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var displayName = !string.IsNullOrWhiteSpace(job.Metadata.DisplayName)
                 ? job.Metadata.DisplayName!
@@ -326,7 +323,7 @@ public static class OrchestratorHttpEndpoints
             {
                 return Results.StatusCode(ClientClosedRequestStatusCode);
             }
-            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex)) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
             var reportPath = Path.Combine(job.JobFolder, "reports", "report.json");
             if (!File.Exists(reportPath)) return Results.NotFound(new { error = "no-report-yet", runId });
@@ -530,7 +527,7 @@ public static class OrchestratorHttpEndpoints
             {
                 return Results.StatusCode(ClientClosedRequestStatusCode);
             }
-            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex)) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
             if (JobStatuses.IsTerminal(job.Metadata.Status))
                 return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });
 
@@ -547,7 +544,7 @@ public static class OrchestratorHttpEndpoints
             {
                 return Results.StatusCode(ClientClosedRequestStatusCode);
             }
-            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex)) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
             if (JobStatuses.IsTerminal(job.Metadata.Status))
                 return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });
 
@@ -564,7 +561,7 @@ public static class OrchestratorHttpEndpoints
             {
                 return Results.StatusCode(ClientClosedRequestStatusCode);
             }
-            catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex)) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
             if (JobStatuses.IsTerminal(job.Metadata.Status))
                 return Results.BadRequest(new { error = "job-terminal", runId, status = job.Metadata.Status.ToString() });
 
@@ -585,6 +582,9 @@ public static class OrchestratorHttpEndpoints
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
+
+    private static bool IsJobArtifactNotMaterialized(Exception ex) =>
+        ex is DirectoryNotFoundException or FileNotFoundException;
 
     private static IResult GetHealth(
         OrchestratorServiceOptions options,
@@ -630,7 +630,7 @@ public static class OrchestratorHttpEndpoints
                 if (JobStatuses.IsTerminal(job.Metadata.Status))
                     continue;
             }
-            catch (DirectoryNotFoundException)
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex))
             {
                 // A created group child may still be waiting in the submit queue. Marking the
                 // controller now ensures the child observes pause/cancel as soon as it is claimed.
@@ -685,7 +685,7 @@ public static class OrchestratorHttpEndpoints
         {
             return Results.StatusCode(ClientClosedRequestStatusCode);
         }
-        catch (DirectoryNotFoundException) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
+        catch (Exception ex) when (IsJobArtifactNotMaterialized(ex)) { return Results.NotFound(new { error = "unknown-run-id", runId }); }
 
         try
         {
@@ -815,7 +815,7 @@ public static class OrchestratorHttpEndpoints
                         await JobExecutionProgressCalculator.CalculateAsync(job, now, states, ct));
                 }
             }
-            catch (DirectoryNotFoundException)
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex))
             {
                 // Submit file has been written but the orchestrator has not claimed it into a job yet.
                 if (includeExecutionProgress && planReader is not null)

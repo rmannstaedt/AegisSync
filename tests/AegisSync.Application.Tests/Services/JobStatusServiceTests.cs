@@ -58,6 +58,16 @@ public sealed class JobStatusServiceTests
         Assert.False(snapshot.IsComplete);
     }
 
+    [Fact]
+    public async Task GetSnapshotsAsync_SkipsListedJobWhoseArtifactsAreNotMaterializedYet()
+    {
+        var store = new NotMaterializedJobStore();
+
+        var snapshots = await new JobStatusService(store).GetSnapshotsAsync();
+
+        Assert.Empty(snapshots);
+    }
+
     private static SyncAction Action(string id) => new()
     {
         ActionId = id,
@@ -96,6 +106,48 @@ public sealed class JobStatusServiceTests
             JobExecutionDispatchProof proof,
             CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task WriteCurrentStateAsync(
+            JobHandle job,
+            IReadOnlyList<ActionCurrentState> states,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task WriteReportAsync(
+            JobHandle job,
+            string reportFileName,
+            string content,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class NotMaterializedJobStore : IJobStore
+    {
+        public Task<JobHandle> CreateJobAsync(
+            SyncPlan plan,
+            string? profileId = null,
+            string? displayName = null,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
+            throw new FileNotFoundException("job.json is not materialized yet.");
+
+        public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JobSummary>>(
+                [new JobSummary("run-not-ready", Now, @"C:\jobs\run-not-ready", JobStatus.Created)]);
+
+        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
+            ListJobsAsync(cancellationToken);
+
+        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
 
         public Task WriteCurrentStateAsync(
             JobHandle job,

@@ -60,12 +60,13 @@ public sealed class FileSystemJobStore : IJobStore
             LastUpdatedAt = _clock.UtcNow
         };
 
-        await WriteJobJsonAsync(jobFolder, metadata, cancellationToken);
         await _planWriter.WriteAsync(plan, Path.Combine(jobFolder, "plan.json"), cancellationToken);
 
         var eventLogPath = Path.Combine(jobFolder, "action-events.jsonl");
         if (!File.Exists(eventLogPath))
             await File.WriteAllTextAsync(eventLogPath, "", cancellationToken);
+
+        await WriteJobJsonAsync(jobFolder, metadata, cancellationToken);
 
         return new JobHandle
         {
@@ -187,7 +188,23 @@ public sealed class FileSystemJobStore : IJobStore
                 var runId = root.GetProperty("runId").GetString()!;
                 var createdAt = root.GetProperty("createdAt").GetDateTimeOffset();
                 var status = ReadRequiredJobStatus(root);
-                var summary = new JobSummary(runId, createdAt, jobFolder, status);
+                var lastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
+                    ? lu.GetDateTimeOffset()
+                    : (DateTimeOffset?)null;
+                var displayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
+                    ? dn.GetString()
+                    : null;
+                var profileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
+                    ? pid.GetString()
+                    : null;
+                var summary = new JobSummary(
+                    runId,
+                    createdAt,
+                    jobFolder,
+                    status,
+                    lastUpdatedAt,
+                    displayName,
+                    profileId);
                 if (filter is null || filter(summary))
                     summaries.Add(summary);
             }

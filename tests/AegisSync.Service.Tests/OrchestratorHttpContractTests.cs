@@ -57,12 +57,43 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task ListJobs_UsesSummaryMetadataWithoutLoadingPlan()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var job = await host.JobStore.CreateJobAsync(
+            CopyPlan("run-summary-only", "photo.jpg", 10),
+            profileId: "backup",
+            displayName: "Backup");
+        File.Delete(Path.Combine(job.JobFolder, "plan.json"));
+
+        var jobs = await client.ListJobsAsync();
+
+        var listed = Assert.Single(jobs);
+        Assert.Equal("run-summary-only", listed.RunId);
+        Assert.Equal("Backup", listed.DisplayName);
+        Assert.Equal("backup", listed.JobDefinitionName);
+    }
+
+    [Fact]
     public async Task GetJob_UnknownRunId_ReturnsNull()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
         var job = await client.GetJobAsync("nope");
+        Assert.Null(job);
+    }
+
+    [Fact]
+    public async Task GetJob_MaterializingJobDirectoryWithoutJobJson_ReturnsNull()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        Directory.CreateDirectory(Path.Combine(host.JobsRoot, "run-materializing"));
+
+        var job = await client.GetJobAsync("run-materializing");
+
         Assert.Null(job);
     }
 
@@ -342,6 +373,27 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task GetJobGroup_MaterializingChildDirectoryWithoutJobJson_TreatsChildAsCreated()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var planPath = Path.Combine(host.JobsRoot, "materializing-child.plan.json");
+        await WritePlanAsync(planPath, "materializing-child-plan");
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(planPath, "photos", "Photos")
+        ]));
+        Directory.CreateDirectory(Path.Combine(host.JobsRoot, submit.Children[0].RunId));
+
+        var group = await client.GetJobGroupAsync(submit.GroupId);
+
+        Assert.NotNull(group);
+        var child = Assert.Single(group!.Children);
+        Assert.Equal(JobStatus.Created, child.Status);
+        Assert.Null(child.JobFolder);
+    }
+
+    [Fact]
     public async Task ListJobGroups_KnownGroup_OmitsExecutionProgressForFastHistoryLoad()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
@@ -407,6 +459,7 @@ public sealed class OrchestratorHttpContractTests
             new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
             new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
         ]));
+        Directory.CreateDirectory(Path.Combine(host.JobsRoot, submit.Children[0].RunId));
 
         var review = await client.GetReviewPlansAsync(submit.GroupId);
 
@@ -440,6 +493,7 @@ public sealed class OrchestratorHttpContractTests
             profileId: "backup",
             displayName: "Backup");
         await host.JobStore.UpdateStatusAsync(claimedJob, JobStatus.Running);
+        Directory.CreateDirectory(Path.Combine(host.JobsRoot, unclaimedRunId));
 
         var pause = await client.PauseGroupAsync(submit.GroupId);
         Assert.True(pause.Paused);
