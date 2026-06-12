@@ -40,59 +40,23 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public void BackButtonText_IsCloseOnSubmitRunStep()
+    public void CloseFocusedSurface_IsShownAfterLeavingTheJobSetupStep()
     {
         var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient());
 
-        Assert.Equal("Back", vm.BackButtonText);
+        Assert.False(vm.CanCloseFocusedSurface);
+
+        vm.CurrentStep = WizardStep.PlanReview;
+
+        Assert.True(vm.CanCloseFocusedSurface);
 
         vm.CurrentStep = WizardStep.Submit;
 
-        Assert.Equal("Close", vm.BackButtonText);
+        Assert.True(vm.CanCloseFocusedSurface);
     }
 
     [Fact]
-    public void BuildReviewPlanPanel_ShowsInitialPreflightPlaceholderOnlyBeforeAnyPlanIsPrepared()
-    {
-        var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient());
-
-        vm.CurrentStep = WizardStep.Preflight;
-
-        Assert.True(vm.ShowBuildReviewPlanPanel);
-    }
-
-    [Fact]
-    public void BuildReviewPlanPanel_StaysVisibleDuringLaterPairPreflight()
-    {
-        var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient())
-        {
-            CurrentStep = WizardStep.Preflight
-        };
-        var reviewedPlans = (List<PlanResultDto>)typeof(NewJobWizardViewModel)
-            .GetField("_reviewedPlans", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
-            .GetValue(vm)!;
-        reviewedPlans.Add(new PlanResultDto(
-            "scratch/first.plan.json",
-            @"C:\Source",
-            @"H:\Dest",
-            "OneWayLeftToRight",
-            "Checksum",
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            []));
-        vm.CompareStep.Reset();
-        vm.CompareStep.StatusMessage = "Preparing next folder pair...";
-
-        Assert.True(vm.ShowBuildReviewPlanPanel);
-        Assert.Equal("Preparing next folder pair...", vm.CompareStep.DisplayStatusText);
-    }
-
-    [Fact]
-    public async Task NextAsync_FromPairs_RunsPreflightAndStaysOnPreflightUntilNoErrors()
+    public async Task NextAsync_FromPairs_WithPreflightError_UsesUnifiedPreparationSurface()
     {
         var client = new FakeOrchestratorControlClient
         {
@@ -106,13 +70,27 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.NextAsync();
 
-        Assert.Equal(WizardStep.Preflight, vm.CurrentStep);
-        Assert.Equal("Prepare", vm.CurrentStepLabel);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.Equal("Plan review", vm.CurrentStepLabel);
+        Assert.Equal("Review: Photos", vm.PageTitle);
         Assert.Single(client.PreflightCalls);
         Assert.Single(client.RunPreparationCalls);
         Assert.Empty(client.PlanCalls);
         Assert.False(vm.CanGoNext);   // gated by Error
+        Assert.False(vm.ShowRunButton);
+        Assert.False(vm.CanSubmit);
+        Assert.True(vm.ShowPreparationReviewSurface);
+        Assert.True(vm.ShowPreparationSummaryBand);
+        Assert.True(vm.ShowPreparationSummaryDetails);
+        Assert.True(vm.ShowPreparationProgressArea);
+        Assert.False(vm.ShowPlanReviewRows);
+        Assert.False(vm.ShowNextButton);
+        Assert.Equal("Preparation stopped.", vm.PreparationSummaryTitle);
+        Assert.Contains("blocked", vm.PreparationSummaryText);
         Assert.Equal(1, vm.PreflightStep.ErrorCount);
+        Assert.Contains(vm.PreparationSummaryIssues, issue =>
+            string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase) &&
+            issue.Message == "boom");
     }
 
     [Fact]
@@ -126,9 +104,15 @@ public sealed class NewJobWizardViewModelTests
             RunPreparationResultFactory = request =>
             {
                 Assert.NotNull(vm);
-                Assert.Equal(WizardStep.Compare, vm.CurrentStep);
-                Assert.True(vm.ShowBuildReviewPlanPanel);
-                Assert.False(vm.ShowPreflightChecksPanel);
+                Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+                Assert.Equal("Review: Photos", vm.PageTitle);
+                Assert.True(vm.ShowPreparationReviewSurface);
+                Assert.True(vm.ShowPreparationSummaryBand);
+                Assert.True(vm.ShowPreparationProgressArea);
+                Assert.False(vm.ShowPlanReviewRows);
+                Assert.False(vm.ShowRunButton);
+                Assert.False(vm.CanSubmit);
+                Assert.False(vm.ShowNextButton);
                 Assert.True(vm.CompareStep.ShowLiveProgressDetails);
                 Assert.True(vm.CompareStep.IsLiveProgressIndeterminate);
                 Assert.Equal("Starting endpoint preparation...", vm.CompareStep.DisplayStatusText);
@@ -271,6 +255,9 @@ public sealed class NewJobWizardViewModelTests
         Assert.False(vm.CanGoNext);
         Assert.False(vm.ShowNextButton);
         Assert.True(vm.ShowRunButton);
+        Assert.True(vm.ShowPreparationReviewSurface);
+        Assert.False(vm.ShowPreparationProgressArea);
+        Assert.True(vm.ShowPlanReviewRows);
         Assert.True(vm.HasWizardStatus);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Single(client.RunPreparationCalls);
@@ -291,6 +278,60 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.False(vm.ShowPreparationSummaryDetails);
         Assert.Equal("Details", vm.PreparationSummaryToggleText);
+    }
+
+    [Fact]
+    public async Task NextAsync_FromPairs_ShowsPreflightAndPlanSafetyWarningsInPreparationSummary()
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            PreflightResultFactory = _ => new PreflightResultDto(
+            [
+                new PreflightIssueDto(
+                    "Warning",
+                    "PREFLIGHT_RIGHT_MISSING",
+                    "Destination folder does not exist. AegisSync will create it when the run starts.",
+                    @"H:\Dest")
+            ]),
+            PlanResultFactory = req => new PlanResultDto(
+                PlanPath: @"C:\scratch\out.plan.json",
+                LeftRoot: "L",
+                RightRoot: "R",
+                SyncMode: req.SyncMode,
+                CompareMode: req.CompareMode,
+                TotalActions: 50,
+                CopyNew: 50,
+                CopyOverwrite: 0,
+                Verify: 0,
+                Report: 0,
+                TotalCopyBytes: 5000,
+                Actions: Enumerable.Range(1, 50)
+                    .Select(i => new PlanActionDto(
+                        $"act-{i:0000}",
+                        $"photos/photo-{i:0000}.jpg",
+                        "CopyNew",
+                        "MissingRight",
+                        100))
+                    .ToArray())
+        };
+        var vm = new NewJobWizardViewModel(client)
+        {
+            JobName = "Photos"
+        };
+        vm.PairsStep.LeftPath = @"C:\Source";
+        vm.PairsStep.RightPath = @"H:\Dest";
+
+        await vm.NextAsync();
+
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.True(vm.ShowPreparationSummaryDetails);
+        Assert.Contains(vm.PreparationSummaryIssues, issue =>
+            !issue.IsSafetyWarning &&
+            issue.Message.Contains("Destination folder does not exist", StringComparison.Ordinal));
+        var safetyIssue = Assert.Single(vm.PreparationSummaryIssues, issue => issue.IsSafetyWarning);
+        Assert.Equal("Warning", safetyIssue.Severity);
+        Assert.Contains("Safety review", safetyIssue.Message);
+        Assert.Contains("SUSPICIOUS_NEW_EXTENSION_WAVE", safetyIssue.Message);
     }
 
     [Fact]
@@ -495,7 +536,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Fast", client.ProfilesByName["backup"].FolderPairs[0].CompareMode);
         Assert.Equal("Fast", client.ProfilesByName["backup"].FolderPairs[1].CompareMode);
         Assert.Empty(client.SaveProfileCalls);
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
     }
 
     [Fact]
@@ -643,39 +684,6 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(2, vm.PreflightStep.WarningCount);
         Assert.Contains(vm.PreflightStep.Issues, i => i.Message == "first warning");
         Assert.Contains(vm.PreflightStep.Issues, i => i.Message == "second warning");
-    }
-
-    [Fact]
-    public void Back_FromCompare_ClearsPlanPath_AndResetsCompareStep()
-    {
-        var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient())
-        {
-            CurrentStep = WizardStep.Compare,
-            PlanPath = @"C:\scratch\out.plan.json"
-        };
-        vm.Back();
-        Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
-        Assert.Null(vm.PlanPath);
-        Assert.False(vm.CompareStep.HasResult);
-    }
-
-    [Fact]
-    public void ShouldConfirmBackFromRunningPreparation_IsTrueOnlyWhileCompareIsRunning()
-    {
-        var vm = new NewJobWizardViewModel(new FakeOrchestratorControlClient())
-        {
-            CurrentStep = WizardStep.Compare
-        };
-
-        Assert.False(vm.ShouldConfirmBackFromRunningPreparation);
-
-        vm.CompareStep.IsRunning = true;
-
-        Assert.True(vm.ShouldConfirmBackFromRunningPreparation);
-
-        vm.CurrentStep = WizardStep.PlanReview;
-
-        Assert.False(vm.ShouldConfirmBackFromRunningPreparation);
     }
 
     [Fact]
@@ -1179,18 +1187,22 @@ public sealed class NewJobWizardViewModelTests
         var vm = new NewJobWizardViewModel(client);
         await vm.StartRunFromProfileAsync(summary);
 
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.Single(client.PreflightCalls);
         Assert.Single(client.RunPreparationCalls);
         Assert.Single(client.PlanCalls);
         Assert.Equal(0, client.ClearCompletedWizardTaskCalls);
         Assert.Empty(client.SaveProfileCalls);
         Assert.Equal("Backup", vm.JobName);
-        Assert.Equal("Run: Backup", vm.PageTitle);
+        Assert.Equal("Review: Backup", vm.PageTitle);
         Assert.Equal("Review: Backup", vm.PlanReviewTitle);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
-        Assert.False(vm.ShowPreparationSummaryBand);
+        Assert.True(vm.ShowPreparationReviewSurface);
+        Assert.True(vm.ShowPreparationSummaryBand);
+        Assert.False(vm.ShowPreparationProgressArea);
+        Assert.False(vm.ShowPlanReviewRows);
+        Assert.Contains("no changes found", vm.PreparationSummaryText);
     }
 
     [Fact]
@@ -1259,10 +1271,12 @@ public sealed class NewJobWizardViewModelTests
         var startTask = vm.StartRunFromProfileAsync(summary);
         await client.GetProfileRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.Equal("Backup", vm.JobName);
-        Assert.Equal("Run: Backup", vm.PageTitle);
-        Assert.True(vm.ShowBuildReviewPlanPanel);
+        Assert.Equal("Review: Backup", vm.PageTitle);
+        Assert.False(vm.ShowBuildReviewPlanPanel);
+        Assert.True(vm.ShowPreparationProgressArea);
+        Assert.False(vm.ShowPlanReviewRows);
         Assert.True(vm.CompareStep.IsRunning);
         Assert.True(vm.CompareStep.IsLiveProgressIndeterminate);
         Assert.Equal("Running preflight checks...", vm.PreflightStep.PreflightStatusText);
@@ -1299,18 +1313,22 @@ public sealed class NewJobWizardViewModelTests
         await vm.ApplyProfileAsync(summary);
         await vm.NextAsync();
 
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.Single(client.PreflightCalls);
         Assert.Single(client.RunPreparationCalls);
         Assert.Single(client.PlanCalls);
         Assert.Empty(client.SaveProfileCalls);
         Assert.Contains("Preflight complete", vm.WizardStatusText);
         Assert.Contains("Plan ready", vm.WizardStatusText);
-        Assert.False(vm.ShowPreparationSummaryBand);
+        Assert.True(vm.ShowPreparationReviewSurface);
+        Assert.True(vm.ShowPreparationSummaryBand);
+        Assert.False(vm.ShowPreparationProgressArea);
+        Assert.False(vm.ShowPlanReviewRows);
+        Assert.Contains("no changes found", vm.PreparationSummaryText);
     }
 
     [Fact]
-    public async Task BackFromProfileRunPrepare_ReturnsToJobsInsteadOfPairsForm()
+    public async Task CloseFocusedSurface_FromProfileRunReview_ReturnsToJobsInsteadOfPairsForm()
     {
         var client = new FakeOrchestratorControlClient();
         var summary = new ProfileSummaryDto("backup", @"C:\profiles\backup.profile.json", "p1", "Backup", 1);
@@ -1327,12 +1345,28 @@ public sealed class NewJobWizardViewModelTests
                     "ReportOnly", "LeaveUnresolved")
             ],
             Endpoints: []);
+        client.PlanResultFactory = req => new PlanResultDto(
+            PlanPath: @"C:\scratch\backup.plan.json",
+            LeftRoot: "L",
+            RightRoot: "R",
+            SyncMode: req.SyncMode,
+            CompareMode: req.CompareMode,
+            TotalActions: 1,
+            CopyNew: 1,
+            CopyOverwrite: 0,
+            Verify: 0,
+            Report: 0,
+            TotalCopyBytes: 10,
+            Actions: [new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)]);
         var returnedToJobs = false;
         var vm = new NewJobWizardViewModel(client);
         vm.ReturnToJobsRequested += (_, _) => returnedToJobs = true;
         await vm.StartRunFromProfileAsync(summary);
 
-        vm.Back();
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
+        Assert.True(vm.ShowPlanReviewRows);
+
+        await vm.CloseFocusedSurfaceAsync();
 
         Assert.True(returnedToJobs);
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
@@ -1341,7 +1375,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task BackFromProfileRunPrepare_StopsLocalPollingWhenRemoteCancellationIsStillPending()
+    public async Task CloseFocusedSurface_StopsLocalPollingWhenRemoteCancellationIsStillPending()
     {
         var client = new FakeOrchestratorControlClient
         {
@@ -1381,9 +1415,9 @@ public sealed class NewJobWizardViewModelTests
         var startTask = vm.StartRunFromProfileAsync(summary);
         await client.RunPreparationTaskStartedSignal.Task.WaitAsync(TimeSpan.FromSeconds(5));
 
-        Assert.True(vm.ShouldConfirmBackFromRunningPreparation);
+        Assert.True(vm.IsPreparingPlanReview);
 
-        await vm.BackFromUserAsync();
+        await vm.CloseFocusedSurfaceAsync();
         await startTask.WaitAsync(TimeSpan.FromSeconds(1));
 
         Assert.True(returnedToJobs);
@@ -1572,8 +1606,9 @@ public sealed class NewJobWizardViewModelTests
 
         await vm.LoadJobDefinitionAsync("run-1");
 
-        Assert.Equal(WizardStep.Compare, vm.CurrentStep);
+        Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.Equal("Photos", vm.JobName);
+        Assert.Equal("Review: Photos", vm.PageTitle);
         Assert.Single(vm.PairsStep.JobPairs);
         Assert.Single(client.PreflightCalls);
         Assert.Single(client.RunPreparationCalls);
@@ -1639,7 +1674,7 @@ public sealed class NewJobWizardViewModelTests
         vm.ReturnToJobsRequested += (_, _) => returned = true;
 
         await vm.LoadReviewedRunAsync("group-1");
-        vm.CloseFocusedSurface();
+        await vm.CloseFocusedSurfaceAsync();
 
         Assert.True(returned);
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);

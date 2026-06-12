@@ -31,6 +31,11 @@ public sealed class SubmittedRunEventArgs : EventArgs
     public string? DisplayName { get; }
 }
 
+public sealed record PreparationSummaryIssueViewModel(
+    string Severity,
+    string Message,
+    bool IsSafetyWarning = false);
+
 internal sealed record RetainedReviewLiveRun(
     string RunId,
     IReadOnlyList<RetainedReviewLiveChild> Children);
@@ -115,6 +120,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     [ObservableProperty]
     private bool _isPreparationSummaryExpanded;
 
+    [ObservableProperty]
+    private bool _isPreparingPlanReview;
+
     public bool HasWizardStatus => !string.IsNullOrWhiteSpace(WizardStatusText);
     public bool HasSubmitMessage => !string.IsNullOrWhiteSpace(SubmitMessage);
     public bool IsSubmitMessageProminent =>
@@ -136,7 +144,9 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public string PageTitle => string.IsNullOrWhiteSpace(JobName)
         ? "Run job"
-        : $"Run: {JobName}";
+        : CurrentStep == WizardStep.PlanReview
+            ? $"Review: {JobName}"
+            : $"Run: {JobName}";
 
     public string PlanReviewTitle => string.IsNullOrWhiteSpace(JobName)
         ? "Review"
@@ -157,9 +167,6 @@ public partial class NewJobWizardViewModel : ObservableObject
     public string WorkflowLabel => "(Prepare → Plan review → Run)";
 
     public bool IsPrepareStep => CurrentStep is WizardStep.Preflight or WizardStep.Compare;
-    public bool ShouldConfirmBackFromRunningPreparation =>
-        CurrentStep == WizardStep.Compare && CompareStep.IsRunning;
-
     public event EventHandler<string>? JobDefinitionSaved;
     public event EventHandler? ReturnToJobsRequested;
     public event EventHandler<SubmittedRunEventArgs>? RunSubmitted;
@@ -194,9 +201,12 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public bool IsFinalPlanReview => CurrentStep == WizardStep.PlanReview;
     public bool UseFocusedRunShell => CurrentStep is WizardStep.Preflight or WizardStep.Compare or WizardStep.PlanReview or WizardStep.Submit;
-    public bool ShowNextButton => CurrentStep is not (WizardStep.PlanReview or WizardStep.Submit);
+    public bool ShowNextButton => CurrentStep == WizardStep.Pairs;
     public string NextButtonText => IsPrepareStep ? "Review plan" : "Next";
-    public bool ShowRunButton => IsFinalPlanReview && PlanReviewStep.HasActions && !_definitionSubmitted;
+    public bool ShowRunButton => IsFinalPlanReview && !IsPreparingPlanReview && PlanReviewStep.HasActions && !_definitionSubmitted;
+    public bool ShowPreparationReviewSurface => IsPreparingPlanReview || IsFinalPlanReview;
+    public bool ShowPreparationProgressArea => IsPreparingPlanReview;
+    public bool ShowPlanReviewRows => IsFinalPlanReview && !IsPreparingPlanReview && PlanReviewStep.HasActions;
     public bool ShowBuildReviewPlanPanel => IsPrepareStep;
     public bool ShowPreflightChecksPanel =>
         IsPrepareStep &&
@@ -247,11 +257,22 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
     }
     public bool ShowPreparationSummaryBand =>
-        CurrentStep == WizardStep.PlanReview && _hasPreparationSummaryForPlanReview;
+        ShowPreparationReviewSurface && _hasPreparationSummaryForPlanReview;
     public bool ShowPreparationSummaryDetails =>
         ShowPreparationSummaryBand && IsPreparationSummaryExpanded;
     public string PreparationSummaryTitle =>
-        ShowPreparationSummaryBand ? "Preparation complete." : "";
+        !ShowPreparationSummaryBand
+            ? ""
+            : IsPreparingPlanReview
+                ? PreparationInProgressTitle
+                : "Preparation complete.";
+    private string PreparationInProgressTitle =>
+        CompareStep.HasErrorMessage ||
+        (PreflightStep.HasRun && !PreflightStep.CanAdvance)
+            ? "Preparation stopped."
+            : !CompareStep.IsRunning && PreflightStep.HasRun
+                ? "Preparation complete."
+                : "Preparing run...";
     public string PreparationSummaryToggleText =>
         IsPreparationSummaryExpanded ? "Hide details" : "Details";
     public string PreparationSummaryText
@@ -266,7 +287,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             var parts = new List<string>
             {
                 FormatCount(PreflightStep.ErrorCount, "error", "errors"),
-                FormatCount(PreflightStep.WarningCount, "warning", "warnings")
+                FormatCount(PreflightStep.WarningCount + PreparationSafetyWarningCount, "warning", "warnings")
             };
 
             if (_reviewedPlans.Count > 0)
@@ -278,17 +299,59 @@ public partial class NewJobWizardViewModel : ObservableObject
             else if (PlanReviewStep.HasPreparationWarning)
                 parts.Add("skipped folder-pair warning");
 
-            parts.Add(FormatCount(actionCount, "action", "actions"));
+            if (IsPreparingPlanReview)
+            {
+                if (_reviewedPlans.Count == 0 && _jobPairs.Count > 0)
+                    parts.Add(FormatCount(_jobPairs.Count, "folder pair", "folder pairs"));
+
+                if (PreflightStep.HasRun && !PreflightStep.CanAdvance)
+                    parts.Add("blocked");
+                else if (!CompareStep.IsRunning && PlanReviewStep.HasNoActions)
+                    parts.Add("no changes found");
+                else
+                    parts.Add("preparing");
+
+                return string.Join(" · ", parts);
+            }
+
+            if (PlanReviewStep.HasNoActions)
+                parts.Add("no changes found");
+            else
+                parts.Add(FormatCount(actionCount, "action", "actions"));
             parts.Add($"data≈{PlanReviewDisplayFormatter.FormatDisplayBytes(totalBytes)}");
             return string.Join(" · ", parts);
         }
     }
+    public IReadOnlyList<PreparationSummaryIssueViewModel> PreparationSummaryIssues
+    {
+        get
+        {
+            if (!ShowPreparationSummaryBand)
+                return [];
+
+            var issues = PreflightStep.Issues
+                .Select(issue => new PreparationSummaryIssueViewModel(
+                    issue.Severity,
+                    issue.Message))
+                .ToList();
+
+            foreach (var warning in PreparationSafetyWarnings())
+            {
+                issues.Add(new PreparationSummaryIssueViewModel(
+                    "Warning",
+                    warning,
+                    IsSafetyWarning: true));
+            }
+
+            return issues;
+        }
+    }
+    public bool HasPreparationSummaryIssues => PreparationSummaryIssues.Count > 0;
     public bool IsPreparedReviewReady =>
         CurrentStep == WizardStep.Compare &&
         !CompareStep.IsRunning &&
         PlanReviewStep.HasPlan &&
         (PlanReviewStep.HasActions || PlanReviewStep.HasPreparationWarning);
-    public string BackButtonText => CurrentStep == WizardStep.Submit ? "Close" : "Back";
     public bool CanCloseFocusedSurface => CurrentStep is not WizardStep.Pairs;
 
     public NewJobWizardViewModel(
@@ -334,55 +397,24 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanGoBack))]
-    public void Back()
-    {
-        switch (CurrentStep)
-        {
-            case WizardStep.Preflight:
-                CancelActivePreparation();
-                PreflightStep.Reset();
-                CompareStep.Reset();
-                PlanReviewStep.Reset();
-                PlanPath = null;
-                ReturnToJobsOrPairs();
-                break;
-            case WizardStep.Compare:
-                CancelActivePreparation();
-                PreflightStep.Reset();
-                CompareStep.Reset();
-                PlanReviewStep.Reset();
-                PlanPath = null;
-                ReturnToJobsOrPairs();
-                break;
-            case WizardStep.PlanReview:
-                CurrentStep = WizardStep.Compare;
-                break;
-            case WizardStep.Submit:
-                ReturnToJobsOrPairs();
-                break;
-        }
-        NotifyAllCanExecute();
-    }
-
     [RelayCommand]
     private void TogglePreparationSummary()
     {
         IsPreparationSummaryExpanded = !IsPreparationSummaryExpanded;
     }
 
-    public async Task BackFromUserAsync(CancellationToken ct = default)
+    [RelayCommand(CanExecute = nameof(CanCloseFocusedSurface))]
+    public async Task CloseFocusedSurfaceAsync(CancellationToken ct = default)
     {
-        if (ShouldConfirmBackFromRunningPreparation && CompareStep.CanCancel)
+        if (IsPreparingPlanReview && CompareStep.CanCancel)
             await CompareStep.CancelAsync(ct);
 
         CancelActivePreparation();
-        Back();
-    }
-
-    [RelayCommand(CanExecute = nameof(CanCloseFocusedSurface))]
-    public void CloseFocusedSurface()
-    {
+        IsPreparingPlanReview = false;
+        PreflightStep.Reset();
+        CompareStep.Reset();
+        PlanReviewStep.Reset();
+        PlanPath = null;
         ReturnToJobsOrPairs();
         NotifyAllCanExecute();
     }
@@ -697,10 +729,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         _ => false
     };
 
-    public bool CanGoBack => CurrentStep != WizardStep.Pairs;
-
     public bool CanSubmit => !_definitionSubmitted
         && (CurrentStep == WizardStep.Submit || IsFinalPlanReview)
+        && !IsPreparingPlanReview
         && (_reviewedPlans.Count > 0 || PlanReviewStep.HasPlan || !string.IsNullOrWhiteSpace(PlanPath))
         && HasActionsReadyToSubmit
         && !PlanReviewStep.HasExecutionBlock
@@ -736,7 +767,10 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(PlanReviewTitle));
         OnPropertyChanged(nameof(RunProgressTitle));
         OnPropertyChanged(nameof(UseFocusedRunShell));
-        OnPropertyChanged(nameof(BackButtonText));
+        OnPropertyChanged(nameof(ShowPreparationReviewSurface));
+        OnPropertyChanged(nameof(ShowPreparationProgressArea));
+        OnPropertyChanged(nameof(ShowPlanReviewRows));
+        NotifyPreparationSummaryChanged();
         NotifyDefinitionStateChanged();
     }
 
@@ -759,6 +793,12 @@ public partial class NewJobWizardViewModel : ObservableObject
     }
     partial void OnIsPreparationSummaryExpandedChanged(bool value)
     {
+        NotifyPreparationSummaryChanged();
+    }
+    partial void OnIsPreparingPlanReviewChanged(bool value)
+    {
+        NotifyAllCanExecute();
+        OnPropertyChanged(nameof(PageTitle));
         NotifyPreparationSummaryChanged();
     }
     partial void OnSubmitMessageChanged(string? value) => OnPropertyChanged(nameof(HasSubmitMessage));
@@ -791,11 +831,9 @@ public partial class NewJobWizardViewModel : ObservableObject
     public void NotifyAllCanExecute()
     {
         NextCommand.NotifyCanExecuteChanged();
-        BackCommand.NotifyCanExecuteChanged();
         CloseFocusedSurfaceCommand.NotifyCanExecuteChanged();
         SubmitCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanGoNext));
-        OnPropertyChanged(nameof(CanGoBack));
         OnPropertyChanged(nameof(CanCloseFocusedSurface));
         OnPropertyChanged(nameof(CanSubmit));
         OnPropertyChanged(nameof(HasPreparedPlanResult));
@@ -811,13 +849,14 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowNextButton));
         OnPropertyChanged(nameof(NextButtonText));
         OnPropertyChanged(nameof(ShowRunButton));
+        OnPropertyChanged(nameof(ShowPreparationReviewSurface));
+        OnPropertyChanged(nameof(ShowPreparationProgressArea));
+        OnPropertyChanged(nameof(ShowPlanReviewRows));
         OnPropertyChanged(nameof(ShowBuildReviewPlanPanel));
         OnPropertyChanged(nameof(ShowPreflightChecksPanel));
         OnPropertyChanged(nameof(ShowPrepareWizardStatusPanel));
         NotifyPreparationSummaryChanged();
         OnPropertyChanged(nameof(RunProgressTitle));
-        OnPropertyChanged(nameof(ShouldConfirmBackFromRunningPreparation));
-        OnPropertyChanged(nameof(BackButtonText));
     }
 
     /// <summary>Refreshes service-derived defaults needed while preparing a run.</summary>
@@ -879,7 +918,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         BeginFreshDefinition();
         _backFromFirstPrepareReturnsToJobs = true;
         JobName = displayName;
-        CurrentStep = WizardStep.Compare;
+        CurrentStep = WizardStep.PlanReview;
+        IsPreparingPlanReview = true;
+        SetPreparationSummaryAvailable(true);
         WizardStatusText = $"Loading job '{displayName}'...";
         PreflightStep.BeginRunPreparation();
         CompareStep.BeginRunPreparationStartup("Loading job definition...");
@@ -915,6 +956,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     public void BeginFreshDefinition()
     {
         _definitionSubmitted = false;
+        IsPreparingPlanReview = false;
         _currentJobDefinitionName = null;
         _backFromFirstPrepareReturnsToJobs = false;
         _retainedReviewLiveRun = null;
@@ -955,7 +997,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     public async Task LoadJobDefinitionAsync(string runId, CancellationToken ct = default)
     {
         BeginFreshDefinition();
-        CurrentStep = WizardStep.Preflight;
+        CurrentStep = WizardStep.PlanReview;
+        IsPreparingPlanReview = true;
         WizardStatusText = $"Loading run '{runId}'...";
         NotifyAllCanExecute();
 
@@ -1005,7 +1048,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         _backFromFirstPrepareReturnsToJobs = true;
         _definitionSubmitted = true;
         LastSubmittedRunId = runId;
-        CurrentStep = WizardStep.Preflight;
+        CurrentStep = WizardStep.PlanReview;
         WizardStatusText = $"Loading retained review plan for run '{runId}'...";
         NotifyAllCanExecute();
 
@@ -1256,7 +1299,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         CompareStep.Reset();
         PlanPath = null;
         SetSubmitMessage(null);
-        CurrentStep = WizardStep.Compare;
+        CurrentStep = WizardStep.PlanReview;
+        IsPreparingPlanReview = true;
+        SetPreparationSummaryAvailable(true);
         PreflightStep.BeginRunPreparation();
         CompareStep.BeginRunPreparationStartup("Starting endpoint preparation...");
         AppendWizardStatus("Preparation started.");
@@ -1280,8 +1325,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 $"{FormatCount(PreflightStep.InfoCount, "info item", "info items")}.");
             if (!PreflightStep.CanAdvance)
             {
-                CompareStep.StatusMessage = null;
-                CurrentStep = WizardStep.Preflight;
+                CompareStep.StatusMessage = "Preparation stopped.";
                 NotifyAllCanExecute();
                 return;
             }
@@ -1314,7 +1358,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                     ? "No changes found in any folder pair. There is nothing to run."
                     : "No runnable changes were produced. Review the skipped folder-pair warning before trying again.");
                 AppendWizardStatus(SubmitMessage);
-                CurrentStep = WizardStep.Compare;
+                IsPreparingPlanReview = false;
+                CurrentStep = WizardStep.PlanReview;
                 NotifyAllCanExecute();
                 PreparationCompleted?.Invoke(this, EventArgs.Empty);
                 return;
@@ -1328,6 +1373,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 : "Preparation complete with skipped folder pairs.";
             AppendWizardStatus("Preparation complete. Review the generated plan before running.");
             SetPreparationSummaryAvailable(true);
+            IsPreparingPlanReview = false;
             CurrentStep = WizardStep.PlanReview;
             NotifyAllCanExecute();
             PreparationCompleted?.Invoke(this, EventArgs.Empty);
@@ -1629,7 +1675,9 @@ public partial class NewJobWizardViewModel : ObservableObject
             or nameof(PlanReviewStepViewModel.ExecutionBlockText)
             or nameof(PlanReviewStepViewModel.IsCheckingExecutionSafety)
             or nameof(PlanReviewStepViewModel.HasPreparationWarning)
-            or nameof(PlanReviewStepViewModel.PreparationWarningText))
+            or nameof(PlanReviewStepViewModel.PreparationWarningText)
+            or nameof(PlanReviewStepViewModel.HasSafetyWarning)
+            or nameof(PlanReviewStepViewModel.SafetyWarningText))
         {
             NotifyAllCanExecute();
             NotifyPreparationSummaryChanged();
@@ -1669,6 +1717,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             or nameof(CompareStepViewModel.ErrorMessage))
         {
             NotifyAllCanExecute();
+            NotifyPreparationSummaryChanged();
         }
     }
 
@@ -1698,7 +1747,25 @@ public partial class NewJobWizardViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowPreparationSummaryDetails));
         OnPropertyChanged(nameof(PreparationSummaryTitle));
         OnPropertyChanged(nameof(PreparationSummaryText));
+        OnPropertyChanged(nameof(PreparationSummaryIssues));
+        OnPropertyChanged(nameof(HasPreparationSummaryIssues));
         OnPropertyChanged(nameof(PreparationSummaryToggleText));
+    }
+
+    private int PreparationSafetyWarningCount => PreparationSafetyWarnings().Count();
+
+    private IEnumerable<string> PreparationSafetyWarnings()
+    {
+        if (string.IsNullOrWhiteSpace(PlanReviewStep.SafetyWarningText))
+            yield break;
+
+        foreach (var line in PlanReviewStep.SafetyWarningText
+                     .Replace("\r\n", "\n", StringComparison.Ordinal)
+                     .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            if (!string.IsNullOrWhiteSpace(line))
+                yield return line;
+        }
     }
 
     private void NotifyDefinitionStateChanged()

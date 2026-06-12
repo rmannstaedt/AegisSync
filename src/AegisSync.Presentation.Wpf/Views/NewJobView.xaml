@@ -302,14 +302,7 @@
             <Border Grid.Row="2">
                 <Border.Style>
                     <Style TargetType="Border" BasedOn="{StaticResource StepPanel}">
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Preflight}">
-                                <Setter Property="Visibility" Value="Visible" />
-                            </DataTrigger>
-                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Compare}">
-                                <Setter Property="Visibility" Value="Visible" />
-                            </DataTrigger>
-                        </Style.Triggers>
+                        <Setter Property="Visibility" Value="Collapsed" />
                     </Style>
                 </Border.Style>
 
@@ -733,7 +726,7 @@
                         <Setter Property="Padding" Value="0" />
                         <Setter Property="Margin" Value="0" />
                         <Style.Triggers>
-                            <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
+                            <DataTrigger Binding="{Binding ShowPreparationReviewSurface}" Value="True">
                                 <Setter Property="Visibility" Value="Visible" />
                             </DataTrigger>
                         </Style.Triggers>
@@ -850,13 +843,13 @@
                                         </Style.Triggers>
                                     </Style>
                                 </StackPanel.Style>
-                                <ItemsControl ItemsSource="{Binding DataContext.PreflightStep.Issues, RelativeSource={RelativeSource AncestorType=UserControl}}"
+                                <ItemsControl ItemsSource="{Binding DataContext.PreparationSummaryIssues, RelativeSource={RelativeSource AncestorType=UserControl}}"
                                               Margin="0,0,0,8">
                                     <ItemsControl.Style>
                                         <Style TargetType="ItemsControl">
                                             <Setter Property="Visibility" Value="Collapsed" />
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding DataContext.PreflightStep.HasIssues, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                                <DataTrigger Binding="{Binding DataContext.HasPreparationSummaryIssues, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
                                                     <Setter Property="Visibility" Value="Visible" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -869,12 +862,32 @@
                                                     <ColumnDefinition Width="92" />
                                                     <ColumnDefinition Width="*" />
                                                 </Grid.ColumnDefinitions>
-                                                <TextBlock Text="{Binding Severity}"
-                                                           FontWeight="SemiBold"
-                                                           Foreground="#9A3412" />
+                                                <TextBlock Text="{Binding Severity}">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="#9A3412" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsSafetyWarning}" Value="True">
+                                                                    <Setter Property="Foreground" Value="DarkRed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                                 <TextBlock Grid.Column="1"
                                                            Text="{Binding Message}"
-                                                           TextWrapping="Wrap" />
+                                                           TextWrapping="Wrap">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="Black" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsSafetyWarning}" Value="True">
+                                                                    <Setter Property="Foreground" Value="DarkRed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </Grid>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
@@ -886,13 +899,166 @@
                         </Grid>
                     </Border>
 
+                    <Border Grid.Row="2"
+                            BorderBrush="Black"
+                            BorderThickness="1"
+                            Background="#FFFFFF"
+                            Padding="8"
+                            Margin="0,0,0,8"
+                            DataContext="{Binding DataContext.CompareStep, RelativeSource={RelativeSource AncestorType=UserControl}}">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding DataContext.ShowPreparationProgressArea, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
+                            </Grid.RowDefinitions>
+
+                            <TextBlock Grid.Row="0"
+                                       FontWeight="SemiBold"
+                                       Margin="0,0,0,8"
+                                       Text="{Binding DisplayStatusText}"
+                                       TextWrapping="Wrap" />
+
+                            <TextBlock Grid.Row="1"
+                                       Foreground="#57606A"
+                                       Margin="0,0,0,8"
+                                       Text="AegisSync is preparing endpoint file information so it can build the plan you will review next. No files are being copied or changed yet."
+                                       TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasErrorMessage}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ShowLiveProgressDetails}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+
+                            <TextBlock Grid.Row="2"
+                                       Foreground="DarkRed"
+                                       Text="{Binding ErrorSummaryText}"
+                                       TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasErrorMessage}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+
+                            <StackPanel Grid.Row="3" Margin="0,8,0,0">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ShowLiveProgressDetails}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding HasErrorMessage}" Value="True">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <ProgressBar Height="12"
+                                             Minimum="0"
+                                             Maximum="100"
+                                             Value="0"
+                                             behaviors:AnimatedProgressBar.TargetValue="{Binding LiveProgressValue}"
+                                             behaviors:AnimatedProgressBar.AnimationDurationMilliseconds="1200"
+                                             behaviors:AnimatedProgressBar.ResetToMinimumWhenHidden="True"
+                                             IsIndeterminate="{Binding IsLiveProgressIndeterminate}"
+                                             HorizontalAlignment="Stretch"
+                                             Margin="0,0,0,8" />
+                                <TextBlock Foreground="#57606A"
+                                           Margin="0,0,0,6"
+                                           Text="The discovered preparation workload can grow while folders are still being walked."
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ShowPreparationWorkloadGrowthHint}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding ActivitySummaryText}"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasActivitySummary}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding CurrentItemProgressText}"
+                                           Foreground="#57606A"
+                                           Margin="0,3,0,0"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasCurrentItemProgressText}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <TextBlock Text="{Binding CurrentItemText}"
+                                           Foreground="#57606A"
+                                           Margin="0,3,0,0"
+                                           TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding HasCurrentItemText}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
                     <WrapPanel Grid.Row="2" Margin="0,0,0,8">
                         <WrapPanel.Style>
                             <Style TargetType="WrapPanel">
-                                <Setter Property="Visibility" Value="Visible" />
+                                <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasActions}" Value="False">
-                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    <DataTrigger Binding="{Binding DataContext.ShowPlanReviewRows, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>
                             </Style>
@@ -961,9 +1127,13 @@
                             <Style TargetType="Border">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding HasNoActions}" Value="True">
+                                    <MultiDataTrigger>
+                                        <MultiDataTrigger.Conditions>
+                                            <Condition Binding="{Binding HasNoActions}" Value="True" />
+                                            <Condition Binding="{Binding DataContext.ShowPreparationProgressArea, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="False" />
+                                        </MultiDataTrigger.Conditions>
                                         <Setter Property="Visibility" Value="Visible" />
-                                    </DataTrigger>
+                                    </MultiDataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
@@ -1008,10 +1178,10 @@
                             </DataGrid.Resources>
                             <DataGrid.Style>
                                 <Style TargetType="DataGrid">
-                                    <Setter Property="Visibility" Value="Visible" />
+                                    <Setter Property="Visibility" Value="Collapsed" />
                                     <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasActions}" Value="False">
-                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        <DataTrigger Binding="{Binding DataContext.ShowPlanReviewRows, RelativeSource={RelativeSource AncestorType=UserControl}}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
                                         </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
@@ -1919,13 +2089,6 @@
                 </Grid.ColumnDefinitions>
 
                 <StackPanel Grid.Row="0" Grid.Column="0" Orientation="Horizontal">
-                    <Button AutomationProperties.AutomationId="NewJob.Back"
-                            Content="{Binding BackButtonText}"
-                            IsEnabled="{Binding CanGoBack}"
-                            Click="OnBackClick"
-                            Margin="0,0,8,0"
-                            Padding="14,4"
-                            VerticalAlignment="Center" />
                     <Button AutomationProperties.AutomationId="NewJob.Close"
                             Content="Close"
                             Command="{Binding CloseFocusedSurfaceCommand}"
@@ -1936,7 +2099,7 @@
                             <Style TargetType="Button">
                                 <Setter Property="Visibility" Value="Collapsed" />
                                 <Style.Triggers>
-                                    <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.PlanReview}">
+                                    <DataTrigger Binding="{Binding CanCloseFocusedSurface}" Value="True">
                                         <Setter Property="Visibility" Value="Visible" />
                                     </DataTrigger>
                                 </Style.Triggers>

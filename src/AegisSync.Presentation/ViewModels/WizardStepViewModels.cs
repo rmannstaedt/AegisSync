@@ -568,9 +568,12 @@ public partial class CompareStepViewModel : ObservableObject
          IsLiveProgressIndeterminate && IsLivePreparationStageStatus(StatusMessage));
     public bool HasShownLiveProgressDetails => _hasShownLiveProgressDetails;
 
-    public bool CanCancel => IsRunning && ActiveTaskCount > 0;
+    public bool CanCancel =>
+        IsRunning &&
+        (ActiveTaskCount > 0 || !string.IsNullOrWhiteSpace(_currentRunPreparationTaskId));
 
     private bool _hasShownLiveProgressDetails;
+    private string? _currentRunPreparationTaskId;
 
     public void BeginRunPreparationStartup(string activitySummaryText)
     {
@@ -621,6 +624,13 @@ public partial class CompareStepViewModel : ObservableObject
         lock (_activeTaskGate)
             activeTaskIds = _activeTaskIds.ToArray();
 
+        if (activeTaskIds.Length == 0 &&
+            IsRunning &&
+            !string.IsNullOrWhiteSpace(_currentRunPreparationTaskId))
+        {
+            activeTaskIds = [_currentRunPreparationTaskId];
+        }
+
         if (activeTaskIds.Length == 0) return;
 
         foreach (var taskId in activeTaskIds)
@@ -652,6 +662,9 @@ public partial class CompareStepViewModel : ObservableObject
         try
         {
             var task = await _client.StartRunPreparationTaskAsync(request, ct);
+            _currentRunPreparationTaskId = task.TaskId;
+            OnPropertyChanged(nameof(CanCancel));
+            CancelCommand.NotifyCanExecuteChanged();
             var completedTask = await WaitForTaskAsync(task, "Preparing run...", sessionId, ct);
             var result = completedTask.RunPreparationResult
                 ?? throw new InvalidOperationException("Run preparation task completed without a preparation result.");
@@ -686,6 +699,7 @@ public partial class CompareStepViewModel : ObservableObject
             if (IsCurrentRunPreparationSession(sessionId))
             {
                 IsRunning = false;
+                _currentRunPreparationTaskId = null;
                 IsLiveProgressIndeterminate = false;
                 ShowPreparationWorkloadGrowthHint = false;
                 ClearActiveTasks();
