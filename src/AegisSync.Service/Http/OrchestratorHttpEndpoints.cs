@@ -337,6 +337,7 @@ public static class OrchestratorHttpEndpoints
             {
                 if (idx >= skip)
                 {
+                    var progress = ReadActionProgress(ev);
                     events.Add(new ActionEventDto(
                         Index: idx,
                         ActionId: ev.ActionId,
@@ -344,7 +345,9 @@ public static class OrchestratorHttpEndpoints
                         FromState: ev.FromState,
                         ToState: ev.ToState,
                         Message: ev.Message,
-                        RelativePath: pathByActionId.GetValueOrDefault(ev.ActionId)));
+                        RelativePath: pathByActionId.GetValueOrDefault(ev.ActionId),
+                        BytesProcessed: progress.BytesProcessed,
+                        TotalBytes: progress.TotalBytes));
                 }
                 idx++;
             }
@@ -856,5 +859,31 @@ public static class OrchestratorHttpEndpoints
             // Group status must remain readable even if a queued child's plan artifact disappeared
             // or became unreadable; review-plan loading reports that problem explicitly.
         }
+    }
+
+    private static (long? BytesProcessed, long? TotalBytes) ReadActionProgress(ActionEvent ev)
+    {
+        if (ev.Details is null)
+            return (null, null);
+
+        var bytesKey = ev.ToState == ActionState.DestinationVerifying ? "verifyBytes" : "bytesCopied";
+        var totalKey = ev.ToState == ActionState.DestinationVerifying ? "verifyTotalBytes" : "totalBytes";
+
+        return (
+            ReadPositiveLong(ev.Details, bytesKey),
+            ReadPositiveLong(ev.Details, totalKey));
+    }
+
+    private static long? ReadPositiveLong(IReadOnlyDictionary<string, string> details, string key)
+    {
+        return details.TryGetValue(key, out var raw) &&
+            long.TryParse(
+                raw,
+                System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var value) &&
+            value >= 0
+                ? value
+                : null;
     }
 }

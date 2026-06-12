@@ -72,7 +72,7 @@ public sealed class WpfSmokeTests
                     return submittedRunId.Length > 0;
                 },
                 "orchestrator to claim submitted run");
-            WaitUntil(() => WindowContainsText(window, submittedRunId), "submitted run id to appear in the retained review plan");
+            WaitUntil(() => WindowContainsText(window, "Run started"), "run-started notification to appear in the retained review plan");
             await harness.WaitForJobAsync(submittedRunId, AegisSync.Domain.JobStatus.Completed);
 
             WaitUntil(() => WindowContainsText(window, "Done"), "retained review plan to show completed action state");

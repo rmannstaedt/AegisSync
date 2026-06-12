@@ -815,6 +815,9 @@ public sealed class NewJobWizardViewModelTests
         await vm.RefreshReviewedRunExecutionAsync();
 
         Assert.Equal("Run succeeded.", vm.SubmitMessage);
+        Assert.True(vm.IsSubmitMessageProminent);
+        Assert.True(vm.IsSubmitMessageSuccess);
+        Assert.False(vm.IsSubmitMessageFailure);
     }
 
     [Fact]
@@ -984,6 +987,7 @@ public sealed class NewJobWizardViewModelTests
         Assert.False(vm.ShowRunButton);
         Assert.Contains("Run started", vm.SubmitMessage);
         Assert.DoesNotContain("Run failed", vm.SubmitMessage);
+        Assert.False(vm.IsSubmitMessageProminent);
         Assert.Empty(client.EventRequests);
         Assert.Equal("Missing: right", Assert.Single(vm.PlanReviewStep.Actions).StateLabel);
     }

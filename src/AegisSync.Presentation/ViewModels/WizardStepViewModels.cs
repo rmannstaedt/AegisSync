@@ -2458,8 +2458,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
 public partial class PlanActionReviewViewModel : ObservableObject
 {
+    private const double StateProgressSampleSeconds = 1.0;
+    private const double StateProgressLongOperationSeconds = 5.0;
+
     private readonly string _fileName;
     private readonly string _parentPath;
+    private OperationProgressSample? _stateProgressFirstSample;
+    private string? _stateProgressOperation;
+    private bool _stateProgressBarUnlocked;
+    private bool _showStateProgressBar;
+    private double _stateProgressPercent;
 
     public PlanActionReviewViewModel(PlanActionDto action)
         : this(action, null)
@@ -2563,6 +2571,16 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string ReasonHoverInfoText => BuildReasonHoverInfoText();
     public string StateLabel => HasExecutionState ? ExecutionStateText : ReasonLabel;
     public string StateHoverInfoText => HasExecutionState ? ExecutionToolTip : ReasonHoverInfoText;
+    public bool ShowStateProgressBar
+    {
+        get => _showStateProgressBar;
+        private set => SetProperty(ref _showStateProgressBar, value);
+    }
+    public double StateProgressPercent
+    {
+        get => _stateProgressPercent;
+        private set => SetProperty(ref _stateProgressPercent, value);
+    }
     public string OperationGlyph => Type switch
     {
         "CopyNew" => "->",
@@ -2758,10 +2776,73 @@ public partial class PlanActionReviewViewModel : ObservableObject
 
     public void ApplyExecutionEvent(ActionEventDto ev)
     {
+        ApplyStateProgress(ev);
         ExecutionState = ev.ToState;
         ExecutionMessage = ev.Message;
         ExecutionRelativePath = ev.RelativePath;
     }
+
+    private void ApplyStateProgress(ActionEventDto ev)
+    {
+        var operation = ToProgressOperation(ev.ToState);
+        if (operation is null)
+        {
+            ResetStateProgress();
+            return;
+        }
+
+        var totalBytes = ev.TotalBytes ?? ExpectedSizeBytes;
+        if (totalBytes is not > 0)
+        {
+            ResetStateProgress();
+            return;
+        }
+
+        var bytesProcessed = Math.Clamp(ev.BytesProcessed ?? 0L, 0L, totalBytes.Value);
+        if (!string.Equals(_stateProgressOperation, operation, StringComparison.Ordinal))
+        {
+            _stateProgressOperation = operation;
+            _stateProgressFirstSample = null;
+            _stateProgressBarUnlocked = false;
+            ShowStateProgressBar = false;
+        }
+
+        StateProgressPercent = Math.Clamp(bytesProcessed / (double)totalBytes.Value * 100.0, 0.0, 100.0);
+        var sample = new OperationProgressSample(ev.Timestamp, bytesProcessed);
+        _stateProgressFirstSample ??= sample;
+        if (bytesProcessed < _stateProgressFirstSample.BytesProcessed)
+            _stateProgressFirstSample = sample;
+
+        if (!_stateProgressBarUnlocked)
+        {
+            var elapsedSeconds = (ev.Timestamp - _stateProgressFirstSample.Timestamp).TotalSeconds;
+            var bytesAdvanced = bytesProcessed - _stateProgressFirstSample.BytesProcessed;
+            if (elapsedSeconds >= StateProgressSampleSeconds && bytesAdvanced > 0)
+            {
+                var bytesPerSecond = bytesAdvanced / elapsedSeconds;
+                var estimatedTotalSeconds = totalBytes.Value / bytesPerSecond;
+                _stateProgressBarUnlocked = estimatedTotalSeconds > StateProgressLongOperationSeconds;
+            }
+        }
+
+        ShowStateProgressBar = _stateProgressBarUnlocked;
+    }
+
+    private void ResetStateProgress()
+    {
+        _stateProgressFirstSample = null;
+        _stateProgressOperation = null;
+        _stateProgressBarUnlocked = false;
+        ShowStateProgressBar = false;
+        StateProgressPercent = 0.0;
+    }
+
+    private static string? ToProgressOperation(ActionState state) => state switch
+    {
+        ActionState.CopyingToStaging => "copy",
+        ActionState.DestinationVerifying => "verify",
+        _ => null
+    };
 
     private void NotifyExecutionStateChanged()
     {
@@ -2772,6 +2853,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
         OnPropertyChanged(nameof(StateLabel));
         OnPropertyChanged(nameof(StateHoverInfoText));
     }
+
+    private sealed record OperationProgressSample(DateTimeOffset Timestamp, long BytesProcessed);
 
     private string BuildDifferentReasonExplanation(string summary)
     {

@@ -39,6 +39,14 @@ internal sealed record RetainedReviewLiveChild(
     int PlanIndex,
     string RunId);
 
+internal enum SubmitMessagePresentation
+{
+    None,
+    Standard,
+    Success,
+    Failure
+}
+
 // Run-preparation flow (UIConcept §5).
 // Per-step ViewModels drive the engine end-to-end through the orchestrator service's HTTP
 // control channel — no CLI fallback.
@@ -67,6 +75,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     private readonly Dictionary<string, int> _retainedReviewLastEventIndexes = new(StringComparer.Ordinal);
     private bool _isRefreshingRetainedReviewExecution;
     private string? _retainedReviewTerminalMessageRunId;
+    private SubmitMessagePresentation _submitMessagePresentation = SubmitMessagePresentation.None;
 
     public FolderPairsStepViewModel PairsStep { get; }
     public PreflightStepViewModel PreflightStep { get; }
@@ -104,6 +113,10 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public bool HasWizardStatus => !string.IsNullOrWhiteSpace(WizardStatusText);
     public bool HasSubmitMessage => !string.IsNullOrWhiteSpace(SubmitMessage);
+    public bool IsSubmitMessageProminent =>
+        _submitMessagePresentation is SubmitMessagePresentation.Success or SubmitMessagePresentation.Failure;
+    public bool IsSubmitMessageSuccess => _submitMessagePresentation == SubmitMessagePresentation.Success;
+    public bool IsSubmitMessageFailure => _submitMessagePresentation == SubmitMessagePresentation.Failure;
 
     public bool IsDefinitionInProgress =>
         !_definitionSubmitted &&
@@ -337,14 +350,14 @@ public partial class NewJobWizardViewModel : ObservableObject
             string.IsNullOrWhiteSpace(JobName)) return;
 
         IsSubmitting = true;
-        SubmitMessage = null;
+        SetSubmitMessage(null);
         try
         {
             await SaveCurrentPlanApprovalsAsync(ct);
             await RefreshDestinationSpaceBlockAsync(ct);
             if (PlanReviewStep.HasExecutionBlock)
             {
-                SubmitMessage = PlanReviewStep.ExecutionBlockText;
+                SetSubmitMessage(PlanReviewStep.ExecutionBlockText, SubmitMessagePresentation.Failure);
                 AppendWizardStatus(SubmitMessage);
                 NotifyAllCanExecute();
                 return;
@@ -356,7 +369,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 .ToArray();
             if (_reviewedPlans.Count > 0 && reviewedPlansToSubmit.Length == 0)
             {
-                SubmitMessage = "No changes found in any folder pair. There is nothing to run.";
+                SetSubmitMessage("No changes found in any folder pair. There is nothing to run.");
                 AppendWizardStatus(SubmitMessage);
                 return;
             }
@@ -376,7 +389,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                     JobDefinitionName: _currentJobDefinitionName,
                     JobName: JobName), ct);
                 LastSubmittedRunId = result.RunId;
-                SubmitMessage = "Run started.";
+                SetSubmitMessage("Run started.");
                 AppendWizardStatus(SubmitMessage);
                 var planIndex = reviewedPlansToSubmit.Length == 1
                     ? reviewedPlansToSubmit[0].PairIndex
@@ -400,7 +413,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                 var group = await _client.SubmitGroupAsync(new SubmitGroupDto(plans), ct);
                 LastSubmittedRunId = group.GroupId;
                 submittedRunIsGroup = true;
-                SubmitMessage = $"Run started for {FormatCount(group.Children.Count, "folder pair", "folder pairs")}.";
+                SetSubmitMessage($"Run started for {FormatCount(group.Children.Count, "folder pair", "folder pairs")}.");
                 AppendWizardStatus(SubmitMessage);
                 submittedChildren = group.Children
                     .Select((child, index) => new RetainedReviewLiveChild(
@@ -435,7 +448,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            SubmitMessage = $"Run failed: {ex.Message}";
+            SetSubmitMessage($"Run failed: {ex.Message}", SubmitMessagePresentation.Failure);
             AppendWizardStatus(SubmitMessage);
         }
         finally
@@ -698,6 +711,30 @@ public partial class NewJobWizardViewModel : ObservableObject
     }
     partial void OnSubmitMessageChanged(string? value) => OnPropertyChanged(nameof(HasSubmitMessage));
 
+    private void SetSubmitMessage(
+        string? message,
+        SubmitMessagePresentation presentation = SubmitMessagePresentation.Standard)
+    {
+        var nextPresentation = string.IsNullOrWhiteSpace(message)
+            ? SubmitMessagePresentation.None
+            : presentation;
+
+        if (_submitMessagePresentation != nextPresentation)
+        {
+            _submitMessagePresentation = nextPresentation;
+            NotifySubmitMessagePresentationChanged();
+        }
+
+        SubmitMessage = message;
+    }
+
+    private void NotifySubmitMessagePresentationChanged()
+    {
+        OnPropertyChanged(nameof(IsSubmitMessageProminent));
+        OnPropertyChanged(nameof(IsSubmitMessageSuccess));
+        OnPropertyChanged(nameof(IsSubmitMessageFailure));
+    }
+
     /// <summary>Forces a re-evaluation of CanGoNext etc. when sub-VM state changes.</summary>
     public void NotifyAllCanExecute()
     {
@@ -850,7 +887,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         CompareStep.Reset();
         PlanReviewStep.Reset();
         PlanPath = null;
-        SubmitMessage = null;
+        SetSubmitMessage(null);
         LastSubmittedRunId = null;
         WizardStatusText = null;
         RunDetails.Clear();
@@ -960,7 +997,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                     p.Plan))
                 .ToArray());
             PlanPath = PlanReviewStep.PlanPath;
-            SubmitMessage = "Showing the retained review plan with live execution state for an already-submitted run. This view will not submit another run.";
+            SetSubmitMessage("Showing the retained review plan with live execution state for an already-submitted run. This view will not submit another run.");
             WizardStatusText = "Retained review plan loaded with live execution state. This view is for inspection; it will not submit another run.";
             _retainedReviewLiveRun = await BuildRetainedReviewLiveRunAsync(runId, review, ct);
             _retainedReviewLastEventIndexes.Clear();
@@ -1105,9 +1142,16 @@ public partial class NewJobWizardViewModel : ObservableObject
         if (!JobStatuses.IsTerminal(status))
             return;
 
-        SubmitMessage = status == JobStatus.Completed && failedActions == 0 && verificationFailures == 0
-            ? "Run succeeded."
-            : "Run failed. Review the State column for failed actions.";
+        if (status == JobStatus.Completed && failedActions == 0 && verificationFailures == 0)
+        {
+            SetSubmitMessage("Run succeeded.", SubmitMessagePresentation.Success);
+        }
+        else
+        {
+            SetSubmitMessage(
+                "Run failed. Review the State column for failed actions.",
+                SubmitMessagePresentation.Failure);
+        }
         AppendWizardStatus(SubmitMessage);
         _retainedReviewTerminalMessageRunId = runId;
     }
@@ -1164,7 +1208,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         PreflightStep.Reset();
         CompareStep.Reset();
         PlanPath = null;
-        SubmitMessage = null;
+        SetSubmitMessage(null);
         CurrentStep = WizardStep.Compare;
         PreflightStep.BeginRunPreparation();
         CompareStep.BeginRunPreparationStartup("Starting endpoint preparation...");
@@ -1219,9 +1263,9 @@ public partial class NewJobWizardViewModel : ObservableObject
                 CompareStep.StatusMessage = string.IsNullOrWhiteSpace(_preparationWarningText)
                     ? "Preparation complete."
                     : "Preparation complete with skipped folder pairs.";
-                SubmitMessage = string.IsNullOrWhiteSpace(_preparationWarningText)
+                SetSubmitMessage(string.IsNullOrWhiteSpace(_preparationWarningText)
                     ? "No changes found in any folder pair. There is nothing to run."
-                    : "No runnable changes were produced. Review the skipped folder-pair warning before trying again.";
+                    : "No runnable changes were produced. Review the skipped folder-pair warning before trying again.");
                 AppendWizardStatus(SubmitMessage);
                 CurrentStep = WizardStep.Compare;
                 NotifyAllCanExecute();

@@ -3,6 +3,82 @@ namespace AegisSync.Presentation.Tests;
 public sealed class WizardStepViewModelsTests
 {
     [Fact]
+    public void PlanActionReview_LongCopyProgress_ShowsStateProgressBarAfterFirstSecondSample()
+    {
+        const long gib = 1024L * 1024 * 1024;
+        var started = DateTimeOffset.UtcNow;
+        var action = new PlanActionReviewViewModel(new PlanActionDto(
+            "act-0001",
+            "large.bin",
+            "CopyNew",
+            "MissingRight",
+            30 * gib));
+
+        action.ApplyExecutionEvent(new ActionEventDto(
+            0,
+            "act-0001",
+            started,
+            ActionState.Approved,
+            ActionState.CopyingToStaging,
+            "copying",
+            "large.bin",
+            BytesProcessed: 0,
+            TotalBytes: 30 * gib));
+        action.ApplyExecutionEvent(new ActionEventDto(
+            1,
+            "act-0001",
+            started.AddSeconds(1),
+            ActionState.CopyingToStaging,
+            ActionState.CopyingToStaging,
+            "copying",
+            "large.bin",
+            BytesProcessed: 1 * gib,
+            TotalBytes: 30 * gib));
+
+        Assert.Equal("Copying", action.StateLabel);
+        Assert.True(action.ShowStateProgressBar);
+        Assert.InRange(action.StateProgressPercent, 3.0, 4.0);
+    }
+
+    [Fact]
+    public void PlanActionReview_ShortCopyProgress_KeepsPlainStateText()
+    {
+        const long mib = 1024L * 1024;
+        var started = DateTimeOffset.UtcNow;
+        var action = new PlanActionReviewViewModel(new PlanActionDto(
+            "act-0001",
+            "small.jpg",
+            "CopyNew",
+            "MissingRight",
+            10 * mib));
+
+        action.ApplyExecutionEvent(new ActionEventDto(
+            0,
+            "act-0001",
+            started,
+            ActionState.Approved,
+            ActionState.CopyingToStaging,
+            "copying",
+            "small.jpg",
+            BytesProcessed: 0,
+            TotalBytes: 10 * mib));
+        action.ApplyExecutionEvent(new ActionEventDto(
+            1,
+            "act-0001",
+            started.AddSeconds(1),
+            ActionState.CopyingToStaging,
+            ActionState.CopyingToStaging,
+            "copying",
+            "small.jpg",
+            BytesProcessed: 6 * mib,
+            TotalBytes: 10 * mib));
+
+        Assert.Equal("Copying", action.StateLabel);
+        Assert.False(action.ShowStateProgressBar);
+        Assert.Equal(60.0, action.StateProgressPercent);
+    }
+
+    [Fact]
     public void CompareStep_LiveScanProgress_ShowsEtaWhenDiscoveredBytesRemain()
     {
         var vm = new CompareStepViewModel(new FakeOrchestratorControlClient());

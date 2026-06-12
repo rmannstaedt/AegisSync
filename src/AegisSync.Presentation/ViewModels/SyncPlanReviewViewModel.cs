@@ -61,6 +61,8 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string ExecutionStateText => Action?.ExecutionStateText ?? "";
     public virtual string ExecutionStateTone => Action?.ExecutionStateTone ?? "";
     public virtual string ExecutionToolTip => Action?.ExecutionToolTip ?? "";
+    public virtual bool ShowStateProgressBar => Action?.ShowStateProgressBar ?? false;
+    public virtual double StateProgressPercent => Action?.StateProgressPercent ?? 0;
 
     public virtual bool IsIncluded
     {
@@ -279,6 +281,8 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     public override string ExecutionStateText => Action.ExecutionStateText;
     public override string ExecutionStateTone => Action.ExecutionStateTone;
     public override string ExecutionToolTip => Action.ExecutionToolTip;
+    public override bool ShowStateProgressBar => Action.ShowStateProgressBar;
+    public override double StateProgressPercent => Action.StateProgressPercent;
 
     public override bool IsIncluded
     {
@@ -317,6 +321,8 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
             or nameof(PlanActionReviewViewModel.ExecutionStateText)
             or nameof(PlanActionReviewViewModel.ExecutionStateTone)
             or nameof(PlanActionReviewViewModel.ExecutionToolTip)
+            or nameof(PlanActionReviewViewModel.ShowStateProgressBar)
+            or nameof(PlanActionReviewViewModel.StateProgressPercent)
             or nameof(PlanActionReviewViewModel.StateLabel)
             or nameof(PlanActionReviewViewModel.StateHoverInfoText))
         {
@@ -325,6 +331,8 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
             OnPropertyChanged(nameof(ExecutionStateText));
             OnPropertyChanged(nameof(ExecutionStateTone));
             OnPropertyChanged(nameof(ExecutionToolTip));
+            OnPropertyChanged(nameof(ShowStateProgressBar));
+            OnPropertyChanged(nameof(StateProgressPercent));
             OnPropertyChanged(nameof(StateLabel));
             OnPropertyChanged(nameof(StateHoverInfoText));
             OnPropertyChanged(nameof(OperationToolTip));

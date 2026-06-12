@@ -695,7 +695,7 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
-    public async Task GetEvents_IncludesPlanRelativePath()
+    public async Task GetEvents_IncludesPlanRelativePathAndProgressDetails()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
@@ -726,13 +726,20 @@ public sealed class OrchestratorHttpContractTests
             Timestamp = DateTimeOffset.UtcNow,
             FromState = ActionState.Approved,
             ToState = ActionState.CopyingToStaging,
-            Message = "Copying."
+            Message = "Copying.",
+            Details = new Dictionary<string, string>
+            {
+                ["bytesCopied"] = "25",
+                ["totalBytes"] = "100"
+            }
         });
 
         var events = await client.GetEventsAsync("run-events");
 
         var ev = Assert.Single(events);
         Assert.Equal("folder/a.bin", ev.RelativePath);
+        Assert.Equal(25, ev.BytesProcessed);
+        Assert.Equal(100, ev.TotalBytes);
     }
 
     [Fact]

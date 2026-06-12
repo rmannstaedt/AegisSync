@@ -182,7 +182,9 @@ public sealed record ActionEventDto(
     ActionState FromState,
     ActionState ToState,
     string? Message,
-    string? RelativePath = null);
+    string? RelativePath = null,
+    long? BytesProcessed = null,
+    long? TotalBytes = null);
 
 public sealed record SubmitDto(
     string PlanPath,

@@ -1425,16 +1425,31 @@
                                 </DataGridTemplateColumn.CellStyle>
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock x:Name="StateText"
-                                                   Text="{Binding StateLabel}"
-                                                   Margin="2,0"
-                                                   VerticalAlignment="Center"
-                                                   Foreground="#24292F"
-                                                   ToolTip="{Binding StateHoverInfoText}"
-                                                   TextWrapping="NoWrap" />
+                                        <StackPanel x:Name="StatePanel"
+                                                    Margin="2,0"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock x:Name="StateText"
+                                                       Text="{Binding StateLabel}"
+                                                       Foreground="#24292F"
+                                                       ToolTip="{Binding StateHoverInfoText}"
+                                                       TextWrapping="NoWrap" />
+                                            <ProgressBar x:Name="StateProgressBar"
+                                                         Height="6"
+                                                         Margin="0,3,0,0"
+                                                         Minimum="0"
+                                                         Maximum="100"
+                                                         Value="{Binding StateProgressPercent, Mode=OneWay}"
+                                                         behaviors:AnimatedProgressBar.TargetValue="{Binding StateProgressPercent, Mode=OneWay}"
+                                                         behaviors:AnimatedProgressBar.AnimationDurationMilliseconds="750"
+                                                         behaviors:AnimatedProgressBar.ResetToMinimumWhenHidden="True"
+                                                         Visibility="Collapsed" />
+                                        </StackPanel>
                                         <DataTemplate.Triggers>
                                             <DataTrigger Binding="{Binding IsStructuralRow}" Value="True">
-                                                <Setter TargetName="StateText" Property="Visibility" Value="Collapsed" />
+                                                <Setter TargetName="StatePanel" Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding ShowStateProgressBar}" Value="True">
+                                                <Setter TargetName="StateProgressBar" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                             <DataTrigger Binding="{Binding ExecutionStateTone}" Value="Done">
                                                 <Setter TargetName="StateText" Property="Foreground" Value="#116329" />
@@ -1852,16 +1867,31 @@
                            Grid.ColumnSpan="3"
                            AutomationProperties.AutomationId="NewJob.SubmitMessage"
                            Text="{Binding SubmitMessage}"
-                           Foreground="#0969DA"
                            Margin="0,6,0,0"
-                           TextWrapping="Wrap"
-                           HorizontalAlignment="Left">
+                           TextWrapping="Wrap">
                     <TextBlock.Style>
                         <Style TargetType="TextBlock">
                             <Setter Property="Visibility" Value="Collapsed" />
+                            <Setter Property="Foreground" Value="#0969DA" />
+                            <Setter Property="FontWeight" Value="Normal" />
+                            <Setter Property="FontSize" Value="12" />
+                            <Setter Property="HorizontalAlignment" Value="Left" />
+                            <Setter Property="TextAlignment" Value="Left" />
                             <Style.Triggers>
                                 <DataTrigger Binding="{Binding HasSubmitMessage}" Value="True">
                                     <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsSubmitMessageProminent}" Value="True">
+                                    <Setter Property="FontWeight" Value="Bold" />
+                                    <Setter Property="FontSize" Value="14" />
+                                    <Setter Property="HorizontalAlignment" Value="Stretch" />
+                                    <Setter Property="TextAlignment" Value="Center" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsSubmitMessageSuccess}" Value="True">
+                                    <Setter Property="Foreground" Value="#116329" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsSubmitMessageFailure}" Value="True">
+                                    <Setter Property="Foreground" Value="DarkRed" />
                                 </DataTrigger>
                                 <DataTrigger Binding="{Binding CurrentStep}" Value="{x:Static p:WizardStep.Submit}">
                                     <Setter Property="Visibility" Value="Collapsed" />
