@@ -1,0 +1,172 @@
+namespace AegisSync.Presentation;
+
+internal static class ExecutionProgressDisplayFormatter
+{
+    public static bool HasMeaningfulProgress(JobExecutionProgressDto? progress) =>
+        progress is not null &&
+        (progress.TotalCopyBytes > 0 ||
+         progress.CopiedBytes > 0 ||
+         progress.RemainingCopyBytes > 0 ||
+         progress.TotalVerifyBytes > 0 ||
+         progress.VerifiedBytes > 0 ||
+         progress.RemainingVerifyBytes > 0);
+
+    public static double? HashProofProgressPercent(JobExecutionProgressDto? progress)
+    {
+        if (progress is null)
+            return null;
+
+        var totalCopyBytes = Math.Max(0, progress.TotalCopyBytes);
+        var totalVerifyBytes = Math.Max(0, progress.TotalVerifyBytes);
+        var totalBytes = totalCopyBytes + totalVerifyBytes;
+        if (totalBytes <= 0)
+            return null;
+
+        var completedBytes = Math.Clamp(progress.CopiedBytes, 0, totalCopyBytes) +
+            Math.Clamp(progress.VerifiedBytes, 0, totalVerifyBytes);
+        return Math.Clamp(completedBytes / (double)totalBytes * 100.0, 0.0, 100.0);
+    }
+
+    public static string FormatCompactProgress(JobExecutionProgressDto progress)
+    {
+        var parts = new List<string>
+        {
+            $"Overall {HashProofProgressPercent(progress).GetValueOrDefault():N0}%",
+            $"Copy {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)}"
+        };
+
+        if (progress.TotalVerifyBytes > 0)
+            parts.Add($"Verify {FormatDisplayBytes(progress.VerifiedBytes)} of {FormatDisplayBytes(progress.TotalVerifyBytes)}");
+
+        if (FormatCompactRates(progress) is { Length: > 0 } rates)
+            parts.Add(rates);
+
+        parts.Add($"ETA {FormatEta(progress, isPaused: false)}");
+        return string.Join(" · ", parts);
+    }
+
+    public static string FormatTransferProgress(JobExecutionProgressDto progress, bool isPaused)
+    {
+        var verifyText = progress.TotalVerifyBytes > 0
+            ? $"  Verify: {FormatDisplayBytes(progress.VerifiedBytes)} of {FormatDisplayBytes(progress.TotalVerifyBytes)} checked ({FormatDisplayBytes(progress.RemainingVerifyBytes)} remaining)"
+            : "";
+        var verifyRate = progress.TotalVerifyBytes > 0
+            ? $", verify now {FormatRate(progress.CurrentVerifyMegabytesPerSecond)}, verify last minute {FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)}"
+            : "";
+
+        return $"Transfer: {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)} copied ({FormatDisplayBytes(progress.RemainingCopyBytes)} remaining){verifyText}  Speed: copy now {FormatCurrentCopyRate(progress)}, {FormatAverageCopyRate(progress)}{verifyRate}  Run ETA: {FormatEta(progress, isPaused)}";
+    }
+
+    private static string FormatCompactRates(JobExecutionProgressDto progress)
+    {
+        var rates = new List<string>();
+        if (progress.CurrentMegabytesPerSecond is > 0 || progress.OneMinuteAverageMegabytesPerSecond is > 0)
+        {
+            rates.Add(
+                $"Copy {FormatRate(progress.CurrentMegabytesPerSecond)} now, " +
+                $"{FormatRate(progress.OneMinuteAverageMegabytesPerSecond)} last minute");
+        }
+
+        if (progress.TotalVerifyBytes > 0 &&
+            (progress.CurrentVerifyMegabytesPerSecond is > 0 ||
+             progress.OneMinuteVerifyMegabytesPerSecond is > 0))
+        {
+            rates.Add(
+                $"Verify {FormatRate(progress.CurrentVerifyMegabytesPerSecond)} now, " +
+                $"{FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)} last minute");
+        }
+
+        return string.Join(" · ", rates);
+    }
+
+    private static string FormatRate(double? megabytesPerSecond) =>
+        megabytesPerSecond is > 0
+            ? $"{megabytesPerSecond.Value:N1} MB/s"
+            : "estimating";
+
+    private static string FormatCurrentCopyRate(JobExecutionProgressDto progress)
+    {
+        var rate = FormatRate(progress.CurrentMegabytesPerSecond);
+        if (progress.CurrentMegabytesPerSecond is > 0)
+        {
+            return progress.IsProgressStale && progress.RemainingCopyBytes > 0
+                ? $"{rate} (some progress stale)"
+                : rate;
+        }
+
+        return progress.IsProgressStale && progress.RemainingCopyBytes > 0
+            ? "idle"
+            : rate;
+    }
+
+    private static string FormatAverageCopyRate(JobExecutionProgressDto progress)
+    {
+        var rate = FormatRate(progress.OneMinuteAverageMegabytesPerSecond);
+        return $"Last minute average {rate}";
+    }
+
+    private static string FormatEta(JobExecutionProgressDto progress, bool isPaused) =>
+        progress.IsProgressStale && progress.RemainingCopyBytes > 0 && !isPaused
+            ? "unknown"
+            : FormatEta(
+                progress.CautiousEtaSeconds,
+                progress.CautiousEtaLowerBoundSeconds,
+                progress.CautiousEtaUpperBoundSeconds,
+                progress.EtaConfidence,
+                isPaused);
+
+    private static string FormatEta(
+        double? seconds,
+        double? lowerSeconds,
+        double? upperSeconds,
+        EstimateConfidence confidence,
+        bool isPaused)
+    {
+        if (seconds is null)
+            return isPaused ? "estimating (paused)" : "estimating";
+
+        var value = seconds.Value;
+        if (value <= 0)
+            return isPaused ? "complete (paused)" : "complete";
+
+        var text = ShouldShowEtaRange(lowerSeconds, upperSeconds, confidence)
+            ? $"about {FormatEtaDuration(lowerSeconds!.Value)}-{FormatEtaDuration(upperSeconds!.Value)}"
+            : $"about {FormatEtaDuration(value)}";
+
+        text = confidence switch
+        {
+            EstimateConfidence.Low => $"{text} (low confidence)",
+            EstimateConfidence.Medium => $"{text} (medium confidence)",
+            _ => text
+        };
+
+        return isPaused ? $"{text} (paused)" : text;
+    }
+
+    private static bool ShouldShowEtaRange(
+        double? lowerSeconds,
+        double? upperSeconds,
+        EstimateConfidence confidence) =>
+        confidence != EstimateConfidence.High &&
+        lowerSeconds is { } low &&
+        upperSeconds is { } high &&
+        high > low;
+
+    private static string FormatEtaDuration(double seconds)
+    {
+        var value = Math.Max(0, seconds);
+        if (value < 60)
+            return $"{Math.Ceiling(value):N0} sec";
+        if (value < 3600)
+            return $"{Math.Ceiling(value / 60):N0} min";
+
+        var hours = Math.Floor(value / 3600);
+        var minutes = Math.Ceiling((value - hours * 3600) / 60);
+        return minutes <= 0
+            ? $"{hours:N0} h"
+            : $"{hours:N0} h {minutes:N0} min";
+    }
+
+    private static string FormatDisplayBytes(long bytes) =>
+        bytes <= 0 ? "0 bytes" : PlanReviewDisplayFormatter.FormatDisplayBytes(bytes);
+}

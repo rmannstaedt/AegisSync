@@ -44,7 +44,9 @@
     <File Path=".ai/implementation-plans/template.md" />
   </Folder>
 
-  <Folder Name="/.ai/implementation-plans/active/" />
+  <Folder Name="/.ai/implementation-plans/active/">
+    <File Path=".ai/implementation-plans/active/2026-06-13-complete-performance-progress-and-eta-plan.md" />
+  </Folder>
 
   <Folder Name="/.ai/implementation-plans/completed/">
     <File Path=".ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md" />

@@ -11,7 +11,10 @@ public interface IOrchestratorControlClient
     Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default);
     Task<JobRunDefinitionDto?> GetJobDefinitionAsync(string runId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default);
-    Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default);
+    Task<JobGroupSummaryDto?> GetJobGroupAsync(
+        string groupId,
+        CancellationToken cancellationToken = default,
+        bool includeExecutionProgress = false);
     Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(string runId, int since = 0, CancellationToken cancellationToken = default);
     Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default);
@@ -332,8 +335,6 @@ public sealed record PlanActionApprovalDto(
 
 public sealed record PreflightRequestDto(
     string? ProfilePath,
-    string? LeftPath,        // ad-hoc pair: when ProfilePath is null, the wizard supplies these
-    string? RightPath,
     string? PlanPath,
     string? FolderPairId = null,
     long? EstimatedDestinationBytes = null,

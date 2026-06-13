@@ -1,11 +1,13 @@
 # AegisSync Performance Evaluation and ETA Design Paper
 
-Status note (2026-06-01): Phase 9.1 implements the first live progress/ETA slice: UI-neutral
-copy/verification progress snapshots, current and last-minute rates, cautious sequential ETA with
-confidence/ranges, and WPF display. Phase 9.2 adds hard destination-space proof before execution
-for current copy plans. Historical performance storage, anomaly detection, benchmark commands,
-report-level performance summaries, and pipelined ETA remain future work. Pipelined ETA should not
-be enabled until Phase 9.3 introduces bounded concurrent staged execution.
+Status note (2026-06-13): Phase 9.1 implements the first live progress/ETA slice: UI-neutral
+copy/verification progress snapshots, current and rolling 60-second rates, cautious sequential ETA
+with confidence/ranges, and WPF display. The Review plan surface can display a compact overall
+execution-progress strip from the orchestrator snapshot while a retained run is active. Phase 9.2
+adds hard destination-space proof before execution for current copy plans. Historical performance
+storage, anomaly detection, benchmark commands, report-level performance summaries, and pipelined
+ETA remain future work. Pipelined ETA should not be enabled until Phase 9.3 introduces bounded
+concurrent staged execution.
 
 ## 1. Purpose
 
@@ -166,20 +168,28 @@ They do not have the same expected runtime. Job B may be dominated by per-file o
 
 A later improvement should track separate performance characteristics by file-size bucket.
 
-Suggested buckets:
+The first operational bucket model should use three buckets:
 
 ```text
-Tiny:   < 64 KiB
-Small:  64 KiB – 8 MiB
-Medium: 8 MiB – 512 MiB
-Large:  > 512 MiB
+Tiny:  < 64 KiB
+Small: 64 KiB – 32 MiB
+Large: >= 32 MiB
 ```
 
-For tiny and small files, per-file overhead often dominates.
+For tiny files, per-file overhead usually dominates. Counting files is often more predictive
+than counting bytes.
 
-For large files, byte throughput dominates.
+For small files, both per-file overhead and byte throughput matter. This is the mixed zone where
+too-simple byte-only estimates are most likely to be misleading.
 
-The first live-progress implementation can use a single global estimate. A later implementation should introduce buckets if estimates are poor for mixed workloads.
+For large files, byte throughput dominates. Above roughly 32 MiB, individual file handling cost is
+usually much less important than sustained copy and verification throughput, so a first estimator
+should combine what might otherwise be "medium" and "large" files into one throughput-driven bucket.
+
+The first live-progress implementation can use a single global estimate. A later historical
+implementation should introduce these three buckets if estimates are poor for mixed workloads.
+A future version may split the large bucket into medium/very-large sub-buckets if real observations
+show materially different throughput after normalizing for bytes.
 
 ## 9. Runtime Measurements
 
@@ -278,7 +288,22 @@ Use a small set of explicit rates:
 
 The WPF execution view should show current MB/s and last-minute average MB/s. The ETA should prefer the rolling average when available and fall back to completed-action samples or historical defaults only when live data is insufficient.
 
-Use an exponential moving average or similar smoothing model where a rolling window is not convenient.
+The current implementation uses an explicit sliding average for the last-minute rate. For each copy
+or verification activity segment, AegisSync clips the segment to the window from the later of the
+phase start time or `now - 60 seconds` through `now`, sums the overlapping bytes and seconds, and
+reports:
+
+```text
+lastMinuteRate = bytesObservedInsideWindow / secondsObservedInsideWindow
+```
+
+If the window has no usable observed seconds yet, the last-minute rate is unavailable and the UI
+should say `estimating` instead of inventing a speed. For ETA, the estimator should prefer this
+rolling 60-second rate, then fall back to the whole-run observed rate for the same phase, and only
+later use historical defaults when those are implemented.
+
+Use an exponential moving average or similar smoothing model only where a rolling window is not
+convenient, or for future historical-performance records.
 
 Example:
 
@@ -363,7 +388,10 @@ The purpose is to seed estimates for future runs and identify abnormal performan
 
 ### 12.1 History Key
 
-Performance history should be keyed by a stable identifier.
+Performance history should be keyed by a stable identifier that is specific enough to avoid
+mixing materially different roots. The same saved job can contain one folder pair rooted on a
+fast local SSD and another rooted on slow network or WORM-style storage. Those observations must
+not contaminate each other.
 
 Suggested key components:
 
@@ -371,8 +399,10 @@ Suggested key components:
 profileId
 folderPairId
 syncDirection
-sourceEndpointId or source root identity
-destinationEndpointId or destination root identity
+sourceEndpointId, when applicable
+destinationEndpointId, when applicable
+sourceRootIdentity
+destinationRootIdentity
 stagingVolume identity if available
 hashAlgorithm
 transferMode
@@ -381,10 +411,13 @@ transferMode
 At minimum:
 
 ```text
-profileId + folderPairId + syncDirection + hashAlgorithm + transferMode
+profileId + folderPairId + syncDirection + sourceRootIdentity + destinationRootIdentity + hashAlgorithm + transferMode
 ```
 
-Using only the literal paths may be fragile if drive letters or shares change. However, paths should still be stored as descriptive metadata.
+Root identity should be more stable than a display string when practical. Endpoint id, normalized
+root path, share/server identity, volume identity, or another Application-defined identity may all
+contribute. Literal paths may be fragile if drive letters or shares change, but paths should still
+be stored as descriptive metadata for inspection.
 
 ### 12.2 Stored Metrics
 
@@ -400,7 +433,6 @@ actionOverheadSecondsEma
 finalizationOverheadSecondsEma
 tinyFileSecondsPerFileEma
 smallFileSecondsPerFileEma
-mediumFileThroughputBytesPerSecondEma
 largeFileThroughputBytesPerSecondEma
 failureRateEma
 averageEndpointWaitSecondsEma
@@ -421,16 +453,25 @@ actionOverheadSecondsEma
 Suggested storage:
 
 ```text
-%ProgramData%\AegisSync\State\performance-history.json
+<ProfilesFolder>\
+  <job-name>.profile.json
+  performance\
+    <job-name>.performance.json
 ```
 
-or, if history grows or concurrency becomes painful:
+`<ProfilesFolder>` is already an AegisSync-owned profile root, so an additional hidden
+`.aegissync` subfolder is unnecessary. The `performance` subfolder keeps mutable runtime telemetry
+separate from the saved job definition while preserving an obvious relationship between the job
+profile and its performance sidecar.
 
-```text
-%ProgramData%\AegisSync\State\performance-history.sqlite
-```
+Do not embed performance history directly inside `<job-name>.profile.json`. The profile is the
+desired job definition; performance history is mutable runtime telemetry. Keeping them separate
+prevents a completed run from rewriting the job definition while still keeping the artifacts
+co-located.
 
-Start with JSON unless there is a concrete reason to use SQLite.
+Start with per-job JSON sidecars unless there is a concrete reason to use SQLite. A single global
+all-jobs history file is not preferred because it creates unnecessary cross-job contention,
+corruption blast radius, and inspection noise.
 
 ### 12.4 History Update Policy
 
@@ -575,6 +616,7 @@ Avoid writing a progress line too frequently. A reasonable default is once per s
 The WPF UI should show progress in layers:
 
 - overall job status,
+- compact overall Review-plan progress when a submitted or retained run has live execution progress,
 - files completed / total,
 - copied bytes / total,
 - verified bytes / total,
@@ -594,6 +636,19 @@ ETA: about 24 minutes
 ETA: 20–30 minutes
 ETA: unknown - waiting for endpoint verification sample
 ```
+
+On the Review plan surface, the compact overall progress strip should use the same UI-neutral
+execution-progress snapshot as the Jobs details pane. The progress percentage should be
+hash-proof-oriented for copy plans:
+
+```text
+overallProgress = (copiedBytes + verifiedBytes) / (totalCopyBytes + totalVerifyBytes)
+```
+
+This means copied bytes alone do not make a copy action look complete when checksum verification is
+still pending. Per-row progress bars remain useful for long active file operations, but the
+run-level strip answers "how far along is the whole job?" without adding folder-level bars to every
+tree row.
 
 ## 17. Reports
 
@@ -715,17 +770,27 @@ Do not implement complex pipelined ETA before pipelined execution exists.
 
 ## 21. Persistence Format Example
 
-Initial JSON history example:
+Initial per-job JSON history example for:
+
+```text
+<ProfilesFolder>\performance\firebird-backup.performance.json
+```
 
 ```json
 {
   "schemaVersion": "1",
+  "profileId": "firebird-backup",
+  "jobDefinitionName": "firebird-backup",
   "records": [
     {
       "key": {
         "profileId": "firebird-backup",
         "folderPairId": "photos-2016",
         "direction": "LeftToRight",
+        "sourceEndpointId": "firebird",
+        "destinationEndpointId": "aegis",
+        "sourceRootIdentity": "firebird|E:\\tmp\\2016 Fantastiske Billeder 2016",
+        "destinationRootIdentity": "aegis|\\\\AEGIS\\Backup\\2016 Fantastiske Billeder 2016",
         "transferMode": "Staged",
         "hashAlgorithm": "SHA-256"
       },

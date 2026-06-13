@@ -6,11 +6,21 @@ public static class JobExecutionProgressCalculator
     private static readonly TimeSpan CurrentSampleFreshness = TimeSpan.FromSeconds(15);
     private const double Megabyte = 1024d * 1024d;
 
-    public static JobExecutionProgressDto FromPendingPlan(SyncPlan plan)
+    public static JobExecutionProgressDto FromPendingPlan(SyncPlan plan, PerformanceHistoryRecord? history = null)
     {
         var totalBytes = plan.Actions
             .Where(IsRunnableCopyAction)
             .Sum(a => a.ExpectedSizeBytes ?? 0L);
+        var seed = PerformanceEstimateSeeder.Seed(
+            new PerformanceEstimateInputs(
+                RollingCopyBytesPerSecond: null,
+                ObservedCopyBytesPerSecond: null,
+                RollingVerifyBytesPerSecond: null,
+                ObservedVerifyBytesPerSecond: null,
+                ObservedActionOverheadSeconds: null),
+            history);
+        var etaSeconds = PendingEtaSeconds(totalBytes, plan.Actions.Count(IsRunnableCopyAction), seed);
+        var etaRange = EtaRangeFor(etaSeconds, EstimateConfidence.Low);
 
         return new JobExecutionProgressDto(
             TotalCopyBytes: totalBytes,
@@ -18,27 +28,34 @@ public static class JobExecutionProgressCalculator
             RemainingCopyBytes: totalBytes,
             CurrentMegabytesPerSecond: null,
             OneMinuteAverageMegabytesPerSecond: null,
-            CautiousEtaSeconds: null,
+            CautiousEtaSeconds: etaSeconds,
             LastSampleAt: null,
             TotalVerifyBytes: totalBytes,
             VerifiedBytes: 0,
-            RemainingVerifyBytes: totalBytes);
+            RemainingVerifyBytes: totalBytes,
+            EtaConfidence: etaSeconds is null ? EstimateConfidence.None : EstimateConfidence.Low,
+            CautiousEtaLowerBoundSeconds: etaRange?.LowerSeconds,
+            CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds,
+            EtaEstimateSource: etaSeconds is null ? ProgressEstimateSource.None : seed.CombinedSource,
+            HistoricalSampleCount: seed.HistoricalSampleCount);
     }
 
     public static async Task<JobExecutionProgressDto> CalculateAsync(
         JobHandle job,
         DateTimeOffset now,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PerformanceHistoryRecord? history = null)
     {
         var currentStates = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
-        return await CalculateAsync(job, now, currentStates, cancellationToken);
+        return await CalculateAsync(job, now, currentStates, cancellationToken, history);
     }
 
     public static async Task<JobExecutionProgressDto> CalculateAsync(
         JobHandle job,
         DateTimeOffset now,
         IReadOnlyList<ActionCurrentState> currentStates,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        PerformanceHistoryRecord? history = null)
     {
         var copyActions = job.Plan.Actions
             .Where(IsRunnableCopyAction)
@@ -204,17 +221,25 @@ public static class JobExecutionProgressCalculator
             verificationSegments,
             now,
             verificationActivityStartedAt ?? (verificationSegments.Count == 0 ? null : verificationSegments.Min(s => s.StartedAt)));
-        var copyEstimateBytesPerSecond = average?.BytesPerSecond ?? AverageBytesPerSecond(segments);
-        var verifyEstimateBytesPerSecond = verifyAverage?.BytesPerSecond ?? AverageBytesPerSecond(verificationSegments);
-        var actionOverheadSeconds = AverageActionOverheadSeconds(timingsByActionId.Values);
+        var observedCopyBytesPerSecond = AverageBytesPerSecond(segments);
+        var observedVerifyBytesPerSecond = AverageBytesPerSecond(verificationSegments);
+        var observedActionOverheadSeconds = AverageActionOverheadSeconds(timingsByActionId.Values);
+        var seed = PerformanceEstimateSeeder.Seed(
+            new PerformanceEstimateInputs(
+                average?.BytesPerSecond,
+                observedCopyBytesPerSecond,
+                verifyAverage?.BytesPerSecond,
+                observedVerifyBytesPerSecond,
+                observedActionOverheadSeconds > 0 ? observedActionOverheadSeconds : null),
+            history);
         var remainingActions = currentStates.Count(s => !ActionStates.IsTerminal(s.State));
         var structuredEtaSeconds = StructuredEtaSeconds(
             remainingBytes,
             remainingVerifyBytes,
             remainingActions,
-            copyEstimateBytesPerSecond,
-            verifyEstimateBytesPerSecond,
-            actionOverheadSeconds,
+            seed.CopyBytesPerSecond,
+            seed.VerifyBytesPerSecond,
+            seed.ActionOverheadSeconds ?? 0,
             isProgressStale);
         var actionEtaSeconds = CautiousActionEtaSeconds(
             currentStates,
@@ -248,7 +273,45 @@ public static class JobExecutionProgressCalculator
             OneMinuteVerifyMegabytesPerSecond: ToMegabytesPerSecond(verifyAverage?.BytesPerSecond),
             EtaConfidence: etaConfidence,
             CautiousEtaLowerBoundSeconds: etaRange?.LowerSeconds,
-            CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds);
+            CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds,
+            EtaEstimateSource: EstimateSourceFor(etaSeconds, structuredEtaSeconds, seed),
+            HistoricalSampleCount: seed.HistoricalSampleCount);
+    }
+
+    private static double? PendingEtaSeconds(
+        long totalBytes,
+        int actionCount,
+        PerformanceEstimateSeed seed)
+    {
+        if (seed.CombinedSource is not ProgressEstimateSource.Historical)
+            return null;
+
+        if (totalBytes <= 0)
+            return 0;
+
+        if (seed.CopyBytesPerSecond is not > 0 ||
+            seed.VerifyBytesPerSecond is not > 0)
+            return null;
+
+        var seconds = totalBytes / seed.CopyBytesPerSecond.Value +
+            totalBytes / seed.VerifyBytesPerSecond.Value;
+        if (actionCount > 0 && seed.ActionOverheadSeconds is > 0)
+            seconds += actionCount * seed.ActionOverheadSeconds.Value;
+        return seconds;
+    }
+
+    private static ProgressEstimateSource EstimateSourceFor(
+        double? etaSeconds,
+        double? structuredEtaSeconds,
+        PerformanceEstimateSeed seed)
+    {
+        if (etaSeconds is null)
+            return ProgressEstimateSource.None;
+
+        if (structuredEtaSeconds is null)
+            return ProgressEstimateSource.Observed;
+
+        return seed.CombinedSource;
     }
 
     private static bool IsRunnableCopyAction(SyncAction action) =>

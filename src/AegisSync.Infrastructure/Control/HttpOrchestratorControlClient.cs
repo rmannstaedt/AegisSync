@@ -65,9 +65,16 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
     public async Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
         (await _http.GetFromJsonAsync<JobGroupSummaryDto[]>("job-groups", JsonOptions, cancellationToken)) ?? [];
 
-    public async Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    public async Task<JobGroupSummaryDto?> GetJobGroupAsync(
+        string groupId,
+        CancellationToken cancellationToken = default,
+        bool includeExecutionProgress = false)
     {
-        var response = await _http.GetAsync($"job-groups/{Uri.EscapeDataString(groupId)}", cancellationToken);
+        var path = $"job-groups/{Uri.EscapeDataString(groupId)}";
+        if (includeExecutionProgress)
+            path += "?includeExecutionProgress=true";
+
+        var response = await _http.GetAsync(path, cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<JobGroupSummaryDto>(JsonOptions, cancellationToken);

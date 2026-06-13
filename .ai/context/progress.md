@@ -1,6 +1,6 @@
 # AegisSync Progress Context
 
-Current date: 2026-06-12
+Current date: 2026-06-13
 
 ## Current state
 
@@ -67,6 +67,10 @@ Implemented for the current product surface:
 - Review plan State cells can show inline progress bars for longer copy/verify operations. Short
   operations remain text-only; rows expand only while a progress bar is visible and shrink back when
   the active operation leaves that progress state.
+- Retained and live Review plan views can show a compact overall execution-progress strip near the
+  filter controls. The strip uses the orchestrator/Application execution-progress snapshot, including
+  checksum-proof copy/verify byte progress, current and rolling one-minute throughput, and cautious
+  ETA text.
 - The Jobs page still has a summary/details pane for selected runs and technical diagnostics, but
   Review plan is the primary normal-run inspection surface.
 - Orchestrator HTTP event polling now treats request cancellation during shutdown/client disconnect
@@ -84,7 +88,8 @@ Implemented for the current product surface:
 - delete, quarantine, rename-incoming, and other non-copy action phases;
 - two-way sync with baseline state and conflict handling;
 - Windows service installation/operator documentation;
-- broader performance history and dashboarding beyond the current progress display;
+- broader performance history, size-bucket estimation, anomaly detection, and dashboarding beyond
+  the current live progress display;
 - possible naming cleanup so the Jobs summary/details pane is not confused with the old separate
   Run details screen.
 

@@ -25,13 +25,45 @@ public static class OrchestratorEngineEndpoints
             PreflightRequestDto request,
             WizardTaskService tasks) =>
         {
+            if (string.IsNullOrWhiteSpace(request.ProfilePath))
+                return Results.BadRequest(new
+                {
+                    error = "profile-required",
+                    detail = "Run preparation requires a saved job definition/profile."
+                });
+            if (!File.Exists(request.ProfilePath))
+                return Results.BadRequest(new { error = "profile-not-found", path = request.ProfilePath });
+            if (!string.IsNullOrWhiteSpace(request.PlanPath) && !File.Exists(request.PlanPath))
+                return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
+
             return Results.Ok(tasks.StartPreflight(request));
         });
 
-        app.MapPost("/wizard/tasks/run-preparation", (
+        app.MapPost("/wizard/tasks/run-preparation", async (
             RunPreparationRequestDto request,
-            WizardTaskService tasks) =>
+            OrchestratorServiceOptions options,
+            IProfileRepository profileRepo,
+            WizardTaskService tasks,
+            CancellationToken ct) =>
         {
+            if (string.IsNullOrWhiteSpace(request.JobDefinitionName))
+                return Results.BadRequest(new
+                {
+                    error = "job-definition-required",
+                    detail = "Run preparation requires a saved job definition."
+                });
+            if (string.IsNullOrWhiteSpace(options.ProfilesFolder))
+                return Results.BadRequest(new { error = "profiles-folder-not-configured" });
+            if (!IsSafeProfileName(request.JobDefinitionName))
+                return Results.BadRequest(new { error = "unsafe-profile-name", name = request.JobDefinitionName });
+            var profilePath = Path.Combine(options.ProfilesFolder, request.JobDefinitionName + ".profile.json");
+            if (!File.Exists(profilePath))
+                return Results.NotFound(new { error = "profile-not-found", name = request.JobDefinitionName });
+            var profile = await profileRepo.ReadAsync(profilePath, ct);
+            var definitionValidation = ValidateRunPreparationMatchesDefinition(request, profile);
+            if (definitionValidation is not null)
+                return definitionValidation;
+
             if (request.FolderPairs.Count == 0)
                 return Results.BadRequest(new { error = "folder-pairs-required" });
             foreach (var pair in request.FolderPairs.Where(pair => pair.IsEnabled))
@@ -212,17 +244,16 @@ public static class OrchestratorEngineEndpoints
             WizardEngineService engine,
             CancellationToken ct) =>
         {
-            if (!string.IsNullOrWhiteSpace(request.ProfilePath) && !File.Exists(request.ProfilePath))
-                return Results.BadRequest(new { error = "profile-not-found", path = request.ProfilePath });
-            if (string.IsNullOrWhiteSpace(request.ProfilePath) &&
-                (string.IsNullOrWhiteSpace(request.LeftPath) || string.IsNullOrWhiteSpace(request.RightPath)))
+            if (string.IsNullOrWhiteSpace(request.ProfilePath))
             {
                 return Results.BadRequest(new
                 {
-                    error = "missing-input",
-                    detail = "Provide profilePath OR both leftPath and rightPath."
+                    error = "profile-required",
+                    detail = "Run preparation requires a saved job definition/profile."
                 });
             }
+            if (!File.Exists(request.ProfilePath))
+                return Results.BadRequest(new { error = "profile-not-found", path = request.ProfilePath });
             if (!string.IsNullOrWhiteSpace(request.PlanPath) && !File.Exists(request.PlanPath))
                 return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
 
@@ -234,7 +265,7 @@ public static class OrchestratorEngineEndpoints
             {
                 return Results.BadRequest(new { error = ex.ErrorCode, folderPairId = ex.Value });
             }
-            catch (WizardEngineValidationException ex) when (ex.ErrorCode == "missing-input")
+            catch (WizardEngineValidationException ex) when (ex.ErrorCode == "profile-required")
             {
                 return Results.BadRequest(new { error = ex.ErrorCode, detail = ex.Message });
             }
@@ -380,6 +411,50 @@ public static class OrchestratorEngineEndpoints
             return Results.Ok(new { name = request.Name, path });
         });
     }
+
+    private static IResult? ValidateRunPreparationMatchesDefinition(
+        RunPreparationRequestDto request,
+        SyncProfile profile)
+    {
+        var enabledPairs = profile.FolderPairs
+            .Where(p => p.IsEnabled)
+            .ToDictionary(p => p.Id, StringComparer.Ordinal);
+
+        foreach (var pair in request.FolderPairs.Where(pair => pair.IsEnabled))
+        {
+            if (!enabledPairs.TryGetValue(pair.Id, out var savedPair))
+            {
+                return Results.BadRequest(new
+                {
+                    error = "folder-pair-not-found",
+                    folderPairId = pair.Id
+                });
+            }
+
+            if (!PathsEqual(savedPair.LeftPath, pair.LeftPath)
+                || !PathsEqual(savedPair.RightPath, pair.RightPath)
+                || !SameEndpoint(savedPair.LeftEndpointId, pair.LeftEndpointId)
+                || !SameEndpoint(savedPair.RightEndpointId, pair.RightEndpointId))
+            {
+                return Results.BadRequest(new
+                {
+                    error = "folder-pair-definition-mismatch",
+                    folderPairId = pair.Id
+                });
+            }
+        }
+
+        return null;
+    }
+
+    private static bool PathsEqual(string? left, string? right) =>
+        string.Equals(
+            left?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            right?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            StringComparison.OrdinalIgnoreCase);
+
+    private static bool SameEndpoint(string? left, string? right) =>
+        string.Equals(left ?? "", right ?? "", StringComparison.Ordinal);
 
     private static bool IsSafeProfileName(string? name)
     {

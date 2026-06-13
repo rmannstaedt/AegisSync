@@ -65,8 +65,8 @@ stop preparation before returning to the previous step. Preparation cancellation
 scan/plan work only; it must not cancel or alter a submitted sync job.
 
 When a run is started from a selected named job, Back from the first Prepare-run screen returns to
-the Jobs page. The older ad-hoc folder-pair entry form is not part of the normal run flow; named job
-creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
+the Jobs page. AegisSync does not support ad-hoc run preparation from loose left/right paths; named
+job creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
 
 When the focused named-job run shell is showing Stage 1/Prepare, Stage 2/Plan review, submitted
 live Plan review, or a retained submitted-run view, closing the main window with the title-bar close button
@@ -238,8 +238,8 @@ when the data returns. Fast selection changes must not display stale details fro
 
 The Jobs details pane should provide a clear "Run again" action for a selected prior run or job
 group. Running again uses the previous run's named job definition to start the prepare/plan-review/
-submission flow; it does not reuse the old execution run ID or expose the old ad-hoc folder-pair
-entry form.
+submission flow; it does not reuse the old execution run ID or expose a loose folder-pair entry
+form.
 
 The Jobs page should also provide a clear `Run` action for the selected named job. This starts the
 preflight/compare/plan-review/submission flow for a fresh run; it must not bypass mandatory review
@@ -279,7 +279,9 @@ Failures, mismatches, skipped actions, and unstable files should remain availabl
 When the orchestrator exposes live progress, the UI should display copy/verification bytes, current
 throughput, last-minute average throughput, and cautious ETA from the orchestrator/Application progress
 snapshot. The UI must not parse event-log message text or inspect files to reconstruct transfer,
-verification, or ETA policy.
+verification, or ETA policy. Overall copy-plan progress should remain checksum-proof-oriented:
+copied bytes and verified bytes may both contribute, but copied bytes alone must not make the run
+look complete while verification work remains.
 
 ### UI-STATUS-007 — Reviewed plans show execution state
 
@@ -290,6 +292,12 @@ happen after a row is done, failed, skipped, or still pending.
 The Jobs page should provide `Review plan` for a selected normal run when retained plan artifacts
 are available. Review plan opens the live or retained execution state on top of the selected plan
 so the user can inspect which files and folders were selected, why, and what happened to each row.
+
+When Review plan is showing a submitted or retained run with live execution progress, it should
+show a compact overall progress strip near the filter controls. The strip should summarize whole-run
+progress, copy/verify byte totals, current and last-minute throughput when available, and cautious
+ETA from the orchestrator/Application snapshot. It should not replace the row state column; it gives
+the user one stable answer for overall job progress while the rows explain individual action state.
 
 On the review plan grid, the `Action` column shows the planned action and must remain stable before,
 during, and after execution. The `State` column shows the plan reason before submission, then shows

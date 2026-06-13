@@ -73,6 +73,26 @@ public sealed class WizardEngineServiceTests
         Assert.Equal("unknown-compare-mode", ex.ErrorCode);
     }
 
+    [Fact]
+    public async Task PreflightAsync_WithoutProfile_Throws()
+    {
+        var service = CreateService();
+        var workspace = new WizardWorkspaceOptions(
+            @"C:\Jobs",
+            @"C:\Scratch",
+            EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["aegis"] = @"C:\EndpointJobs"
+            }));
+
+        var ex = await Assert.ThrowsAsync<WizardEngineValidationException>(() =>
+            service.PreflightAsync(
+                new PreflightRequestDto(ProfilePath: null, PlanPath: null),
+                workspace));
+
+        Assert.Equal("profile-required", ex.ErrorCode);
+    }
+
     private static WizardEngineService CreateService(
         IManifestReader? manifestReader = null,
         ISyncPlanWriter? planWriter = null)

@@ -870,7 +870,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
         catch
         {
-            // Profile listing is optional; ad-hoc pairs always work.
+            // The wizard can still finish loading runtime defaults while profile listing recovers.
         }
 
         try
@@ -1199,9 +1199,13 @@ public partial class NewJobWizardViewModel : ObservableObject
         if (string.Equals(_retainedReviewTerminalMessageRunId, liveRun.RunId, StringComparison.Ordinal))
             return;
 
-        var group = await _client.GetJobGroupAsync(liveRun.RunId, ct);
+        var group = await _client.GetJobGroupAsync(
+            liveRun.RunId,
+            ct,
+            includeExecutionProgress: true);
         if (group is not null)
         {
+            PlanReviewStep.SetRunExecutionProgress(group.ExecutionProgress);
             ApplyReviewedRunTerminalMessage(
                 liveRun.RunId,
                 group.Status,
@@ -1214,6 +1218,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         if (status is null)
             return;
 
+        PlanReviewStep.SetRunExecutionProgress(status.ExecutionProgress);
         ApplyReviewedRunTerminalMessage(
             liveRun.RunId,
             status.Status,
@@ -1446,7 +1451,6 @@ public partial class NewJobWizardViewModel : ObservableObject
         var pairs = _jobPairs.Count > 0 ? _jobPairs.ToArray() : PairsStep.ToPairs();
         if (pairs.Count == 0)
             return false;
-        pairs = pairs.Select(WithoutProfilePath).ToArray();
         _jobPairs.Clear();
         _jobPairs.AddRange(pairs);
 
@@ -1572,20 +1576,6 @@ public partial class NewJobWizardViewModel : ObservableObject
             CompareMode = Enum.TryParse<CompareMode>(reviewPlan.Plan.CompareMode, ignoreCase: true, out var compareMode)
                 ? compareMode
                 : CompareMode.Checksum,
-            ProfilePath = null
-        };
-
-    private static WizardPair WithoutProfilePath(WizardPair pair) =>
-        new()
-        {
-            Id = pair.Id,
-            DisplayName = pair.DisplayName,
-            LeftPath = pair.LeftPath,
-            RightPath = pair.RightPath,
-            LeftEndpointId = pair.LeftEndpointId,
-            RightEndpointId = pair.RightEndpointId,
-            SyncMode = pair.SyncMode,
-            CompareMode = pair.CompareMode,
             ProfilePath = null
         };
 

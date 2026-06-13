@@ -323,7 +323,7 @@ public partial class JobDetailsViewModel : ObservableObject
         ? DeepVerificationProgressPercent()
         : Status is not { TotalActions: > 0 } status
         ? 0
-        : HashProofProgressPercent(status) is { } hashProgress
+        : ExecutionProgressDisplayFormatter.HashProofProgressPercent(status.ExecutionProgress) is { } hashProgress
         ? hashProgress
         : Math.Clamp(CompletedActions / (double)status.TotalActions * 100.0, 0.0, 100.0);
     public string StatusText => IsDeepVerification
@@ -373,7 +373,7 @@ public partial class JobDetailsViewModel : ObservableObject
             : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finishing={Status.Finalizing:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
     public string TransferProgressText => Status?.ExecutionProgress is not { TotalCopyBytes: > 0 } progress
         ? ""
-        : FormatTransferProgress(progress, Status.IsPaused);
+        : ExecutionProgressDisplayFormatter.FormatTransferProgress(progress, Status.IsPaused);
     public string LatestActivityText => IsDeepVerification
         ? DeepVerificationActivityText()
         : Status is { } status && JobStatuses.IsTerminal(status.Status)
@@ -402,22 +402,6 @@ public partial class JobDetailsViewModel : ObservableObject
         GroupChildren.Count > 0 &&
         Status is { TotalActions: > 0 } &&
         Status.TotalActions != GroupChildren.Count;
-
-    private static double? HashProofProgressPercent(JobStatusDto status)
-    {
-        if (status.ExecutionProgress is not { } progress)
-            return null;
-
-        var totalCopyBytes = Math.Max(0, progress.TotalCopyBytes);
-        var totalVerifyBytes = Math.Max(0, progress.TotalVerifyBytes);
-        var totalBytes = totalCopyBytes + totalVerifyBytes;
-        if (totalBytes <= 0)
-            return null;
-
-        var hashedBytes = Math.Clamp(progress.CopiedBytes, 0, totalCopyBytes) +
-            Math.Clamp(progress.VerifiedBytes, 0, totalVerifyBytes);
-        return Math.Clamp(hashedBytes / (double)totalBytes * 100.0, 0.0, 100.0);
-    }
 
     private double DeepVerificationProgressPercent()
     {

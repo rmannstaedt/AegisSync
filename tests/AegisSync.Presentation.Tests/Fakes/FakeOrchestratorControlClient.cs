@@ -21,6 +21,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
 
     public List<JobSummaryDto> Jobs { get; } = [];
     public List<JobGroupSummaryDto> JobGroups { get; } = [];
+    public List<(string GroupId, bool IncludeExecutionProgress)> JobGroupRequests { get; } = [];
     public Dictionary<string, JobStatusDto> JobStatuses { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, JobRunDefinitionDto> JobDefinitions { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, JobReviewPlansDto> ReviewPlans { get; } = new(StringComparer.Ordinal);
@@ -104,8 +105,14 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<JobGroupSummaryDto>>(JobGroups.ToList());
 
-    public Task<JobGroupSummaryDto?> GetJobGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
-        Task.FromResult(JobGroups.FirstOrDefault(g => string.Equals(g.GroupId, groupId, StringComparison.Ordinal)));
+    public Task<JobGroupSummaryDto?> GetJobGroupAsync(
+        string groupId,
+        CancellationToken cancellationToken = default,
+        bool includeExecutionProgress = false)
+    {
+        JobGroupRequests.Add((groupId, includeExecutionProgress));
+        return Task.FromResult(JobGroups.FirstOrDefault(g => string.Equals(g.GroupId, groupId, StringComparison.Ordinal)));
+    }
 
     public Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default) =>
         Task.FromResult(ReviewPlans.TryGetValue(runId, out var plans) ? plans : null);
@@ -328,9 +335,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         foreach (var pair in request.FolderPairs.Where(p => p.IsEnabled))
         {
             var preflightRequest = new PreflightRequestDto(
-                ProfilePath: null,
-                LeftPath: pair.LeftPath,
-                RightPath: pair.RightPath,
+                ProfilePath: request.JobDefinitionName,
                 PlanPath: null,
                 FolderPairId: pair.Id);
             PreflightCalls.Add(preflightRequest);

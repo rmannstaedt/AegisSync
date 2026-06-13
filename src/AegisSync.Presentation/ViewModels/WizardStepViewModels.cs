@@ -13,7 +13,7 @@ public sealed class WizardPair
     public string? RightEndpointId { get; init; }
     public SyncMode SyncMode { get; init; } = SyncMode.OneWayLeftToRight;
     public CompareMode CompareMode { get; init; } = CompareMode.Checksum;
-    public string? ProfilePath { get; init; }   // null = ad-hoc pair, not from a saved profile
+    public string? ProfilePath { get; init; }
 }
 
 public partial class FolderPairsStepViewModel : ObservableObject
@@ -390,10 +390,8 @@ public partial class PreflightStepViewModel : ObservableObject
         {
             var result = await _client.PreflightAsync(new PreflightRequestDto(
                 ProfilePath: pair.ProfilePath,
-                LeftPath: pair.ProfilePath is null ? pair.LeftPath : null,
-                RightPath: pair.ProfilePath is null ? pair.RightPath : null,
                 PlanPath: null,
-                FolderPairId: pair.ProfilePath is null ? null : pair.Id), ct);
+                FolderPairId: pair.Id), ct);
             if (preserveDisplayWhileRunning)
             {
                 LoadResult([.. retainedIssues ?? [], .. result.Issues]);
@@ -1875,6 +1873,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private bool _isDetailsPaneDismissed;
 
+    [ObservableProperty]
+    private JobExecutionProgressDto? _runExecutionProgress;
+
     public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } = PlanReviewFilterOptions.TypeFilters;
     public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } = PlanReviewFilterOptions.DecisionFilters;
     public ObservableCollection<PlanActionReasonFilterOption> ReasonFilters { get; } = [];
@@ -1908,6 +1909,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
+        RunExecutionProgress = null;
         _approvalRevision = 0;
         ApplyFilters();
         NotifyPlanStatsChanged();
@@ -1932,6 +1934,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
+        RunExecutionProgress = null;
         _approvalRevision = 0;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
@@ -1988,6 +1991,11 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public bool HasSafetyWarning => !string.IsNullOrWhiteSpace(SafetyWarningText);
     public bool HasPreparationWarning => !string.IsNullOrWhiteSpace(PreparationWarningText);
     public bool HasExecutionBlock => !string.IsNullOrWhiteSpace(ExecutionBlockText);
+    public bool HasRunExecutionProgress => ExecutionProgressDisplayFormatter.HasMeaningfulProgress(RunExecutionProgress);
+    public double RunExecutionProgressPercent => ExecutionProgressDisplayFormatter.HashProofProgressPercent(RunExecutionProgress) ?? 0;
+    public string RunExecutionProgressText => RunExecutionProgress is not { } progress || !HasRunExecutionProgress
+        ? ""
+        : ExecutionProgressDisplayFormatter.FormatCompactProgress(progress);
     public int ApprovalRevision => _approvalRevision;
     public string PlanPath => Review.PlanPathDisplay;
     public string ReviewStatusText => !HasPlan
@@ -2147,6 +2155,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
         NotifyApprovalsChanged();
     }
 
+    public void SetRunExecutionProgress(JobExecutionProgressDto? progress) =>
+        RunExecutionProgress = progress;
+
     private IEnumerable<PlanActionReviewViewModel> GetActionsForReviewRow(SyncPlanRowViewModel row)
     {
         if (row.Action is not null)
@@ -2187,6 +2198,13 @@ public partial class PlanReviewStepViewModel : ObservableObject
     }
 
     partial void OnIsCheckingExecutionSafetyChanged(bool value) => OnPropertyChanged(nameof(CanAdvance));
+
+    partial void OnRunExecutionProgressChanged(JobExecutionProgressDto? value)
+    {
+        OnPropertyChanged(nameof(HasRunExecutionProgress));
+        OnPropertyChanged(nameof(RunExecutionProgressPercent));
+        OnPropertyChanged(nameof(RunExecutionProgressText));
+    }
 
     partial void OnSelectedReviewRowChanged(SyncPlanRowViewModel? value)
     {

@@ -19,6 +19,7 @@ public sealed class OrchestratorEngineHttpContractTests
         Directory.CreateDirectory(left);
         Directory.CreateDirectory(right);
         await File.WriteAllTextAsync(Path.Combine(left, "new.txt"), "new file");
+        await SaveProfileAsync(client, "prepare", "Prepare", left, right);
 
         var result = await client.PrepareRunAsync(new RunPreparationRequestDto(
             JobName: "Prepare",
@@ -59,6 +60,7 @@ public sealed class OrchestratorEngineHttpContractTests
         Directory.CreateDirectory(left);
         Directory.CreateDirectory(right);
         await File.WriteAllTextAsync(Path.Combine(left, "new.txt"), "new file");
+        await SaveProfileAsync(client, "prepare-task", "Prepare task", left, right);
 
         var started = await client.StartRunPreparationTaskAsync(new RunPreparationRequestDto(
             JobName: "Prepare task",
@@ -95,6 +97,7 @@ public sealed class OrchestratorEngineHttpContractTests
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        await SaveProfileAsync(client, "prepare", "Prepare", @"C:\Left", @"C:\Right");
 
         host.WizardTaskStore.Save(new WizardTaskDto(
             TaskId: "wiz-cancelling",
@@ -402,23 +405,71 @@ public sealed class OrchestratorEngineHttpContractTests
     }
 
     [Fact]
-    public async Task Preflight_AdHocPair_ReturnsIssuesList()
+    public async Task Preflight_WithoutProfile_ReturnsBadRequest()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
-        var existing = Path.Combine(host.JobsRoot, "..", "PreflightLeft");
-        Directory.CreateDirectory(existing);
-
-        var result = await client.PreflightAsync(new PreflightRequestDto(
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.PreflightAsync(new PreflightRequestDto(
             ProfilePath: null,
-            LeftPath: existing,
-            RightPath: @"H:\NeverExisted_" + Guid.NewGuid().ToString("N"),
-            PlanPath: null));
+            PlanPath: null)));
 
-        Assert.NotNull(result);
-        // Right path doesn't exist → at minimum, a warning is reported.
-        Assert.Contains(result.Issues, i => i.Code == "PREFLIGHT_RIGHT_MISSING");
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task WizardTask_RunPreparation_WithoutJobDefinition_ReturnsBadRequest()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.StartRunPreparationTaskAsync(
+            new RunPreparationRequestDto(
+                JobName: "One-shot raw pair",
+                FolderPairs:
+                [
+                    new RunPreparationFolderPairDto(
+                        "pair-1",
+                        "Pair 1",
+                        IsEnabled: true,
+                        @"C:\Left",
+                        @"C:\Right",
+                        LeftEndpointId: null,
+                        RightEndpointId: null,
+                        "OneWayLeftToRight",
+                        "Checksum")
+                ],
+                JobDefinitionName: null)));
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, ex.StatusCode);
+    }
+
+    [Fact]
+    public async Task WizardTask_RunPreparation_WithPairRootsNotInJobDefinition_ReturnsBadRequest()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        await SaveProfileAsync(client, "saved-profile", "Saved Profile", @"C:\SavedLeft", @"C:\SavedRight");
+
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.StartRunPreparationTaskAsync(
+            new RunPreparationRequestDto(
+                JobName: "Raw pair wearing a profile name",
+                FolderPairs:
+                [
+                    new RunPreparationFolderPairDto(
+                        "pair-1",
+                        "Pair 1",
+                        IsEnabled: true,
+                        @"C:\OtherLeft",
+                        @"C:\OtherRight",
+                        LeftEndpointId: null,
+                        RightEndpointId: null,
+                        "OneWayLeftToRight",
+                        "Checksum")
+                ],
+                JobDefinitionName: "saved-profile")));
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, ex.StatusCode);
     }
 
     [Fact]
@@ -778,4 +829,27 @@ public sealed class OrchestratorEngineHttpContractTests
                 }
             ]
         }, path);
+
+    private static Task SaveProfileAsync(
+        HttpOrchestratorControlClient client,
+        string name,
+        string displayName,
+        string left,
+        string right) =>
+        client.SaveProfileAsync(new SaveProfileRequestDto(
+            name,
+            new ProfileDto(
+                SchemaVersion: "1",
+                Id: name,
+                Name: displayName,
+                FolderPairs:
+                [
+                    new FolderPairDto(
+                        "pair-1", "Pair 1", true,
+                        left, right,
+                        null, null,
+                        "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                        "ReportOnly", "LeaveUnresolved")
+                ],
+                Endpoints: [])));
 }

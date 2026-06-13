@@ -166,31 +166,9 @@ public sealed class WizardEngineService
             };
         }
 
-        if (!string.IsNullOrWhiteSpace(request.LeftPath) && !string.IsNullOrWhiteSpace(request.RightPath))
-        {
-            return new SyncProfile
-            {
-                Id = "wizard-adhoc",
-                Name = "Wizard ad-hoc",
-                FolderPairs =
-                [
-                    new FolderPair
-                    {
-                        Id = "pair-1",
-                        DisplayName = "Pair 1",
-                        IsEnabled = true,
-                        LeftPath = request.LeftPath,
-                        RightPath = request.RightPath,
-                        SyncMode = SyncMode.OneWayLeftToRight,
-                        CompareMode = CompareMode.Checksum
-                    }
-                ]
-            };
-        }
-
         throw new WizardEngineValidationException(
-            "missing-input",
-            "Provide profilePath OR both leftPath and rightPath.");
+            "profile-required",
+            "Run preparation requires a saved job definition/profile.");
     }
 
     private static string NewScratchArtifactId() => Guid.NewGuid().ToString("N")[..12];

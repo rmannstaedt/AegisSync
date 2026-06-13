@@ -14,6 +14,22 @@ public sealed class RunPreparationViewModelSmokeTests
         Directory.CreateDirectory(harness.Right);
         await File.WriteAllTextAsync(Path.Combine(harness.Left, "hello.txt"), "hello from ui");
         using var client = new HttpOrchestratorControlClient(harness.OrchestratorUrl);
+        await client.SaveProfileAsync(new SaveProfileRequestDto(
+            "smoke-test-job",
+            new ProfileDto(
+                SchemaVersion: "1",
+                Id: "smoke-test-job",
+                Name: "Smoke test job",
+                FolderPairs:
+                [
+                    new FolderPairDto(
+                        "pair-1", "Pair 1", true,
+                        harness.Left, harness.Right,
+                        null, null,
+                        "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
+                        "ReportOnly", "LeaveUnresolved")
+                ],
+                Endpoints: [])));
         var vm = new CompareStepViewModel(client);
 
         var result = await vm.RunPreparationAsync(new RunPreparationRequestDto(

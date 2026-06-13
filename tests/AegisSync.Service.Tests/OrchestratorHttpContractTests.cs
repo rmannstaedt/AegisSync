@@ -297,9 +297,9 @@ public sealed class OrchestratorHttpContractTests
         Assert.NotNull(defaultGroup);
         Assert.Null(defaultGroup!.ExecutionProgress);
 
-        using var http = new HttpClient { BaseAddress = new Uri(host.BaseAddress) };
-        var group = await http.GetFromJsonAsync<JobGroupSummaryDto>(
-            $"job-groups/{submit.GroupId}?includeExecutionProgress=true");
+        var group = await client.GetJobGroupAsync(
+            submit.GroupId,
+            includeExecutionProgress: true);
 
         Assert.NotNull(group?.ExecutionProgress);
         Assert.Equal(150 * mib, group!.ExecutionProgress!.TotalCopyBytes);

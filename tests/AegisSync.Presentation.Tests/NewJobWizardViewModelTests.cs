@@ -196,12 +196,14 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(@"C:\Source Folder", vm.PairsStep.LeftPath);
         Assert.Equal(@"H:\Destination Folder", vm.PairsStep.RightPath);
         var request = Assert.Single(client.PreflightCalls);
-        Assert.Equal(@"C:\Source Folder", request.LeftPath);
-        Assert.Equal(@"H:\Destination Folder", request.RightPath);
+        Assert.Equal("source-folder", request.ProfilePath);
         var saved = Assert.Single(client.SaveProfileCalls);
         Assert.Equal("source-folder", saved.Name);
         Assert.Equal("Source Folder", saved.Profile.Name);
         Assert.Equal(@"C:\Source Folder", Assert.Single(saved.Profile.FolderPairs).LeftPath);
+        var preparation = Assert.Single(client.RunPreparationCalls);
+        Assert.Equal("source-folder", preparation.JobDefinitionName);
+        Assert.Equal(@"C:\Source Folder", Assert.Single(preparation.FolderPairs).LeftPath);
     }
 
     [Fact]
@@ -1670,6 +1672,94 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task LoadReviewedRun_ForRunningSingleRun_ShowsOverallExecutionProgress()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "run-1");
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            now,
+            now,
+            TotalActions: 1,
+            Approved: 0,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 50 * 1024 * 1024,
+                RemainingCopyBytes: 50 * 1024 * 1024,
+                CurrentMegabytesPerSecond: 10,
+                OneMinuteAverageMegabytesPerSecond: 8,
+                CautiousEtaSeconds: 20,
+                LastSampleAt: now,
+                AverageWindowSeconds: 45,
+                TotalVerifyBytes: 100 * 1024 * 1024,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 100 * 1024 * 1024,
+                CurrentVerifyMegabytesPerSecond: null,
+                OneMinuteVerifyMegabytesPerSecond: null,
+                EtaConfidence: EstimateConfidence.Low,
+                CautiousEtaLowerBoundSeconds: 10,
+                CautiousEtaUpperBoundSeconds: 40));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("run-1");
+
+        Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
+        Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);
+        Assert.Contains("Overall 25%", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Contains("Copy 50 MB of 100 MB", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Contains("Verify 0 bytes of 100 MB", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Contains("ETA about", vm.PlanReviewStep.RunExecutionProgressText);
+    }
+
+    [Fact]
+    public async Task LoadReviewedRun_ForRunningSingleRunWithoutMeaningfulProgress_HidesOverallExecutionProgress()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "run-1");
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            now,
+            now,
+            TotalActions: 1,
+            Approved: 1,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 0,
+                CopiedBytes: 0,
+                RemainingCopyBytes: 0,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: null,
+                LastSampleAt: null));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("run-1");
+
+        Assert.False(vm.PlanReviewStep.HasRunExecutionProgress);
+        Assert.Equal(0, vm.PlanReviewStep.RunExecutionProgressPercent);
+        Assert.Equal("", vm.PlanReviewStep.RunExecutionProgressText);
+    }
+
+    [Fact]
     public async Task CloseFocusedSurface_FromReviewedPlan_ReturnsToJobs()
     {
         var client = new FakeOrchestratorControlClient();
@@ -1746,7 +1836,24 @@ public sealed class NewJobWizardViewModelTests
                 new JobGroupChildDto("child-2", @"C:\Jobs\child-2\plan.json", "docs", "Docs", JobStatus.Running, @"C:\Jobs\child-2", DateTimeOffset.UtcNow)
             ],
             DisplayName: "Backup",
-            JobDefinitionName: "backup"));
+            JobDefinitionName: "backup",
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 200,
+                CopiedBytes: 100,
+                RemainingCopyBytes: 100,
+                CurrentMegabytesPerSecond: 12,
+                OneMinuteAverageMegabytesPerSecond: 10,
+                CautiousEtaSeconds: 15,
+                LastSampleAt: DateTimeOffset.UtcNow,
+                AverageWindowSeconds: 30,
+                TotalVerifyBytes: 200,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 200,
+                CurrentVerifyMegabytesPerSecond: null,
+                OneMinuteVerifyMegabytesPerSecond: null,
+                EtaConfidence: EstimateConfidence.Low,
+                CautiousEtaLowerBoundSeconds: 8,
+                CautiousEtaUpperBoundSeconds: 30)));
         client.EventsByRun["child-1"] =
         [
             new ActionEventDto(0, "act-0001", DateTimeOffset.UtcNow, ActionState.Approved, ActionState.CopyingToStaging, "copying", "photo.jpg")
@@ -1766,6 +1873,9 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Copying", photoAction.ExecutionStateText);
         Assert.Equal(ActionState.Finalized, docsAction.ExecutionState);
         Assert.Equal("Done", docsAction.ExecutionStateText);
+        Assert.Contains(client.JobGroupRequests, r => r.GroupId == "group-1" && r.IncludeExecutionProgress);
+        Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
+        Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);
         Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 0);
         Assert.Contains(client.EventRequests, r => r.RunId == "child-2" && r.Since == 0);
 

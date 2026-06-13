@@ -24,6 +24,19 @@ public sealed class WpfCompositionSourceTests
         Assert.Contains("--orchestrator-url http://127.0.0.1:9444", launchSettings);
     }
 
+    [Fact]
+    public void NewJobViewBindsReviewProgressStripToViewModelSnapshot()
+    {
+        var view = ReadRepoFile("src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml");
+
+        Assert.Contains("HasRunExecutionProgress", view);
+        Assert.Contains("RunExecutionProgressText", view);
+        Assert.Contains("RunExecutionProgressPercent", view);
+        Assert.Contains("AnimatedProgressBar.TargetValue=\"{Binding RunExecutionProgressPercent", view);
+        Assert.DoesNotContain("JobExecutionProgressCalculator", view);
+        Assert.DoesNotContain("JobExecutionProgressAggregator", view);
+    }
+
     private static string ReadRepoFile(string relativePath, [CallerFilePath] string callerFilePath = "")
     {
         var normalized = relativePath.Replace('/', Path.DirectorySeparatorChar);
