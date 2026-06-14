@@ -1,0 +1,1220 @@
+# Endpoint Autonomous Restore and Recovery Implementation Plan
+
+> **For agentic workers:** REQUIRED REPO SKILL: Use `.ai/skills/plan-runner.md` to execute this plan stage by stage. Use `.ai/skills/code-review.md`, `.ai/skills/architecture-review.md`, and `.ai/skills/documentation-refresh.md` at the named review stops. If using Superpowers execution helpers, use `superpowers:subagent-driven-development` or `superpowers:executing-plans` while preserving the repo plan-runner gates.
+
+**Goal:** Make approved sync execution restore-safe: after the orchestrator hands signed work buckets to endpoints, endpoints continue and recover autonomously across endpoint/orchestrator/UI process restarts without falsely failing rows that were merely interrupted.
+
+**Architecture:** The orchestrator remains the policy, safety, dispatch, observation, reconciliation, and reporting owner. Endpoints own endpoint-local execution of already-authorized work buckets, including item-level progress, retries, source proof production, destination proof consumption, and restart recovery. Destination work is authorized up front by the orchestrator and waits for source proof artifacts instead of requiring the orchestrator to be live after source staging completes.
+
+**Tech Stack:** C#/.NET, AegisSync Domain/Application/Infrastructure/Service/Presentation layers, file-based signed endpoint-work artifacts, JSON/JSONL durable state, WPF MVVM, ASP.NET Core service endpoints, xUnit tests.
+
+---
+
+Status: Active
+Created: 2026-06-14
+Last updated: 2026-06-14
+Owner/context: Codex / Ruben, endpoint autonomous execution and restore/recovery
+Plan file: `.ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md`
+
+Related docs:
+- `README.md`
+- `AGENTS.md`
+- `docs/PROJECT-GUIDE.md`
+- `docs/AegisSync-Design.md`
+- `docs/AegisSync-Requirements.md`
+- `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-ResumeRecoveryDesign.md`
+- `docs/AegisSync-SafetyRequirements.md`
+- `docs/AegisSync-QualityRequirements.md`
+- `docs/AegisSync-ImplementationPlan.md`
+- `docs/AegisSync-CliReference.md`
+- `.ai/context/architecture.md`
+- `.ai/context/decisions.md`
+- `.ai/context/progress.md`
+- `.ai/standards/architecture-principles.md`
+- `.ai/standards/service-and-job-design.md`
+- `.ai/standards/persistence-and-artifacts.md`
+
+Related skills:
+- `.ai/skills/refactor-planning.md`
+- `.ai/skills/plan-runner.md`
+- `.ai/skills/code-review.md`
+- `.ai/skills/architecture-review.md`
+- `.ai/skills/documentation-refresh.md`
+
+Related current code:
+- `src/AegisSync.Application/Models/EndpointExecutionContracts.cs`
+- `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+- `src/AegisSync.Application/Ports/IEndpointExecutionWorkClient.cs`
+- `src/AegisSync.Application/Ports/IEndpointWorkArtifactStore.cs`
+- `src/AegisSync.Application/Services/EndpointCoordinatedStagedExecutor.cs`
+- `src/AegisSync.Application/Services/EndpointJobLayout.cs`
+- `src/AegisSync.Application/Services/EndpointWorkRecoveryService.cs`
+- `src/AegisSync.Application/Services/EndpointWorkService.cs`
+- `src/AegisSync.Application/Services/OrchestratorJobRecoveryService.cs`
+- `src/AegisSync.Application/Services/OrchestratorJobReconciliationService.cs`
+- `src/AegisSync.Application/Services/OrchestratorPlanSubmissionService.cs`
+- `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+- `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+- `src/AegisSync.Service/Roles/EndpointHostedService.cs`
+- `src/AegisSync.Service/Http/OrchestratorHttpEndpoints.cs`
+- `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+- `tests/AegisSync.Application.Tests/Services/EndpointCoordinatedStagedExecutorTests.cs`
+- `tests/AegisSync.Application.Tests/Services/OrchestratorJobRecoveryServiceTests.cs`
+- `tests/AegisSync.Application.Tests/Services/OrchestratorJobReconciliationServiceTests.cs`
+- `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
+- `tests/AegisSync.Service.Tests/CurrentServiceTopologyCharacterizationTests.cs`
+
+## Goal
+
+After the user clicks `Run` on an approved plan, the orchestrator must durably dispatch all authorized source and destination work buckets for each root/folder-pair before execution depends on continued orchestrator uptime. Endpoints must continue processing those buckets if the UI or orchestrator exits, and must resume valid in-flight buckets after endpoint process restart.
+
+## Non-goals
+
+- Do not allow endpoints to decide sync policy, copy direction, suspicious-batch acceptance, or destructive action approval.
+- Do not allow a source endpoint to create new destination work. The orchestrator signs destination work up front.
+- Do not require the orchestrator to be live while endpoints copy, verify, and finalize already-dispatched work.
+- Do not count process crash, host restart, or claimed-request recovery as a row processing failure attempt.
+- Do not retry rows already durably finalized.
+- Do not add age-based stale classification.
+- Do not weaken trusted-orchestrator signatures, endpoint id validation, restricted-path policy, staging checks, checksum verification, destination precondition rechecks, or failed payload evidence.
+- Do not support ad-hoc jobs.
+- Do not change the UI into an execution engine. WPF remains a control and observation surface.
+
+## Assumptions
+
+- The current working tree may contain uncommitted source/test edits from recent performance, logging, startup, and progress work. Before executing any stage, inspect `git status --short` and relevant diffs so user work is preserved.
+- The current code can dispatch source batches, wait for source terminal results, then build destination batches. This plan intentionally replaces that live coordination dependency.
+- Current endpoint startup recovery fails claimed `working/*.endpoint-work.json` requests closed with `EndpointFailureKind.ClaimedRequestRecovered`. This is the direct cause of rows being marked failed after process restart.
+- Current endpoint result item windows may not contain every prior item for large batches. Durable per-item state is required; progress windows are not enough for restore.
+- Destination endpoints can access staged payloads and source proof sidecars through approved paths under the destination staging/finalization model.
+- A source proof sidecar is acceptable as a durable bridge between source and destination autonomous buckets when it is tied to signed bucket data and validated before finalization.
+- Existing failed runs that were failed by the old `ClaimedRequestRecovered` behavior remain historical evidence. This plan does not require migrating them back into active work.
+
+## Current Problem
+
+Restarting endpoint services while a submitted job is running causes nearly all non-terminal rows to become `Failed`. The endpoint recovery service currently treats every claimed `working/*.endpoint-work.json` request as unsafe and writes a failed terminal artifact:
+
+```text
+failureKind = ClaimedRequestRecovered
+message = Endpoint restarted with a claimed endpoint-work request; request failed closed for operator inspection.
+```
+
+The orchestrator then reconciles those endpoint failure artifacts and marks affected plan rows failed. That is conservative, but it contradicts the desired runtime model: the orchestrator should not need to remain live, and endpoint process restarts should resume authorized, durable work where safe.
+
+There is a second structural problem: destination work is currently built after the orchestrator observes source terminal results. If the orchestrator exits after source dispatch but before destination dispatch, the destination endpoint may never receive the work it needs to verify and finalize staged payloads. The result is not a robust autonomous endpoint workflow.
+
+## Refactor Verdict
+
+Refactoring is justified.
+
+This is a cross-layer, safety-sensitive workflow ownership change. A small local change to `EndpointWorkRecoveryService` would stop the immediate failure, but it would leave the destination work dependency on a live orchestrator and would not provide durable item-level retry semantics. The correct change is to make endpoint buckets self-contained, resumable, and authorized up front, while keeping sync policy and safety gates in the orchestrator.
+
+## Desired End State
+
+- The approved run flow is:
+  1. UI approves and submits the reviewed plan.
+  2. Orchestrator validates safety/preconditions and creates durable job/dispatch proof.
+  3. Orchestrator writes all signed source and destination endpoint-work bucket requests per root/folder-pair.
+  4. Source endpoints stage payloads and write durable source proof sidecars per action.
+  5. Destination endpoints process their already-signed destination bucket, waiting for matching source proof/payload when needed.
+  6. Endpoints retry real per-row processing failures up to two retries, for three total attempts.
+  7. Endpoint restarts resume valid working buckets without incrementing row failure attempts.
+  8. Orchestrator may be offline during steps 4-7; when online, it observes endpoint progress/results and reconciles durable job/action state.
+- Completed row state is durable and skipped on resume.
+- Failed row state is durable only after real row processing failures exhaust retry policy or an unrecoverable validation/safety failure occurs.
+- Process-down recovery does not count as a row failure attempt.
+- Destination finalization still requires destination-local checksum verification and destination precondition recheck.
+- Orchestrator recovery/reconciliation never invents success without endpoint terminal evidence or validated durable endpoint item evidence.
+
+## Final User Test Instructions
+
+Post-completion user test: mandatory.
+
+Prerequisites/setup:
+- Start the normal local full stack from Visual Studio or the documented launch profile: orchestrator plus `firebird` and `aegis` endpoint services.
+- Use a saved named job with at least two folder pairs and enough files that one endpoint process can be stopped during copy or verify.
+- Use a clean scratch destination folder or known-safe test data.
+
+User actions:
+- Start the job from WPF, review the plan, and click `Run`.
+- After at least one row is `Copied` or `Copying`, forcibly stop one endpoint process.
+- Restart that endpoint process.
+- Repeat once during destination verification if practical.
+- Optionally close and restart the orchestrator/UI while endpoints continue.
+- Reopen the Review window for the retained live run.
+
+Expected successful result:
+- Rows completed before the restart remain completed.
+- Interrupted rows resume or are retried by the endpoint without being marked failed merely because the process restarted.
+- Real row failures retry up to three total attempts, then become `Failed` with inspectable failure evidence.
+- The run can complete after endpoint/orchestrator/UI restarts.
+- The Details pane and state column truthfully report recovery/progress.
+
+Expected safety/failure result:
+- Malformed, unsigned, wrong-endpoint, wrong-policy, or path-policy-violating `working` requests still fail closed with durable failure evidence.
+- Destination finalization does not occur without a matching source proof, staged payload, checksum match, and destination precondition pass.
+
+Artifacts/logs/UI state to inspect:
+- Endpoint roots under `C:\Tmp\AegisSync\AegisEndpointJobs` and `C:\Tmp\AegisSync\FirebirdEndpointJobs`.
+- `incoming`, `working`, `completed`, and `failed` endpoint-work folders.
+- Source proof sidecars for copied rows.
+- Per-item endpoint state artifacts.
+- Orchestrator job action event log and report.
+- Debug log files retained for 24 hours.
+
+Cleanup/reset steps:
+- Use the AegisSync setup cleanup UI for owned job, report, scratch, and endpoint-work artifacts.
+- Delete only test source/destination folders you intentionally created outside AegisSync-owned roots.
+
+## Correct Ownership / Boundary
+
+- Domain: endpoint-work protocol values and validation rules that are pure contracts, such as operation kinds, retry-safe item states, source proof metadata shape if it is part of signed/durable protocol.
+- Application: orchestration policy, dispatch construction, endpoint autonomous bucket contracts, item retry policy, recovery decision policy, reconciliation, and report/progress semantics.
+- Infrastructure: JSON artifact read/write, atomic sidecar persistence, endpoint-work file transport, filesystem copy/hash/finalize details.
+- Service host: composition and startup ordering only.
+- Presentation: display and command state only; no recovery policy, no ETA/retry calculation from raw endpoint artifacts.
+- Endpoints: validate signed work, enforce endpoint-local path policy, process authorized bucket items, persist item state/proofs/results, retry real item failures, resume valid claimed work.
+
+## Behavior-Preserving Boundary
+
+These must remain unchanged unless a stage explicitly says otherwise:
+
+- Plan review remains mandatory before execution.
+- Suspicious mass-change plans and destination-space proofs remain orchestrator-owned gates.
+- Endpoint requests remain signed by the trusted orchestrator and endpoint-id scoped.
+- Restricted-path policy fails closed before endpoint-local I/O when enabled.
+- One-way source roots remain authoritative and are not modified.
+- Copy completion alone is not success; destination checksum verification and finalization proof remain required.
+- Destination preconditions are rechecked before finalization.
+- Destructive actions remain explicit planned actions only.
+- Existing completed/failed endpoint-work result artifacts remain readable.
+- Existing job history/action logs remain durable and inspectable.
+- UI remains responsive and observational during recovery and reconciliation.
+
+## Affected Areas
+
+Likely source and test files:
+
+- `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+- `src/AegisSync.Application/Models/EndpointExecutionContracts.cs`
+- `src/AegisSync.Application/Ports/IEndpointExecutionWorkClient.cs`
+- `src/AegisSync.Application/Ports/IEndpointWorkArtifactStore.cs`
+- `src/AegisSync.Application/Services/EndpointJobLayout.cs`
+- `src/AegisSync.Application/Services/EndpointWorkRecoveryService.cs`
+- `src/AegisSync.Application/Services/EndpointWorkService.cs`
+- `src/AegisSync.Application/Services/EndpointCoordinatedStagedExecutor.cs`
+- `src/AegisSync.Application/Services/OrchestratorJobReconciliationService.cs`
+- `src/AegisSync.Application/Services/OrchestratorJobRecoveryService.cs`
+- `src/AegisSync.Application/Services/OrchestratorPlanSubmissionService.cs`
+- `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+- `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+- `src/AegisSync.Service/Program.cs`
+- `src/AegisSync.Service/Roles/EndpointHostedService.cs`
+- `src/AegisSync.Service/Http/OrchestratorHttpEndpoints.cs`
+- `src/AegisSync.Presentation/ViewModels/JobDetailsViewModel.cs`
+- `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+- `tests/AegisSync.Domain.Tests/Endpoint/EndpointWorkProtocolContractsTests.cs`
+- `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+- `tests/AegisSync.Application.Tests/Services/EndpointCoordinatedStagedExecutorTests.cs`
+- `tests/AegisSync.Application.Tests/Services/OrchestratorJobReconciliationServiceTests.cs`
+- `tests/AegisSync.Application.Tests/Services/OrchestratorJobRecoveryServiceTests.cs`
+- `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
+- `tests/AegisSync.Service.Tests/CurrentServiceTopologyCharacterizationTests.cs`
+- `tests/AegisSync.Presentation.Tests/JobDetailsViewModelTests.cs`
+
+Likely docs/context:
+
+- `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-ResumeRecoveryDesign.md`
+- `docs/AegisSync-SafetyRequirements.md`
+- `docs/AegisSync-Requirements.md`
+- `docs/PROJECT-GUIDE.md`
+- `docs/AegisSync-CliReference.md`
+- `.ai/context/architecture.md`
+- `.ai/context/decisions.md`
+- `.ai/context/progress.md`
+- `.ai/standards/service-and-job-design.md`
+- `.ai/standards/persistence-and-artifacts.md`
+
+## Risks
+
+- Highest-risk step: authorizing destination work up front while still preventing premature finalization.
+- Regression risk: endpoint restart could reprocess completed rows and duplicate finalization if item terminal state is not authoritative.
+- Regression risk: row retry policy could count crash recovery as a failure attempt.
+- Regression risk: destination endpoint might trust a stale or mismatched source proof if proof validation is weak.
+- Artifact compatibility risk: new item state/proof sidecars must be additive and versioned.
+- Runtime topology risk: keeping old live wait loops could still make orchestrator uptime part of execution success.
+- User-visible risk: the UI may temporarily show incomplete row state until reconciliation catches up.
+- Rollback strategy: each stage should keep old artifacts readable. If autonomous destination dispatch proves too risky mid-plan, stop after source-proof/item-state stages and leave old live coordination in place until reviewed.
+
+## Execution Control
+
+Codex may execute this plan stage by stage using the `plan-runner` skill.
+
+Codex must stop before proceeding when:
+
+- an open question affects the current or next stage;
+- tests or verification fail;
+- verification cannot be run and the stage is risky;
+- implementation differs materially from this plan;
+- endpoint-work artifact schema changes become broader than described here;
+- public behavior, durable formats, safety guarantees, dependency direction, or runtime topology may change beyond the stage;
+- a review stop point is reached;
+- user testing or manual verification is required.
+
+Open questions are decision gates. Codex must ask the user before implementing behavior that depends on them.
+
+The runner may continue automatically from one stage to the next only when the completed stage explicitly allows it, verification passes, and no stop condition applies.
+
+Before the plan is completed or archived, the runner must update **Final User Test Instructions** with the exact scenario that the user should run.
+
+## Runner State
+
+Next stage: Stage 1 - Characterize Current Failure and Define Durable Item/Proof Contracts
+Last runner update: 2026-06-14 / plan created
+
+## Review Stop Points
+
+- After Stage 1: review the durable item/proof contract before adding artifact files.
+- After Stage 2: review persistence artifacts because durable formats are introduced.
+- After Stage 4: architecture review before replacing live destination dispatch dependency.
+- After Stage 5: code review focused on endpoint restart safety and retry semantics.
+- After Stage 6: architecture review and manual user scenario before broad UI/report polishing.
+- After Stage 8: documentation refresh and final review before moving plan to completed.
+
+## Implementation Stages
+
+### Stage 1 - Characterize Current Failure and Define Durable Item/Proof Contracts
+
+Stage type: Implementation / characterization tests
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: source-proof and item-state artifacts are durable protocol shape decisions.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: durable artifact contracts must be reviewed before implementation expands.
+
+Goal:
+
+Capture the current restart failure in tests, then define additive Application/Domain contracts for durable per-item state, retry accounting, and source proof sidecars.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+- Modify: `src/AegisSync.Application/Models/EndpointExecutionContracts.cs`
+- Modify: `src/AegisSync.Application/Ports/IEndpointWorkArtifactStore.cs`
+- Modify: `src/AegisSync.Application/Services/EndpointJobLayout.cs`
+- Modify: `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+- Modify: `tests/AegisSync.Domain.Tests/Endpoint/EndpointWorkProtocolContractsTests.cs`
+
+Concrete implementation steps:
+
+- [ ] Add or update characterization tests proving current claimed-request recovery fails valid working work with `ClaimedRequestRecovered`; mark the new desired assertions as failing first.
+- [ ] Add a pure model for item state, for example `EndpointWorkItemState`, with fields:
+  - `SchemaVersion`
+  - `OperationId`
+  - `EndpointId`
+  - `RunId`
+  - `ActionId`
+  - `RelativePath`
+  - `Status`
+  - `AttemptCount`
+  - `LastFailureKind`
+  - `LastFailureMessage`
+  - `UpdatedAt`
+  - source/destination proof fields as applicable.
+- [ ] Add a pure model for source proof, for example `EndpointSourceProof`, with fields:
+  - `SchemaVersion`
+  - `OperationId`
+  - `RunId`
+  - `ActionId`
+  - `RelativePath`
+  - `SourceEndpointId`
+  - `DestinationEndpointId`
+  - `StagedPayloadPath`
+  - `FinalDestinationPath`
+  - `FinalSizeBytes`
+  - `Checksum`
+  - `ChecksumAlgorithm`
+  - `ExpectedSourceSizeBytes`
+  - `ExpectedSourceLastModifiedUtc`
+  - `FinalizationMode`
+  - `CreatedAt`.
+- [ ] Add validation rules:
+  - no negative sizes;
+  - required action/run/operation ids;
+  - checksum and checksum algorithm required together;
+  - finalization mode must be known;
+  - destination proof paths cannot be empty.
+- [ ] Extend `EndpointDestinationVerifyFinalizeItem` with a source-proof path or source-proof locator while keeping current fields readable for older artifacts.
+- [ ] Add path helpers to `EndpointJobLayout` for item state and proof paths under the operation's `working` folder or reserved staging proof location.
+- [ ] Add `IEndpointWorkArtifactStore` methods for item state and source proof read/write as ports, without Infrastructure implementation yet.
+
+Behavior that must remain unchanged:
+
+- Existing endpoint-work request/result/progress formats remain readable.
+- Existing destination verify/finalize validation remains strict for direct old-style requests.
+- No endpoint-local I/O occurs in model validation.
+
+Tests to add/update:
+
+- Contract tests for source proof validation.
+- Contract tests for item state attempt-count validation.
+- Contract tests that destination items can carry proof locators.
+- Characterization test documenting old `ClaimedRequestRecovered` behavior and new desired recovery outcome.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Risks:
+
+- Too much contract detail in Domain could pull filesystem semantics inward. Keep path strings as artifact/protocol fields only; path enforcement stays Application/Infrastructure.
+
+Rollback point:
+
+- Revert the new model/port additions and tests before any durable file writes are implemented.
+
+Stop/review criteria:
+
+- Stop if source proof appears to require endpoint-to-endpoint command authority.
+- Stop if destination finalization cannot validate proof without weakening checksum or precondition guarantees.
+
+Documentation impact:
+
+- Stage 8 will update formal docs after implementation proves the shape.
+
+Follow-on actions:
+
+- Run `.ai/skills/architecture-review.md` if the contract placement between Domain and Application is unclear.
+
+Final user test instructions impact:
+
+- None yet.
+
+Completion criteria:
+
+- Durable item/proof contracts exist, compile, are tested, and do not change runtime behavior yet.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 2 - Implement Durable Item State and Source Proof Persistence
+
+Stage type: Implementation / persistence tests
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: durable JSON artifacts and atomic writes are introduced.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: persistence/artifact shape requires review.
+
+Goal:
+
+Implement atomic JSON persistence for item states and source proofs, preserving inspectable artifacts and compatibility with existing endpoint-work folders.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+- Modify: `src/AegisSync.Application/Services/EndpointJobLayout.cs`
+- Modify: `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
+- Modify: test fakes that implement `IEndpointWorkArtifactStore`
+
+Concrete implementation steps:
+
+- [ ] Implement `WriteItemStateAsync`, `TryReadItemStateAsync`, and `ReadItemStatesAsync` in `JsonEndpointWorkArtifactStore`.
+- [ ] Implement `WriteSourceProofAsync` and `TryReadSourceProofAsync`.
+- [ ] Use temp-file plus replace/move semantics matching existing artifact-store patterns.
+- [ ] Use schema version fields and tolerate missing optional fields where compatibility requires it.
+- [ ] Ensure corrupt item/proof artifacts are reported as invalid to the caller, not silently treated as success.
+- [ ] Add fake-store support for Application tests.
+
+Behavior that must remain unchanged:
+
+- Existing request/result/progress/activity artifacts are not renamed.
+- Setup cleanup previews still include endpoint-work roots.
+- Progress artifacts remain observational; terminal results and item state/proofs are authoritative for recovery.
+
+Tests to add/update:
+
+- Round-trip source proof JSON.
+- Round-trip item state JSON with attempts.
+- Corrupt proof read returns an explicit failure path.
+- Atomic overwrite preserves either old or new valid state.
+- Existing endpoint-work artifact tests remain green.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Risks:
+
+- Atomic replace behavior can differ across volumes. Keep item/proof files under a single operation root or staging root to avoid cross-volume moves.
+
+Rollback point:
+
+- Revert persistence methods and tests. No runtime code should depend on them until Stage 3.
+
+Stop/review criteria:
+
+- Stop if proof files need to live outside AegisSync-owned/reserved staging locations.
+
+Documentation impact:
+
+- Stage 8 must document the new artifacts.
+
+Follow-on actions:
+
+- Run `.ai/skills/code-review.md` focused on durable artifact safety.
+
+Final user test instructions impact:
+
+- Add artifact paths to inspect once exact paths are known.
+
+Completion criteria:
+
+- Artifact store can persist and read item states and source proofs with tests.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 3 - Make Endpoint Source and Destination Buckets Resumable
+
+Stage type: Implementation / endpoint behavior tests
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: endpoint restart and row retry semantics change safety behavior.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: retry and recovery semantics need review before orchestrator dispatch changes.
+
+Goal:
+
+Teach endpoint processing to use durable item state and source proofs so completed rows are skipped, interrupted rows are retried, and real row failures are counted correctly.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Application/Services/EndpointWorkService.cs`
+- Modify: `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+
+Concrete implementation steps:
+
+- [ ] In source batch processing, read item state before each item.
+- [ ] Skip items with terminal source success and a valid source proof.
+- [ ] For non-terminal items, process from the beginning of that item.
+- [ ] On successful source staging/hash, write source proof first, then write item state success.
+- [ ] On real item processing failure, increment `AttemptCount`; retry until the third attempt is exhausted.
+- [ ] On process cancellation/host shutdown, do not increment `AttemptCount`; leave the item non-terminal for recovery.
+- [ ] In destination batch processing, read item state before each item.
+- [ ] If source proof is missing, mark item as waiting or leave non-terminal without incrementing failure attempts.
+- [ ] When source proof appears, validate it against the signed destination item fields.
+- [ ] Verify staged payload checksum locally and recheck destination preconditions before finalization.
+- [ ] On destination success, write item state success and terminal item result.
+- [ ] On persistent real destination failure, retry up to three total attempts, then write durable failed item state.
+- [ ] Keep recent progress windows for UI, but do not rely on them for recovery.
+
+Behavior that must remain unchanged:
+
+- A source metadata mismatch remains a real processing failure.
+- A checksum mismatch at destination remains `DestinationVerificationFailed`.
+- A path policy rejection remains fail-closed and does not retry as a transient row failure.
+- Staged payload cleanup/failed-payload preservation remains conservative.
+
+Tests to add/update:
+
+- Source batch skips previously succeeded item after restart.
+- Source batch retries interrupted non-terminal item without incrementing attempt count.
+- Source batch increments attempts for real processing failure and fails after three attempts.
+- Destination batch waits for missing source proof without failure attempt.
+- Destination batch rejects mismatched proof.
+- Destination batch finalizes only after proof, checksum, and precondition pass.
+- Existing source/destination batch success tests remain green.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Risks:
+
+- Writing proof and success state in the wrong order could create apparent success without usable proof. Proof must be durable before item success.
+- Destination waiting must not become a tight polling loop that burns CPU.
+
+Rollback point:
+
+- Revert endpoint processing changes while keeping persistence contracts inert.
+
+Stop/review criteria:
+
+- Stop if completed item skip can re-finalize destination paths.
+- Stop if retry policy cannot distinguish process interruption from real row failure.
+
+Documentation impact:
+
+- Stage 8 must document row retry semantics.
+
+Follow-on actions:
+
+- Run `.ai/skills/code-review.md` for endpoint safety.
+
+Final user test instructions impact:
+
+- Add explicit row retry/restart expectations.
+
+Completion criteria:
+
+- Endpoint batch processors are item-state aware and tests prove restart-safe row semantics in-process.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 4 - Replace Fail-Closed Claimed Recovery with Authorization-Checked Resume
+
+Stage type: Implementation / recovery tests
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: endpoint startup recovery semantics change from failing claimed work to resuming valid claimed work.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: recovery behavior is safety-sensitive.
+
+Goal:
+
+Make endpoint startup recovery requeue or resume valid `working/*.endpoint-work.json` buckets, while still failing malformed, untrusted, wrong-endpoint, or unsafe requests closed.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Application/Services/EndpointWorkRecoveryService.cs`
+- Modify: `src/AegisSync.Service/Roles/EndpointHostedService.cs` if startup ordering needs adjustment.
+- Modify: `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+- Modify: `tests/AegisSync.Service.Tests/CurrentServiceTopologyCharacterizationTests.cs`
+
+Concrete implementation steps:
+
+- [ ] Replace `FailedClaimedRequest` as the default valid-request outcome with `RecoveredClaimedRequest`.
+- [ ] During recovery, read and validate request schema enough to identify operation id and endpoint id.
+- [ ] Revalidate trusted-orchestrator signature before the endpoint performs local work. If recovery service lacks trust/path collaborators, move the full safety decision into a narrow Application recovery policy or into `EndpointWorkService` startup handling.
+- [ ] For valid claimed requests with no terminal result, leave the request in `working` or move it back to `incoming` using a single clear convention.
+- [ ] Ensure the normal processor can pick up recovered work without racing duplicate claims.
+- [ ] Preserve malformed claimed requests under `failed/<operationId>/` with `failure.json` and original request evidence.
+- [ ] Preserve wrong-endpoint/untrusted/path-policy-invalid requests as fail-closed evidence.
+- [ ] Do not increment item attempt counts during claimed request recovery.
+- [ ] Update startup logging to distinguish recovered valid work from failed unsafe work.
+
+Behavior that must remain unchanged:
+
+- Invalid/untrusted endpoint work must not be processed.
+- Terminal completed/failed results remain authoritative.
+- Recovery remains state-based, not age-based.
+
+Tests to add/update:
+
+- `RecoverAsync_ValidWorkingRequestIsRecoveredForProcessing`.
+- `RecoverAsync_MalformedWorkingRequestIsFailedAndPreserved`.
+- `RecoverAsync_DoesNotOverwriteCompletedTerminalResult`.
+- `RecoverAsync_DoesNotIncrementItemAttemptCount`.
+- Service topology characterization remains aligned with endpoint recovery service composition.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Risks:
+
+- Moving `working` back to `incoming` can lose useful progress context if not paired with item state.
+- Leaving `working` in place requires processor support for working requests.
+
+Rollback point:
+
+- Revert recovery behavior to fail-closed valid claimed requests. This restores conservative behavior but reintroduces the user-visible restart failure.
+
+Stop/review criteria:
+
+- Stop if recovery would process any request before trust and endpoint-id checks.
+
+Documentation impact:
+
+- Stage 8 must update recovery docs from "publishes terminal failure when work cannot safely resume" to explicitly include valid claimed resume.
+
+Follow-on actions:
+
+- Run `.ai/skills/code-review.md` focused on recovery and trust.
+
+Final user test instructions impact:
+
+- Add endpoint restart scenario.
+
+Completion criteria:
+
+- Valid claimed endpoint work survives endpoint restart and is picked up by the processor.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 5 - Dispatch Source and Destination Buckets Up Front
+
+Stage type: Implementation / orchestration tests
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: this changes runtime topology semantics by removing the orchestrator-live dependency after bucket handoff.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: architecture review required before broader reconciliation/UI work.
+
+Goal:
+
+Change approved run submission so the orchestrator signs and publishes both source and destination buckets immediately after plan approval, with destination bucket items referencing source proof locators.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Application/Services/EndpointCoordinatedStagedExecutor.cs`
+- Modify: `src/AegisSync.Application/Ports/IEndpointExecutionWorkClient.cs`
+- Modify: `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+- Modify: `src/AegisSync.Application/Services/OrchestratorPlanSubmissionService.cs`
+- Modify: `tests/AegisSync.Application.Tests/Services/EndpointCoordinatedStagedExecutorTests.cs`
+- Modify: `tests/AegisSync.Service.Tests/OrchestratorEngineHttpContractTests.cs`
+
+Concrete implementation steps:
+
+- [ ] Build source transfer batch items as today, including source plan proof, staged payload path, final destination path, and finalization mode.
+- [ ] Build matching destination verify/finalize batch items before source execution completes.
+- [ ] Put the source proof locator in each destination item.
+- [ ] Submit source and destination batches as part of one durable dispatch step after dispatch preconditions pass.
+- [ ] Write dispatch proof for both operation ids before treating the run as dispatched/running.
+- [ ] Remove logic that fails all copy actions merely because the source endpoint did not return all batch item results while the orchestrator was alive.
+- [ ] Keep optional live polling for progress if the orchestrator remains up, but make it observational only.
+- [ ] Ensure cancellation remains explicit signed cancellation work, not implicit orchestrator shutdown.
+
+Behavior that must remain unchanged:
+
+- Destination work is not authorized until safety gates and dispatch preconditions pass.
+- Ignored rows remain skipped.
+- Verify-only/report actions keep current behavior unless explicitly updated by tests.
+- Orchestrator still records job/action events when it observes progress/results.
+
+Tests to add/update:
+
+- Approved copy batch submits source and destination endpoint requests before waiting for source terminal result.
+- Destination request contains proof locator for each action.
+- Orchestrator shutdown/cancellation does not create failed row events merely because polling stops.
+- Dispatch proof records source and destination operation ids.
+- Safety precondition failure prevents both source and destination dispatch.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Risks:
+
+- Partial dispatch could leave source work without destination work. Use a dispatch proof and failed-submission evidence if either publish fails.
+- Destination endpoint may start first and wait for proof; this must be efficient and visible.
+
+Rollback point:
+
+- Restore live destination submission after source result; keep endpoint item-state recovery if already safe.
+
+Stop/review criteria:
+
+- Stop if the orchestrator cannot publish both buckets durably before returning control to the UI.
+- Stop if destination bucket authorization needs data only the source endpoint can create.
+
+Documentation impact:
+
+- Stage 8 must update system architecture and resume/recovery docs.
+
+Follow-on actions:
+
+- Run `.ai/skills/architecture-review.md` focused on runtime topology and dependency direction.
+
+Final user test instructions impact:
+
+- Add scenario where orchestrator exits immediately after `Run` and endpoints continue.
+
+Completion criteria:
+
+- Source and destination endpoint buckets are durably submitted up front; orchestrator liveness after dispatch is observational.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 6 - Reconcile Autonomous Endpoint State Back Into Jobs
+
+Stage type: Implementation / reconciliation tests
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: job/action state synthesis changes what users see after offline endpoint progress.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: user-visible state and report correctness need review.
+
+Goal:
+
+Make orchestrator recovery and live status endpoints reconstruct truthful job/action state from autonomous endpoint bucket item states and terminal results.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Application/Services/OrchestratorJobReconciliationService.cs`
+- Modify: `src/AegisSync.Application/Services/OrchestratorJobRecoveryService.cs`
+- Modify: `src/AegisSync.Application/Ports/IEndpointWorkArtifactStore.cs`
+- Modify: `src/AegisSync.Service/Http/OrchestratorHttpEndpoints.cs`
+- Modify: `tests/AegisSync.Application.Tests/Services/OrchestratorJobReconciliationServiceTests.cs`
+- Modify: `tests/AegisSync.Application.Tests/Services/OrchestratorJobRecoveryServiceTests.cs`
+- Modify: `tests/AegisSync.Presentation.Tests/JobDetailsViewModelTests.cs` if display semantics need adjustment.
+
+Concrete implementation steps:
+
+- [ ] Teach reconciliation to read source and destination operation ids from dispatch proof.
+- [ ] Read endpoint terminal result artifacts when present.
+- [ ] Read durable item state/proof artifacts when terminal operation result is not yet present.
+- [ ] Synthesize missing action events idempotently:
+  - source item success -> `CopiedToStaging`;
+  - destination item verifying/finalizing progress -> current in-progress state;
+  - destination item success -> `Finalized`;
+  - item exhausted retries -> `Failed`;
+  - item waiting for proof -> not failed.
+- [ ] Do not downgrade completed actions.
+- [ ] Do not duplicate existing action events on repeated orchestrator restarts.
+- [ ] Keep job status `Running` while endpoint buckets are non-terminal and work remains.
+- [ ] Mark job terminal only when all relevant endpoint buckets/items are terminal.
+
+Behavior that must remain unchanged:
+
+- Success requires endpoint evidence.
+- Failed endpoint terminal evidence remains visible.
+- Historical job runs remain inspectable.
+
+Tests to add/update:
+
+- Reconciliation updates copied/finalized rows from item state after orchestrator restart.
+- Reconciliation does not mark proof-waiting destination rows failed.
+- Reconciliation does not duplicate events.
+- Reconciliation leaves completed rows completed.
+- Job remains running when endpoint work is still waiting/running.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Risks:
+
+- Action event synthesis may create inconsistent state if it ignores existing event order. Use idempotent checks keyed by action id/state/details.
+
+Rollback point:
+
+- Revert reconciliation changes and rely on terminal operation results only, at the cost of less live offline progress visibility.
+
+Stop/review criteria:
+
+- Stop if reconciliation needs to read endpoint roots directly from Presentation.
+
+Documentation impact:
+
+- Stage 8 must update docs describing orchestrator as observer/reconciler after dispatch.
+
+Follow-on actions:
+
+- Run `.ai/skills/code-review.md` focused on idempotence and truthful state.
+
+Final user test instructions impact:
+
+- Add reopen retained run after orchestrator restart.
+
+Completion criteria:
+
+- Orchestrator can restart and show truthful endpoint-progress/job state without forcing endpoint work to fail.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 7 - UI, Progress, Logs, and Manual Recovery Scenario Polish
+
+Stage type: Implementation / UI behavior / manual scenario
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: manual restart scenario should be inspected before docs finalization.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: user-visible behavior and manual scenario require review.
+
+Goal:
+
+Ensure WPF and logs explain autonomous recovery clearly without making the UI appear stalled or failed while endpoints are waiting/resuming.
+
+Affected files/classes:
+
+- Modify: `src/AegisSync.Presentation/ViewModels/JobDetailsViewModel.cs`
+- Modify: `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+- Modify: `src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml` only if layout needs minor adjustment.
+- Modify: `src/AegisSync.Service/Http/OrchestratorHttpEndpoints.cs` if status text needs additive fields.
+- Modify: `tests/AegisSync.Presentation.Tests/JobDetailsViewModelTests.cs`
+- Modify: `tests/AegisSync.Presentation.Tests/NewJobWizardViewModelTests.cs`
+
+Concrete implementation steps:
+
+- [ ] Show endpoint waiting/resuming states as running/recovering, not failed.
+- [ ] Keep the Details pane concise but include recovery notes when a retained run is reconstructed from endpoint state.
+- [ ] Keep Close as the navigation action in Review.
+- [ ] Ensure row state text distinguishes real `Failed` from waiting/retry/recovered states.
+- [ ] Add debug log lines for endpoint recovery outcomes and autonomous dispatch proof ids.
+- [ ] Run a manual local scenario with endpoint kill/restart and orchestrator kill/restart if practical.
+
+Behavior that must remain unchanged:
+
+- UI must remain responsive quickly on startup.
+- Details pane still displays plan warnings and run notes.
+- Action logs remain the durable job history.
+
+Tests to add/update:
+
+- ViewModel shows recovered/running retained run note.
+- ViewModel does not show `Run failed` for proof-waiting endpoint work.
+- Existing review-plan row filtering remains unchanged.
+
+Verification commands or manual checks:
+
+```powershell
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Manual check:
+
+- Start a job, stop an endpoint during a large copy, restart endpoint, reopen Review, and confirm the run resumes without mass-failed rows.
+
+Risks:
+
+- UI text can imply stronger guarantees than endpoint evidence supports. Keep wording factual.
+
+Rollback point:
+
+- Revert UI text/layout changes only. Backend recovery remains intact.
+
+Stop/review criteria:
+
+- Stop if manual scenario shows rows failing due restart.
+
+Documentation impact:
+
+- Stage 8 uses the final UI wording in docs/context.
+
+Follow-on actions:
+
+- Run `.ai/skills/code-review.md` if UI state mapping changed materially.
+
+Final user test instructions impact:
+
+- Update exact expected UI wording after implementation.
+
+Completion criteria:
+
+- UI surfaces autonomous recovery truthfully and manual local restart scenario passes.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+### Stage 8 - Documentation Refresh, Architecture Review, and Plan Closure
+
+Stage type: Review / documentation / cleanup
+Status: Pending
+
+User input required before this stage:
+- No
+
+Review stop after this stage:
+- Yes
+- Reason: final user acceptance before moving the plan to completed.
+
+Runner may continue automatically after this stage:
+- No
+- Reason: completed implementation requires user test and acceptance.
+
+Goal:
+
+Update formal docs and agent context to describe autonomous endpoint buckets, source proof handoff, item retry/recovery semantics, and orchestrator observer/reconciler role after dispatch.
+
+Affected files/classes:
+
+- Modify: `docs/AegisSync-SystemArchitecture.md`
+- Modify: `docs/AegisSync-ResumeRecoveryDesign.md`
+- Modify: `docs/AegisSync-SafetyRequirements.md`
+- Modify: `docs/AegisSync-Requirements.md`
+- Modify: `docs/PROJECT-GUIDE.md`
+- Modify: `docs/AegisSync-CliReference.md` if endpoint-work artifact descriptions change.
+- Modify: `.ai/context/architecture.md`
+- Modify: `.ai/context/decisions.md`
+- Modify: `.ai/context/progress.md`
+- Modify: `.ai/standards/service-and-job-design.md`
+- Modify: `.ai/standards/persistence-and-artifacts.md`
+- Move: this plan to `.ai/implementation-plans/completed/` after implementation is accepted.
+
+Concrete implementation steps:
+
+- [ ] Run `.ai/skills/code-review.md` against the full diff.
+- [ ] Run `.ai/skills/architecture-review.md` focused on runtime topology, ownership, and dependency direction.
+- [ ] Run `.ai/skills/documentation-refresh.md`.
+- [ ] Update docs to state:
+  - orchestrator dispatches all authorized buckets up front after plan approval;
+  - endpoints autonomously execute and recover signed buckets;
+  - destination buckets wait for source proof/payload and never finalize without checksum/precondition proof;
+  - completed rows remain completed;
+  - real row failures get three total attempts;
+  - process-down recovery does not count as a row failure attempt;
+  - malformed/untrusted/unsafe claimed work still fails closed.
+- [ ] Update final user test instructions in this plan with exact observed paths and UI wording.
+- [ ] After user acceptance, mark this plan Completed and move it to `.ai/implementation-plans/completed/`.
+
+Behavior that must remain unchanged:
+
+- Documentation must not claim behavior that tests or manual scenario did not verify.
+- Implementation plans remain execution artifacts, not formal architecture sources.
+
+Tests to add/update:
+
+- No code tests expected unless documentation review finds stale test/source comments.
+
+Verification commands or manual checks:
+
+```powershell
+git status --short
+rg -n "ClaimedRequestRecovered|failed closed|orchestrator-coordinated|coordinates endpoint-work execution|destination work" docs .ai
+```
+
+Run the full implementation verification if source files changed in the same runner pass:
+
+```powershell
+dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Risks:
+
+- Docs may overstate completed behavior if implementation was narrower than planned. Classify any remaining gaps honestly.
+
+Rollback point:
+
+- Revert docs/context updates if architecture review finds implementation must change first.
+
+Stop/review criteria:
+
+- Stop before moving plan to completed until user acceptance.
+
+Documentation impact:
+
+- This is the documentation stage.
+
+Follow-on actions:
+
+- Recommend a focused manual recovery test by Ruben before archiving if Codex cannot run the Visual Studio process-kill scenario.
+
+Final user test instructions impact:
+
+- Must be finalized here.
+
+Completion criteria:
+
+- Code review, architecture review, documentation refresh, automated verification, and final user test instructions are complete; plan can be archived after user acceptance.
+
+Runner completion/update:
+- Completed on:
+- Files changed:
+- Implementation summary:
+- Tests added or updated:
+- Verification run:
+- Verification result:
+- Final user test instructions updated:
+- Deviations from plan:
+- New risks or assumptions:
+- New open questions:
+- Next recommended stage:
+
+## Overall Verification Strategy
+
+Use focused tests after each stage and a full safety pass before completion:
+
+```powershell
+dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```
+
+Manual verification is required because the primary acceptance scenario involves real process termination and restart:
+
+- kill/restart source endpoint during copy;
+- kill/restart destination endpoint during verify/finalize;
+- close/restart orchestrator/UI after bucket dispatch;
+- confirm endpoints continue and retained Review state reconciles.
+
+## Follow-on Reviews and Documentation
+
+- `code-review` is required because this touches endpoint safety, durable persistence, retry behavior, and recovery.
+- `architecture-review` is required because runtime ownership changes: the orchestrator becomes dispatch/observe/reconcile after handoff, while endpoints autonomously execute authorized buckets.
+- `documentation-refresh` is required because system architecture, recovery, safety, CLI artifact descriptions, and agent context must align with the new topology.
+
+## Documentation Impact
+
+Implementation changes durable architecture and safety behavior. Formal docs and `.ai/context` must be updated after the implementation stages, not before, so documentation stays honest about implemented vs planned behavior.
+
+The most important documentation updates are:
+
+- replace language that implies the orchestrator must coordinate execution live after source staging;
+- document source proof sidecars and destination proof waiting;
+- document item-level retry counts and crash/restart non-counting;
+- document endpoint recovery outcomes;
+- document user/operator artifact inspection points.
+
+## Open Questions
+
+None at plan creation.
+
+Resolved decision:
+
+- The orchestrator signs and publishes destination work up front. Destination endpoints wait for source proof/payload. Source endpoints do not create destination work.
+
+## Completion Log
+
+- 2026-06-14: Plan created after user clarified the target runtime model: orchestrator initiates and observes; endpoints autonomously process all already-authorized buckets; endpoint/process-down recovery must not count as row failure attempts.

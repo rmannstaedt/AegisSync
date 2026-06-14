@@ -74,6 +74,25 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task ListJobs_ReturnsPersistedFailureSummary()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("summary-failures"), profileId: "p1", displayName: "Photos");
+
+        await store.UpdateStatusAsync(created, JobStatus.Completed, new JobActionFailureSummary(2, 1));
+
+        var summaries = await store.ListJobsAsync();
+
+        var summary = Assert.Single(summaries);
+        Assert.Equal(2, summary.FailedActions);
+        Assert.Equal(1, summary.VerificationFailedActions);
+
+        var loaded = await store.LoadJobAsync("summary-failures");
+        Assert.Equal(2, loaded.Metadata.FailedActions);
+        Assert.Equal(1, loaded.Metadata.VerificationFailedActions);
+    }
+
+    [Fact]
     public async Task LoadJob_NumericStatus_Throws()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());

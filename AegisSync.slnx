@@ -45,7 +45,7 @@
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/active/">
-    <File Path=".ai/implementation-plans/active/2026-06-13-complete-performance-progress-and-eta-plan.md" />
+    <File Path=".ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md" />
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/completed/">
@@ -56,6 +56,7 @@
     <File Path=".ai/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md" />
     <File Path=".ai/implementation-plans/completed/2026-06-04-orchestrator-endpoint-topology-cleanup-plan.md" />
     <File Path=".ai/implementation-plans/completed/2026-06-04-orchestrator-two-endpoint-topology-plan.md" />
+    <File Path=".ai/implementation-plans/completed/2026-06-13-complete-performance-progress-and-eta-plan.md" />
   </Folder>
 
   <Folder Name="/.ai/implementation-plans/superseded/">

@@ -113,7 +113,9 @@ public sealed record JobSummaryDto(
     string JobFolder,
     string? DisplayName = null,
     string? JobDefinitionName = null,
-    bool IsPaused = false);
+    bool IsPaused = false,
+    int FailedActions = 0,
+    int VerificationFailedActions = 0);
 
 public sealed record JobStatusDto(
     string RunId,
@@ -166,7 +168,9 @@ public sealed record JobGroupChildDto(
     JobStatus Status,
     string? JobFolder,
     DateTimeOffset? LastUpdatedAt,
-    bool IsPaused = false);
+    bool IsPaused = false,
+    int FailedActions = 0,
+    int VerificationFailedActions = 0);
 
 public sealed record JobReviewPlansDto(
     string RunId,

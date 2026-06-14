@@ -158,7 +158,11 @@ public sealed class OrchestratorPlanSubmissionService
 
             var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
             var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
-            await _jobStore.UpdateStatusAsync(job, terminalStatus, cancellationToken);
+            await _jobStore.UpdateStatusAsync(
+                job,
+                terminalStatus,
+                JobActionFailureSummary.From(report.Summary),
+                cancellationToken);
             await TryRecordPerformanceObservationsAsync(job, terminalStatus, CancellationToken.None);
             return OrchestratorPlanSubmissionResult.Success(job, report);
         }
@@ -337,10 +341,12 @@ public sealed class OrchestratorPlanSubmissionService
         CancellationToken cancellationToken)
     {
         var resultMessage = message;
+        var failureSummary = JobActionFailureSummary.None;
         try
         {
             await AppendFailedEventsForNonTerminalActionsAsync(job, message, cancellationToken);
-            await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
+            var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
+            failureSummary = JobActionFailureSummary.From(report.Summary);
         }
         catch (OperationCanceledException)
         {
@@ -353,7 +359,11 @@ public sealed class OrchestratorPlanSubmissionService
         }
         finally
         {
-            await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, CancellationToken.None);
+            await _jobStore.UpdateStatusAsync(
+                job,
+                JobStatus.Failed,
+                failureSummary,
+                CancellationToken.None);
             await TryRecordPerformanceObservationsAsync(job, JobStatus.Failed, CancellationToken.None);
         }
 

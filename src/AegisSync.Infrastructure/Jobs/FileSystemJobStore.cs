@@ -120,6 +120,24 @@ public sealed class FileSystemJobStore : IJobStore
         // always read job.json directly.
     }
 
+    public async Task UpdateStatusAsync(
+        JobHandle job,
+        JobStatus status,
+        JobActionFailureSummary failureSummary,
+        CancellationToken cancellationToken = default)
+    {
+        var current = await ReadJobJsonAsync(job.JobFolder, cancellationToken);
+        var updated = current with
+        {
+            Status = status,
+            LastUpdatedAt = _clock.UtcNow,
+            FailedActions = Math.Max(0, failureSummary.FailedActions),
+            VerificationFailedActions = Math.Max(0, failureSummary.VerificationFailedActions)
+        };
+        await WriteJobJsonAsync(job.JobFolder, updated, cancellationToken);
+        // JobHandle.Metadata is init-only; callers that need the fresh value should reload.
+    }
+
     public async Task UpdateExecutionDispatchProofAsync(
         JobHandle job,
         JobExecutionDispatchProof proof,
@@ -199,6 +217,8 @@ public sealed class FileSystemJobStore : IJobStore
                 var profileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
                     ? pid.GetString()
                     : null;
+                var failedActions = ReadOptionalNonNegativeInt(root, "failedActions");
+                var verificationFailedActions = ReadOptionalNonNegativeInt(root, "verificationFailedActions");
                 var summary = new JobSummary(
                     runId,
                     createdAt,
@@ -206,7 +226,9 @@ public sealed class FileSystemJobStore : IJobStore
                     status,
                     lastUpdatedAt,
                     displayName,
-                    profileId);
+                    profileId,
+                    failedActions,
+                    verificationFailedActions);
                 if (filter is null || filter(summary))
                     summaries.Add(summary);
             }
@@ -230,6 +252,8 @@ public sealed class FileSystemJobStore : IJobStore
             folderPairId = metadata.FolderPairId,
             status = metadata.Status.ToString(),
             lastUpdatedAt = metadata.LastUpdatedAt,
+            failedActions = metadata.FailedActions,
+            verificationFailedActions = metadata.VerificationFailedActions,
             executionDispatchProof = metadata.ExecutionDispatchProof is null
                 ? null
                 : new
@@ -307,8 +331,23 @@ public sealed class FileSystemJobStore : IJobStore
             Status = ReadRequiredJobStatus(root),
             LastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
                 ? lu.GetDateTimeOffset() : null,
+            FailedActions = ReadOptionalNonNegativeInt(root, "failedActions"),
+            VerificationFailedActions = ReadOptionalNonNegativeInt(root, "verificationFailedActions"),
             ExecutionDispatchProof = ReadExecutionDispatchProof(root)
         };
+    }
+
+    private static int ReadOptionalNonNegativeInt(JsonElement root, string propertyName)
+    {
+        if (!root.TryGetProperty(propertyName, out var property) ||
+            property.ValueKind == JsonValueKind.Null)
+            return 0;
+
+        if (property.ValueKind != JsonValueKind.Number ||
+            !property.TryGetInt32(out var value))
+            return 0;
+
+        return Math.Max(0, value);
     }
 
     private static void ValidateJobSchema(JsonElement root)

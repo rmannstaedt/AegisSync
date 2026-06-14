@@ -35,6 +35,8 @@ public interface IEndpointWorkArtifactStore
         string path,
         CancellationToken cancellationToken = default);
 
+    bool ResultExists(string path) => true;
+
     Task<EndpointWorkResult> ReadResultAsync(
         string path,
         CancellationToken cancellationToken = default);

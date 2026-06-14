@@ -10,11 +10,11 @@
 
 ---
 
-Status: Active
+Status: Completed
 Created: 2026-06-13
 Last updated: 2026-06-14
 Owner/context: AegisSync Review-plan execution progress and performance-estimation feature planning
-Plan file: `.ai/implementation-plans/active/2026-06-13-complete-performance-progress-and-eta-plan.md`
+Plan file: `.ai/implementation-plans/completed/2026-06-13-complete-performance-progress-and-eta-plan.md`
 
 ## Related Docs
 
@@ -747,7 +747,7 @@ Steps:
   - historical performance is diagnostic/estimation only;
   - durable history format/location and schema version.
 - [x] Update `.ai/context/progress.md` with implemented stages, verification, and remaining follow-up.
-- [ ] Move this plan to `.ai/implementation-plans/completed/` only after implementation is accepted.
+- [x] Move this plan to `.ai/implementation-plans/completed/` only after implementation is accepted.
 
 Final verification:
 
@@ -851,3 +851,4 @@ After all implementation stages are complete:
 - 2026-06-14: Stage 7 completed. Run reports now have schema version `7` with optional `performanceSummary`, Markdown reports render a `Performance Summary` section when observations exist, JSON reports include additive performance summary fields, and orchestrator report-writing attaches observation-derived performance facts before history is saved. Historical comparison and anomaly notes are based only on prior history records loaded before the current run is recorded. Updated `docs/AegisSync-Performance-Evaluation-Design.md`. Verification passed: Domain, Application, Infrastructure, Service, and CLI test projects plus `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`.
 - 2026-06-14: Decision recorded: CLI benchmark and performance diagnostic commands are out of scope for this active performance progress/ETA plan. They were moved to Phase 15 in `docs/AegisSync-ImplementationPlan.md`, together with finished-solution user/admin documentation work.
 - 2026-06-14: Stage 8 review and documentation refresh completed except final plan archival pending user acceptance. Code review found and fixed two final issues: cancellation is no longer swallowed by performance-history attachment paths, and report overhead deltas are now labelled `higher`/`lower` instead of `faster`/`slower`. Architecture review confirmed Application owns estimator/history policy, Infrastructure owns JSON sidecars/report writing, service endpoints orchestrate/translate, and Presentation displays UI-neutral snapshots only. Updated `docs/AegisSync-Performance-Evaluation-Design.md`, `docs/AegisSync-UIBehaviour.md`, `docs/PROJECT-GUIDE.md`, and `.ai/context/progress.md`. Verification passed: Application, Infrastructure, Service, Presentation, WPF opt-in, CLI tests, and temp-output solution build.
+- 2026-06-14: User accepted the performance/progress work. Plan status changed to Completed and the plan was moved from `.ai/implementation-plans/active/` to `.ai/implementation-plans/completed/`.

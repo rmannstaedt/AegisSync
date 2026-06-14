@@ -188,6 +188,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         CancellationToken cancellationToken = default) =>
         await WriteJsonAtomicAsync(path, ResultDto(result.Validate()), cancellationToken);
 
+    public bool ResultExists(string path) => File.Exists(path);
+
     public async Task<EndpointWorkResult> ReadResultAsync(string path, CancellationToken cancellationToken = default)
     {
         using var doc = await ReadDocumentAsync(path, cancellationToken);

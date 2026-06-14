@@ -149,7 +149,6 @@ public partial class JobsListViewModel : ObservableObject
                 jobs,
                 groups,
                 groupedRunIds,
-                statusHints: new Dictionary<string, JobStatusDto>(StringComparer.Ordinal),
                 wizardTasks);
             var preparationStatuses = BuildPreparationStatusMap(wizardTasks);
 
@@ -170,24 +169,6 @@ public partial class JobsListViewModel : ObservableObject
             IsRunsLoading = false;
 
             EnsureSelectedRunDetailsLoaded();
-
-            var statusHints = await LoadRunStatusHintsAsync(jobs, groups, ct);
-            TraceRefreshPhase($"statusHints={statusHints.Count}", refreshElapsed);
-            if (statusHints.Count > 0)
-            {
-                runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints, wizardTasks);
-                var statusSelection = ResolveCurrentRefreshSelection();
-                ApplyRefreshSnapshot(
-                    profiles,
-                    profileDetails,
-                    runs,
-                    preparationStatuses,
-                    statusSelection.DefinitionKey,
-                    statusSelection.RunId,
-                    statusSelection.RunIsGroup,
-                    allowDefaultRunSelection: true);
-                EnsureSelectedRunDetailsLoaded();
-            }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -863,46 +844,6 @@ public partial class JobsListViewModel : ObservableObject
         }
     }
 
-    private async Task<Dictionary<string, JobStatusDto>> LoadRunStatusHintsAsync(
-        IReadOnlyList<JobSummaryDto> jobs,
-        IReadOnlyList<JobGroupSummaryDto> groups,
-        CancellationToken ct)
-    {
-        var runIds = jobs
-            .Where(j => JobStatuses.IsTerminal(j.Status))
-            .Select(j => j.RunId)
-            .Concat(groups.SelectMany(g => g.Children
-                .Where(c => JobStatuses.IsTerminal(c.Status))
-                .Select(c => c.RunId)))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        var result = new Dictionary<string, JobStatusDto>(StringComparer.Ordinal);
-        using var throttle = new SemaphoreSlim(initialCount: 4);
-        var statusTasks = runIds.Select(LoadStatusHintAsync).ToArray();
-        var statuses = await Task.WhenAll(statusTasks);
-
-        foreach (var status in statuses)
-        {
-            if (status is not null)
-                result[status.RunId] = status;
-        }
-
-        return result;
-
-        async Task<JobStatusDto?> LoadStatusHintAsync(string runId)
-        {
-            await throttle.WaitAsync(ct);
-            try
-            {
-                return await _client.GetJobAsync(runId, ct);
-            }
-            finally
-            {
-                throttle.Release();
-            }
-        }
-    }
-
     private void ApplyDefinitionRows(IReadOnlyList<JobDefinitionSnapshot> definitions)
     {
         var existing = JobDefinitions.ToDictionary(d => d.Key, StringComparer.OrdinalIgnoreCase);
@@ -953,16 +894,13 @@ public partial class JobsListViewModel : ObservableObject
         IReadOnlyList<JobSummaryDto> jobs,
         IReadOnlyList<JobGroupSummaryDto> groups,
         HashSet<string> groupedRunIds,
-        IReadOnlyDictionary<string, JobStatusDto> statusHints,
         IReadOnlyList<WizardTaskDto> wizardTasks)
     {
         var runs = new List<JobRunRowViewModel>();
-        runs.AddRange(groups.Select(g => new JobRunRowViewModel(g, statusHints)));
+        runs.AddRange(groups.Select(g => new JobRunRowViewModel(g)));
         runs.AddRange(jobs
             .Where(j => !groupedRunIds.Contains(j.RunId))
-            .Select(j => new JobRunRowViewModel(
-                j,
-                statusHints.TryGetValue(j.RunId, out var hint) ? hint : null)));
+            .Select(j => new JobRunRowViewModel(j)));
         runs.AddRange(wizardTasks
             .Where(t =>
                 string.Equals(t.Kind, "DeepVerification", StringComparison.OrdinalIgnoreCase) &&
@@ -1343,16 +1281,14 @@ public sealed class JobRunRowViewModel : ObservableObject
     private bool _isPaused;
     private string? _statusTextOverride;
 
-    public JobRunRowViewModel(JobSummaryDto summary, JobStatusDto? statusHint = null)
+    public JobRunRowViewModel(JobSummaryDto summary)
     {
-        Update(summary, statusHint);
+        Update(summary);
     }
 
-    public JobRunRowViewModel(
-        JobGroupSummaryDto summary,
-        IReadOnlyDictionary<string, JobStatusDto>? statusHints = null)
+    public JobRunRowViewModel(JobGroupSummaryDto summary)
     {
-        Update(summary, statusHints);
+        Update(summary);
     }
 
     public JobRunRowViewModel(WizardTaskDto task)
@@ -1474,7 +1410,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         OnPropertyChanged(nameof(StatusText));
     }
 
-    private void Update(JobSummaryDto summary, JobStatusDto? statusHint)
+    private void Update(JobSummaryDto summary)
     {
         RunId = summary.RunId;
         CreatedAt = summary.CreatedAt;
@@ -1486,14 +1422,12 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsGroup = false;
         IsDeepVerification = false;
         ChildCount = 0;
-        HasFailures = HasFailureCounts(statusHint);
-        IsPaused = summary.IsPaused || statusHint is { IsPaused: true };
+        HasFailures = HasFailureCounts(summary.FailedActions, summary.VerificationFailedActions);
+        IsPaused = summary.IsPaused;
         _statusTextOverride = null;
     }
 
-    private void Update(
-        JobGroupSummaryDto summary,
-        IReadOnlyDictionary<string, JobStatusDto>? statusHints)
+    private void Update(JobGroupSummaryDto summary)
     {
         RunId = summary.GroupId;
         CreatedAt = summary.CreatedAt;
@@ -1508,14 +1442,8 @@ public sealed class JobRunRowViewModel : ObservableObject
             : summary.DisplayName;
         JobDefinitionName = summary.JobDefinitionName;
         HasFailures = summary.Children.Any(c =>
-            statusHints is not null &&
-            statusHints.TryGetValue(c.RunId, out var hint) &&
-            HasFailureCounts(hint));
-        IsPaused = summary.IsPaused || summary.Children.Any(c =>
-            c.IsPaused ||
-            statusHints is not null &&
-            statusHints.TryGetValue(c.RunId, out var hint) &&
-            hint.IsPaused);
+            HasFailureCounts(c.FailedActions, c.VerificationFailedActions));
+        IsPaused = summary.IsPaused || summary.Children.Any(c => c.IsPaused);
         _statusTextOverride = null;
     }
 
@@ -1538,8 +1466,8 @@ public sealed class JobRunRowViewModel : ObservableObject
         OnPropertyChanged(nameof(StatusText));
     }
 
-    private static bool HasFailureCounts(JobStatusDto? status) =>
-        status is { Failed: > 0 } or { VerificationFailed: > 0 };
+    private static bool HasFailureCounts(int failedActions, int verificationFailedActions) =>
+        failedActions > 0 || verificationFailedActions > 0;
 
     private static JobStatus ToJobStatus(string status) =>
         status switch

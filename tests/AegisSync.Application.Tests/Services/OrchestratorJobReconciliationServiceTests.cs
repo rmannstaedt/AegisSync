@@ -17,6 +17,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
 
         Assert.Equal(0, outcome.SynthesizedEventCount);
         Assert.Empty(log.Events);
+        Assert.Empty(artifacts.ResultReadPaths);
     }
 
     [Fact]

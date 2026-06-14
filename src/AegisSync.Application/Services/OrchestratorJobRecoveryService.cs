@@ -112,7 +112,11 @@ public class OrchestratorJobRecoveryService
 
                 var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
                 var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
-                await _jobStore.UpdateStatusAsync(job, terminalStatus, cancellationToken);
+                await _jobStore.UpdateStatusAsync(
+                    job,
+                    terminalStatus,
+                    JobActionFailureSummary.From(report.Summary),
+                    cancellationToken);
                 await TryRecordPerformanceObservationsAsync(job, terminalStatus, CancellationToken.None);
 
                 recovered.Add(new RecoveredJob(
@@ -284,8 +288,12 @@ public class OrchestratorJobRecoveryService
             }, cancellationToken);
         }
 
-        await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
-        await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, cancellationToken);
+        var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
+        await _jobStore.UpdateStatusAsync(
+            job,
+            JobStatus.Failed,
+            JobActionFailureSummary.From(report.Summary),
+            cancellationToken);
         await TryRecordPerformanceObservationsAsync(job, JobStatus.Failed, CancellationToken.None);
     }
 
@@ -295,6 +303,7 @@ public class OrchestratorJobRecoveryService
         CancellationToken cancellationToken)
     {
         var resultMessage = message;
+        var failureSummary = JobActionFailureSummary.None;
         try
         {
             await AppendFailedEventsForNonTerminalActionsAsync(
@@ -302,7 +311,8 @@ public class OrchestratorJobRecoveryService
                 message,
                 "ExecutionException",
                 cancellationToken);
-            await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
+            var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
+            failureSummary = JobActionFailureSummary.From(report.Summary);
         }
         catch (OperationCanceledException)
         {
@@ -315,7 +325,11 @@ public class OrchestratorJobRecoveryService
         }
         finally
         {
-            await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, CancellationToken.None);
+            await _jobStore.UpdateStatusAsync(
+                job,
+                JobStatus.Failed,
+                failureSummary,
+                CancellationToken.None);
             await TryRecordPerformanceObservationsAsync(job, JobStatus.Failed, CancellationToken.None);
         }
 

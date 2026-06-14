@@ -104,7 +104,7 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task Refresh_LoadsTerminalRunStatusHintsConcurrently()
+    public async Task Refresh_DoesNotEagerLoadTerminalRunStatusHints()
     {
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
@@ -114,22 +114,16 @@ public sealed class JobsListViewModelTests
         client.Jobs.Add(new JobSummaryDto(
             "run-2", Now.AddHours(-3), Now.AddHours(-2), JobStatus.Completed,
             @"C:\Jobs\run-2", "Photos backup", "photos"));
-        client.JobStatusDelayGates["run-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        client.JobStatusDelayGates["run-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.JobStatusRequestedSignals["run-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.JobStatusRequestedSignals["run-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var vm = new JobsListViewModel(client);
 
-        var refresh = vm.RefreshAsync();
-
-        await client.JobStatusRequestedSignals["run-1"].Task.WaitAsync(TimeSpan.FromSeconds(2));
-        await client.JobStatusRequestedSignals["run-2"].Task.WaitAsync(TimeSpan.FromSeconds(2));
-        client.JobStatusDelayGates["run-1"].SetResult();
-        client.JobStatusDelayGates["run-2"].SetResult();
-        await refresh;
+        await vm.RefreshAsync();
 
         Assert.False(vm.IsRunsLoading);
         Assert.Equal(2, vm.SelectedDefinition?.Runs.Count);
+        Assert.False(client.JobStatusRequestedSignals["run-1"].Task.IsCompleted);
+        Assert.False(client.JobStatusRequestedSignals["run-2"].Task.IsCompleted);
     }
 
     [Fact]
@@ -315,9 +309,7 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos"));
-        client.JobStatuses["run-1"] = new JobStatusDto(
-            "run-1", JobStatus.Completed, Now, Now, 3, 3, 0, 0, 2, 0, 1, 0, false, false);
+            "run-1", Now, Now, JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos", FailedActions: 1));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();

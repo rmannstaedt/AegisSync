@@ -6,6 +6,7 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     public Dictionary<string, EndpointWorkProgress> Progress { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<EndpointWorkActivity>> Activity { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, EndpointWorkResult> Results { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<string> ResultReadPaths { get; } = [];
 
     public Task WriteRequestAsync(
         EndpointWorkRequest request,
@@ -68,8 +69,13 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         return Task.CompletedTask;
     }
 
+    public bool ResultExists(string path) => Results.ContainsKey(path);
+
     public Task<EndpointWorkResult> ReadResultAsync(
         string path,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult(Results[path]);
+        CancellationToken cancellationToken = default)
+    {
+        ResultReadPaths.Add(path);
+        return Task.FromResult(Results[path]);
+    }
 }

@@ -24,6 +24,13 @@ public interface IJobStore
         JobStatus status,
         CancellationToken cancellationToken = default);
 
+    Task UpdateStatusAsync(
+        JobHandle job,
+        JobStatus status,
+        JobActionFailureSummary failureSummary,
+        CancellationToken cancellationToken = default) =>
+        UpdateStatusAsync(job, status, cancellationToken);
+
     Task UpdateExecutionDispatchProofAsync(
         JobHandle job,
         JobExecutionDispatchProof proof,
@@ -57,4 +64,16 @@ public sealed record JobSummary(
     JobStatus Status,
     DateTimeOffset? LastUpdatedAt = null,
     string? DisplayName = null,
-    string? JobDefinitionName = null);
+    string? JobDefinitionName = null,
+    int FailedActions = 0,
+    int VerificationFailedActions = 0);
+
+public sealed record JobActionFailureSummary(
+    int FailedActions,
+    int VerificationFailedActions)
+{
+    public static JobActionFailureSummary None { get; } = new(0, 0);
+
+    public static JobActionFailureSummary From(RunReportSummary summary) =>
+        new(summary.Failed, summary.VerificationFailed);
+}

@@ -131,6 +131,9 @@ public class OrchestratorJobReconciliationService
                 ? EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value)
                 : EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value);
 
+            if (!_artifacts.ResultExists(path))
+                continue;
+
             try
             {
                 var result = await _artifacts.ReadResultAsync(path, cancellationToken);

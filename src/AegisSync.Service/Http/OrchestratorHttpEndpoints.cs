@@ -28,7 +28,9 @@ public static class OrchestratorHttpEndpoints
                         JobFolder: s.JobFolder,
                         DisplayName: s.DisplayName,
                         JobDefinitionName: s.JobDefinitionName,
-                        IsPaused: pause.IsPaused(s.RunId)));
+                        IsPaused: pause.IsPaused(s.RunId),
+                        FailedActions: s.FailedActions,
+                        VerificationFailedActions: s.VerificationFailedActions));
                 }
                 return Results.Ok(dtos);
             }
@@ -830,6 +832,8 @@ public static class OrchestratorHttpEndpoints
             JobStatus status = JobStatus.Created;
             string? jobFolder = null;
             DateTimeOffset? lastUpdatedAt = null;
+            var failedActions = 0;
+            var verificationFailedActions = 0;
             try
             {
                 if (!includeExecutionProgress &&
@@ -849,7 +853,9 @@ public static class OrchestratorHttpEndpoints
                         Status: status,
                         JobFolder: jobFolder,
                         LastUpdatedAt: lastUpdatedAt,
-                        IsPaused: pause.IsPaused(child.RunId)));
+                        IsPaused: pause.IsPaused(child.RunId),
+                        FailedActions: summary.FailedActions,
+                        VerificationFailedActions: summary.VerificationFailedActions));
                     continue;
                 }
 
@@ -857,6 +863,8 @@ public static class OrchestratorHttpEndpoints
                 status = job.Metadata.Status;
                 jobFolder = job.JobFolder;
                 lastUpdatedAt = job.Metadata.LastUpdatedAt;
+                failedActions = job.Metadata.FailedActions;
+                verificationFailedActions = job.Metadata.VerificationFailedActions;
                 displayName ??= job.Metadata.DisplayName;
                 jobDefinitionName ??= job.Metadata.ProfileId;
                 if (includeExecutionProgress)
@@ -895,7 +903,9 @@ public static class OrchestratorHttpEndpoints
                 Status: status,
                 JobFolder: jobFolder,
                 LastUpdatedAt: lastUpdatedAt,
-                IsPaused: pause.IsPaused(child.RunId)));
+                IsPaused: pause.IsPaused(child.RunId),
+                FailedActions: failedActions,
+                VerificationFailedActions: verificationFailedActions));
         }
 
         return new JobGroupSummaryDto(

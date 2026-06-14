@@ -11,6 +11,8 @@ public sealed record JobMetadata
     public string? FolderPairId { get; init; }
     public JobStatus Status { get; init; } = JobStatus.Created;
     public DateTimeOffset? LastUpdatedAt { get; init; }
+    public int FailedActions { get; init; }
+    public int VerificationFailedActions { get; init; }
     public JobExecutionDispatchProof? ExecutionDispatchProof { get; init; }
     public string SchemaVersion { get; init; } = "2";
 }
