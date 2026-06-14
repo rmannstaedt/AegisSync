@@ -1,13 +1,16 @@
 # AegisSync Performance Evaluation and ETA Design Paper
 
-Status note (2026-06-13): Phase 9.1 implements the first live progress/ETA slice: UI-neutral
+Status note (2026-06-14): Phase 9.1 implements live progress/ETA through UI-neutral
 copy/verification progress snapshots, current and rolling 60-second rates, cautious sequential ETA
-with confidence/ranges, and WPF display. The Review plan surface can display a compact overall
-execution-progress strip from the orchestrator snapshot while a retained run is active. Phase 9.2
-adds hard destination-space proof before execution for current copy plans. Historical performance
-storage, anomaly detection, benchmark commands, report-level performance summaries, and pipelined
-ETA remain future work. Pipelined ETA should not be enabled until Phase 9.3 introduces bounded
-concurrent staged execution.
+with confidence/ranges, and WPF display. The Review plan surface is the normal run-progress surface
+and can display a compact overall execution-progress strip from the orchestrator snapshot while a
+submitted or retained run is active. AegisSync also records inspectable per-saved-job performance
+sidecars under `<ProfilesFolder>\performance`, keyed by folder pair and source/destination root
+identity, and includes additive report-level performance summaries. Phase 9.2 adds hard
+destination-space proof before execution for current copy plans. Optional benchmark/diagnostic
+commands and complete finished-solution user/admin documentation are deferred to Phase 15 in
+`docs/AegisSync-ImplementationPlan.md`. Pipelined ETA remains future work and should not be enabled
+until Phase 9.3 introduces bounded concurrent staged execution.
 
 ## 1. Purpose
 
@@ -24,7 +27,7 @@ The feature exists because AegisSync performs long-running file operations where
 
 The design goal is not perfect prediction. Perfect prediction is impossible for mixed file workloads, especially across network storage. The goal is to produce estimates that are transparent, adaptive, and substantially more useful than naive byte-based estimates.
 
-For the current implementation work, the near-term goal is narrower than the full design: expose live execution progress with current MB/s, rolling one-minute average MB/s, and a cautious time-to-completion estimate. Historical folder-pair performance, anomaly detection, and diagnostics remain useful later work, but they are not prerequisites for the first user-facing progress improvement.
+For the current implementation work, the near-term goal is narrower than the full design: expose live execution progress with current MB/s, rolling one-minute average MB/s, a cautious time-to-completion estimate, and report/sidecar performance history that can seed future estimates. Historical data is advisory only. Live rolling rates outrank historical rates as soon as they are available, and performance history must never weaken verification or safety decisions.
 
 ## 2. Background
 
@@ -47,7 +50,7 @@ AegisSync can do better because it has a structured plan. Before execution, Aegi
 
 This design covers two levels of work.
 
-The first implementation covers:
+The implemented live-progress and performance-history slice covers:
 
 - lightweight live byte sampling during copy and hash loops,
 - per-run progress snapshots owned by the Application/orchestrator layer,
@@ -55,15 +58,14 @@ The first implementation covers:
 - rolling one-minute average MB/s,
 - ETA calculation with honest `estimating...` states,
 - CLI/service/WPF exposure of the same UI-neutral progress model,
+- per-saved-job performance sidecars keyed by folder pair and root identity,
+- report-level performance summaries and prior-history comparisons,
 - tests and validation scenarios.
 
 Later implementation work may add:
 
-- historical performance storage per folder pair,
-- using historical data to seed future estimates,
-- file-size buckets,
-- anomaly detection,
-- report-level historical comparison,
+- broader use of historical data for bucket-weighted ETA,
+- richer anomaly dashboarding and diagnostics,
 - optional performance diagnostic commands.
 
 This design does not cover:
@@ -94,8 +96,8 @@ Correctness remains primary. Performance data must never cause unsafe sync decis
 5. **Be honest about uncertainty**
    Early estimates should be broad or marked as low confidence. Avoid false precision.
 
-6. **Use historical data carefully, later**
-   Historical performance should eventually seed estimates, not dictate correctness or hide live measurements. The first implementation should work without historical data.
+6. **Use historical data carefully**
+   Historical performance may seed estimates before live evidence exists, but it must not dictate correctness or hide live measurements. Live rolling rates take precedence over historical rates as soon as the run produces enough evidence.
 
 7. **Make measurements inspectable**
    State transitions and durable summaries should remain inspectable. High-frequency byte samples should be throttled and compact, not written as one event per buffer.
@@ -456,7 +458,7 @@ Suggested storage:
 <ProfilesFolder>\
   <job-name>.profile.json
   performance\
-    <job-name>.performance.json
+    <profileId>.performance.json
 ```
 
 `<ProfilesFolder>` is already an AegisSync-owned profile root, so an additional hidden
@@ -652,9 +654,15 @@ tree row.
 
 ## 17. Reports
 
-Reports should include performance information.
+Reports include performance information when terminal job events contain enough completed copy
+work for AegisSync to build performance observations. The report is an audit artifact, not an
+estimation engine: it records measured run facts and optional comparison against already-existing
+history, but it does not recalculate live ETA.
 
-Suggested report section:
+Run report JSON schema version `7` adds an optional `performanceSummary` object. Older reports
+without this object remain valid retained artifacts.
+
+Implemented Markdown section:
 
 ```text
 ### Performance Summary
@@ -666,20 +674,30 @@ Suggested report section:
 - Average endpoint verification throughput: 93 MiB/s
 - Files completed: 205
 - Average action overhead: 0.18 s/file
-- ETA confidence at midpoint: Medium
 - Historical comparison: 8% slower than typical for this folder pair
 ```
+
+The section is omitted when no performance observations can be built. Historical comparison is
+included only when a prior per-root/per-folder-pair history record exists for the same performance
+key. If no reliable prior record exists, the report still shows measured elapsed time, bytes,
+throughput, completed files, and overhead, but omits the historical comparison line.
 
 If the run was anomalous:
 
 ```text
-Performance note: This run was significantly slower than historical performance for this folder pair.
+Performance note: This run was significantly different from historical performance for this folder pair.
 Possible causes include disk contention, network contention, antivirus scanning, or endpoint throttling.
 ```
 
+Anomaly classification uses `PerformanceHistoryPolicy` against the prior history record that existed
+before the current run is saved. Recording performance history remains non-blocking: failure to load
+or save performance history must not change the terminal job outcome or prevent report creation.
+
 ## 18. Performance Diagnostics
 
-AegisSync should eventually provide a diagnostic command to measure separate costs.
+AegisSync should eventually provide a diagnostic command to measure separate costs. This is deferred
+to Phase 15 in `docs/AegisSync-ImplementationPlan.md`; it is not part of the current performance
+progress/ETA implementation plan.
 
 Possible command:
 
@@ -878,7 +896,7 @@ For real evaluation, use manual scripts or CLI commands on representative files:
 
 ## 24. Acceptance Criteria
 
-A first live-progress implementation of this feature is acceptable when:
+The first live-progress and performance-history implementation of this feature is acceptable when:
 
 1. AegisSync records or derives per-action copy and verification durations.
 2. Copy/hash loops publish throttled live byte samples while large files are in flight.
@@ -888,8 +906,11 @@ A first live-progress implementation of this feature is acceptable when:
 6. ETA displays `estimating` or low confidence when insufficient data exists.
 7. WPF displays the snapshot without owning transfer, hashing, verification, or ETA logic.
 8. Tests cover large-file, many-small-file, mixed-workload, insufficient-data, and throttled-sampling behavior.
+9. Historical performance sidecars are durable, inspectable, schema-versioned, and scoped per saved job, folder pair, and source/destination root identity.
+10. Historical data can seed ETA when live evidence is absent, but current and rolling live rates outrank history once available.
+11. Markdown/JSON run reports include additive performance summaries and prior-history comparisons when observations exist.
 
-Historical performance storage, report-level historical comparison, size buckets, anomaly detection, and benchmark commands are later acceptance criteria. They should not block the first useful live progress UI.
+Advanced bucket-weighted ETA, richer anomaly analysis, benchmark commands, and complete finished-solution user/admin documentation are later acceptance criteria. Benchmark and documentation work belongs to Phase 15 in `docs/AegisSync-ImplementationPlan.md`.
 
 ## 25. Recommended Implementation Phases
 
@@ -935,7 +956,8 @@ Deliverable:
 
 ### Phase F — Diagnostics
 
-Add optional performance benchmark commands.
+Add optional performance benchmark commands as part of Phase 15 in
+`docs/AegisSync-ImplementationPlan.md`.
 
 Deliverable:
 
@@ -996,7 +1018,7 @@ Mitigation:
 
 AegisSync should implement performance evaluation as a first-class but non-authoritative subsystem.
 
-The first implementation should prioritize live progress:
+The implemented first slice prioritizes live progress:
 
 - throttled in-flight byte samples,
 - planned action data,
@@ -1005,14 +1027,14 @@ The first implementation should prioritize live progress:
 - current copy/verify throughput,
 - rolling one-minute copy/verify throughput,
 - cautious ETA with `estimating...` when data is insufficient.
+- per-saved-job/per-root performance sidecars for early estimate seeding,
+- additive report-level performance summaries and prior-history comparisons.
 
 Later versions can add:
 
-- per-file overhead,
-- historical folder-pair performance,
-- size buckets,
-- anomaly detection,
-- diagnostics,
-- report-level historical comparison.
+- deeper bucket-weighted ETA,
+- richer anomaly analysis and dashboarding,
+- benchmark/diagnostic commands,
+- complete finished-solution user/admin documentation.
 
-The first version should be simple and honest. It should already outperform naive Explorer-style estimates by separating file count, copy bytes, verification bytes, and phase state, while avoiding the temptation to overbuild history and diagnostics before live measurement works.
+The first version should stay simple and honest. It should already outperform naive Explorer-style estimates by separating file count, copy bytes, verification bytes, phase state, and live-versus-historical evidence, while avoiding the temptation to overbuild diagnostics before live measurement works.

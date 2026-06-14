@@ -193,7 +193,8 @@ public sealed record SubmitDto(
     string PlanPath,
     bool SafetyOverrideApproved = false,
     string? JobDefinitionName = null,
-    string? JobName = null);
+    string? JobName = null,
+    string? FolderPairId = null);
 
 public sealed record SubmitResultDto(string RunId, string SubmitFile);
 

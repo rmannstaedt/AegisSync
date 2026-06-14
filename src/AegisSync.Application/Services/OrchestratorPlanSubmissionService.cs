@@ -10,6 +10,8 @@ public sealed class OrchestratorPlanSubmissionService
     private readonly IJsonReportWriter _jsonReportWriter;
     private readonly IPlanSafetyGuard _planSafetyGuard;
     private readonly DestinationSpaceScheduler _destinationSpaceScheduler;
+    private readonly IPerformanceHistoryStore? _performanceHistoryStore;
+    private readonly PerformanceObservationBuilder _performanceObservationBuilder;
 
     public OrchestratorPlanSubmissionService(
         IJobStore jobStore,
@@ -19,7 +21,9 @@ public sealed class OrchestratorPlanSubmissionService
         IMarkdownReportWriter markdownReportWriter,
         IJsonReportWriter jsonReportWriter,
         DestinationSpaceScheduler destinationSpaceScheduler,
-        IPlanSafetyGuard? planSafetyGuard = null)
+        IPlanSafetyGuard? planSafetyGuard = null,
+        IPerformanceHistoryStore? performanceHistoryStore = null,
+        PerformanceObservationBuilder? performanceObservationBuilder = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -29,6 +33,8 @@ public sealed class OrchestratorPlanSubmissionService
         _jsonReportWriter = jsonReportWriter;
         _destinationSpaceScheduler = destinationSpaceScheduler ?? throw new ArgumentNullException(nameof(destinationSpaceScheduler));
         _planSafetyGuard = planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard();
+        _performanceHistoryStore = performanceHistoryStore;
+        _performanceObservationBuilder = performanceObservationBuilder ?? new PerformanceObservationBuilder();
     }
 
     public async Task<OrchestratorPlanSubmissionResult> ProcessAsync(
@@ -100,7 +106,8 @@ public sealed class OrchestratorPlanSubmissionService
                 plan,
                 profileId: request.JobDefinitionName,
                 displayName: request.JobName,
-                cancellationToken);
+                cancellationToken,
+                folderPairId: request.FolderPairId);
         }
         catch (OperationCanceledException)
         {
@@ -150,7 +157,9 @@ public sealed class OrchestratorPlanSubmissionService
             }
 
             var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
-            await _jobStore.UpdateStatusAsync(job, JobOutcomeClassifier.TerminalStatusFor(report), cancellationToken);
+            var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
+            await _jobStore.UpdateStatusAsync(job, terminalStatus, cancellationToken);
+            await TryRecordPerformanceObservationsAsync(job, terminalStatus, CancellationToken.None);
             return OrchestratorPlanSubmissionResult.Success(job, report);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
@@ -159,11 +168,12 @@ public sealed class OrchestratorPlanSubmissionService
             // propagates below so recovery can resume the in-flight job later.
             try
             {
-                await WriteCurrentStateAndReportsAsync(job, CancellationToken.None);
+                await WriteCurrentStateAndReportsAsync(job, JobStatus.Cancelled, CancellationToken.None);
             }
             finally
             {
                 await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
+                await TryRecordPerformanceObservationsAsync(job, JobStatus.Cancelled, CancellationToken.None);
             }
             throw;
         }
@@ -194,7 +204,8 @@ public sealed class OrchestratorPlanSubmissionService
                 plan,
                 profileId: request.JobDefinitionName,
                 displayName: request.JobName,
-                cancellationToken);
+                cancellationToken,
+                folderPairId: request.FolderPairId);
 
             try
             {
@@ -246,16 +257,78 @@ public sealed class OrchestratorPlanSubmissionService
 
     private async Task<RunReport> WriteCurrentStateAndReportsAsync(
         JobHandle job,
+        CancellationToken cancellationToken) =>
+        await WriteCurrentStateAndReportsAsync(job, terminalStatus: null, cancellationToken);
+
+    private async Task<RunReport> WriteCurrentStateAndReportsAsync(
+        JobHandle job,
+        JobStatus? terminalStatus,
         CancellationToken cancellationToken)
     {
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         await _jobStore.WriteCurrentStateAsync(job, states, cancellationToken);
 
         var report = await _reportBuilder.BuildAsync(job, cancellationToken);
+        var performanceTerminalStatus = terminalStatus ?? JobOutcomeClassifier.TerminalStatusFor(report);
+        report = await AttachPerformanceSummaryAsync(job, report, performanceTerminalStatus, cancellationToken);
         await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
         await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
 
         return report;
+    }
+
+    private async Task<RunReport> AttachPerformanceSummaryAsync(
+        JobHandle job,
+        RunReport report,
+        JobStatus terminalStatus,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var observations = await _performanceObservationBuilder.BuildAsync(job, terminalStatus, cancellationToken);
+            if (observations.Count == 0)
+                return report;
+
+            var existingHistory = await TryLoadExistingHistoryAsync(observations, cancellationToken);
+            var summary = new RunReportPerformanceSummaryBuilder()
+                .Build(observations, existingHistory, DateTimeOffset.UtcNow);
+            return summary is null ? report : report with { Performance = summary };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return report;
+        }
+    }
+
+    private async Task<IReadOnlyDictionary<PerformanceHistoryKey, PerformanceHistoryRecord?>> TryLoadExistingHistoryAsync(
+        IReadOnlyList<PerformanceObservation> observations,
+        CancellationToken cancellationToken)
+    {
+        var records = new Dictionary<PerformanceHistoryKey, PerformanceHistoryRecord?>();
+        if (_performanceHistoryStore is null)
+            return records;
+
+        foreach (var key in observations.Select(o => o.Key).Distinct())
+        {
+            try
+            {
+                records[key] = await _performanceHistoryStore.TryLoadAsync(key, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                records[key] = null;
+            }
+        }
+
+        return records;
     }
 
     private async Task<string> FailRunningJobAsync(
@@ -267,7 +340,7 @@ public sealed class OrchestratorPlanSubmissionService
         try
         {
             await AppendFailedEventsForNonTerminalActionsAsync(job, message, cancellationToken);
-            await WriteCurrentStateAndReportsAsync(job, cancellationToken);
+            await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -281,9 +354,34 @@ public sealed class OrchestratorPlanSubmissionService
         finally
         {
             await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, CancellationToken.None);
+            await TryRecordPerformanceObservationsAsync(job, JobStatus.Failed, CancellationToken.None);
         }
 
         return resultMessage;
+    }
+
+    private async Task TryRecordPerformanceObservationsAsync(
+        JobHandle job,
+        JobStatus terminalStatus,
+        CancellationToken cancellationToken)
+    {
+        if (_performanceHistoryStore is null)
+            return;
+
+        try
+        {
+            var observations = await _performanceObservationBuilder.BuildAsync(job, terminalStatus, cancellationToken);
+            foreach (var observation in observations)
+            {
+                if (PerformanceHistoryPolicy.IsEligible(observation))
+                    await _performanceHistoryStore.SaveObservationAsync(observation, cancellationToken);
+            }
+        }
+        catch
+        {
+            // Performance history is diagnostic/estimation data. It must not change
+            // the durable terminal outcome or safety report for the job.
+        }
     }
 
     private static async Task AppendFailedEventsForNonTerminalActionsAsync(

@@ -191,6 +191,21 @@ The orchestrator publishes signed requests. The endpoint claims requests, writes
 publishes one terminal result. The orchestrator reconciles durable job state from terminal endpoint
 results.
 
+## Performance-history artifacts
+
+Saved-job performance history is stored outside the job definition, under the configured profiles
+folder:
+
+```text
+<ProfilesFolder>\performance\<profileId>.performance.json
+```
+
+These JSON sidecars are schema-versioned and inspectable. Records are scoped by saved job, folder
+pair, sync direction, source/destination root identity, hash algorithm, and transfer mode so
+different roots and storage backends do not contaminate each other's estimates. Historical
+performance can seed early ETA text and report comparisons, but live execution progress remains the
+primary truth source and safety/verification decisions do not depend on performance history.
+
 ## Setup cleanup
 
 The UI can preview and clear owned setup data:

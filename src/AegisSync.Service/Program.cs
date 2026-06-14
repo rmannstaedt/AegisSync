@@ -294,14 +294,19 @@ static async Task<int> RunOrchestratorAsync(
     var jsonWriter = new JsonReportWriter();
     var deepVerificationReportStore = new FileSystemDeepVerificationReportStore();
     var planSafetyGuard = new SuspiciousBatchPlanSafetyGuard(runtimeConfigurationStore);
+    IPerformanceHistoryStore performanceHistoryStore = string.IsNullOrWhiteSpace(profilesFolder)
+        ? NoOpPerformanceHistoryStore.Instance
+        : new JsonPerformanceHistoryStore(profilesFolder, clock);
+    var performanceObservationBuilder = new PerformanceObservationBuilder();
     var processor = new OrchestratorPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
-        destinationSpaceScheduler, planSafetyGuard);
+        destinationSpaceScheduler, planSafetyGuard, performanceHistoryStore, performanceObservationBuilder);
     var reconciliation = new OrchestratorJobReconciliationService(
         new JsonEndpointWorkArtifactStore(),
         clock);
     var recoveryService = new OrchestratorJobRecoveryService(
-        jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter);
+        jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter,
+        performanceHistoryStore, performanceObservationBuilder);
 
     var options = new OrchestratorServiceOptions
     {
@@ -366,6 +371,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IManifestReader>(manifestReader);
     builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
     builder.Services.AddSingleton<IProfileRepository>(profileRepo);
+    builder.Services.AddSingleton(performanceHistoryStore);
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
     builder.Services.AddSingleton(scanService);
     builder.Services.AddSingleton<IEndpointRunPreparationWorker>(endpointPreparationWorker);

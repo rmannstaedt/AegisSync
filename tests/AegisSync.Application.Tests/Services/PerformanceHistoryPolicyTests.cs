@@ -155,6 +155,8 @@ public sealed class PerformanceHistoryPolicyTests
             SyncDirection: "OneWayLeftToRight",
             SourceEndpointId: "firebird",
             DestinationEndpointId: "aegis",
+            SourceRootIdentity: "source-root-1",
+            DestinationRootIdentity: "destination-root-1",
             HashAlgorithm: "SHA256",
             TransferMode: "EndpointStaged");
 }

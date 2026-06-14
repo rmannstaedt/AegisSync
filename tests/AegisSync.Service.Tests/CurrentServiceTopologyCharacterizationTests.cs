@@ -123,6 +123,8 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Contains("new ResumableStagedExecutor(", program);
         Assert.Contains("new OrchestratorJobReconciliationService(", program);
         Assert.Contains("new OrchestratorJobRecoveryService(", program);
+        Assert.Contains("new JsonPerformanceHistoryStore(", program);
+        Assert.Contains("builder.Services.AddSingleton(performanceHistoryStore)", program);
         Assert.Contains("OrchestratorJobRecoveryService recoveryService", hostedService);
         Assert.Contains("ReconciliationEndpointJobRoots()", hostedService);
         Assert.Contains("reconciliationRoots", hostedService);

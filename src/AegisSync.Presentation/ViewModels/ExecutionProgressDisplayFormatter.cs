@@ -105,15 +105,57 @@ internal static class ExecutionProgressDisplayFormatter
         return $"Last minute average {rate}";
     }
 
-    private static string FormatEta(JobExecutionProgressDto progress, bool isPaused) =>
-        progress.IsProgressStale && progress.RemainingCopyBytes > 0 && !isPaused
-            ? "unknown"
-            : FormatEta(
-                progress.CautiousEtaSeconds,
-                progress.CautiousEtaLowerBoundSeconds,
-                progress.CautiousEtaUpperBoundSeconds,
-                progress.EtaConfidence,
-                isPaused);
+    private static string FormatEta(JobExecutionProgressDto progress, bool isPaused)
+    {
+        if (progress.IsProgressStale && progress.RemainingCopyBytes > 0 && !isPaused)
+            return "unknown";
+
+        if (progress.CautiousEtaSeconds is null)
+            return FormatMissingEtaEvidence(progress, isPaused);
+
+        if (progress.CautiousEtaSeconds is > 0 &&
+            progress.EtaEstimateSource == ProgressEstimateSource.Historical)
+        {
+            var text = $"about {FormatEtaDuration(progress.CautiousEtaSeconds.Value)}, using previous runs until live speed is measured";
+            return isPaused ? $"{text} (paused)" : text;
+        }
+
+        var eta = FormatEta(
+            progress.CautiousEtaSeconds,
+            progress.CautiousEtaLowerBoundSeconds,
+            progress.CautiousEtaUpperBoundSeconds,
+            progress.EtaConfidence,
+            isPaused);
+
+        if (progress.CautiousEtaSeconds is > 0 &&
+            progress.EtaEstimateSource == ProgressEstimateSource.Mixed &&
+            progress.HistoricalSampleCount is > 0)
+        {
+            eta = $"{eta}, partly using previous runs";
+        }
+
+        return eta;
+    }
+
+    private static string FormatMissingEtaEvidence(JobExecutionProgressDto progress, bool isPaused)
+    {
+        var missingCopyRate = progress.RemainingCopyBytes > 0 &&
+            progress.CurrentMegabytesPerSecond is not > 0 &&
+            progress.OneMinuteAverageMegabytesPerSecond is not > 0;
+        var missingVerifyRate = progress.RemainingVerifyBytes > 0 &&
+            progress.CurrentVerifyMegabytesPerSecond is not > 0 &&
+            progress.OneMinuteVerifyMegabytesPerSecond is not > 0;
+
+        var text = (missingCopyRate, missingVerifyRate) switch
+        {
+            (true, true) => "measuring copy and verification speed...",
+            (true, false) => "waiting for copy speed...",
+            (false, true) => "waiting for verification speed...",
+            _ => "measuring..."
+        };
+
+        return isPaused ? $"{text} (paused)" : text;
+    }
 
     private static string FormatEta(
         double? seconds,
@@ -123,7 +165,7 @@ internal static class ExecutionProgressDisplayFormatter
         bool isPaused)
     {
         if (seconds is null)
-            return isPaused ? "estimating (paused)" : "estimating";
+            return isPaused ? "measuring... (paused)" : "measuring...";
 
         var value = seconds.Value;
         if (value <= 0)

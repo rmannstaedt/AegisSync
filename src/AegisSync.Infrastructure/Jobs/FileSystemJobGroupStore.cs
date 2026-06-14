@@ -104,7 +104,8 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
                 RunId = c.RunId,
                 PlanPath = c.PlanPath,
                 FolderPairId = c.FolderPairId,
-                DisplayName = c.DisplayName
+                DisplayName = c.DisplayName,
+                JobDefinitionName = c.JobDefinitionName
             }).ToArray()
         };
 
@@ -125,7 +126,8 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
                 RunId: c.RunId,
                 PlanPath: c.PlanPath,
                 FolderPairId: c.FolderPairId,
-                DisplayName: c.DisplayName)).ToArray());
+                DisplayName: c.DisplayName,
+                JobDefinitionName: c.JobDefinitionName)).ToArray());
 
     private sealed class JobGroupFileDto
     {
@@ -142,5 +144,6 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         public string PlanPath { get; init; } = "";
         public string? FolderPairId { get; init; }
         public string? DisplayName { get; init; }
+        public string? JobDefinitionName { get; init; }
     }
 }

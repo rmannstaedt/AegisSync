@@ -229,13 +229,25 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         bool preferOutputDirectory = true)
     {
         var outputPath = Path.Combine(AppContext.BaseDirectory, exeName);
-        if (preferOutputDirectory && File.Exists(outputPath))
+        if (preferOutputDirectory && IsRunnableAppHost(outputPath))
             return outputPath;
 
         var root = RepositoryRoot();
         var configuration = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
         return Path.Combine(root, topFolder, projectName, "bin", configuration, targetFramework, exeName);
+    }
+
+    private static bool IsRunnableAppHost(string exePath)
+    {
+        if (!File.Exists(exePath))
+            return false;
+
+        if (!string.Equals(Path.GetExtension(exePath), ".exe", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var managedAssemblyPath = Path.ChangeExtension(exePath, ".dll");
+        return File.Exists(managedAssemblyPath);
     }
 
     public string BuildDiagnosticSnapshot(string? jobJsonPath = null)

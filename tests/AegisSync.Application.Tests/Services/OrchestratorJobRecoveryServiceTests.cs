@@ -369,7 +369,8 @@ public sealed class OrchestratorJobRecoveryServiceTests
             SyncPlan plan,
             string? profileId = null,
             string? displayName = null,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            string? folderPairId = null) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>

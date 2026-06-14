@@ -63,7 +63,7 @@ public class ReportWriterTests
     public void Json_IncludesSchemaVersionAndSummary()
     {
         var json = new JsonReportWriter().Render(SampleReport());
-        Assert.Contains("\"schemaVersion\": \"6\"", json);
+        Assert.Contains("\"schemaVersion\": \"7\"", json);
         Assert.Contains("\"coordinatorRole\": \"Orchestrator\"", json);
         Assert.Contains("\"executionModel\": \"EndpointCoordinated\"", json);
         Assert.Contains("\"firebird\"", json);
@@ -82,6 +82,91 @@ public class ReportWriterTests
         var json = new JsonReportWriter().Render(SampleReport());
         // Throws on invalid JSON.
         using var _ = System.Text.Json.JsonDocument.Parse(json);
+    }
+
+    [Fact]
+    public void Markdown_IncludesPerformanceSummaryWhenMeasurementsExist()
+    {
+        var md = new MarkdownReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary()
+        });
+
+        Assert.Contains("## Performance Summary", md);
+        Assert.Contains("Total elapsed: 00:01:30", md);
+        Assert.Contains("Copy bytes: 512.0 MiB", md);
+        Assert.Contains("Verified bytes: 512.0 MiB", md);
+        Assert.Contains("Average copy throughput: 64.0 MiB/s", md);
+        Assert.Contains("Average endpoint verification throughput: 128.0 MiB/s", md);
+        Assert.Contains("Files completed: 8", md);
+        Assert.Contains("Average action overhead: 0.20 s/file", md);
+    }
+
+    [Fact]
+    public void Markdown_PerformanceSummaryOmitsHistoricalComparisonWhenNoReliableHistoryExists()
+    {
+        var md = new MarkdownReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary() with
+            {
+                HistoricalComparison = null
+            }
+        });
+
+        Assert.Contains("## Performance Summary", md);
+        Assert.DoesNotContain("Historical comparison", md);
+    }
+
+    [Fact]
+    public void Markdown_PerformanceSummaryFormatsOverheadDeltasAsHigherOrLower()
+    {
+        var md = new MarkdownReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary() with
+            {
+                HistoricalComparison = new RunReportPerformanceHistoricalComparison
+                {
+                    PriorSampleCount = 4,
+                    CopyThroughputDeltaPercent = -8,
+                    ActionOverheadDeltaPercent = 25,
+                    FinalizationOverheadDeltaPercent = -10
+                }
+            }
+        });
+
+        Assert.Contains("copy 8% slower", md);
+        Assert.Contains("action overhead 25% higher", md);
+        Assert.Contains("finalization overhead 10% lower", md);
+    }
+
+    [Fact]
+    public void Markdown_PerformanceSummaryIncludesAnomalyNote()
+    {
+        var md = new MarkdownReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary() with
+            {
+                IsAnomalous = true
+            }
+        });
+
+        Assert.Contains("Performance note: This run was significantly different from historical performance for this folder pair.", md);
+    }
+
+    [Fact]
+    public void Json_IncludesPerformanceSummaryAdditively()
+    {
+        var json = new JsonReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary()
+        });
+
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var performance = doc.RootElement.GetProperty("performanceSummary");
+        Assert.Equal(90, performance.GetProperty("totalElapsedSeconds").GetDouble());
+        Assert.Equal(512L * 1024L * 1024L, performance.GetProperty("copyBytes").GetInt64());
+        Assert.Equal(8, performance.GetProperty("filesCompleted").GetInt32());
+        Assert.Equal(4, performance.GetProperty("historicalComparison").GetProperty("priorSampleCount").GetInt32());
     }
 
     [Fact]
@@ -105,6 +190,23 @@ public class ReportWriterTests
         Assert.Equal(1, doc.RootElement.GetProperty("summary").GetProperty("problems").GetInt32());
         Assert.Contains("\"status\": \"Mismatched\"", json);
     }
+
+    private static RunReportPerformanceSummary SamplePerformanceSummary() => new()
+    {
+        TotalElapsedSeconds = 90,
+        CopyBytes = 512L * 1024L * 1024L,
+        VerifiedBytes = 512L * 1024L * 1024L,
+        FilesCompleted = 8,
+        AverageCopyThroughputBytesPerSecond = 64L * 1024L * 1024L,
+        AverageEndpointVerificationThroughputBytesPerSecond = 128L * 1024L * 1024L,
+        AverageActionOverheadSeconds = 0.2,
+        HistoricalComparison = new RunReportPerformanceHistoricalComparison
+        {
+            PriorSampleCount = 4,
+            CopyThroughputDeltaPercent = -8,
+            VerifyThroughputDeltaPercent = 5
+        }
+    };
 
     private static DeepVerificationReport SampleDeepVerificationReport() => new()
     {

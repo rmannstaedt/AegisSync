@@ -126,12 +126,95 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 PlanPath = "plan.json",
                 SubmittedAt = Now,
                 JobDefinitionName = "photos",
-                JobName = "Photos"
+                JobName = "Photos",
+                FolderPairId = "pair-photos"
             });
 
         Assert.True(result.Succeeded);
         Assert.Equal("photos", store.CreatedJob?.Metadata.ProfileId);
         Assert.Equal("Photos", store.CreatedJob?.Metadata.DisplayName);
+        Assert.Equal("pair-photos", store.CreatedJob?.Metadata.FolderPairId);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_CompletedEligibleJob_RecordsPerformanceAfterTerminalStatus()
+    {
+        var operations = new List<string>();
+        var store = new FakeJobStore(operations);
+        var history = new RecordingPerformanceHistoryStore(operations);
+        var service = BuildService(
+            store,
+            new FakePlanReader(LargePlan()),
+            new TimedFinalizingExecutor(),
+            performanceHistoryStore: history);
+
+        var result = await service.ProcessAsync(
+            new OrchestratorPlanSubmissionRequest
+            {
+                RunId = "run-history",
+                PlanPath = "plan.json",
+                SubmittedAt = Now,
+                JobDefinitionName = "backup",
+                JobName = "Backup",
+                FolderPairId = "photos"
+            });
+
+        Assert.True(result.Succeeded);
+        var observation = Assert.Single(history.Observations);
+        Assert.Equal("backup", observation.Key.ProfileId);
+        Assert.Equal("photos", observation.Key.FolderPairId);
+        Assert.Equal("SHA-256", observation.Key.HashAlgorithm);
+        Assert.Equal(JobExecutionDispatchProof.EndpointPreconditionedExecutorKind, observation.Key.TransferMode);
+        Assert.True(operations.IndexOf("status:Completed") < operations.IndexOf("history"));
+    }
+
+    [Fact]
+    public async Task ProcessAsync_HistoryWriteFailure_DoesNotFailCompletedJob()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(
+            store,
+            new FakePlanReader(LargePlan()),
+            new TimedFinalizingExecutor(),
+            performanceHistoryStore: new ThrowingPerformanceHistoryStore());
+
+        var result = await service.ProcessAsync(
+            new OrchestratorPlanSubmissionRequest
+            {
+                RunId = "run-history-fail",
+                PlanPath = "plan.json",
+                SubmittedAt = Now,
+                JobDefinitionName = "backup",
+                FolderPairId = "photos"
+            });
+
+        Assert.True(result.Succeeded);
+        Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitions);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_FailureDominatedJob_DoesNotRecordPerformance()
+    {
+        var store = new FakeJobStore();
+        var history = new RecordingPerformanceHistoryStore();
+        var service = BuildService(
+            store,
+            new FakePlanReader(LargePlan()),
+            new ThrowingExecutor("executor failed"),
+            performanceHistoryStore: history);
+
+        var result = await service.ProcessAsync(
+            new OrchestratorPlanSubmissionRequest
+            {
+                RunId = "run-failed-history",
+                PlanPath = "plan.json",
+                SubmittedAt = Now,
+                JobDefinitionName = "backup",
+                FolderPairId = "photos"
+            });
+
+        Assert.False(result.Succeeded);
+        Assert.Empty(history.Observations);
     }
 
     [Fact]
@@ -400,7 +483,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         FakeJobStore store,
         ISyncPlanReader planReader,
         IStagedPlanExecutor executor,
-        DestinationSpaceScheduler? destinationSpaceScheduler = null) =>
+        DestinationSpaceScheduler? destinationSpaceScheduler = null,
+        IPerformanceHistoryStore? performanceHistoryStore = null) =>
         new(
             store,
             planReader,
@@ -408,7 +492,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             new ReportBuilder(new FakeClock(Now)),
             new FakeMarkdownReportWriter(),
             new FakeJsonReportWriter(),
-            destinationSpaceScheduler ?? new DestinationSpaceScheduler(new FakeFileSystem()));
+            destinationSpaceScheduler ?? new DestinationSpaceScheduler(new FakeFileSystem()),
+            performanceHistoryStore: performanceHistoryStore);
 
     private static SyncPlan Plan() => new()
     {
@@ -451,6 +536,19 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 ExpectedSizeBytes = 100
             }
         ]
+    };
+
+    private static SyncPlan LargePlan() => Plan() with
+    {
+        Actions = Enumerable.Range(1, 5).Select(i => new SyncAction
+        {
+            ActionId = $"act-{i:0000}",
+            RelativePath = RelativeFilePath.Parse($"large-{i}.bin"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.MissingRight,
+            ExpectedSizeBytes = 256L * 1024 * 1024,
+            ExpectedChecksumAlgorithm = "SHA-256"
+        }).ToArray()
     };
 
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
@@ -496,6 +594,60 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             string endpointJobsFolder,
             CancellationToken cancellationToken = default) =>
             throw new OperationCanceledException("Cancelled via control channel.");
+    }
+
+    private sealed class TimedFinalizingExecutor : IStagedPlanExecutor
+    {
+        public async Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default)
+        {
+            for (var i = 0; i < job.Plan.Actions.Count; i++)
+            {
+                var action = job.Plan.Actions[i];
+                var startedAt = Now.AddSeconds(i * 20);
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId,
+                    Timestamp = startedAt,
+                    FromState = ActionState.Approved,
+                    ToState = ActionState.CopyingToStaging
+                }, cancellationToken);
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId,
+                    Timestamp = startedAt.AddSeconds(10),
+                    FromState = ActionState.CopyingToStaging,
+                    ToState = ActionState.CopiedToStaging,
+                    Details = new Dictionary<string, string>
+                    {
+                        ["bytes"] = action.ExpectedSizeBytes!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                    }
+                }, cancellationToken);
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId,
+                    Timestamp = startedAt.AddSeconds(11),
+                    FromState = ActionState.CopiedToStaging,
+                    ToState = ActionState.DestinationVerifying
+                }, cancellationToken);
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId,
+                    Timestamp = startedAt.AddSeconds(16),
+                    FromState = ActionState.DestinationVerifying,
+                    ToState = ActionState.Finalizing
+                }, cancellationToken);
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = action.ActionId,
+                    Timestamp = startedAt.AddSeconds(18),
+                    FromState = ActionState.Finalizing,
+                    ToState = ActionState.Finalized
+                }, cancellationToken);
+            }
+        }
     }
 
     private sealed class ThrowingExecutor(string message) : IStagedPlanExecutor
@@ -601,6 +753,38 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             $"planned={report.Summary.Planned}; finalized={report.Summary.Finalized}";
     }
 
+    private sealed class RecordingPerformanceHistoryStore(List<string>? operations = null) : IPerformanceHistoryStore
+    {
+        public List<PerformanceObservation> Observations { get; } = [];
+
+        public Task<PerformanceHistoryRecord?> TryLoadAsync(
+            PerformanceHistoryKey key,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<PerformanceHistoryRecord?>(null);
+
+        public Task SaveObservationAsync(
+            PerformanceObservation observation,
+            CancellationToken cancellationToken)
+        {
+            operations?.Add("history");
+            Observations.Add(observation);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class ThrowingPerformanceHistoryStore : IPerformanceHistoryStore
+    {
+        public Task<PerformanceHistoryRecord?> TryLoadAsync(
+            PerformanceHistoryKey key,
+            CancellationToken cancellationToken) =>
+            Task.FromResult<PerformanceHistoryRecord?>(null);
+
+        public Task SaveObservationAsync(
+            PerformanceObservation observation,
+            CancellationToken cancellationToken) =>
+            throw new IOException("history store unavailable");
+    }
+
     private sealed class FakeJobStore : IJobStore
     {
         private readonly List<string>? _operations;
@@ -620,7 +804,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             SyncPlan plan,
             string? profileId = null,
             string? displayName = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? folderPairId = null)
         {
             _operations?.Add("create");
             var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate) ? "generated" : plan.RunIdCandidate;
@@ -633,7 +818,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     RunId = runId,
                     CreatedAt = Now,
                     ProfileId = profileId,
-                    DisplayName = displayName
+                    DisplayName = displayName,
+                    FolderPairId = folderPairId
                 },
                 Plan = plan,
                 EventLog = new FakeActionEventLog()

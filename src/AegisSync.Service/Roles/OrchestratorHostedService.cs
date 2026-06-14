@@ -207,7 +207,8 @@ public sealed class OrchestratorHostedService : BackgroundService
             SubmittedAt = claim.Request.SubmittedAt,
             SafetyOverrideApproved = claim.Request.SafetyOverrideApproved,
             JobDefinitionName = claim.Request.JobDefinitionName,
-            JobName = claim.Request.JobName
+            JobName = claim.Request.JobName,
+            FolderPairId = claim.Request.FolderPairId
         };
 
         Console.WriteLine($"[orchestrator] Processing submit: runId={request.RunId}");

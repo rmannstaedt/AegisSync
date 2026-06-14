@@ -121,6 +121,36 @@ Status: future work.
 Goal: productionize Windows service installation, operator docs, scheduler behavior, observability,
 and maintenance workflows.
 
+### Phase 15 - Diagnostics and finished-solution documentation
+
+Status: future work.
+
+Goal: add explicit performance diagnostic tooling and complete user/admin documentation for operating
+the finished AegisSync solution.
+
+Work:
+
+- add CLI performance diagnostics under a deliberate command group, for example
+  `aegissync perf benchmark-file`;
+- support safe read-only benchmark modes for raw read throughput and hash throughput;
+- include algorithm-aware hash benchmarking for supported checksum algorithms;
+- define safety limits: diagnostics must be non-destructive, must not modify sync roots, must not
+  submit jobs, and must not update performance history unless a future reviewed design adds an
+  explicit import path;
+- provide human-readable output and consider JSON output for admin troubleshooting and automation;
+- document how to interpret diagnostics, including disk/network bottlenecks, hash bottlenecks,
+  endpoint/root-specific performance, and the relationship between diagnostics, live ETA, and
+  historical performance history;
+- update `docs/AegisSync-CliReference.md` with command syntax, examples, exit codes, output fields,
+  and non-destructive behavior;
+- create complete user documentation for the finished solution, including profiles, folder pairs,
+  review-plan workflow, run execution, progress/ETA semantics, reports, retained runs, setup cleanup,
+  deep verification, and diagnostics;
+- create complete admin documentation for the finished solution, including service roles,
+  orchestrator/endpoint topology, pairing/trust, configuration, job/profile/report/performance-history
+  artifacts, backup/restore, scheduler/maintenance, troubleshooting, and diagnostic workflows;
+- add acceptance tests for command parsing, output shape, and non-destructive benchmark behavior.
+
 ## Risk register
 
 - False success: mitigated by endpoint-local checksum verification and terminal endpoint results.

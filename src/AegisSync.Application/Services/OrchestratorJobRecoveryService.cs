@@ -20,6 +20,8 @@ public class OrchestratorJobRecoveryService
     private readonly ReportBuilder _reportBuilder;
     private readonly IMarkdownReportWriter _markdownReportWriter;
     private readonly IJsonReportWriter _jsonReportWriter;
+    private readonly IPerformanceHistoryStore? _performanceHistoryStore;
+    private readonly PerformanceObservationBuilder _performanceObservationBuilder;
 
     public OrchestratorJobRecoveryService(
         IJobStore jobStore,
@@ -28,7 +30,9 @@ public class OrchestratorJobRecoveryService
         IClock clock,
         ReportBuilder reportBuilder,
         IMarkdownReportWriter markdownReportWriter,
-        IJsonReportWriter jsonReportWriter)
+        IJsonReportWriter jsonReportWriter,
+        IPerformanceHistoryStore? performanceHistoryStore = null,
+        PerformanceObservationBuilder? performanceObservationBuilder = null)
     {
         _jobStore = jobStore;
         _executor = executor;
@@ -37,6 +41,8 @@ public class OrchestratorJobRecoveryService
         _reportBuilder = reportBuilder;
         _markdownReportWriter = markdownReportWriter;
         _jsonReportWriter = jsonReportWriter;
+        _performanceHistoryStore = performanceHistoryStore;
+        _performanceObservationBuilder = performanceObservationBuilder ?? new PerformanceObservationBuilder();
     }
 
     public async Task<OrchestratorRecoveryReport> RecoverAsync(
@@ -105,7 +111,9 @@ public class OrchestratorJobRecoveryService
                 }
 
                 var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
-                await _jobStore.UpdateStatusAsync(job, JobOutcomeClassifier.TerminalStatusFor(report), cancellationToken);
+                var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
+                await _jobStore.UpdateStatusAsync(job, terminalStatus, cancellationToken);
+                await TryRecordPerformanceObservationsAsync(job, terminalStatus, CancellationToken.None);
 
                 recovered.Add(new RecoveredJob(
                     summary.RunId,
@@ -116,11 +124,12 @@ public class OrchestratorJobRecoveryService
             {
                 try
                 {
-                    await WriteCurrentStateAndReportsAsync(job, CancellationToken.None);
+                    await WriteCurrentStateAndReportsAsync(job, JobStatus.Cancelled, CancellationToken.None);
                 }
                 finally
                 {
                     await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
+                    await TryRecordPerformanceObservationsAsync(job, JobStatus.Cancelled, CancellationToken.None);
                 }
                 recovered.Add(new RecoveredJob(
                     summary.RunId,
@@ -141,15 +150,79 @@ public class OrchestratorJobRecoveryService
         return new OrchestratorRecoveryReport(recovered);
     }
 
-    private async Task<RunReport> WriteCurrentStateAndReportsAsync(JobHandle job, CancellationToken cancellationToken)
+    private async Task<RunReport> WriteCurrentStateAndReportsAsync(
+        JobHandle job,
+        CancellationToken cancellationToken) =>
+        await WriteCurrentStateAndReportsAsync(job, terminalStatus: null, cancellationToken);
+
+    private async Task<RunReport> WriteCurrentStateAndReportsAsync(
+        JobHandle job,
+        JobStatus? terminalStatus,
+        CancellationToken cancellationToken)
     {
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         await _jobStore.WriteCurrentStateAsync(job, states, cancellationToken);
 
         var report = await _reportBuilder.BuildAsync(job, cancellationToken);
+        var performanceTerminalStatus = terminalStatus ?? JobOutcomeClassifier.TerminalStatusFor(report);
+        report = await AttachPerformanceSummaryAsync(job, report, performanceTerminalStatus, cancellationToken);
         await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
         await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
         return report;
+    }
+
+    private async Task<RunReport> AttachPerformanceSummaryAsync(
+        JobHandle job,
+        RunReport report,
+        JobStatus terminalStatus,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var observations = await _performanceObservationBuilder.BuildAsync(job, terminalStatus, cancellationToken);
+            if (observations.Count == 0)
+                return report;
+
+            var existingHistory = await TryLoadExistingHistoryAsync(observations, cancellationToken);
+            var summary = new RunReportPerformanceSummaryBuilder()
+                .Build(observations, existingHistory, _clock.UtcNow);
+            return summary is null ? report : report with { Performance = summary };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch
+        {
+            return report;
+        }
+    }
+
+    private async Task<IReadOnlyDictionary<PerformanceHistoryKey, PerformanceHistoryRecord?>> TryLoadExistingHistoryAsync(
+        IReadOnlyList<PerformanceObservation> observations,
+        CancellationToken cancellationToken)
+    {
+        var records = new Dictionary<PerformanceHistoryKey, PerformanceHistoryRecord?>();
+        if (_performanceHistoryStore is null)
+            return records;
+
+        foreach (var key in observations.Select(o => o.Key).Distinct())
+        {
+            try
+            {
+                records[key] = await _performanceHistoryStore.TryLoadAsync(key, cancellationToken);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch
+            {
+                records[key] = null;
+            }
+        }
+
+        return records;
     }
 
     private static bool TryCreateRecoveryDispatchPreconditions(
@@ -211,8 +284,9 @@ public class OrchestratorJobRecoveryService
             }, cancellationToken);
         }
 
-        await WriteCurrentStateAndReportsAsync(job, cancellationToken);
+        await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
         await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, cancellationToken);
+        await TryRecordPerformanceObservationsAsync(job, JobStatus.Failed, CancellationToken.None);
     }
 
     private async Task<string> FailRecoveredJobAfterExecutionExceptionAsync(
@@ -228,7 +302,7 @@ public class OrchestratorJobRecoveryService
                 message,
                 "ExecutionException",
                 cancellationToken);
-            await WriteCurrentStateAndReportsAsync(job, cancellationToken);
+            await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -242,9 +316,34 @@ public class OrchestratorJobRecoveryService
         finally
         {
             await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, CancellationToken.None);
+            await TryRecordPerformanceObservationsAsync(job, JobStatus.Failed, CancellationToken.None);
         }
 
         return resultMessage;
+    }
+
+    private async Task TryRecordPerformanceObservationsAsync(
+        JobHandle job,
+        JobStatus terminalStatus,
+        CancellationToken cancellationToken)
+    {
+        if (_performanceHistoryStore is null)
+            return;
+
+        try
+        {
+            var observations = await _performanceObservationBuilder.BuildAsync(job, terminalStatus, cancellationToken);
+            foreach (var observation in observations)
+            {
+                if (PerformanceHistoryPolicy.IsEligible(observation))
+                    await _performanceHistoryStore.SaveObservationAsync(observation, cancellationToken);
+            }
+        }
+        catch
+        {
+            // Performance history is diagnostic/estimation data. It must not change
+            // recovery's durable terminal outcome.
+        }
     }
 
     private async Task AppendFailedEventsForNonTerminalActionsAsync(

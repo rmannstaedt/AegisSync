@@ -388,6 +388,80 @@ public sealed class JobExecutionProgressCalculatorTests
         Assert.True(progress.IsProgressStale);
     }
 
+    [Fact]
+    public void Aggregate_DoesNotUseCompletedChildEtaWhenRemainingAggregateNeedsUnknownVerifyRate()
+    {
+        var progress = JobExecutionProgressAggregator.Aggregate(
+        [
+            new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * MiB,
+                CopiedBytes: 100 * MiB,
+                RemainingCopyBytes: 0,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: 0,
+                LastSampleAt: Now.AddSeconds(-1),
+                TotalVerifyBytes: 100 * MiB,
+                VerifiedBytes: 100 * MiB,
+                RemainingVerifyBytes: 0),
+            new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * MiB,
+                CopiedBytes: 50 * MiB,
+                RemainingCopyBytes: 50 * MiB,
+                CurrentMegabytesPerSecond: 10,
+                OneMinuteAverageMegabytesPerSecond: 8,
+                CautiousEtaSeconds: null,
+                LastSampleAt: Now.AddSeconds(-1),
+                TotalVerifyBytes: 100 * MiB,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 100 * MiB)
+        ]);
+
+        Assert.NotNull(progress);
+        Assert.Equal(50 * MiB, progress!.RemainingCopyBytes);
+        Assert.Equal(100 * MiB, progress.RemainingVerifyBytes);
+        Assert.Null(progress.CautiousEtaSeconds);
+        Assert.NotEqual(0, progress.CautiousEtaSeconds);
+    }
+
+    [Fact]
+    public void Aggregate_PropagatesHistoricalEstimateSourceAndWeakestConfidence()
+    {
+        var progress = JobExecutionProgressAggregator.Aggregate(
+        [
+            new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * MiB,
+                CopiedBytes: 0,
+                RemainingCopyBytes: 100 * MiB,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: 30,
+                LastSampleAt: null,
+                TotalVerifyBytes: 100 * MiB,
+                RemainingVerifyBytes: 100 * MiB,
+                EtaConfidence: EstimateConfidence.Low,
+                EtaEstimateSource: ProgressEstimateSource.Historical,
+                HistoricalSampleCount: 3),
+            new JobExecutionProgressDto(
+                TotalCopyBytes: 50 * MiB,
+                CopiedBytes: 25 * MiB,
+                RemainingCopyBytes: 25 * MiB,
+                CurrentMegabytesPerSecond: 5,
+                OneMinuteAverageMegabytesPerSecond: 5,
+                CautiousEtaSeconds: 5,
+                LastSampleAt: Now.AddSeconds(-1),
+                TotalVerifyBytes: 50 * MiB,
+                RemainingVerifyBytes: 50 * MiB,
+                EtaConfidence: EstimateConfidence.Medium,
+                EtaEstimateSource: ProgressEstimateSource.Live)
+        ]);
+
+        Assert.NotNull(progress);
+        Assert.Equal(EstimateConfidence.Low, progress!.EtaConfidence);
+        Assert.Equal(ProgressEstimateSource.Mixed, progress.EtaEstimateSource);
+        Assert.Equal(3, progress.HistoricalSampleCount);
+    }
+
     private static async Task AppendCopyAsync(
         JobHandle job,
         string actionId,
@@ -473,6 +547,8 @@ public sealed class JobExecutionProgressCalculatorTests
                 SyncDirection: "OneWayLeftToRight",
                 SourceEndpointId: "firebird",
                 DestinationEndpointId: "aegis",
+                SourceRootIdentity: "source-root-1",
+                DestinationRootIdentity: "destination-root-1",
                 HashAlgorithm: "SHA256",
                 TransferMode: "EndpointStaged"),
             SampleCount: sampleCount,

@@ -220,7 +220,8 @@ public sealed class ExecuteCommandTests
             SyncPlan plan,
             string? profileId = null,
             string? displayName = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? folderPairId = null)
         {
             CreatedJobs++;
             throw new InvalidOperationException("The suspicious plan should be blocked before job creation.");
@@ -270,7 +271,8 @@ public sealed class ExecuteCommandTests
             SyncPlan plan,
             string? profileId = null,
             string? displayName = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? folderPairId = null)
         {
             CreatedPlan = plan;
             CreatedRunId = plan.RunIdCandidate;

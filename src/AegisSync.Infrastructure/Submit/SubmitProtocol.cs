@@ -13,6 +13,7 @@ public sealed record SubmitRequest
     public bool SafetyOverrideApproved { get; init; }
     public string? JobDefinitionName { get; init; }
     public string? JobName { get; init; }
+    public string? FolderPairId { get; init; }
 }
 
 public static class SubmitProtocol
@@ -108,7 +109,9 @@ public static class SubmitProtocol
                 JobDefinitionName = root.TryGetProperty("jobDefinitionName", out var jdn) && jdn.ValueKind == JsonValueKind.String
                     ? jdn.GetString() : null,
                 JobName = root.TryGetProperty("jobName", out var jn) && jn.ValueKind == JsonValueKind.String
-                    ? jn.GetString() : null
+                    ? jn.GetString() : null,
+                FolderPairId = root.TryGetProperty("folderPairId", out var fpid) && fpid.ValueKind == JsonValueKind.String
+                    ? fpid.GetString() : null
             };
         }
         catch (OperationCanceledException)

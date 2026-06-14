@@ -13,7 +13,8 @@ public sealed class SubmitProtocolTests : IDisposable
         {
             RunId = "run-1",
             PlanPath = @"C:\tmp\plan.json",
-            SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
+            SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero),
+            FolderPairId = "photos"
         };
 
         await SubmitProtocol.WriteAsync(request, _dir.Root);
@@ -25,6 +26,7 @@ public sealed class SubmitProtocolTests : IDisposable
         Assert.Equal(request.RunId, read.RunId);
         Assert.Equal(request.PlanPath, read.PlanPath);
         Assert.Equal(request.SubmittedAt, read.SubmittedAt);
+        Assert.Equal("photos", read.FolderPairId);
         Assert.Empty(Directory.GetFiles(_dir.Root, "*.tmp"));
     }
 

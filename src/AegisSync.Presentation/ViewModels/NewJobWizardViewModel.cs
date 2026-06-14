@@ -462,11 +462,23 @@ public partial class NewJobWizardViewModel : ObservableObject
 
             if (planPaths.Length == 1)
             {
+                string? folderPairId = null;
+                if (reviewedPlansToSubmit.Length == 1)
+                {
+                    var pair = _jobPairs.ElementAtOrDefault(reviewedPlansToSubmit[0].PairIndex);
+                    folderPairId = pair?.Id;
+                }
+                else if (_jobPairs.Count == 1)
+                {
+                    folderPairId = _jobPairs[0].Id;
+                }
+
                 var result = await _client.SubmitAsync(new SubmitDto(
                     planPaths[0],
                     SafetyOverrideApproved: safetyOverrideApproved,
                     JobDefinitionName: _currentJobDefinitionName,
-                    JobName: JobName), ct);
+                    JobName: JobName,
+                    FolderPairId: folderPairId), ct);
                 LastSubmittedRunId = result.RunId;
                 SetSubmitMessage("Run started.");
                 AppendWizardStatus(SubmitMessage);

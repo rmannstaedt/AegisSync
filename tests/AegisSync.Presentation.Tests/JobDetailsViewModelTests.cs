@@ -404,6 +404,43 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_FormatsHistoricalEtaAsHistorySeed()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 1,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 0,
+                RemainingCopyBytes: 100 * 1024 * 1024,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: 12 * 60,
+                LastSampleAt: null,
+                EtaConfidence: EstimateConfidence.Medium,
+                EtaEstimateSource: ProgressEstimateSource.Historical,
+                HistoricalSampleCount: 3));
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Contains("Run ETA: about 12 min, using previous runs until live speed is measured", vm.TransferProgressText);
+    }
+
+    [Fact]
     public async Task Load_UsesHashProofProgressForProgressPercent()
     {
         var client = new FakeOrchestratorControlClient();

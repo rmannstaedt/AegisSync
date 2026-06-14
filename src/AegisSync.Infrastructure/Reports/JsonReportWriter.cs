@@ -35,6 +35,27 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 failed = report.Summary.Failed,
                 verificationFailed = report.Summary.VerificationFailed
             },
+            performanceSummary = report.Performance is null ? null : new
+            {
+                totalElapsedSeconds = report.Performance.TotalElapsedSeconds,
+                copyBytes = report.Performance.CopyBytes,
+                verifiedBytes = report.Performance.VerifiedBytes,
+                filesCompleted = report.Performance.FilesCompleted,
+                averageCopyThroughputBytesPerSecond = report.Performance.AverageCopyThroughputBytesPerSecond,
+                averageEndpointVerificationThroughputBytesPerSecond = report.Performance.AverageEndpointVerificationThroughputBytesPerSecond,
+                averageActionOverheadSeconds = report.Performance.AverageActionOverheadSeconds,
+                averageFinalizationOverheadSeconds = report.Performance.AverageFinalizationOverheadSeconds,
+                etaConfidenceAtMidpoint = report.Performance.EtaConfidenceAtMidpoint,
+                isAnomalous = report.Performance.IsAnomalous,
+                historicalComparison = report.Performance.HistoricalComparison is null ? null : new
+                {
+                    priorSampleCount = report.Performance.HistoricalComparison.PriorSampleCount,
+                    copyThroughputDeltaPercent = report.Performance.HistoricalComparison.CopyThroughputDeltaPercent,
+                    verifyThroughputDeltaPercent = report.Performance.HistoricalComparison.VerifyThroughputDeltaPercent,
+                    actionOverheadDeltaPercent = report.Performance.HistoricalComparison.ActionOverheadDeltaPercent,
+                    finalizationOverheadDeltaPercent = report.Performance.HistoricalComparison.FinalizationOverheadDeltaPercent
+                }
+            },
             actions = report.Actions.Select(a => new
             {
                 actionId = a.ActionId,

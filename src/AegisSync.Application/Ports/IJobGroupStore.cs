@@ -24,7 +24,8 @@ public sealed record JobGroupChildRecord(
     string RunId,
     string PlanPath,
     string? FolderPairId,
-    string? DisplayName);
+    string? DisplayName,
+    string? JobDefinitionName = null);
 
 public static class JobGroupStatus
 {

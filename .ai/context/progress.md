@@ -1,6 +1,6 @@
 # AegisSync Progress Context
 
-Current date: 2026-06-13
+Current date: 2026-06-14
 
 ## Current state
 
@@ -36,7 +36,10 @@ Implemented for the current product surface:
 
 - The endpoint preparation pipeline plan is complete and archived under
   `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
-- Active implementation plans: none.
+- Active implementation plan:
+  `.ai/implementation-plans/active/2026-06-13-complete-performance-progress-and-eta-plan.md`
+  is in final review/documentation closeout for the Review-plan progress, ETA, performance-history,
+  and report-summary feature.
 - Endpoint preparation now runs as a folder-pair/root-granular pipeline:
   - endpoints schedule scan/hash work through endpoint-owned volume lanes;
   - metadata enumeration uses a distinct priority lane and does not wait behind content hashing for
@@ -71,6 +74,14 @@ Implemented for the current product surface:
   filter controls. The strip uses the orchestrator/Application execution-progress snapshot, including
   checksum-proof copy/verify byte progress, current and rolling one-minute throughput, and cautious
   ETA text.
+- Performance history is stored as inspectable per-saved-job sidecars under
+  `<ProfilesFolder>\performance\<profileId>.performance.json`. Records are keyed by saved job,
+  folder pair, sync direction, source/destination root identity, hash algorithm, and transfer mode
+  so different roots and storage backends do not contaminate each other's estimates.
+- Historical performance is advisory only. It can seed early ETA text until live speed is measured,
+  but live current and rolling one-minute rates outrank history once available.
+- Run reports use schema version `7` and may include additive performance summaries with copy/verify
+  throughput, overhead measurements, prior-history comparison, and anomaly notes.
 - The Jobs page still has a summary/details pane for selected runs and technical diagnostics, but
   Review plan is the primary normal-run inspection surface.
 - Orchestrator HTTP event polling now treats request cancellation during shutdown/client disconnect
@@ -82,14 +93,17 @@ Implemented for the current product surface:
   endpoint-owned execution batches.
 - Design, requirements, architecture, UI behavior, standards, decisions, progress, and handoff
   context were refreshed to match the implementation contract above.
+- The performance evaluation design now distinguishes the implemented Review-plan progress/history
+  slice from deferred Phase 15 diagnostics and finished-solution user/admin documentation.
 
 ## Known future work
 
 - delete, quarantine, rename-incoming, and other non-copy action phases;
 - two-way sync with baseline state and conflict handling;
 - Windows service installation/operator documentation;
-- broader performance history, size-bucket estimation, anomaly detection, and dashboarding beyond
-  the current live progress display;
+- advanced bucket-weighted ETA, richer anomaly dashboarding, and benchmark/performance diagnostic
+  commands. Benchmark commands and complete finished-solution user/admin documentation are deferred
+  to Phase 15 in `docs/AegisSync-ImplementationPlan.md`;
 - possible naming cleanup so the Jobs summary/details pane is not confused with the old separate
   Run details screen.
 
@@ -117,7 +131,16 @@ dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Te
 Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
 ```
 
-Recent source verification before this documentation-only pass included Application,
-Infrastructure, WPF, and Service test coverage plus solution builds. A full service test run using
-a temporary output directory had known characterization-test failures tied to output-location
-repository-file lookup; service tests excluding those characterization cases passed.
+Recent Stage 8 verification for the performance-progress plan passed:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+$env:AEGISSYNC_RUN_UI_TESTS = "1"
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
+Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```

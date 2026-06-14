@@ -715,6 +715,84 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task GetJob_PendingJobWithHistory_UsesHistoricalEtaSeed()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        const long bytes = 100L * 1024L * 1024L;
+        var plan = CopyPlan("run-history-progress", "history.bin", bytes);
+        var historyStore = new JsonPerformanceHistoryStore(host.ProfilesFolder, new SystemClock());
+        await historyStore.SaveObservationAsync(
+            Observation(HistoryKey("backup", "photos", plan), copyBytes: bytes, copySeconds: 10, verifySeconds: 20),
+            CancellationToken.None);
+        var job = await host.JobStore.CreateJobAsync(
+            plan,
+            profileId: "backup",
+            displayName: "Backup",
+            folderPairId: "photos");
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+
+        var status = await client.GetJobAsync("run-history-progress");
+
+        Assert.NotNull(status?.ExecutionProgress);
+        Assert.Equal(ProgressEstimateSource.Historical, status!.ExecutionProgress!.EtaEstimateSource);
+        Assert.Equal(1, status.ExecutionProgress.HistoricalSampleCount);
+        Assert.True(status.ExecutionProgress.CautiousEtaSeconds > 0);
+        Assert.Equal(EstimateConfidence.Low, status.ExecutionProgress.EtaConfidence);
+    }
+
+    [Fact]
+    public async Task GetJob_CorruptHistory_DoesNotBlockExecutionProgress()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        const long bytes = 100L * 1024L * 1024L;
+        Directory.CreateDirectory(Path.Combine(host.ProfilesFolder, "performance"));
+        await File.WriteAllTextAsync(Path.Combine(host.ProfilesFolder, "performance", "backup.performance.json"), "{ not-json");
+        var job = await host.JobStore.CreateJobAsync(
+            CopyPlan("run-corrupt-history", "history.bin", bytes),
+            profileId: "backup",
+            displayName: "Backup",
+            folderPairId: "photos");
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+
+        var status = await client.GetJobAsync("run-corrupt-history");
+
+        Assert.NotNull(status?.ExecutionProgress);
+        Assert.Equal(ProgressEstimateSource.None, status!.ExecutionProgress!.EtaEstimateSource);
+        Assert.Null(status.ExecutionProgress.HistoricalSampleCount);
+    }
+
+    [Fact]
+    public async Task GetJobGroup_QueuedChildWithHistory_UsesHistoricalEtaSeed()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        const long bytes = 100L * 1024L * 1024L;
+        var planPath = Path.Combine(host.JobsRoot, "history-queued.plan.json");
+        var plan = CopyPlan("history-queued", "history.bin", bytes);
+        await new JsonSyncPlanWriter().WriteAsync(plan, planPath);
+        var historyStore = new JsonPerformanceHistoryStore(host.ProfilesFolder, new SystemClock());
+        await historyStore.SaveObservationAsync(
+            Observation(HistoryKey("backup", "photos", plan), copyBytes: bytes, copySeconds: 10, verifySeconds: 20),
+            CancellationToken.None);
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(planPath, "photos", "Photos", JobDefinitionName: "backup")
+        ]));
+
+        var group = await client.GetJobGroupAsync(
+            submit.GroupId,
+            includeExecutionProgress: true);
+
+        Assert.NotNull(group?.ExecutionProgress);
+        Assert.Equal(ProgressEstimateSource.Historical, group!.ExecutionProgress!.EtaEstimateSource);
+        Assert.Equal(1, group.ExecutionProgress.HistoricalSampleCount);
+        Assert.True(group.ExecutionProgress.CautiousEtaSeconds > 0);
+        Assert.Equal(EstimateConfidence.Low, group.ExecutionProgress.EtaConfidence);
+    }
+
+    [Fact]
     public async Task GetJob_KnownRunId_IncludesDestinationFreeSpace()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
@@ -980,6 +1058,42 @@ public sealed class OrchestratorHttpContractTests
             Message = "Endpoint finalized."
         });
     }
+
+    private static PerformanceHistoryKey HistoryKey(
+        string profileId,
+        string folderPairId,
+        SyncPlan plan) =>
+        new(
+            ProfileId: profileId,
+            FolderPairId: folderPairId,
+            SyncDirection: plan.SyncMode.ToString(),
+            SourceEndpointId: null,
+            DestinationEndpointId: null,
+            SourceRootIdentity: plan.LeftRoot.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            DestinationRootIdentity: plan.RightRoot.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+            HashAlgorithm: "SHA-256",
+            TransferMode: JobExecutionDispatchProof.EndpointPreconditionedExecutorKind);
+
+    private static PerformanceObservation Observation(
+        PerformanceHistoryKey key,
+        long copyBytes,
+        double copySeconds,
+        double verifySeconds) =>
+        new(
+            Key: key,
+            RunId: "run-history",
+            StartedAtUtc: DateTimeOffset.UtcNow.AddMinutes(-10),
+            CompletedAtUtc: DateTimeOffset.UtcNow.AddMinutes(-5),
+            CompletedFileActions: 5,
+            FailedFileActions: 0,
+            WasCancelled: false,
+            CopyBytes: copyBytes,
+            CopySeconds: copySeconds,
+            VerifyBytes: copyBytes,
+            VerifySeconds: verifySeconds,
+            ActionOverheadSeconds: 2,
+            FinalizationOverheadSeconds: 1,
+            Description: new PerformanceHistoryDescription(key.SourceRootIdentity, key.DestinationRootIdentity));
 
     private static SyncPlan SuspiciousNewExtensionPlan() => new()
     {

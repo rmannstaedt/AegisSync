@@ -512,6 +512,7 @@ public sealed class NewJobWizardViewModelTests
 
         var submission = Assert.Single(client.Submissions);
         Assert.Equal(@"C:\scratch\photos.plan.json", submission.PlanPath);
+        Assert.Equal("photos", submission.FolderPairId);
         Assert.Empty(client.GroupSubmissions);
     }
 
@@ -1719,6 +1720,136 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains("Copy 50 MB of 100 MB", vm.PlanReviewStep.RunExecutionProgressText);
         Assert.Contains("Verify 0 bytes of 100 MB", vm.PlanReviewStep.RunExecutionProgressText);
         Assert.Contains("ETA about", vm.PlanReviewStep.RunExecutionProgressText);
+    }
+
+    [Fact]
+    public async Task LoadReviewedRun_ForRunningSingleRunWithoutRate_ShowsEtaMeasuring()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "run-1");
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            now,
+            now,
+            TotalActions: 1,
+            Approved: 0,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 10 * 1024 * 1024,
+                RemainingCopyBytes: 90 * 1024 * 1024,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: null,
+                LastSampleAt: now,
+                TotalVerifyBytes: 100 * 1024 * 1024,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 100 * 1024 * 1024));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("run-1");
+
+        Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
+        Assert.Contains("ETA measuring copy and verification speed...", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.DoesNotContain("ETA estimating", vm.PlanReviewStep.RunExecutionProgressText);
+    }
+
+    [Fact]
+    public async Task LoadReviewedRun_ForRunningSingleRunWithCopyRateButNoVerifyRate_ShowsEtaWaitingForVerificationSpeed()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "run-1");
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            now,
+            now,
+            TotalActions: 1,
+            Approved: 0,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 50 * 1024 * 1024,
+                RemainingCopyBytes: 50 * 1024 * 1024,
+                CurrentMegabytesPerSecond: 10,
+                OneMinuteAverageMegabytesPerSecond: 8,
+                CautiousEtaSeconds: null,
+                LastSampleAt: now,
+                TotalVerifyBytes: 100 * 1024 * 1024,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 100 * 1024 * 1024,
+                CurrentVerifyMegabytesPerSecond: null,
+                OneMinuteVerifyMegabytesPerSecond: null));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("run-1");
+
+        Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
+        Assert.Contains("Copy", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Contains("MB/s now", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Contains("ETA waiting for verification speed...", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.DoesNotContain("ETA measuring...", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.DoesNotContain("ETA complete", vm.PlanReviewStep.RunExecutionProgressText);
+    }
+
+    [Fact]
+    public async Task LoadReviewedRun_ForRunningSingleRunWithHistoricalEta_LabelsHistorySeed()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "run-1");
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            now,
+            now,
+            TotalActions: 1,
+            Approved: 0,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 0,
+                RemainingCopyBytes: 100 * 1024 * 1024,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: 12 * 60,
+                LastSampleAt: null,
+                TotalVerifyBytes: 100 * 1024 * 1024,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 100 * 1024 * 1024,
+                EtaConfidence: EstimateConfidence.Medium,
+                EtaEstimateSource: ProgressEstimateSource.Historical,
+                HistoricalSampleCount: 3));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("run-1");
+
+        Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
+        Assert.Contains("ETA about 12 min, using previous runs until live speed is measured", vm.PlanReviewStep.RunExecutionProgressText);
     }
 
     [Fact]

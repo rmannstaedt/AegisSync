@@ -283,6 +283,11 @@ verification, or ETA policy. Overall copy-plan progress should remain checksum-p
 copied bytes and verified bytes may both contribute, but copied bytes alone must not make the run
 look complete while verification work remains.
 
+Historical performance may seed ETA text before a run has enough live evidence, but the UI should
+make that source clear and replace it with current/rolling live-rate wording as soon as the
+Application snapshot provides live rates. Historical estimates are diagnostic/estimation aids only;
+they must not affect approval, verification, or safety decisions.
+
 ### UI-STATUS-007 — Reviewed plans show execution state
 
 The retained review plan should be the primary normal-run inspection surface. It should show the

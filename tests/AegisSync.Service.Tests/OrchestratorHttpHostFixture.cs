@@ -136,6 +136,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
         builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
         builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
+        builder.Services.AddSingleton<IPerformanceHistoryStore>(new JsonPerformanceHistoryStore(profilesFolder, clock));
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
         builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard(runtimeConfigurationStore));
         builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();

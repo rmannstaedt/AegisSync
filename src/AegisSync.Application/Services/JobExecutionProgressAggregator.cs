@@ -39,9 +39,11 @@ public static class JobExecutionProgressAggregator
             ? null
             : AggregateEtaSeconds(
                 aggregateStructuredEta,
-                list.Select(s => s.CautiousEtaSeconds));
+                list);
         var etaConfidence = AggregateConfidence(list, etaSeconds);
         var etaRange = EtaRangeFor(etaSeconds, etaConfidence);
+        var etaEstimateSource = AggregateEstimateSource(list, etaSeconds);
+        var historicalSampleCount = AggregateHistoricalSampleCount(list);
 
         return new JobExecutionProgressDto(
             TotalCopyBytes: totalBytes,
@@ -60,7 +62,9 @@ public static class JobExecutionProgressAggregator
             OneMinuteVerifyMegabytesPerSecond: averageVerify,
             EtaConfidence: etaConfidence,
             CautiousEtaLowerBoundSeconds: etaRange?.LowerSeconds,
-            CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds);
+            CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds,
+            EtaEstimateSource: etaEstimateSource,
+            HistoricalSampleCount: historicalSampleCount);
     }
 
     private static double? SumPositive(IEnumerable<double?> values)
@@ -127,9 +131,21 @@ public static class JobExecutionProgressAggregator
 
     private static double? AggregateEtaSeconds(
         double? structuredEtaSeconds,
-        IEnumerable<double?> childEtaSeconds)
+        IReadOnlyList<JobExecutionProgressDto> snapshots)
     {
-        var known = childEtaSeconds
+        if (structuredEtaSeconds is null)
+        {
+            var knownRemaining = snapshots
+                .Where(s => s.RemainingCopyBytes > 0 || s.RemainingVerifyBytes > 0)
+                .Select(s => s.CautiousEtaSeconds)
+                .Where(v => v is not null)
+                .Select(v => v!.Value)
+                .ToArray();
+            return knownRemaining.Length == 0 ? null : knownRemaining.Max();
+        }
+
+        var known = snapshots
+            .Select(s => s.CautiousEtaSeconds)
             .Append(structuredEtaSeconds)
             .Where(v => v is not null)
             .Select(v => v!.Value)
@@ -150,6 +166,37 @@ public static class JobExecutionProgressAggregator
             .Where(c => c != EstimateConfidence.None)
             .ToArray();
         return confidences.Length == 0 ? EstimateConfidence.None : confidences.Min();
+    }
+
+    private static ProgressEstimateSource AggregateEstimateSource(
+        IReadOnlyList<JobExecutionProgressDto> snapshots,
+        double? etaSeconds)
+    {
+        if (etaSeconds is null)
+            return ProgressEstimateSource.None;
+
+        var sources = snapshots
+            .Where(s => s.CautiousEtaSeconds is not null)
+            .Select(s => s.EtaEstimateSource)
+            .Where(source => source != ProgressEstimateSource.None)
+            .Distinct()
+            .ToArray();
+        if (sources.Length == 0)
+            return ProgressEstimateSource.None;
+
+        return sources.Length == 1 && sources[0] != ProgressEstimateSource.Mixed
+            ? sources[0]
+            : ProgressEstimateSource.Mixed;
+    }
+
+    private static int? AggregateHistoricalSampleCount(IReadOnlyList<JobExecutionProgressDto> snapshots)
+    {
+        var samples = snapshots
+            .Select(s => s.HistoricalSampleCount)
+            .Where(count => count is > 0)
+            .Select(count => count!.Value)
+            .ToArray();
+        return samples.Length == 0 ? null : samples.Sum();
     }
 
     private static EtaRange? EtaRangeFor(double? etaSeconds, EstimateConfidence confidence)

@@ -97,6 +97,8 @@ public sealed class PerformanceEstimateSeederTests
                 SyncDirection: "OneWayLeftToRight",
                 SourceEndpointId: "firebird",
                 DestinationEndpointId: "aegis",
+                SourceRootIdentity: "source-root-1",
+                DestinationRootIdentity: "destination-root-1",
                 HashAlgorithm: "SHA256",
                 TransferMode: "EndpointStaged"),
             SampleCount: sampleCount,

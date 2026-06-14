@@ -55,6 +55,7 @@ public static class OrchestratorHttpEndpoints
                         jobStore,
                         clock,
                         pause,
+                        performanceHistoryStore: null,
                         planReader: null,
                         includeExecutionProgress: false,
                         ct));
@@ -73,6 +74,7 @@ public static class OrchestratorHttpEndpoints
             IJobStore jobStore,
             IClock clock,
             IJobPauseController pause,
+            IPerformanceHistoryStore performanceHistoryStore,
             ISyncPlanReader planReader,
             CancellationToken ct) =>
         {
@@ -88,6 +90,7 @@ public static class OrchestratorHttpEndpoints
                     jobStore,
                     clock,
                     pause,
+                    performanceHistoryStore,
                     planReader,
                     includeExecutionProgress: includeExecutionProgress == true,
                     ct));
@@ -217,6 +220,7 @@ public static class OrchestratorHttpEndpoints
             IJobStore jobStore,
             IJobPauseController pause,
             IClock clock,
+            IPerformanceHistoryStore performanceHistoryStore,
             IFileSystem fileSystem,
             CancellationToken ct) =>
         {
@@ -231,7 +235,14 @@ public static class OrchestratorHttpEndpoints
             try
             {
                 var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
-                var progress = await JobExecutionProgressCalculator.CalculateAsync(job, clock.UtcNow, states, ct);
+                var history = await TryLoadPerformanceHistoryAsync(
+                    performanceHistoryStore,
+                    job.Plan,
+                    job.Metadata.ProfileId,
+                    job.Metadata.FolderPairId,
+                    job.Metadata.ExecutionDispatchProof?.ExecutorKind,
+                    ct);
+                var progress = await JobExecutionProgressCalculator.CalculateAsync(job, clock.UtcNow, states, ct, history);
                 return Results.Ok(new JobStatusDto(
                     RunId: job.RunId,
                     Status: job.Metadata.Status,
@@ -383,7 +394,8 @@ public static class OrchestratorHttpEndpoints
                 SubmittedAt = clock.UtcNow,
                 SafetyOverrideApproved = request.SafetyOverrideApproved,
                 JobDefinitionName = request.JobDefinitionName,
-                JobName = request.JobName
+                JobName = request.JobName,
+                FolderPairId = request.FolderPairId
             };
             try
             {
@@ -452,7 +464,8 @@ public static class OrchestratorHttpEndpoints
                     SubmittedAt = clock.UtcNow,
                     SafetyOverrideApproved = item.SafetyOverrideApproved,
                     JobDefinitionName = item.JobDefinitionName,
-                    JobName = item.JobName
+                    JobName = item.JobName,
+                    FolderPairId = item.FolderPairId
                 };
                 submitRequests.Add(submitRequest);
 
@@ -460,7 +473,8 @@ public static class OrchestratorHttpEndpoints
                     RunId: runId,
                     PlanPath: item.PlanPath,
                     FolderPairId: item.FolderPairId,
-                    DisplayName: item.DisplayName));
+                    DisplayName: item.DisplayName,
+                    JobDefinitionName: item.JobDefinitionName));
             }
 
             var destinationSpace = destinationSpaceScheduler.Schedule(plans);
@@ -786,6 +800,7 @@ public static class OrchestratorHttpEndpoints
         IJobStore jobStore,
         IClock clock,
         IJobPauseController pause,
+        IPerformanceHistoryStore? performanceHistoryStore,
         ISyncPlanReader? planReader,
         bool includeExecutionProgress,
         CancellationToken ct)
@@ -811,15 +826,29 @@ public static class OrchestratorHttpEndpoints
                 if (includeExecutionProgress)
                 {
                     var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
+                    var history = performanceHistoryStore is null
+                        ? null
+                        : await TryLoadPerformanceHistoryAsync(
+                            performanceHistoryStore,
+                            job.Plan,
+                            job.Metadata.ProfileId,
+                            job.Metadata.FolderPairId,
+                            job.Metadata.ExecutionDispatchProof?.ExecutorKind,
+                            ct);
                     progressSnapshots.Add(
-                        await JobExecutionProgressCalculator.CalculateAsync(job, now, states, ct));
+                        await JobExecutionProgressCalculator.CalculateAsync(job, now, states, ct, history));
                 }
             }
             catch (Exception ex) when (IsJobArtifactNotMaterialized(ex))
             {
                 // Submit file has been written but the orchestrator has not claimed it into a job yet.
                 if (includeExecutionProgress && planReader is not null)
-                    await TryAddPendingPlanProgressAsync(planReader, child, progressSnapshots, ct);
+                    await TryAddPendingPlanProgressAsync(
+                        planReader,
+                        performanceHistoryStore,
+                        child,
+                        progressSnapshots,
+                        ct);
             }
 
             children.Add(new JobGroupChildDto(
@@ -850,6 +879,7 @@ public static class OrchestratorHttpEndpoints
 
     private static async Task TryAddPendingPlanProgressAsync(
         ISyncPlanReader planReader,
+        IPerformanceHistoryStore? performanceHistoryStore,
         JobGroupChildRecord child,
         ICollection<JobExecutionProgressDto> progressSnapshots,
         CancellationToken ct)
@@ -860,7 +890,16 @@ public static class OrchestratorHttpEndpoints
         try
         {
             var plan = await planReader.ReadAsync(child.PlanPath, ct);
-            progressSnapshots.Add(JobExecutionProgressCalculator.FromPendingPlan(plan));
+            var history = performanceHistoryStore is null
+                ? null
+                : await TryLoadPerformanceHistoryAsync(
+                    performanceHistoryStore,
+                    plan,
+                    child.JobDefinitionName,
+                    child.FolderPairId,
+                    transferMode: null,
+                    ct);
+            progressSnapshots.Add(JobExecutionProgressCalculator.FromPendingPlan(plan, history));
         }
         catch (OperationCanceledException)
         {
@@ -870,6 +909,36 @@ public static class OrchestratorHttpEndpoints
         {
             // Group status must remain readable even if a queued child's plan artifact disappeared
             // or became unreadable; review-plan loading reports that problem explicitly.
+        }
+    }
+
+    private static async Task<PerformanceHistoryRecord?> TryLoadPerformanceHistoryAsync(
+        IPerformanceHistoryStore performanceHistoryStore,
+        SyncPlan plan,
+        string? profileId,
+        string? folderPairId,
+        string? transferMode,
+        CancellationToken ct)
+    {
+        var key = PerformanceHistoryKeyBuilder.TryBuild(
+            plan,
+            profileId,
+            folderPairId,
+            transferMode);
+        if (key is null)
+            return null;
+
+        try
+        {
+            return await performanceHistoryStore.TryLoadAsync(key, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch
+        {
+            return null;
         }
     }
 

@@ -30,7 +30,8 @@ public sealed class FileSystemJobStore : IJobStore
         SyncPlan plan,
         string? profileId = null,
         string? displayName = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? folderPairId = null)
     {
         var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate)
             ? Guid.NewGuid().ToString("N")
@@ -56,6 +57,7 @@ public sealed class FileSystemJobStore : IJobStore
             CreatedAt = _clock.UtcNow,
             ProfileId = profileId,
             DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
+            FolderPairId = string.IsNullOrWhiteSpace(folderPairId) ? null : folderPairId.Trim(),
             Status = JobStatus.Created,
             LastUpdatedAt = _clock.UtcNow
         };
@@ -225,6 +227,7 @@ public sealed class FileSystemJobStore : IJobStore
             createdAt = metadata.CreatedAt,
             profileId = metadata.ProfileId,
             displayName = metadata.DisplayName,
+            folderPairId = metadata.FolderPairId,
             status = metadata.Status.ToString(),
             lastUpdatedAt = metadata.LastUpdatedAt,
             executionDispatchProof = metadata.ExecutionDispatchProof is null
@@ -299,6 +302,8 @@ public sealed class FileSystemJobStore : IJobStore
                 ? pid.GetString() : null,
             DisplayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
                 ? dn.GetString() : null,
+            FolderPairId = root.TryGetProperty("folderPairId", out var fpid) && fpid.ValueKind == JsonValueKind.String
+                ? fpid.GetString() : null,
             Status = ReadRequiredJobStatus(root),
             LastUpdatedAt = root.TryGetProperty("lastUpdatedAt", out var lu) && lu.ValueKind != JsonValueKind.Null
                 ? lu.GetDateTimeOffset() : null,

@@ -8,6 +8,7 @@ public sealed record JobMetadata
     public required DateTimeOffset CreatedAt { get; init; }
     public string? ProfileId { get; init; }
     public string? DisplayName { get; init; }
+    public string? FolderPairId { get; init; }
     public JobStatus Status { get; init; } = JobStatus.Created;
     public DateTimeOffset? LastUpdatedAt { get; init; }
     public JobExecutionDispatchProof? ExecutionDispatchProof { get; init; }

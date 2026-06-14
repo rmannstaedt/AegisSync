@@ -6,6 +6,8 @@ public sealed record PerformanceHistoryKey(
     string SyncDirection,
     string? SourceEndpointId,
     string? DestinationEndpointId,
+    string SourceRootIdentity,
+    string DestinationRootIdentity,
     string HashAlgorithm,
     string TransferMode);
 

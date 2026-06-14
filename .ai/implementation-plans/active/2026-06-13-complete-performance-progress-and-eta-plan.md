@@ -12,7 +12,7 @@
 
 Status: Active
 Created: 2026-06-13
-Last updated: 2026-06-13
+Last updated: 2026-06-14
 Owner/context: AegisSync Review-plan execution progress and performance-estimation feature planning
 Plan file: `.ai/implementation-plans/active/2026-06-13-complete-performance-progress-and-eta-plan.md`
 
@@ -113,7 +113,7 @@ overallProgress = (copiedBytes + verifiedBytes) / (totalCopyBytes + totalVerifyB
 - Do not replace checksum verification, safety gates, or suspicious-batch blocking with performance heuristics.
 - Do not introduce SQLite until JSON storage proves inadequate.
 - Do not restore the Preflight pane as a user-facing path. The Review-plan surface is the run inspection surface.
-- Do not add CLI benchmark commands unless the user approves the optional diagnostics stage.
+- Do not add CLI benchmark commands in this active plan. Benchmark and performance diagnostic commands belong to Phase 15 in `docs/AegisSync-ImplementationPlan.md`.
 
 ## Assumptions
 
@@ -121,7 +121,7 @@ overallProgress = (copiedBytes + verifiedBytes) / (totalCopyBytes + totalVerifyB
 - `docs/AegisSync-Performance-Evaluation-Design.md` is the design source for historical performance, rolling averages, file-size buckets, ETA confidence, and reports.
 - The existing rolling 60-second calculation in `JobExecutionProgressCalculator` remains the live-data priority.
 - Durable performance history should be stored as per-job JSON sidecars under the AegisSync-owned profiles root:
-  `<ProfilesFolder>\performance\<job-name>.performance.json`. Do not add a hidden `.aegissync` layer, and do not embed mutable performance telemetry in `<job-name>.profile.json`.
+  `<ProfilesFolder>\performance\<profileId>.performance.json`. Do not add a hidden `.aegissync` layer, and do not embed mutable performance telemetry in `<job-name>.profile.json`.
 - Performance history records must be keyed per folder pair and per source/destination root identity so jobs that touch different hardware, network shares, or WORM-style storage do not contaminate each other's estimates.
 - Grouped jobs should expose aggregate execution progress only when requested with `includeExecutionProgress=true`, preserving fast history loading.
 
@@ -252,7 +252,7 @@ Steps:
   - `HashAlgorithm`
   - `TransferMode`
   - optional descriptive source/destination paths stored outside equality if needed.
-- [ ] Stage 3 follow-up: add or confirm `SourceRootIdentity` and `DestinationRootIdentity` as key fields before durable persistence.
+- [x] Stage 3 follow-up: add or confirm `SourceRootIdentity` and `DestinationRootIdentity` as key fields before durable persistence.
 - [x] Add `PerformanceHistoryRecord` with the first supported subset:
   - `SchemaVersion`
   - `Key`
@@ -338,6 +338,7 @@ Stop/review criteria:
 ## Stage 3 - Add Durable JSON Performance History Storage
 
 Stage type: implementation and persistence tests
+Stage status: Completed 2026-06-14
 
 Goal: Implement the Application history port in Infrastructure with inspectable JSON, schema versioning, and atomic writes.
 
@@ -345,6 +346,7 @@ Files:
 
 - Create: `src/AegisSync.Infrastructure/Performance/JsonPerformanceHistoryStore.cs`
 - Create: `src/AegisSync.Infrastructure/Performance/PerformanceHistoryDocument.cs`
+- Create: `src/AegisSync.Infrastructure/Performance/NoOpPerformanceHistoryStore.cs`
 - Modify: `src/AegisSync.Application/Models/Performance/PerformanceHistoryKey.cs` if Stage 2 has not yet added explicit source/destination root identity fields.
 - Modify: `tests/AegisSync.Application.Tests/Services/PerformanceHistoryPolicyTests.cs` or related key tests if the key shape changes.
 - Modify: service/infrastructure composition root files after locating the existing registration pattern.
@@ -352,13 +354,13 @@ Files:
 
 Steps:
 
-- [ ] Resolve the store path from `WizardWorkspaceOptions.ProfilesFolder` / orchestrator profile configuration.
-- [ ] Store one JSON sidecar per saved job definition at:
-  `<ProfilesFolder>\performance\<job-definition-name>.performance.json`.
-- [ ] Do not create or use `<ProfilesFolder>\.aegissync` for performance history; `<ProfilesFolder>` is already AegisSync-owned.
-- [ ] Do not embed performance data in `<job-definition-name>.profile.json`; keep job definition and runtime telemetry separate.
-- [ ] Ensure `PerformanceHistoryKey` includes source/destination root identity as key fields, not only descriptive path metadata.
-- [ ] Define JSON document shape:
+- [x] Resolve the store path from `WizardWorkspaceOptions.ProfilesFolder` / orchestrator profile configuration.
+- [x] Store one JSON sidecar per saved job definition at:
+  `<ProfilesFolder>\performance\<profileId>.performance.json`.
+- [x] Do not create or use `<ProfilesFolder>\.aegissync` for performance history; `<ProfilesFolder>` is already AegisSync-owned.
+- [x] Do not embed performance data in `<job-definition-name>.profile.json`; keep job definition and runtime telemetry separate.
+- [x] Ensure `PerformanceHistoryKey` includes source/destination root identity as key fields, not only descriptive path metadata.
+- [x] Define JSON document shape:
 
 ```json
 {
@@ -369,30 +371,52 @@ Steps:
 }
 ```
 
-- [ ] Store root identities in keys and descriptive path metadata separately so path text helps humans but does not become the only identity.
-- [ ] Implement read behavior:
+- [x] Store root identities in keys and descriptive path metadata separately so path text helps humans but does not become the only identity.
+- [x] Implement read behavior:
   - missing sidecar returns no record;
   - unknown schema version fails closed by ignoring the file and logging/reporting the reason through existing logging if available;
   - invalid JSON returns no record and does not block job execution.
-- [ ] Implement write behavior:
+- [x] Implement write behavior:
   - read current document;
   - update one record through `PerformanceHistoryPolicy`;
   - write to a unique temp file in the same directory;
   - replace or move atomically according to existing repository file-store patterns;
   - clean temp file conservatively after failure.
-- [ ] Add async cancellation token use to all file I/O.
-- [ ] Register `IPerformanceHistoryStore` in the orchestrator/service composition path only.
+- [x] Add async cancellation token use to all file I/O.
+- [x] Register `IPerformanceHistoryStore` in the orchestrator/service composition path only.
 
 Tests:
 
-- [ ] Missing per-job sidecar returns null.
-- [ ] Save creates `performance\<job-definition-name>.performance.json` with schemaVersion 1 and one record.
-- [ ] Second save updates only matching key.
-- [ ] Different folder pairs or different source/destination root identities create separate records.
-- [ ] Different job definitions write different sidecar files.
-- [ ] Invalid JSON does not throw into service callers.
-- [ ] Save is atomic enough that a failed write leaves either the old complete document or no partial main document.
-- [ ] Cancellation token is passed into async file operations where practical.
+- [x] Missing per-job sidecar returns null.
+- [x] Save creates `performance\<profileId>.performance.json` with schemaVersion 1 and one record.
+- [x] Second save updates only matching key.
+- [x] Different folder pairs or different source/destination root identities create separate records.
+- [x] Different job definitions write different sidecar files.
+- [x] Invalid JSON does not throw into service callers.
+- [x] Save is atomic enough that a failed write leaves either the old complete document or no partial main document.
+- [x] Cancellation token is passed into async file operations where practical.
+
+Stage 3 implementation summary:
+
+- Added `JsonPerformanceHistoryStore` as the Infrastructure implementation of `IPerformanceHistoryStore`.
+- Added inspectable per-job sidecar documents under `<ProfilesFolder>\performance\<profileId>.performance.json` with `schemaVersion`, `jobDefinitionName`, `profileId`, `updatedAtUtc`, and `records`.
+- Added `SourceRootIdentity` and `DestinationRootIdentity` to `PerformanceHistoryKey` before any durable history is written.
+- Added `NoOpPerformanceHistoryStore` so orchestrator mode can still run when profiles are intentionally disabled.
+- Registered `IPerformanceHistoryStore` in the orchestrator service composition path and mirrored it in the service test fixture.
+- Serialized same-process writes per sidecar and kept the existing temp-file plus `File.Replace`/`File.Move` write pattern.
+- Added Infrastructure tests for missing, created, updated, separated, corrupt, blocked-write, and concurrent same-job history writes.
+- Ran the required code-review pass for the durable JSON artifact. Initial review found the need for same-process per-sidecar serialization and explicit root sidecar metadata; both were fixed before completion. No blocking findings remain.
+
+Verification results:
+
+- 2026-06-14: `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false` passed: 142 passed, 1 skipped, 0 failed.
+- 2026-06-14: `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed: 373 passed, 0 failed.
+- 2026-06-14: `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed: 59 passed, 0 failed.
+- 2026-06-14: `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false` passed with 0 warnings and 0 errors.
+
+Deviations:
+
+- Added `NoOpPerformanceHistoryStore` beyond the original file list so the orchestrator can keep supporting the existing "profiles folder disabled" startup path.
 
 Verification:
 
@@ -417,6 +441,7 @@ Stop/review criteria:
 ## Stage 4 - Record Performance Observations at Safe Job Terminal Points
 
 Stage type: implementation and service/job tests
+Stage status: Completed 2026-06-14
 
 Goal: Update historical performance only after jobs have completed enough valid work, without changing execution safety or terminal-state semantics.
 
@@ -430,29 +455,51 @@ Files:
 
 Steps:
 
-- [ ] Locate the code path that transitions jobs to `Completed`, `Failed`, and `Cancelled`.
-- [ ] Add an Application service, for example `PerformanceObservationBuilder`, that builds one observation per child job/folder pair from:
+- [x] Locate the code path that transitions jobs to `Completed`, `Failed`, and `Cancelled`.
+- [x] Add an Application service, for example `PerformanceObservationBuilder`, that builds one observation per child job/folder pair from:
   - run id;
   - profile/folder-pair identifiers;
   - plan actions;
   - action event log;
   - current action states;
   - hash algorithm and transfer mode.
-- [ ] Have the orchestrator call the builder only after terminal state is durable.
-- [ ] Call `IPerformanceHistoryStore.SaveObservationAsync` only when `PerformanceHistoryPolicy` says the observation is eligible.
-- [ ] For grouped jobs, record per child/folder-pair observations rather than one broad group-only observation.
-- [ ] Do not record observations for blocked plans that never executed.
-- [ ] Do not record observations for retained review-only inspections.
-- [ ] Ensure history-write failure is non-fatal to job completion; record/report the failure through existing logging/diagnostics if available.
+- [x] Have the orchestrator call the builder only after terminal state is durable.
+- [x] Call `IPerformanceHistoryStore.SaveObservationAsync` only when `PerformanceHistoryPolicy` says the observation is eligible.
+- [x] For grouped jobs, record per child/folder-pair observations rather than one broad group-only observation.
+- [x] Do not record observations for blocked plans that never executed.
+- [x] Do not record observations for retained review-only inspections.
+- [x] Ensure history-write failure is non-fatal to job completion; record/report the failure through existing logging/diagnostics if available.
 
 Tests:
 
-- [ ] Completed job with enough work writes one observation.
-- [ ] Group job writes one observation per eligible child.
-- [ ] Cancelled job with too little data writes no observation.
-- [ ] Failure-dominated job writes no observation.
-- [ ] History-write exception does not turn a completed job into a failed job.
-- [ ] Observation key includes hash algorithm and transfer mode.
+- [x] Completed job with enough work writes one observation.
+- [x] Group job writes one observation per eligible child.
+- [x] Cancelled job with too little data writes no observation.
+- [x] Failure-dominated job writes no observation.
+- [x] History-write exception does not turn a completed job into a failed job.
+- [x] Observation key includes hash algorithm and transfer mode.
+
+Stage 4 implementation summary:
+
+- Added `PerformanceObservationBuilder` in Application to build conservative per-job observations from plans plus durable action events.
+- Extended job metadata, submit DTOs, submit files, and HTTP/group submission mapping with optional `FolderPairId`, preserving backward compatibility for old job artifacts and submit files.
+- Updated `OrchestratorPlanSubmissionService` and `OrchestratorJobRecoveryService` to record eligible observations only after durable terminal status updates.
+- Kept history writes nonfatal: storage exceptions are swallowed after the terminal job state and reports are already durable.
+- Updated the single-plan WPF submission path to include the folder-pair id when the run comes from a saved job/folder pair; group submissions already carried per-child ids.
+- Ran the required code-review pass for terminal job behavior. Review found the missing single-plan folder-pair id path; it was fixed with Presentation test coverage before completion.
+
+Verification results:
+
+- 2026-06-14: `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed: 379 passed, 0 failed.
+- 2026-06-14: `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false` passed: 254 passed, 0 failed.
+- 2026-06-14: `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed: 59 passed, 0 failed.
+- 2026-06-14: `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false` passed: 142 passed, 1 skipped, 0 failed.
+- 2026-06-14: `dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false` passed: 10 passed, 0 failed.
+- 2026-06-14: `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false` passed with 0 warnings and 0 errors.
+
+Deviations:
+
+- No explicit logging hook was added for history write failures because the affected Application services do not currently own a logging abstraction. Failures remain nonfatal as required; adding structured diagnostics can be done later without changing job safety semantics.
 
 Verification:
 
@@ -479,6 +526,7 @@ Stop/review criteria:
 ## Stage 5 - Seed ETA from Historical Performance in Service Snapshots
 
 Stage type: implementation and contract tests
+Stage status: Completed 2026-06-14
 
 Goal: Use historical performance to improve early estimates while preserving the rolling 60-second live-data priority.
 
@@ -492,25 +540,45 @@ Files:
 
 Steps:
 
-- [ ] Load `PerformanceHistoryRecord` for each job/folder pair when computing detailed job or group progress with `includeExecutionProgress=true`.
-- [ ] Pass history into `JobExecutionProgressCalculator` through optional parameters or a small Application estimator service.
-- [ ] Preserve priority order:
+- [x] Load `PerformanceHistoryRecord` for each job/folder pair when computing detailed job or group progress with `includeExecutionProgress=true`.
+- [x] Pass history into `JobExecutionProgressCalculator` through optional parameters or a small Application estimator service.
+- [x] Preserve priority order:
   - active rolling 60-second rate;
   - whole-run observed rate;
   - historical rate;
   - default/estimating state.
-- [ ] For group jobs, calculate child snapshots with their own history, then aggregate.
-- [ ] Aggregate ETA confidence conservatively; the group should not claim higher confidence than its weakest material child.
-- [ ] Keep list endpoints fast by leaving default group list progress/history omitted.
-- [ ] Add optional `EstimateSource`/confidence details to DTOs only if needed for UI honesty.
+- [x] For group jobs, calculate child snapshots with their own history, then aggregate.
+- [x] Aggregate ETA confidence conservatively; the group should not claim higher confidence than its weakest material child.
+- [x] Keep list endpoints fast by leaving default group list progress/history omitted.
+- [x] Add optional `EstimateSource`/confidence details to DTOs only if needed for UI honesty.
 
 Tests:
 
-- [ ] Pending job with reliable history has non-null cautious ETA and low/medium confidence.
-- [ ] Active job with rolling live rate ignores stale historical rate.
-- [ ] Group job with mixed child history aggregates progress and confidence conservatively.
-- [ ] Default list endpoints still omit execution progress.
-- [ ] Missing/corrupt history produces the same response shape as no history.
+- [x] Pending job with reliable history has non-null cautious ETA and low/medium confidence.
+- [x] Active job with rolling live rate ignores stale historical rate.
+- [x] Group job with mixed child history aggregates progress and confidence conservatively.
+- [x] Default list endpoints still omit execution progress.
+- [x] Missing/corrupt history produces the same response shape as no history.
+
+Stage 5 implementation summary:
+
+- Added `PerformanceHistoryKeyBuilder` in Application so observation recording and service snapshot loading use the same per-job/per-root key construction.
+- Updated the HTTP job status endpoint to load matching history and pass it into `JobExecutionProgressCalculator`.
+- Extended group child records additively with `JobDefinitionName`, allowing queued/unclaimed group children to use saved-job history before `job.json` exists.
+- Updated group detail progress to calculate child snapshots with their own history and aggregate them conservatively.
+- Updated `JobExecutionProgressAggregator` to preserve `EtaEstimateSource`, summed historical sample count, and weakest confidence across child snapshots.
+- Kept list endpoints fast: group list calls still request no execution progress and do not load plan/history data.
+
+Verification results:
+
+- 2026-06-14: `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false` passed: 380 passed, 0 failed.
+- 2026-06-14: `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false` passed: 62 passed, 0 failed.
+- 2026-06-14: `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false` passed: 142 passed, 1 skipped, 0 failed.
+- 2026-06-14: `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false` passed with 0 warnings and 0 errors.
+
+Deviations:
+
+- Added `JobDefinitionName` to `JobGroupChildRecord` beyond the original file list so queued child progress can look up per-job history before the child job is materialized. Existing group artifacts remain compatible because the new field is optional.
 
 Verification:
 
@@ -549,29 +617,29 @@ Files:
 
 Steps:
 
-- [ ] Display compact text in Review plan, for example:
+- [x] Display compact text in Review plan, for example:
 
 ```text
 Overall 18% - Copy 8.1 GB of 44.9 GB - Verify 0 bytes of 44.9 GB - ETA measuring...
 ```
 
-- [ ] When history seeds the estimate, use honest wording such as:
+- [x] When history seeds the estimate, use honest wording such as:
 
 ```text
 ETA about 12 min, using previous runs until live speed is measured
 ```
 
-- [ ] When confidence is low or no rate exists, show `ETA measuring...` rather than precise seconds.
-- [ ] Keep the progress strip in the open filter area when width allows and under filters when constrained.
-- [ ] Keep the Details box focused on warnings, preparation/run log, and retained-run notes; do not move ETA policy text into the details log.
-- [ ] Keep Close as the only bottom-left navigation button in Review.
+- [x] When confidence is low or no rate exists, show `ETA measuring...` rather than precise seconds.
+- [x] Keep the progress strip in the open filter area when width allows and under filters when constrained.
+- [x] Keep the Details box focused on warnings, preparation/run log, and retained-run notes; do not move ETA policy text into the details log.
+- [x] Keep Close as the only bottom-left navigation button in Review.
 
 Tests:
 
-- [ ] ViewModel text test for live estimate.
-- [ ] ViewModel text test for history-seeded estimate.
-- [ ] ViewModel text test for insufficient evidence.
-- [ ] Test that the Close command remains the only Review bottom navigation command if existing tests cover command visibility.
+- [x] ViewModel text test for live estimate.
+- [x] ViewModel text test for history-seeded estimate.
+- [x] ViewModel text test for insufficient evidence.
+- [x] Test that the Close command remains the only Review bottom navigation command if existing tests cover command visibility.
 
 Verification:
 
@@ -613,8 +681,8 @@ Files:
 
 Steps:
 
-- [ ] Add a `Performance Summary` section to Markdown/HTML report output when execution progress or observations exist.
-- [ ] Include:
+- [x] Add a `Performance Summary` section to Markdown/HTML report output when execution progress or observations exist.
+- [x] Include:
   - total elapsed;
   - copy bytes;
   - verified bytes;
@@ -624,15 +692,15 @@ Steps:
   - average action overhead when available;
   - ETA confidence at midpoint only if the data exists;
   - historical comparison only if there is a reliable prior record.
-- [ ] Add a short anomaly note when `PerformanceHistoryPolicy` marks the run anomalous.
-- [ ] Keep machine-readable report JSON additive and schema/version-aware if report JSON exists.
+- [x] Add a short anomaly note when `PerformanceHistoryPolicy` marks the run anomalous.
+- [x] Keep machine-readable report JSON additive and schema/version-aware if report JSON exists.
 
 Tests:
 
-- [ ] Report includes performance summary for a completed run with measurements.
-- [ ] Report omits historical comparison when no reliable history exists.
-- [ ] Report includes anomaly note for anomalous observation.
-- [ ] Existing report tests keep their current expected safety/action content.
+- [x] Report includes performance summary for a completed run with measurements.
+- [x] Report omits historical comparison when no reliable history exists.
+- [x] Report includes anomaly note for anomalous observation.
+- [x] Existing report tests keep their current expected safety/action content.
 
 Verification:
 
@@ -653,28 +721,7 @@ Stop/review criteria:
 
 - Run `.ai/skills/documentation-refresh.md` because report content and design status changed.
 
-## Stage 8 - Optional Performance Diagnostics Decision Gate
-
-Stage type: decision
-
-Goal: Decide whether CLI benchmark commands belong in this feature wave.
-
-Decision:
-
-- [ ] Ask the user whether to implement diagnostic benchmark commands now or keep them as later work.
-
-If approved, create a separate active implementation plan for CLI diagnostics before changing CLI code. That plan must cover:
-
-- CLI command names and help text;
-- hash/read benchmark modes;
-- safety limits;
-- output format;
-- docs updates in `docs/AegisSync-CliReference.md`;
-- tests for command parsing and non-destructive behavior.
-
-If not approved, leave diagnostics documented as future work in `docs/AegisSync-Performance-Evaluation-Design.md`.
-
-## Stage 9 - Final Review, Documentation Refresh, and Plan Completion
+## Stage 8 - Final Review, Documentation Refresh, and Plan Completion
 
 Stage type: review, documentation, cleanup
 
@@ -690,16 +737,16 @@ Files:
 
 Steps:
 
-- [ ] Run `.ai/skills/code-review.md` for the full diff.
-- [ ] Run `.ai/skills/architecture-review.md` focused on layer boundaries and runtime ownership.
-- [ ] Run `.ai/skills/documentation-refresh.md`.
-- [ ] Update docs to state:
+- [x] Run `.ai/skills/code-review.md` for the full diff.
+- [x] Run `.ai/skills/architecture-review.md` focused on layer boundaries and runtime ownership.
+- [x] Run `.ai/skills/documentation-refresh.md`.
+- [x] Update docs to state:
   - Review plan is the run progress surface;
   - overall progress uses copy+verify hash-proof semantics;
   - live rolling rates outrank historical rates;
   - historical performance is diagnostic/estimation only;
   - durable history format/location and schema version.
-- [ ] Update `.ai/context/progress.md` with implemented stages, verification, and remaining follow-up.
+- [x] Update `.ai/context/progress.md` with implemented stages, verification, and remaining follow-up.
 - [ ] Move this plan to `.ai/implementation-plans/completed/` only after implementation is accepted.
 
 Final verification:
@@ -786,14 +833,12 @@ After all implementation stages are complete:
 - After Stage 4: code review for terminal job/update behavior.
 - After Stage 5: architecture review if endpoint or HTTP code starts owning estimator policy.
 - After Stage 7: documentation refresh for reports and performance design.
-- After Stage 9: full code review and architecture review before moving plan to completed.
+- After Stage 8: full code review and architecture review before moving plan to completed.
 
-## Open Questions
+## Resolved Questions
 
-1. Should historical comparison be shown in the Review strip, or only in Details/report text?
-2. Should performance history have retention limits in the first implementation, or only schema/version and per-key overwrite?
-3. Should CLI benchmark commands be included now, or split into a later diagnostics plan?
-
+1. Historical comparison is report-focused. The Review strip remains a compact live/seeded ETA surface and does not show historical comparison text.
+2. The first performance-history implementation uses schema/versioned per-key bounded overwrite records. Retention queues and richer history aging are deferred until there is evidence they are needed.
 ## Completion Log
 
 - 2026-06-13: Plan created from `.ai/skills/refactor-planning.md` for the complete performance progress and ETA feature. No source code implementation performed as part of plan creation.
@@ -801,3 +846,8 @@ After all implementation stages are complete:
 - 2026-06-13: Stage 2 completed. Application-owned performance history models, estimator seeding, eligibility policy, additive progress DTO fields, and characterization tests were added. Application tests and solution build passed.
 - 2026-06-13: Decision recorded: AegisSync does not support ad-hoc jobs. Performance history can assume saved job definitions and stable folder-pair identifiers; no path-based fallback key is required.
 - 2026-06-14: Decision recorded: durable performance history will use per-job JSON sidecars under `<ProfilesFolder>\performance\`, not a global all-jobs file, not `<ProfilesFolder>\.aegissync\`, and not embedded in `<job-name>.profile.json`. Records must be separated per folder pair and source/destination root identity.
+- 2026-06-14: Stage 3 completed. Added Infrastructure JSON performance-history sidecars, per-root history key fields, orchestrator DI registration, no-op disabled-profile store, durable persistence tests, and a code-review pass. Infrastructure/Application/Service tests and the temp-output solution build passed.
+- 2026-06-14: Stage 6 completed. Review and job-details progress text now says `ETA measuring...` when no ETA evidence exists, labels history-seeded ETA as using previous runs until live speed is measured, keeps the progress strip in the Review filter area, keeps Details focused on warnings/logs, and preserves Close as the only Review bottom-left navigation command. Added Presentation ViewModel tests for history-seeded and insufficient-evidence ETA wording; fixed the WPF smoke-test harness to ignore incomplete copied apphost outputs. Verification passed: `dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false`, `dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false` with `AEGISSYNC_RUN_UI_TESTS=1`, and `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`.
+- 2026-06-14: Stage 7 completed. Run reports now have schema version `7` with optional `performanceSummary`, Markdown reports render a `Performance Summary` section when observations exist, JSON reports include additive performance summary fields, and orchestrator report-writing attaches observation-derived performance facts before history is saved. Historical comparison and anomaly notes are based only on prior history records loaded before the current run is recorded. Updated `docs/AegisSync-Performance-Evaluation-Design.md`. Verification passed: Domain, Application, Infrastructure, Service, and CLI test projects plus `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`.
+- 2026-06-14: Decision recorded: CLI benchmark and performance diagnostic commands are out of scope for this active performance progress/ETA plan. They were moved to Phase 15 in `docs/AegisSync-ImplementationPlan.md`, together with finished-solution user/admin documentation work.
+- 2026-06-14: Stage 8 review and documentation refresh completed except final plan archival pending user acceptance. Code review found and fixed two final issues: cancellation is no longer swallowed by performance-history attachment paths, and report overhead deltas are now labelled `higher`/`lower` instead of `faster`/`slower`. Architecture review confirmed Application owns estimator/history policy, Infrastructure owns JSON sidecars/report writing, service endpoints orchestrate/translate, and Presentation displays UI-neutral snapshots only. Updated `docs/AegisSync-Performance-Evaluation-Design.md`, `docs/AegisSync-UIBehaviour.md`, `docs/PROJECT-GUIDE.md`, and `.ai/context/progress.md`. Verification passed: Application, Infrastructure, Service, Presentation, WPF opt-in, CLI tests, and temp-output solution build.
