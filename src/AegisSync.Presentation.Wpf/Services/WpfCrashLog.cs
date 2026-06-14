@@ -8,6 +8,7 @@ namespace AegisSync.Presentation.Wpf.Services;
 internal static class WpfCrashLog
 {
     private const string PathEnvironmentVariable = "AEGISSYNC_WPF_CRASH_LOG";
+    private static readonly TimeSpan Retention = TimeSpan.FromHours(24);
 
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -16,10 +17,17 @@ internal static class WpfCrashLog
 
     public static void Register(System.Windows.Application application)
     {
+        CleanupExpired(ResolvePath(), () => DateTimeOffset.Now, Retention);
         application.DispatcherUnhandledException += OnDispatcherUnhandledException;
         AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
         TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
     }
+
+    internal static void CleanupExpiredForTesting(
+        string path,
+        Func<DateTimeOffset> clock,
+        TimeSpan retention) =>
+        CleanupExpired(path, clock, retention);
 
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e) =>
         Write("DispatcherUnhandledException", e.Exception);
@@ -39,6 +47,7 @@ internal static class WpfCrashLog
         {
             var path = ResolvePath();
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            CleanupExpired(path, () => DateTimeOffset.Now, Retention);
 
             var builder = new StringBuilder()
                 .AppendLine($"[{DateTimeOffset.Now:O}] {kind}")
@@ -50,6 +59,19 @@ internal static class WpfCrashLog
         catch
         {
             // Crash logging must never become the crash.
+        }
+    }
+
+    private static void CleanupExpired(string path, Func<DateTimeOffset> clock, TimeSpan retention)
+    {
+        try
+        {
+            if (File.Exists(path) && File.GetLastWriteTimeUtc(path) < clock().UtcDateTime - retention)
+                File.Delete(path);
+        }
+        catch
+        {
+            // Crash-log cleanup is best-effort diagnostics hygiene.
         }
     }
 

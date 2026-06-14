@@ -47,9 +47,7 @@ public sealed class AegisSyncFileLoggerProvider : ILoggerProvider
                 (exception is null ? "" : Environment.NewLine + exception) +
                 Environment.NewLine;
             lock (gate)
-            {
-                File.AppendAllText(path, line);
-            }
+                DiagnosticLogFile.Append(path, line);
         }
     }
 

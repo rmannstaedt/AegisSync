@@ -407,6 +407,34 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task ListJobGroups_UsesChildMetadataWithoutReadingPlans()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var planPath = Path.Combine(host.JobsRoot, "metadata-only-child.plan.json");
+        await WritePlanAsync(planPath, "metadata-only-child");
+
+        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        [
+            new SubmitGroupPlanDto(planPath, "photos", "Photos")
+        ]));
+
+        var job = await host.JobStore.CreateJobAsync(
+            CopyPlan(submit.Children[0].RunId, "a.bin", 1),
+            profileId: "backup",
+            displayName: "Backup");
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Running);
+        File.Delete(Path.Combine(job.JobFolder, "plan.json"));
+
+        var group = Assert.Single(await client.ListJobGroupsAsync());
+
+        Assert.Equal(submit.GroupId, group.GroupId);
+        var child = Assert.Single(group.Children);
+        Assert.Equal(JobStatus.Running, child.Status);
+        Assert.Equal(job.JobFolder, child.JobFolder);
+    }
+
+    [Fact]
     public async Task ListJobGroups_KnownGroup_OmitsExecutionProgressForFastHistoryLoad()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();

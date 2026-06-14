@@ -128,7 +128,8 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Contains("builder.Services.AddSingleton(performanceHistoryStore)", program);
         Assert.Contains("builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>()", program);
         Assert.Contains("IOrchestratorStartupRecovery startupRecovery", hostedService);
-        Assert.Contains("await Task.Yield()", hostedService);
+        Assert.Contains("IHostApplicationLifetime applicationLifetime", hostedService);
+        Assert.Contains("WaitForApplicationStartedAsync(stoppingToken)", hostedService);
         Assert.Contains("OrchestratorJobRecoveryService recoveryService", startupRecovery);
         Assert.Contains("ReconciliationEndpointJobRoots()", startupRecovery);
         Assert.Contains("reconciliationRoots", startupRecovery);
@@ -145,7 +146,20 @@ public sealed class CurrentServiceTopologyCharacterizationTests
     public void EndpointRoleComposesEndpointWorkProcessingAndRecoveryOnly()
     {
         var program = ReadRepoFile("src/AegisSync.Service/Program.cs");
+        var consoleBridge = ReadRepoFile("src/AegisSync.Service/Logging/ConsoleFileLogBridge.cs");
+        var diagnosticLog = ReadRepoFile("src/AegisSync.Service/Logging/DiagnosticLogFile.cs");
 
+        Assert.Contains("ConsoleFileLogBridge.Install(diagnosticLogPath)", program);
+        Assert.Contains("DiagnosticLogFile.CurrentPath(diagnosticLogPath)", program);
+        Assert.Contains("TimeSpan.FromHours(24)", diagnosticLog);
+        Assert.Contains("$\"{_prefix}-*.log\"", diagnosticLog);
+        Assert.Equal(
+            2,
+            program.Split(
+                "builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(ResolveDiagnosticLogPath()))",
+                StringSplitOptions.None).Length - 1);
+        Assert.Contains("Console.SetOut", consoleBridge);
+        Assert.Contains("Console.SetError", consoleBridge);
         Assert.Contains("new EndpointWorkService(", program);
         Assert.Contains("new EndpointWorkRecoveryService(", program);
         Assert.Contains("new EndpointWorkRunner(", program);

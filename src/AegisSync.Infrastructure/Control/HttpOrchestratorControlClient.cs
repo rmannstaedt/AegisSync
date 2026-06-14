@@ -1,5 +1,6 @@
 using System.Net.Http;
 using System.Net.Http.Json;
+using System.Diagnostics;
 
 namespace AegisSync.Infrastructure;
 
@@ -15,18 +16,21 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     private readonly HttpClient _http;
     private readonly bool _ownsHttp;
+    private readonly Action<string>? _diagnosticsLog;
 
-    public HttpOrchestratorControlClient(string baseAddress)
+    public HttpOrchestratorControlClient(string baseAddress, Action<string>? diagnosticsLog = null)
     {
         _http = new HttpClient { BaseAddress = new Uri(baseAddress.TrimEnd('/') + "/") };
         _ownsHttp = true;
+        _diagnosticsLog = diagnosticsLog;
     }
 
     // For tests: supply a preconfigured HttpClient (e.g., from WebApplicationFactory.CreateClient()).
-    public HttpOrchestratorControlClient(HttpClient http)
+    public HttpOrchestratorControlClient(HttpClient http, Action<string>? diagnosticsLog = null)
     {
         _http = http;
         _ownsHttp = false;
+        _diagnosticsLog = diagnosticsLog;
     }
 
     public void Dispose()
@@ -34,15 +38,23 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         if (_ownsHttp) _http.Dispose();
     }
 
-    public async Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default) =>
-        (await _http.GetFromJsonAsync<OrchestratorHealth>("health", JsonOptions, cancellationToken))!;
+    public async Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("health", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<OrchestratorHealth>(JsonOptions, cancellationToken))!;
+    }
 
-    public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default) =>
-        (await _http.GetFromJsonAsync<JobSummaryDto[]>("jobs", JsonOptions, cancellationToken)) ?? [];
+    public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("jobs", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<JobSummaryDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
 
     public async Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync($"jobs/{Uri.EscapeDataString(runId)}", cancellationToken);
+        var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}", cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<JobStatusDto>(JsonOptions, cancellationToken);
@@ -52,18 +64,22 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         string runId,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync($"jobs/{Uri.EscapeDataString(runId)}/definition", cancellationToken);
+        var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}/definition", cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            response = await _http.GetAsync($"job-groups/{Uri.EscapeDataString(runId)}/definition", cancellationToken);
+            response = await GetAsync($"job-groups/{Uri.EscapeDataString(runId)}/definition", cancellationToken);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         }
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<JobRunDefinitionDto>(JsonOptions, cancellationToken);
     }
 
-    public async Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
-        (await _http.GetFromJsonAsync<JobGroupSummaryDto[]>("job-groups", JsonOptions, cancellationToken)) ?? [];
+    public async Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("job-groups", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<JobGroupSummaryDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
 
     public async Task<JobGroupSummaryDto?> GetJobGroupAsync(
         string groupId,
@@ -74,7 +90,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         if (includeExecutionProgress)
             path += "?includeExecutionProgress=true";
 
-        var response = await _http.GetAsync(path, cancellationToken);
+        var response = await GetAsync(path, cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<JobGroupSummaryDto>(JsonOptions, cancellationToken);
@@ -84,10 +100,10 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         string runId,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync($"jobs/{Uri.EscapeDataString(runId)}/review-plans", cancellationToken);
+        var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}/review-plans", cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
         {
-            response = await _http.GetAsync($"job-groups/{Uri.EscapeDataString(runId)}/review-plans", cancellationToken);
+            response = await GetAsync($"job-groups/{Uri.EscapeDataString(runId)}/review-plans", cancellationToken);
             if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         }
 
@@ -99,14 +115,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         string runId, int since = 0, CancellationToken cancellationToken = default)
     {
         var path = $"jobs/{Uri.EscapeDataString(runId)}/events?since={since}";
-        var response = await _http.GetAsync(path, cancellationToken);
+        var response = await GetAsync(path, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ActionEventDto[]>(JsonOptions, cancellationToken)) ?? [];
     }
 
     public async Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync($"jobs/{Uri.EscapeDataString(runId)}/report", cancellationToken);
+        var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}/report", cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<RunReport>(JsonOptions, cancellationToken);
@@ -114,14 +130,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("jobs/submit", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("jobs/submit", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<SubmitResultDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("job-groups/submit", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("job-groups/submit", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<SubmitGroupResultDto>(JsonOptions, cancellationToken))!;
     }
@@ -146,7 +162,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     public async Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync("configuration", cancellationToken);
+        var response = await GetAsync("configuration", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<RuntimeConfigurationDto>(JsonOptions, cancellationToken))!;
     }
@@ -155,14 +171,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         RuntimeConfigurationDto configuration,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.PutAsJsonAsync("configuration", configuration, JsonOptions, cancellationToken);
+        var response = await PutJsonAsync("configuration", configuration, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<RuntimeConfigurationDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync(BuildSetupDataPath(preview: true, []), cancellationToken);
+        var response = await GetAsync(BuildSetupDataPath(preview: true, []), cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ClearAllDataPreviewDto>(JsonOptions, cancellationToken))!;
     }
@@ -171,14 +187,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         IReadOnlyList<string> targetKinds,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync(BuildSetupDataPath(preview: true, targetKinds), cancellationToken);
+        var response = await GetAsync(BuildSetupDataPath(preview: true, targetKinds), cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ClearAllDataPreviewDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _http.DeleteAsync(BuildSetupDataPath(preview: false, []), cancellationToken);
+        var response = await DeleteAsync(BuildSetupDataPath(preview: false, []), cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
     }
@@ -187,7 +203,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         IReadOnlyList<string> targetKinds,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.DeleteAsync(BuildSetupDataPath(preview: false, targetKinds), cancellationToken);
+        var response = await DeleteAsync(BuildSetupDataPath(preview: false, targetKinds), cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
     }
@@ -206,14 +222,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     private async Task<JobControlResult> PostControlAsync(string runId, string verb, CancellationToken ct)
     {
-        var response = await _http.PostAsync($"jobs/{Uri.EscapeDataString(runId)}/{verb}", content: null, ct);
+        var response = await PostAsync($"jobs/{Uri.EscapeDataString(runId)}/{verb}", ct);
         await EnsureSuccessStatusCodeAsync(response, ct);
         return (await response.Content.ReadFromJsonAsync<JobControlResult>(JsonOptions, ct))!;
     }
 
     private async Task<JobControlResult> PostGroupControlAsync(string groupId, string verb, CancellationToken ct)
     {
-        var response = await _http.PostAsync($"job-groups/{Uri.EscapeDataString(groupId)}/{verb}", content: null, ct);
+        var response = await PostAsync($"job-groups/{Uri.EscapeDataString(groupId)}/{verb}", ct);
         await EnsureSuccessStatusCodeAsync(response, ct);
         return (await response.Content.ReadFromJsonAsync<JobControlResult>(JsonOptions, ct))!;
     }
@@ -248,7 +264,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         DestinationSpaceCheckRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("plans/destination-space", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("plans/destination-space", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<PreflightResultDto>(JsonOptions, cancellationToken))!;
     }
@@ -257,21 +273,21 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         PlanApprovalRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("plan/approvals", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("plan/approvals", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<PlanResultDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("wizard/tasks/plan", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("wizard/tasks/plan", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("wizard/tasks/preflight", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("wizard/tasks/preflight", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
     }
@@ -280,7 +296,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         RunPreparationRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("wizard/tasks/run-preparation", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("wizard/tasks/run-preparation", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
     }
@@ -289,14 +305,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         DeepVerificationRequestDto request,
         CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("wizard/tasks/deep-verification", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("wizard/tasks/deep-verification", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}", cancellationToken);
+        var response = await GetAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}", cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken);
@@ -304,21 +320,21 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     public async Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync("wizard/tasks", cancellationToken);
+        var response = await GetAsync("wizard/tasks", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto[]>(JsonOptions, cancellationToken)) ?? [];
     }
 
     public async Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}/cancel", content: null, cancellationToken);
+        var response = await PostAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}/cancel", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
     }
 
     public async Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _http.DeleteAsync("wizard/tasks/completed", cancellationToken);
+        var response = await DeleteAsync("wizard/tasks/completed", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         var result = await response.Content.ReadFromJsonAsync<ClearWizardTasksResult>(JsonOptions, cancellationToken);
         return result?.Deleted ?? 0;
@@ -326,7 +342,7 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _http.DeleteAsync("wizard/tasks", cancellationToken);
+        var response = await DeleteAsync("wizard/tasks", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         var result = await response.Content.ReadFromJsonAsync<ClearWizardTasksResult>(JsonOptions, cancellationToken);
         return result?.Deleted ?? 0;
@@ -359,14 +375,14 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync("profiles", cancellationToken);
+        var response = await GetAsync("profiles", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ProfileSummaryDto[]>(JsonOptions, cancellationToken)) ?? [];
     }
 
     public async Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default)
     {
-        var response = await _http.GetAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
+        var response = await GetAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
         if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return await response.Content.ReadFromJsonAsync<ProfileDto>(JsonOptions, cancellationToken);
@@ -374,14 +390,79 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     public async Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
     {
-        var response = await _http.PostAsJsonAsync("profiles", request, JsonOptions, cancellationToken);
+        var response = await PostJsonAsync("profiles", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
     }
 
     public async Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default)
     {
-        var response = await _http.DeleteAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
+        var response = await DeleteAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+    }
+
+    private Task<HttpResponseMessage> GetAsync(string path, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Get, path, content: null, cancellationToken);
+
+    private Task<HttpResponseMessage> DeleteAsync(string path, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Delete, path, content: null, cancellationToken);
+
+    private Task<HttpResponseMessage> PostAsync(string path, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Post, path, content: null, cancellationToken);
+
+    private Task<HttpResponseMessage> PostJsonAsync<T>(
+        string path,
+        T request,
+        CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Post, path, JsonContent.Create(request, options: JsonOptions), cancellationToken);
+
+    private Task<HttpResponseMessage> PutJsonAsync<T>(
+        string path,
+        T request,
+        CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Put, path, JsonContent.Create(request, options: JsonOptions), cancellationToken);
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpMethod method,
+        string path,
+        HttpContent? content,
+        CancellationToken cancellationToken)
+    {
+        var elapsed = Stopwatch.StartNew();
+        try
+        {
+            using var request = new HttpRequestMessage(method, path)
+            {
+                Content = content
+            };
+            var response = await _http.SendAsync(request, cancellationToken);
+            LogDiagnostic(
+                $"[AegisSync.HTTP] {method.Method} {path} -> {(int)response.StatusCode} in {elapsed.ElapsedMilliseconds} ms");
+            return response;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            LogDiagnostic(
+                $"[AegisSync.HTTP] {method.Method} {path} cancelled in {elapsed.ElapsedMilliseconds} ms");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogDiagnostic(
+                $"[AegisSync.HTTP] {method.Method} {path} failed after {elapsed.ElapsedMilliseconds} ms: {ex.GetType().Name}");
+            throw;
+        }
+    }
+
+    private void LogDiagnostic(string message)
+    {
+        try
+        {
+            _diagnosticsLog?.Invoke(message);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[AegisSync.HTTP] Diagnostic sink failed: {ex.Message}");
+        }
     }
 
     private static async Task EnsureSuccessStatusCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken)

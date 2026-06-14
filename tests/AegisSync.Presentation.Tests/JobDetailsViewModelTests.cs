@@ -599,6 +599,48 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task LoadGroup_StartsChildStatusRequestsConcurrently()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Running, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "docs", "Docs", JobStatus.Running, null, Now)
+            ]));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.JobStatuses["child-2"] = new JobStatusDto(
+            "child-2", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.JobStatusDelayGates["child-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusDelayGates["child-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["child-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["child-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var vm = new JobDetailsViewModel(client);
+
+        var load = vm.LoadGroupAsync("group-1");
+        await client.JobStatusRequestedSignals["child-1"].Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await client.JobStatusRequestedSignals["child-2"].Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        client.JobStatusDelayGates["child-1"].SetResult();
+        client.JobStatusDelayGates["child-2"].SetResult();
+        await load;
+        Assert.Equal(2, vm.Status?.TotalActions);
+    }
+
+    [Fact]
     public async Task LoadGroup_AggregatesFinalizingChildStatus()
     {
         var client = new FakeOrchestratorControlClient();

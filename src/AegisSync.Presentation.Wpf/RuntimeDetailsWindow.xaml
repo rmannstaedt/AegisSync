@@ -69,6 +69,7 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
                         <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Orchestrator URL" />
@@ -83,14 +84,20 @@
                                  Style="{StaticResource RuntimeTextBoxStyle}"
                                  Text="{Binding RuntimeUiLayoutPath}" />
 
-                        <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Launch command" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Runtime log" />
                         <TextBox Grid.Row="2" Grid.Column="1"
+                                 AutomationProperties.AutomationId="RuntimeDetails.UiRuntimeLogPath"
+                                 Style="{StaticResource RuntimeTextBoxStyle}"
+                                 Text="{Binding RuntimeUiRuntimeLogPath}" />
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Launch command" />
+                        <TextBox Grid.Row="3" Grid.Column="1"
                                  AutomationProperties.AutomationId="RuntimeDetails.UiCommandLine"
                                  Style="{StaticResource RuntimeMultilineTextBoxStyle}"
                                  Text="{Binding RuntimeUiCommandLine}" />
 
-                        <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Crash log" />
-                        <TextBox Grid.Row="3" Grid.Column="1"
+                        <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Crash log" />
+                        <TextBox Grid.Row="4" Grid.Column="1"
                                  AutomationProperties.AutomationId="RuntimeDetails.UiCrashLogPath"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
                                  Text="{Binding RuntimeUiCrashLogPath}" />

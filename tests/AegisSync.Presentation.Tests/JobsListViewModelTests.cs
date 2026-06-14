@@ -68,6 +68,42 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_StartsRunHistoryBeforeProfileDetailsComplete()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.GetProfileDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.GetProfileRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = new JobsListViewModel(client);
+
+        var refresh = vm.RefreshAsync();
+        await client.GetProfileRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await client.ListJobsRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        client.GetProfileDelayGate.SetResult();
+        await refresh;
+        Assert.Equal("run-1", vm.SelectedRun?.RunId);
+    }
+
+    [Fact]
+    public async Task Refresh_WritesPhaseTimingsToDiagnosticSink()
+    {
+        var messages = new List<string>();
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client, diagnosticsLog: messages.Add);
+
+        await vm.RefreshAsync();
+
+        Assert.Contains(messages, message => message.Contains("Jobs refresh profiles=1", StringComparison.Ordinal));
+        Assert.Contains(messages, message => message.Contains("Jobs refresh complete", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Refresh_LoadsTerminalRunStatusHintsConcurrently()
     {
         var client = new FakeOrchestratorControlClient();

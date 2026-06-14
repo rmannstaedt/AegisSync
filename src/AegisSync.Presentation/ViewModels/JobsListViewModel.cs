@@ -18,6 +18,7 @@ public partial class JobsListViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;
     private readonly IFileOpener? _fileOpener;
+    private readonly Action<string>? _diagnosticsLog;
     private int _selectionLoadVersion;
     private int _selectionChangeVersion;
     private CancellationTokenSource? _selectionLoadCts;
@@ -70,10 +71,12 @@ public partial class JobsListViewModel : ObservableObject
         WizardTasksViewModel? wizardTasks = null,
         ProfileEditorViewModel? definitionEditor = null,
         IFolderPicker? folderPicker = null,
-        IFileOpener? fileOpener = null)
+        IFileOpener? fileOpener = null,
+        Action<string>? diagnosticsLog = null)
     {
         _client = client;
         _fileOpener = fileOpener;
+        _diagnosticsLog = diagnosticsLog;
         Details = details;
         WizardTasks = wizardTasks;
         DefinitionEditor = definitionEditor;
@@ -90,6 +93,7 @@ public partial class JobsListViewModel : ObservableObject
 
     public async Task RefreshAsync(CancellationToken ct = default)
     {
+        var refreshElapsed = System.Diagnostics.Stopwatch.StartNew();
         var isInitialLoad = !_hasCompletedInitialRefresh;
         if (isInitialLoad)
             IsLoading = true;
@@ -102,6 +106,7 @@ public partial class JobsListViewModel : ObservableObject
             var refreshStartedSelectionVersion = _selectionChangeVersion;
 
             var profiles = await _client.ListProfilesAsync(ct);
+            TraceRefreshPhase($"profiles={profiles.Count}", refreshElapsed);
 
             if (isInitialLoad)
             {
@@ -124,10 +129,18 @@ public partial class JobsListViewModel : ObservableObject
 
             IsRunsLoading = isInitialLoad && profiles.Count > 0;
 
-            var profileDetails = await LoadProfileDetailsAsync(profiles, ct);
-            var jobs = await _client.ListJobsAsync(ct);
-            var groups = await _client.ListJobGroupsAsync(ct);
-            var wizardTasks = await _client.ListWizardTasksAsync(ct);
+            var profileDetailsTask = LoadProfileDetailsAsync(profiles, ct);
+            var jobsTask = _client.ListJobsAsync(ct);
+            var groupsTask = _client.ListJobGroupsAsync(ct);
+            var wizardTasksTask = _client.ListWizardTasksAsync(ct);
+            await Task.WhenAll(profileDetailsTask, jobsTask, groupsTask, wizardTasksTask);
+            var profileDetails = await profileDetailsTask;
+            var jobs = await jobsTask;
+            var groups = await groupsTask;
+            var wizardTasks = await wizardTasksTask;
+            TraceRefreshPhase(
+                $"details={profileDetails.Count}, jobs={jobs.Count}, groups={groups.Count}, wizardTasks={wizardTasks.Count}",
+                refreshElapsed);
             WizardTasks?.ReplaceTasks(wizardTasks);
             var groupedRunIds = groups
                 .SelectMany(g => g.Children.Select(c => c.RunId))
@@ -159,6 +172,7 @@ public partial class JobsListViewModel : ObservableObject
             EnsureSelectedRunDetailsLoaded();
 
             var statusHints = await LoadRunStatusHintsAsync(jobs, groups, ct);
+            TraceRefreshPhase($"statusHints={statusHints.Count}", refreshElapsed);
             if (statusHints.Count > 0)
             {
                 runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints, wizardTasks);
@@ -185,6 +199,7 @@ public partial class JobsListViewModel : ObservableObject
             _hasCompletedInitialRefresh = true;
             IsLoading = false;
             IsRunsLoading = false;
+            TraceRefreshPhase("complete", refreshElapsed);
         }
     }
 
@@ -823,14 +838,29 @@ public partial class JobsListViewModel : ObservableObject
         CancellationToken ct)
     {
         var result = new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase);
-        foreach (var profile in profiles)
+        using var throttle = new SemaphoreSlim(initialCount: 4);
+        var tasks = profiles.Select(LoadDetailAsync).ToArray();
+        var details = await Task.WhenAll(tasks);
+        foreach (var (profileName, detail) in details)
         {
-            var detail = await _client.GetProfileAsync(profile.Name, ct);
             if (detail is not null)
-                result[profile.Name] = detail;
+                result[profileName] = detail;
         }
 
         return result;
+
+        async Task<(string ProfileName, ProfileDto? Detail)> LoadDetailAsync(ProfileSummaryDto profile)
+        {
+            await throttle.WaitAsync(ct);
+            try
+            {
+                return (profile.Name, await _client.GetProfileAsync(profile.Name, ct));
+            }
+            finally
+            {
+                throttle.Release();
+            }
+        }
     }
 
     private async Task<Dictionary<string, JobStatusDto>> LoadRunStatusHintsAsync(
@@ -902,6 +932,13 @@ public partial class JobsListViewModel : ObservableObject
 
         while (JobDefinitions.Count > ordered.Length)
             JobDefinitions.RemoveAt(JobDefinitions.Count - 1);
+    }
+
+    private void TraceRefreshPhase(string phase, System.Diagnostics.Stopwatch elapsed)
+    {
+        var message = $"[AegisSync.UI] Jobs refresh {phase} at {elapsed.ElapsedMilliseconds} ms";
+        System.Diagnostics.Trace.WriteLine(message);
+        _diagnosticsLog?.Invoke(message);
     }
 
     private void NotifyJobDefinitionCommandState()

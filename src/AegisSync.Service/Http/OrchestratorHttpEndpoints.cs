@@ -48,11 +48,14 @@ public static class OrchestratorHttpEndpoints
             try
             {
                 var groups = await groupStore.ListAsync(ct);
+                var summaries = (await jobStore.ListJobsAsync(ct))
+                    .ToDictionary(s => s.RunId, StringComparer.Ordinal);
                 var dtos = new List<JobGroupSummaryDto>(groups.Count);
                 foreach (var group in groups.OrderByDescending(g => g.CreatedAt))
                     dtos.Add(await ToGroupDtoAsync(
                         group,
                         jobStore,
+                        summaries,
                         clock,
                         pause,
                         performanceHistoryStore: null,
@@ -85,9 +88,13 @@ public static class OrchestratorHttpEndpoints
 
             try
             {
+                var summaries = includeExecutionProgress == true
+                    ? null
+                    : (await jobStore.ListJobsAsync(ct)).ToDictionary(s => s.RunId, StringComparer.Ordinal);
                 return Results.Ok(await ToGroupDtoAsync(
                     group,
                     jobStore,
+                    summaries,
                     clock,
                     pause,
                     performanceHistoryStore,
@@ -805,6 +812,7 @@ public static class OrchestratorHttpEndpoints
     private static async Task<JobGroupSummaryDto> ToGroupDtoAsync(
         JobGroupRecord group,
         IJobStore jobStore,
+        IReadOnlyDictionary<string, JobSummary>? jobSummaries,
         IClock clock,
         IJobPauseController pause,
         IPerformanceHistoryStore? performanceHistoryStore,
@@ -824,6 +832,27 @@ public static class OrchestratorHttpEndpoints
             DateTimeOffset? lastUpdatedAt = null;
             try
             {
+                if (!includeExecutionProgress &&
+                    jobSummaries is not null &&
+                    jobSummaries.TryGetValue(child.RunId, out var summary))
+                {
+                    status = summary.Status;
+                    jobFolder = summary.JobFolder;
+                    lastUpdatedAt = summary.LastUpdatedAt;
+                    displayName ??= summary.DisplayName;
+                    jobDefinitionName ??= summary.JobDefinitionName;
+                    children.Add(new JobGroupChildDto(
+                        RunId: child.RunId,
+                        PlanPath: child.PlanPath,
+                        FolderPairId: child.FolderPairId,
+                        DisplayName: child.DisplayName,
+                        Status: status,
+                        JobFolder: jobFolder,
+                        LastUpdatedAt: lastUpdatedAt,
+                        IsPaused: pause.IsPaused(child.RunId)));
+                    continue;
+                }
+
                 var job = await jobStore.LoadJobAsync(child.RunId, ct);
                 status = job.Metadata.Status;
                 jobFolder = job.JobFolder;

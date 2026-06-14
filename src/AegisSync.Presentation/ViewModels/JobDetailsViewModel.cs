@@ -809,19 +809,22 @@ public partial class JobDetailsViewModel : ObservableObject
     {
         var statuses = new List<JobStatusDto>(group.Children.Count);
         var hasNewEvents = false;
+        var requests = group.Children
+            .Select(child => (Child: child, Since: _groupLastEventIndexes.GetValueOrDefault(child.RunId)))
+            .ToArray();
+        using var throttle = new SemaphoreSlim(initialCount: 4);
+        var childRefreshTasks = requests.Select(RefreshChildAsync).ToArray();
+        var childRefreshes = await Task.WhenAll(childRefreshTasks);
 
-        foreach (var child in group.Children)
+        foreach (var refresh in childRefreshes)
         {
-            var status = await _client.GetJobAsync(child.RunId, ct);
-            if (status is null)
+            if (refresh.Status is null)
                 continue;
 
-            statuses.Add(status);
+            statuses.Add(refresh.Status);
 
-            var since = _groupLastEventIndexes.GetValueOrDefault(child.RunId);
-            var newEvents = await _client.GetEventsAsync(child.RunId, since, ct);
-            _groupLastEventIndexes[child.RunId] = since + newEvents.Count;
-            foreach (var ev in newEvents)
+            _groupLastEventIndexes[refresh.Child.RunId] = refresh.Since + refresh.NewEvents.Count;
+            foreach (var ev in refresh.NewEvents)
             {
                 var rowEvent = new ActionEventDto(
                     Events.Count,
@@ -829,10 +832,10 @@ public partial class JobDetailsViewModel : ObservableObject
                     ev.Timestamp,
                     ev.FromState,
                     ev.ToState,
-                    PrefixGroupEventMessage(child, ev.Message),
+                    PrefixGroupEventMessage(refresh.Child, ev.Message),
                     RelativePath: ev.RelativePath);
                 Events.Add(rowEvent);
-                UpsertLiveFileEvent(child.RunId, rowEvent, DisplayGroupEventLabel(child));
+                UpsertLiveFileEvent(refresh.Child.RunId, rowEvent, DisplayGroupEventLabel(refresh.Child));
                 hasNewEvents = true;
             }
         }
@@ -841,6 +844,25 @@ public partial class JobDetailsViewModel : ObservableObject
             NotifyStatusProjectionChanged();
 
         return statuses;
+
+        async Task<(JobGroupChildDto Child, JobStatusDto? Status, int Since, IReadOnlyList<ActionEventDto> NewEvents)> RefreshChildAsync(
+            (JobGroupChildDto Child, int Since) request)
+        {
+            await throttle.WaitAsync(ct);
+            try
+            {
+                var status = await _client.GetJobAsync(request.Child.RunId, ct);
+                if (status is null)
+                    return (request.Child, null, request.Since, []);
+
+                var newEvents = await _client.GetEventsAsync(request.Child.RunId, request.Since, ct);
+                return (request.Child, status, request.Since, newEvents);
+            }
+            finally
+            {
+                throttle.Release();
+            }
+        }
     }
 
     private static JobStatusDto ToStatus(

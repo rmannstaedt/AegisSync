@@ -1,14 +1,16 @@
 using AegisSync.Service.Roles;
+using Microsoft.Extensions.Hosting;
 
 namespace AegisSync.Service.Tests;
 
 public sealed class OrchestratorHostedServiceStartupTests
 {
     [Fact]
-    public async Task StartAsync_ReturnsBeforeStartupRecoveryCompletes()
+    public async Task StartAsync_ReturnsBeforeApplicationStartedAndRecoveryWaitsForHostStartup()
     {
         using var tmp = new TempDirectory();
         var recovery = new BlockingStartupRecovery();
+        var lifetime = new FakeHostApplicationLifetime();
         var service = new OrchestratorHostedService(
             new OrchestratorServiceOptions
             {
@@ -23,7 +25,8 @@ public sealed class OrchestratorHostedServiceStartupTests
             },
             new FileSubmitQueue(Path.Combine(tmp.Root, "submit")),
             submissionService: null!,
-            startupRecovery: recovery);
+            startupRecovery: recovery,
+            applicationLifetime: lifetime);
 
         using var startCancellation = new CancellationTokenSource();
         var startTask = Task.Run(() => service.StartAsync(startCancellation.Token));
@@ -33,9 +36,13 @@ public sealed class OrchestratorHostedServiceStartupTests
             Assert.True(
                 await Task.WhenAny(startTask, Task.Delay(TimeSpan.FromMilliseconds(250))) == startTask,
                 "Starting the orchestrator hosted service should not block on startup recovery.");
+            Assert.False(recovery.Started.IsCompleted);
+
+            lifetime.Start();
+
             Assert.True(
                 await Task.WhenAny(recovery.Started, Task.Delay(TimeSpan.FromMilliseconds(250))) == recovery.Started,
-                "Startup recovery should still be launched by the hosted service.");
+                "Startup recovery should launch after the host reports ApplicationStarted.");
         }
         finally
         {
@@ -62,5 +69,19 @@ public sealed class OrchestratorHostedServiceStartupTests
         }
 
         public void Release() => _release.Set();
+    }
+
+    private sealed class FakeHostApplicationLifetime : IHostApplicationLifetime
+    {
+        private readonly CancellationTokenSource _started = new();
+        private readonly CancellationTokenSource _stopping = new();
+        private readonly CancellationTokenSource _stopped = new();
+
+        public CancellationToken ApplicationStarted => _started.Token;
+        public CancellationToken ApplicationStopping => _stopping.Token;
+        public CancellationToken ApplicationStopped => _stopped.Token;
+
+        public void Start() => _started.Cancel();
+        public void StopApplication() => _stopping.Cancel();
     }
 }

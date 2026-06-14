@@ -17,6 +17,21 @@ public sealed class WpfCompositionSourceTests
     }
 
     [Fact]
+    public void AppWiresDurableUiRuntimeLogIntoControlClientAndJobList()
+    {
+        var app = ReadRepoFile("src/AegisSync.Presentation.Wpf/App.xaml.cs");
+        var log = ReadRepoFile("src/AegisSync.Presentation.Wpf/Services/UiRuntimeLog.cs");
+
+        Assert.Contains("UiRuntimeLog", app);
+        Assert.Contains("aegissync-ui", log);
+        Assert.Contains("TimeSpan.FromHours(24)", log);
+        Assert.Contains("new HttpOrchestratorControlClient(orchestratorUrl, runtimeLog.Write)", app);
+        Assert.Contains("RuntimeLogFilePath: runtimeLog.FilePath", app);
+        Assert.Contains("new JobsListViewModel", app);
+        Assert.Contains("diagnosticsLog: runtimeLog.Write", app);
+    }
+
+    [Fact]
     public void LaunchProfileUsesPreferredOrchestratorUrl()
     {
         var launchSettings = ReadRepoFile("src/AegisSync.Presentation.Wpf/Properties/launchSettings.json");

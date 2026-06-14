@@ -33,21 +33,24 @@ public partial class App : System.Windows.Application
             }
         }
 
+        var runtimeLog = new UiRuntimeLog();
         var services = new ServiceCollection();
         services.AddSingleton<IClock>(new SystemClock());
-        services.AddSingleton<HttpOrchestratorControlClient>(_ => new HttpOrchestratorControlClient(orchestratorUrl));
+        services.AddSingleton(runtimeLog);
+        services.AddSingleton<HttpOrchestratorControlClient>(_ =>
+            new HttpOrchestratorControlClient(orchestratorUrl, runtimeLog.Write));
         services.AddSingleton<IOrchestratorControlClient>(sp => sp.GetRequiredService<HttpOrchestratorControlClient>());
         services.AddSingleton(new UiRuntimeDetails(
             OrchestratorUrl: orchestratorUrl,
             LayoutFilePath: UiLayoutStore.DefaultPath,
             CrashLogFilePath: WpfCrashLog.DefaultPath,
+            RuntimeLogFilePath: runtimeLog.FilePath,
             CommandLine: BuildCommandLine()));
         services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         services.AddSingleton<IFolderPicker, WpfFolderPicker>();
         services.AddSingleton<IFileOpener, WpfFileOpener>();
 
         services.AddSingleton<ServiceStatusViewModel>();
-        services.AddSingleton<JobsListViewModel>();
         services.AddSingleton<JobDetailsViewModel>();
         services.AddSingleton<NewJobWizardViewModel>();
         services.AddSingleton<WizardTasksViewModel>();
@@ -55,6 +58,14 @@ public partial class App : System.Windows.Application
         services.AddSingleton<ProfileEditorViewModel>();
         services.AddSingleton<ReportsListViewModel>();
         services.AddSingleton<SettingsViewModel>();
+        services.AddSingleton(sp => new JobsListViewModel(
+            sp.GetRequiredService<IOrchestratorControlClient>(),
+            sp.GetRequiredService<JobDetailsViewModel>(),
+            sp.GetRequiredService<WizardTasksViewModel>(),
+            sp.GetRequiredService<ProfileEditorViewModel>(),
+            sp.GetRequiredService<IFolderPicker>(),
+            sp.GetRequiredService<IFileOpener>(),
+            diagnosticsLog: runtimeLog.Write));
         services.AddSingleton<MainWindowViewModel>();
 
         _services = services.BuildServiceProvider();

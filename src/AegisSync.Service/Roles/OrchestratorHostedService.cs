@@ -37,17 +37,20 @@ public sealed class OrchestratorHostedService : BackgroundService
     private readonly FileSubmitQueue _submitQueue;
     private readonly OrchestratorPlanSubmissionService _submissionService;
     private readonly IOrchestratorStartupRecovery _startupRecovery;
+    private readonly IHostApplicationLifetime _applicationLifetime;
 
     public OrchestratorHostedService(
         OrchestratorServiceOptions options,
         FileSubmitQueue submitQueue,
         OrchestratorPlanSubmissionService submissionService,
-        IOrchestratorStartupRecovery startupRecovery)
+        IOrchestratorStartupRecovery startupRecovery,
+        IHostApplicationLifetime applicationLifetime)
     {
         _options = options;
         _submitQueue = submitQueue;
         _submissionService = submissionService;
         _startupRecovery = startupRecovery;
+        _applicationLifetime = applicationLifetime;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -59,7 +62,7 @@ public sealed class OrchestratorHostedService : BackgroundService
         foreach (var root in _options.EndpointJobRoots.RootsByEndpointId.OrderBy(r => r.Key, StringComparer.OrdinalIgnoreCase))
             Console.WriteLine($"Endpoint work ({root.Key}): {root.Value}");
 
-        await Task.Yield();
+        await WaitForApplicationStartedAsync(stoppingToken);
         await _startupRecovery.RunAsync(stoppingToken);
 
         Console.WriteLine("Waiting for submit requests ... (Ctrl+C to stop)");
@@ -82,6 +85,22 @@ public sealed class OrchestratorHostedService : BackgroundService
         }
 
         Console.WriteLine("Orchestrator service stopped.");
+    }
+
+    private async Task WaitForApplicationStartedAsync(CancellationToken stoppingToken)
+    {
+        if (_applicationLifetime.ApplicationStarted.IsCancellationRequested)
+            return;
+
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var startedRegistration = _applicationLifetime.ApplicationStarted.Register(
+            static state => ((TaskCompletionSource)state!).TrySetResult(),
+            started);
+        await using var stoppingRegistration = stoppingToken.Register(
+            static state => ((TaskCompletionSource)state!).TrySetCanceled(),
+            started);
+
+        await started.Task;
     }
 
     private async Task ProcessSubmitFileAsync(string submitFilePath, CancellationToken ct)

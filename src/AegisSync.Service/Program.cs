@@ -111,6 +111,10 @@ rootCommand.Add(destinationStagingRootOption);
 
 rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
 {
+    var diagnosticLogPath = ResolveDiagnosticLogPath();
+    AegisSync.Service.Logging.ConsoleFileLogBridge.Install(diagnosticLogPath);
+    Console.WriteLine($"[diagnostic] Runtime log: {AegisSync.Service.Logging.DiagnosticLogFile.CurrentPath(diagnosticLogPath)}");
+
     ServiceHostConfig? config;
     var configPath = pr.GetValue(configOption) ?? ServiceHostConfig.DefaultPath;
     try
@@ -488,6 +492,7 @@ static async Task<int> RunEndpointAsync(
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
     var builder = new HostApplicationBuilder();
+    builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(ResolveDiagnosticLogPath()));
     foreach (var endpoint in endpoints)
     {
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
