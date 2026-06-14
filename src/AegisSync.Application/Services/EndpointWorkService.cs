@@ -3,6 +3,7 @@ namespace AegisSync.Application;
 public sealed class EndpointWorkService : IEndpointWorkProcessor
 {
     private const int BatchProgressResultWindowSize = 256;
+    private const int MaxItemAttempts = 3;
 
     private readonly IFileSystem _fs;
     private readonly IHashCalculator _hashCalculator;
@@ -492,7 +493,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 break;
             }
 
-            items.Add(await ProcessSourceTransferItemAsync(
+            items.Add(await ProcessSourceTransferItemWithStateAsync(
                 endpointJobsFolder,
                 request,
                 item,
@@ -694,6 +695,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         CancellationToken cancellationToken)
     {
         var items = new List<EndpointWorkResultItem>(request.Items!.Count);
+        var waitingForSourceProof = false;
         foreach (var item in request.Items!)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -704,13 +706,31 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 break;
             }
 
-            var result = await ProcessDestinationVerifyFinalizeItemAsync(
+            var result = await ProcessDestinationVerifyFinalizeItemWithStateAsync(
                 endpointJobsFolder,
                 request,
                 item,
                 items,
                 pathPolicy,
                 cancellationToken);
+            if (result is null)
+            {
+                waitingForSourceProof = true;
+                await WriteProgressAsync(
+                    endpointJobsFolder,
+                    request,
+                    EndpointOperationStatus.Running,
+                    items.Count + 1,
+                    cancellationToken,
+                    filesDiscovered: request.Items!.Count,
+                    filesProcessed: items.Count,
+                    currentActionId: item.ActionId,
+                    currentPath: item.RelativePath,
+                    items: RecentBatchItems(items),
+                    message: "Destination batch is waiting for source proof.");
+                continue;
+            }
+
             items.Add(result);
             await WriteBatchProgressAsync(
                 endpointJobsFolder,
@@ -725,6 +745,26 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             }
         }
 
+        if (waitingForSourceProof)
+        {
+            await WriteProgressAsync(
+                endpointJobsFolder,
+                request,
+                EndpointOperationStatus.Running,
+                items.Count + 1,
+                cancellationToken,
+                filesDiscovered: request.Items!.Count,
+                filesProcessed: items.Count,
+                items: RecentBatchItems(items),
+                message: "Destination batch is waiting for source proof.");
+            ReleaseRequestToIncoming(endpointJobsFolder, workingPath, request.OperationId);
+            return new ProcessOutcome(
+                EndpointOperationStatus.Running,
+                null,
+                request.OperationId.Value,
+                "Destination batch is waiting for source proof.");
+        }
+
         return await CompleteBatchAsync(
             endpointJobsFolder,
             request,
@@ -732,6 +772,113 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             items,
             "Destination verification and finalization batch complete.",
             cancellationToken);
+    }
+
+    private async Task<EndpointWorkResultItem> ProcessSourceTransferItemWithStateAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        EndpointWorkItem item,
+        IReadOnlyList<EndpointWorkResultItem> completedBatchItems,
+        IPathAllowlist pathPolicy,
+        CancellationToken cancellationToken)
+    {
+        var statePath = ItemStatePath(endpointJobsFolder, request, item);
+        var proofPath = SourceProofPath(endpointJobsFolder, request, item);
+        var state = await _artifacts.TryReadItemStateAsync(statePath, cancellationToken);
+        if (state is { Status: EndpointWorkItemStatus.Succeeded })
+        {
+            var proof = await _artifacts.TryReadSourceProofAsync(proofPath, cancellationToken);
+            if (proof is not null && SourceProofMatches(request, item, proof))
+                return SucceededItemFromProof(item, proof, "Source payload already staged.");
+        }
+        else if (state is { Status: EndpointWorkItemStatus.Rejected or EndpointWorkItemStatus.Cancelled } terminalState)
+        {
+            return ItemFromState(item, terminalState);
+        }
+        else if (state is { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= MaxItemAttempts } failedState)
+        {
+            return ItemFromState(item, failedState);
+        }
+
+        var attemptCount = state?.AttemptCount ?? 0;
+        while (true)
+        {
+            await WriteItemStateAsync(
+                endpointJobsFolder,
+                request,
+                item,
+                EndpointWorkItemStatus.StagingPayload,
+                attemptCount,
+                cancellationToken,
+                sourceProofPath: proofPath);
+
+            var result = await ProcessSourceTransferItemAsync(
+                endpointJobsFolder,
+                request,
+                item,
+                completedBatchItems,
+                pathPolicy,
+                cancellationToken);
+
+            if (result.Status == EndpointOperationStatus.Succeeded)
+            {
+                var proof = SourceProofFromResult(request, item, result);
+                await _artifacts.WriteSourceProofAsync(proof, proofPath, cancellationToken);
+                await WriteItemStateAsync(
+                    endpointJobsFolder,
+                    request,
+                    item,
+                    EndpointWorkItemStatus.Succeeded,
+                    attemptCount,
+                    cancellationToken,
+                    sourceProofPath: proofPath,
+                    result: result);
+                return result;
+            }
+
+            if (result.Status == EndpointOperationStatus.Rejected)
+            {
+                await WriteItemStateAsync(
+                    endpointJobsFolder,
+                    request,
+                    item,
+                    EndpointWorkItemStatus.Rejected,
+                    attemptCount,
+                    cancellationToken,
+                    sourceProofPath: proofPath,
+                    result: result);
+                return result;
+            }
+
+            if (result.Status == EndpointOperationStatus.Cancelled)
+            {
+                await WriteItemStateAsync(
+                    endpointJobsFolder,
+                    request,
+                    item,
+                    EndpointWorkItemStatus.Cancelled,
+                    attemptCount,
+                    cancellationToken,
+                    sourceProofPath: proofPath,
+                    result: result);
+                return result;
+            }
+
+            attemptCount++;
+            var exhausted = attemptCount >= MaxItemAttempts;
+            await WriteItemStateAsync(
+                endpointJobsFolder,
+                request,
+                item,
+                exhausted ? EndpointWorkItemStatus.Failed : EndpointWorkItemStatus.Queued,
+                attemptCount,
+                cancellationToken,
+                sourceProofPath: proofPath,
+                result: result);
+
+            if (exhausted)
+                return result;
+        }
     }
 
     private async Task<EndpointWorkResultItem> ProcessSourceTransferItemAsync(
@@ -832,6 +979,145 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     copy.SizeBytes);
             },
             cancellationToken);
+    }
+
+    private async Task<EndpointWorkResultItem?> ProcessDestinationVerifyFinalizeItemWithStateAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        EndpointWorkItem item,
+        IReadOnlyList<EndpointWorkResultItem> completedBatchItems,
+        IPathAllowlist pathPolicy,
+        CancellationToken cancellationToken)
+    {
+        var statePath = ItemStatePath(endpointJobsFolder, request, item);
+        var state = await _artifacts.TryReadItemStateAsync(statePath, cancellationToken);
+        if (state is { Status: EndpointWorkItemStatus.Succeeded } succeededState)
+            return ItemFromState(item, succeededState);
+        if (state is { Status: EndpointWorkItemStatus.Rejected or EndpointWorkItemStatus.Cancelled } terminalState)
+            return ItemFromState(item, terminalState);
+        if (state is { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= MaxItemAttempts } failedState)
+            return ItemFromState(item, failedState);
+
+        if (!string.IsNullOrWhiteSpace(item.SourceProofPath))
+        {
+            var proof = await _artifacts.TryReadSourceProofAsync(item.SourceProofPath!, cancellationToken);
+            if (proof is null)
+            {
+                await WriteItemStateAsync(
+                    endpointJobsFolder,
+                    request,
+                    item,
+                    EndpointWorkItemStatus.WaitingForSourceProof,
+                    state?.AttemptCount ?? 0,
+                    cancellationToken,
+                    sourceProofPath: item.SourceProofPath);
+                return null;
+            }
+
+            if (!SourceProofMatches(request, item, proof))
+            {
+                var rejected = RejectedItem(
+                    item,
+                    "Source proof did not match destination work item.",
+                    EndpointFailureKind.InvalidOrUntrustedResponse);
+                await WriteItemStateAsync(
+                    endpointJobsFolder,
+                    request,
+                    item,
+                    EndpointWorkItemStatus.Rejected,
+                    state?.AttemptCount ?? 0,
+                    cancellationToken,
+                    sourceProofPath: item.SourceProofPath,
+                    result: rejected);
+                return rejected;
+            }
+
+            item = item with
+            {
+                ExpectedSizeBytes = proof.FinalSizeBytes,
+                ExpectedChecksum = proof.Checksum,
+                ExpectedChecksumAlgorithm = proof.ChecksumAlgorithm,
+                FinalizationMode = proof.FinalizationMode
+            };
+        }
+
+        var attemptCount = state?.AttemptCount ?? 0;
+        while (true)
+        {
+            await WriteItemStateAsync(
+                endpointJobsFolder,
+                request,
+                item,
+                EndpointWorkItemStatus.DestinationVerifying,
+                attemptCount,
+                cancellationToken,
+                sourceProofPath: item.SourceProofPath);
+
+            var result = await ProcessDestinationVerifyFinalizeItemAsync(
+                endpointJobsFolder,
+                request,
+                item,
+                completedBatchItems,
+                pathPolicy,
+                cancellationToken);
+
+            if (result.Status == EndpointOperationStatus.Succeeded)
+            {
+                await WriteItemStateAsync(
+                    endpointJobsFolder,
+                    request,
+                    item,
+                    EndpointWorkItemStatus.Succeeded,
+                    attemptCount,
+                    cancellationToken,
+                    sourceProofPath: item.SourceProofPath,
+                    result: result);
+                return result;
+            }
+
+            if (result.Status == EndpointOperationStatus.Rejected)
+            {
+                await WriteItemStateAsync(
+                    endpointJobsFolder,
+                    request,
+                    item,
+                    EndpointWorkItemStatus.Rejected,
+                    attemptCount,
+                    cancellationToken,
+                    sourceProofPath: item.SourceProofPath,
+                    result: result);
+                return result;
+            }
+
+            if (result.Status == EndpointOperationStatus.Cancelled)
+            {
+                await WriteItemStateAsync(
+                    endpointJobsFolder,
+                    request,
+                    item,
+                    EndpointWorkItemStatus.Cancelled,
+                    attemptCount,
+                    cancellationToken,
+                    sourceProofPath: item.SourceProofPath,
+                    result: result);
+                return result;
+            }
+
+            attemptCount++;
+            var exhausted = attemptCount >= MaxItemAttempts;
+            await WriteItemStateAsync(
+                endpointJobsFolder,
+                request,
+                item,
+                exhausted ? EndpointWorkItemStatus.Failed : EndpointWorkItemStatus.Queued,
+                attemptCount,
+                cancellationToken,
+                sourceProofPath: item.SourceProofPath,
+                result: result);
+
+            if (exhausted)
+                return result;
+        }
     }
 
     private async Task<EndpointWorkResultItem> ProcessDestinationVerifyFinalizeItemAsync(
@@ -969,9 +1255,12 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         var status = AggregateBatchStatus(items);
         var failed = status is EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected;
         var firstProblem = items.FirstOrDefault(item => item.Status != EndpointOperationStatus.Succeeded);
+        var problemCount = items.Count(item => item.Status != EndpointOperationStatus.Succeeded);
         var message = firstProblem is null
             ? successMessage
-            : $"{items.Count(item => item.Status != EndpointOperationStatus.Succeeded)} batch item(s) did not complete successfully.";
+            : problemCount == 1 && !string.IsNullOrWhiteSpace(firstProblem.Message)
+                ? firstProblem.Message!
+                : $"{problemCount} batch item(s) did not complete successfully.";
 
         var path = failed
             ? EndpointJobLayout.FailedEndpointWorkFailurePath(endpointJobsFolder, request.OperationId.Value)
@@ -1077,6 +1366,155 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             ChecksumAlgorithm = item.ExpectedChecksumAlgorithm
         };
 
+    private async Task WriteItemStateAsync(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        EndpointWorkItem item,
+        EndpointWorkItemStatus status,
+        int attemptCount,
+        CancellationToken cancellationToken,
+        string? sourceProofPath = null,
+        EndpointWorkResultItem? result = null)
+    {
+        var expectedChecksum = result?.ExpectedChecksum ?? item.ExpectedChecksum;
+        var actualChecksum = result?.ActualChecksum;
+        var checksumAlgorithm = string.IsNullOrWhiteSpace(expectedChecksum) &&
+                                string.IsNullOrWhiteSpace(actualChecksum)
+            ? null
+            : result?.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm;
+        var state = new EndpointWorkItemState
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.EndpointId,
+            RunId = request.RunId!,
+            ActionId = item.ActionId,
+            RelativePath = item.RelativePath,
+            SourceSide = item.SourceSide!.Value,
+            DestinationSide = item.DestinationSide!.Value,
+            Status = status,
+            AttemptCount = attemptCount,
+            LastFailureKind = result?.Status is EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected
+                ? result.FailureKind
+                : null,
+            LastFailureMessage = result?.Status is EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected
+                ? result.Message
+                : null,
+            SourceProofPath = sourceProofPath,
+            StagedPayloadPath = result?.StagedPayloadPath ?? item.StagedPayloadPath,
+            FinalDestinationPath = result?.DestinationPath ?? item.DestinationPath,
+            ExpectedChecksum = expectedChecksum,
+            ActualChecksum = actualChecksum,
+            ChecksumAlgorithm = checksumAlgorithm,
+            FinalSizeBytes = result?.FinalSizeBytes,
+            UpdatedAt = _clock.UtcNow
+        };
+        await _artifacts.WriteItemStateAsync(state, ItemStatePath(endpointJobsFolder, request, item), cancellationToken);
+    }
+
+    private static EndpointWorkResultItem ItemFromState(EndpointWorkItem item, EndpointWorkItemState state) =>
+        new()
+        {
+            ActionId = item.ActionId,
+            RelativePath = item.RelativePath,
+            Status = state.Status switch
+            {
+                EndpointWorkItemStatus.Succeeded => EndpointOperationStatus.Succeeded,
+                EndpointWorkItemStatus.Rejected => EndpointOperationStatus.Rejected,
+                EndpointWorkItemStatus.Cancelled => EndpointOperationStatus.Cancelled,
+                _ => EndpointOperationStatus.Failed
+            },
+            FailureKind = state.LastFailureKind,
+            Message = state.LastFailureMessage ?? state.Status switch
+            {
+                EndpointWorkItemStatus.Succeeded => "Endpoint item already completed.",
+                EndpointWorkItemStatus.Rejected => "Endpoint item was previously rejected.",
+                EndpointWorkItemStatus.Cancelled => "Endpoint item was previously cancelled.",
+                _ => "Endpoint item previously exhausted retry attempts."
+            },
+            StagedPayloadPath = state.StagedPayloadPath ?? item.StagedPayloadPath,
+            DestinationPath = state.FinalDestinationPath ?? item.DestinationPath,
+            ExpectedChecksum = state.ExpectedChecksum ?? item.ExpectedChecksum,
+            ActualChecksum = state.ActualChecksum,
+            ChecksumAlgorithm = state.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm,
+            FinalSizeBytes = state.FinalSizeBytes
+        };
+
+    private EndpointSourceProof SourceProofFromResult(
+        EndpointWorkRequest request,
+        EndpointWorkItem item,
+        EndpointWorkResultItem result)
+    {
+        var checksum = result.ActualChecksum ?? result.ExpectedChecksum ?? item.ExpectedChecksum;
+        if (string.IsNullOrWhiteSpace(checksum))
+            throw new InvalidOperationException("Source proof cannot be written without a checksum.");
+
+        return new EndpointSourceProof
+        {
+            OperationId = request.OperationId,
+            RunId = request.RunId!,
+            ActionId = item.ActionId,
+            RelativePath = item.RelativePath,
+            SourceSide = item.SourceSide!.Value,
+            DestinationSide = item.DestinationSide!.Value,
+            SourceEndpointId = request.SourceEndpointId!,
+            DestinationEndpointId = request.DestinationEndpointId!,
+            StagedPayloadPath = item.StagedPayloadPath!,
+            FinalDestinationPath = item.DestinationPath!,
+            FinalSizeBytes = result.FinalSizeBytes ?? item.ExpectedSizeBytes!.Value,
+            Checksum = checksum,
+            ChecksumAlgorithm = result.ChecksumAlgorithm ?? item.ExpectedChecksumAlgorithm,
+            ExpectedSourceSizeBytes = item.ExpectedSizeBytes!.Value,
+            ExpectedSourceLastModifiedUtc = item.ExpectedLastModifiedUtc!.Value,
+            FinalizationMode = item.FinalizationMode!.Value,
+            CreatedAt = _clock.UtcNow
+        }.Validate();
+    }
+
+    private static EndpointWorkResultItem SucceededItemFromProof(
+        EndpointWorkItem item,
+        EndpointSourceProof proof,
+        string message) =>
+        SucceededItem(
+            item,
+            message,
+            proof.Checksum,
+            proof.Checksum,
+            proof.ChecksumAlgorithm,
+            proof.FinalSizeBytes);
+
+    private static bool SourceProofMatches(
+        EndpointWorkRequest request,
+        EndpointWorkItem item,
+        EndpointSourceProof proof) =>
+        proof.ActionId == item.ActionId &&
+        string.Equals(proof.RunId, request.RunId, StringComparison.Ordinal) &&
+        string.Equals(proof.RelativePath, item.RelativePath, StringComparison.Ordinal) &&
+        proof.SourceSide == item.SourceSide &&
+        proof.DestinationSide == item.DestinationSide &&
+        Equals(proof.SourceEndpointId, request.SourceEndpointId) &&
+        Equals(proof.DestinationEndpointId, request.DestinationEndpointId) &&
+        string.Equals(proof.StagedPayloadPath, item.StagedPayloadPath, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(proof.FinalDestinationPath, item.DestinationPath, StringComparison.OrdinalIgnoreCase) &&
+        proof.FinalSizeBytes == item.ExpectedSizeBytes &&
+        (string.IsNullOrWhiteSpace(item.ExpectedChecksum) ||
+         string.Equals(proof.Checksum, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase)) &&
+        string.Equals(proof.ChecksumAlgorithm, item.ExpectedChecksumAlgorithm, StringComparison.OrdinalIgnoreCase) &&
+        proof.ExpectedSourceSizeBytes == item.ExpectedSizeBytes &&
+        proof.ExpectedSourceLastModifiedUtc == item.ExpectedLastModifiedUtc &&
+        proof.FinalizationMode == item.FinalizationMode;
+
+    private static string ItemStatePath(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        EndpointWorkItem item) =>
+        EndpointJobLayout.EndpointWorkItemStatePath(endpointJobsFolder, request.OperationId.Value, item.ActionId);
+
+    private static string SourceProofPath(
+        string endpointJobsFolder,
+        EndpointWorkRequest request,
+        EndpointWorkItem item) =>
+        EndpointJobLayout.EndpointSourceProofPath(endpointJobsFolder, request.OperationId.Value, item.ActionId);
+
     private static void AddCancelledItemsForRemaining(
         IReadOnlyList<EndpointWorkItem> allItems,
         List<EndpointWorkResultItem> completedItems,
@@ -1096,6 +1534,10 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             ExpectedChecksum = item.ExpectedChecksum,
             ExpectedChecksumAlgorithm = item.ExpectedChecksumAlgorithm,
             FinalizationMode = item.FinalizationMode,
+            SourceEndpointId = request.SourceEndpointId,
+            DestinationEndpointId = request.DestinationEndpointId,
+            SourceSide = item.SourceSide,
+            DestinationSide = item.DestinationSide,
             ExpectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
             ExpectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc
         };
@@ -1447,6 +1889,21 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         _fs.EnsureDirectoryFor(workingPath);
         _fs.Move(requestPath, workingPath, overwrite: true);
         return workingPath;
+    }
+
+    private void ReleaseRequestToIncoming(
+        string endpointJobsFolder,
+        string workingPath,
+        EndpointOperationId operationId)
+    {
+        if (!_fs.FileExists(workingPath))
+            return;
+
+        var incomingPath = Path.Combine(
+            EndpointJobLayout.Incoming(endpointJobsFolder),
+            EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value));
+        _fs.EnsureDirectoryFor(incomingPath);
+        _fs.Move(workingPath, incomingPath, overwrite: true);
     }
 
     private void MoveRequestToTerminalFolder(

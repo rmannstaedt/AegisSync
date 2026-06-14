@@ -23,6 +23,18 @@ public static class EndpointJobLayout
     public static string EndpointWorkActivityFileName(string operationId) =>
         $"{EnsureSafeSegment(operationId)}.endpoint-activity.jsonl";
 
+    public static string EndpointWorkItemStateFileName(string operationId, string actionId) =>
+        $"{EnsureSafeSegment(operationId)}.{EnsureSafeSegment(actionId)}.endpoint-item-state.json";
+
+    public static string EndpointSourceProofFileName(string operationId, string actionId) =>
+        $"{EnsureSafeSegment(operationId)}.{EnsureSafeSegment(actionId)}.endpoint-source-proof.json";
+
+    public static string EndpointWorkItemStatePath(string jobsRoot, string operationId, string actionId) =>
+        Path.Combine(Working(jobsRoot), EndpointWorkItemStateFileName(operationId, actionId));
+
+    public static string EndpointSourceProofPath(string jobsRoot, string operationId, string actionId) =>
+        Path.Combine(Working(jobsRoot), EndpointSourceProofFileName(operationId, actionId));
+
     public static string CompletedEndpointWorkResultPath(string jobsRoot, string operationId) =>
         Path.Combine(jobsRoot, CompletedDir, EnsureSafeSegment(operationId), "result.json");
 

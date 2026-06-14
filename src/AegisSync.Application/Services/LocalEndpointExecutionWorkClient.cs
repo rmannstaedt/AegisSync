@@ -279,6 +279,21 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
         CancellationToken cancellationToken = default) =>
         SubmitDestinationVerifyFinalizeBatchCoreAsync(request, cancellationToken);
 
+    public string GetSourceProofPath(
+        EndpointIdentity sourceEndpointId,
+        EndpointOperationId sourceOperationId,
+        string actionId)
+    {
+        ArgumentNullException.ThrowIfNull(sourceEndpointId);
+        ArgumentNullException.ThrowIfNull(sourceOperationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(actionId);
+
+        return EndpointJobLayout.EndpointSourceProofPath(
+            Path.Combine("local-endpoint-jobs", sourceEndpointId.Value),
+            sourceOperationId.Value,
+            actionId);
+    }
+
     public Task<EndpointExecutionStatusSnapshot?> GetExecutionStatusAsync(
         EndpointOperationId operationId,
         CancellationToken cancellationToken = default)
@@ -361,6 +376,8 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
                     request.RunId,
                     item.ActionId,
                     item.RelativePath,
+                    item.SourceSide,
+                    item.DestinationSide,
                     item.SourcePath,
                     item.DestinationStagedPayloadPath,
                     item.FinalDestinationPath,
@@ -407,6 +424,8 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
                     request.RunId,
                     item.ActionId,
                     item.RelativePath,
+                    item.SourceSide,
+                    item.DestinationSide,
                     item.StagedPayloadPath,
                     item.FinalDestinationPath,
                     item.ExpectedSizeBytes,

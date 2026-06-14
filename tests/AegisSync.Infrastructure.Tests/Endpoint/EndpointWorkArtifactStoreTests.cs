@@ -47,6 +47,32 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task SourceTransferBatch_RoundTripsRowLocalDirection()
+    {
+        var trust = new HmacEndpointWorkTrustService("orchestrator", "firebird", "k1", "shared-test-secret");
+        var request = trust.Sign(SampleSourceTransferBatchRequest() with
+        {
+            Items =
+            [
+                SampleSourceTransferBatchRequest().Items![0] with
+                {
+                    SourceSide = EndpointSide.Right,
+                    DestinationSide = EndpointSide.Left
+                }
+            ]
+        });
+        var path = Path.Combine(_dir.Root, EndpointJobLayout.EndpointWorkRequestFileName(request.OperationId.Value));
+
+        await _store.WriteRequestAsync(request, path);
+        var read = await _store.ReadRequestAsync(path);
+
+        var item = Assert.Single(read.Items!);
+        Assert.Equal(EndpointSide.Right, item.SourceSide);
+        Assert.Equal(EndpointSide.Left, item.DestinationSide);
+        Assert.True(trust.Validate(read).IsAuthorized);
+    }
+
+    [Fact]
     public async Task ProgressAndResult_RoundTrip()
     {
         var progress = new EndpointWorkProgress
@@ -111,6 +137,112 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Assert.Equal("expected-hash", readResult.ExpectedChecksum);
         Assert.Equal("actual-hash", readResult.ActualChecksum);
         Assert.Equal("SHA-256", readResult.ChecksumAlgorithm);
+    }
+
+    [Fact]
+    public async Task ItemState_RoundTripsAndEnumeratesFromWorkingDirectory()
+    {
+        var working = EndpointJobLayout.Working(_dir.Root);
+        var firstPath = EndpointJobLayout.EndpointWorkItemStatePath(_dir.Root, "op-source", "act-0001");
+        var secondPath = EndpointJobLayout.EndpointWorkItemStatePath(_dir.Root, "op-source", "act-0002");
+        var first = ItemState("act-0001") with
+        {
+            Status = EndpointWorkItemStatus.PayloadStaged,
+            SourceProofPath = EndpointJobLayout.EndpointSourceProofPath(_dir.Root, "op-source", "act-0001"),
+            StagedPayloadPath = @"H:\.AegisSyncStaging\a.bin",
+            FinalDestinationPath = @"H:\Right\a.bin",
+            ExpectedChecksum = "abc",
+            ActualChecksum = "abc",
+            ChecksumAlgorithm = "SHA-256",
+            FinalSizeBytes = 12
+        };
+        var second = ItemState("act-0002") with
+        {
+            Status = EndpointWorkItemStatus.Failed,
+            AttemptCount = 3,
+            LastFailureKind = EndpointFailureKind.EndpointReturnedError,
+            LastFailureMessage = "Copy failed."
+        };
+
+        Assert.Null(await _store.TryReadItemStateAsync(firstPath));
+        Assert.Empty(await _store.ReadItemStatesAsync(working));
+
+        await _store.WriteItemStateAsync(first, firstPath);
+        await _store.WriteItemStateAsync(second, secondPath);
+        await _store.WriteItemStateAsync(first with
+        {
+            Status = EndpointWorkItemStatus.StagingPayload,
+            AttemptCount = 1,
+            UpdatedAt = Now.AddSeconds(1)
+        }, firstPath);
+
+        var read = await _store.TryReadItemStateAsync(firstPath);
+        var all = await _store.ReadItemStatesAsync(working);
+
+        Assert.NotNull(read);
+        Assert.Equal(EndpointWorkItemStatus.StagingPayload, read.Status);
+        Assert.Equal(1, read.AttemptCount);
+        Assert.Equal(EndpointSide.Left, read.SourceSide);
+        Assert.Equal(EndpointSide.Right, read.DestinationSide);
+        Assert.Equal("abc", read.ActualChecksum);
+        Assert.False(File.Exists(firstPath + ".tmp"));
+        Assert.Equal(["act-0001", "act-0002"], all.Select(state => state.ActionId).ToArray());
+        Assert.Equal(3, all.Single(state => state.ActionId == "act-0002").AttemptCount);
+    }
+
+    [Fact]
+    public async Task SourceProof_RoundTripsWithRowLocalDirection()
+    {
+        var path = EndpointJobLayout.EndpointSourceProofPath(_dir.Root, "op-source", "act-0001");
+        var proof = SourceProof() with
+        {
+            SourceSide = EndpointSide.Right,
+            DestinationSide = EndpointSide.Left
+        };
+
+        Assert.Null(await _store.TryReadSourceProofAsync(path));
+
+        await _store.WriteSourceProofAsync(proof, path);
+        var read = await _store.TryReadSourceProofAsync(path);
+
+        Assert.NotNull(read);
+        Assert.Equal(EndpointSide.Right, read.SourceSide);
+        Assert.Equal(EndpointSide.Left, read.DestinationSide);
+        Assert.Equal("firebird", read.SourceEndpointId.Value);
+        Assert.Equal("aegis", read.DestinationEndpointId.Value);
+        Assert.Equal("abc123", read.Checksum);
+        Assert.False(File.Exists(path + ".tmp"));
+    }
+
+    [Fact]
+    public async Task SourceProof_InvalidArtifact_ThrowsInsteadOfReturningNull()
+    {
+        var path = EndpointJobLayout.EndpointSourceProofPath(_dir.Root, "op-source", "act-0001");
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        await File.WriteAllTextAsync(path, """
+            {
+              "schemaVersion": "1",
+              "operationId": "op-source",
+              "runId": "run-1",
+              "actionId": "act-0001",
+              "relativePath": "photos/a.jpg",
+              "sourceSide": "Left",
+              "destinationSide": "Left",
+              "sourceEndpointId": "firebird",
+              "destinationEndpointId": "aegis",
+              "stagedPayloadPath": "H:\\.AegisSyncStaging\\incoming\\a.jpg",
+              "finalDestinationPath": "H:\\Photos\\a.jpg",
+              "finalSizeBytes": 100,
+              "checksum": "abc123",
+              "checksumAlgorithm": "SHA-256",
+              "expectedSourceSizeBytes": 100,
+              "expectedSourceLastModifiedUtc": "2026-06-04T13:29:00+00:00",
+              "finalizationMode": "CreateNew",
+              "createdAt": "2026-06-04T13:30:00+00:00"
+            }
+            """);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => _store.TryReadSourceProofAsync(path));
     }
 
     [Fact]
@@ -241,12 +373,53 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
         EndpointId = EndpointIdentity.Parse("firebird"),
         OperationKind = EndpointOperationKind.SourceTransfer,
+        RunId = "run-1",
+        SourceEndpointId = EndpointIdentity.Parse("firebird"),
+        DestinationEndpointId = EndpointIdentity.Parse("aegis"),
+        SourceSide = EndpointSide.Left,
+        DestinationSide = EndpointSide.Right,
         SourcePath = @"C:\Source\file.bin",
+        DestinationPath = @"D:\Target\file.bin",
         StagedPayloadPath = @"D:\.aegissync-staging\file.bin",
         ExpectedSizeBytes = 12,
         ExpectedLastModifiedUtc = Now,
         ExpectedChecksum = "abc",
         RequestedAt = Now
+    };
+
+    private static EndpointWorkItemState ItemState(string actionId) => new()
+    {
+        OperationId = EndpointOperationId.Parse("op-source"),
+        EndpointId = EndpointIdentity.Parse("firebird"),
+        RunId = "run-1",
+        ActionId = actionId,
+        RelativePath = $"{actionId}.bin",
+        SourceSide = EndpointSide.Left,
+        DestinationSide = EndpointSide.Right,
+        Status = EndpointWorkItemStatus.Queued,
+        AttemptCount = 0,
+        UpdatedAt = Now
+    };
+
+    private static EndpointSourceProof SourceProof() => new()
+    {
+        OperationId = EndpointOperationId.Parse("op-source"),
+        RunId = "run-1",
+        ActionId = "act-0001",
+        RelativePath = "photos/a.jpg",
+        SourceSide = EndpointSide.Left,
+        DestinationSide = EndpointSide.Right,
+        SourceEndpointId = EndpointIdentity.Parse("firebird"),
+        DestinationEndpointId = EndpointIdentity.Parse("aegis"),
+        StagedPayloadPath = @"H:\.AegisSyncStaging\incoming\a.jpg",
+        FinalDestinationPath = @"H:\Photos\a.jpg",
+        FinalSizeBytes = 100,
+        Checksum = "abc123",
+        ChecksumAlgorithm = "SHA-256",
+        ExpectedSourceSizeBytes = 100,
+        ExpectedSourceLastModifiedUtc = Now.AddMinutes(-1),
+        FinalizationMode = FinalizationMode.CreateNew,
+        CreatedAt = Now
     };
 
     private static EndpointWorkRequest SampleDestinationVerifyFinalizeRequest() => new()
@@ -255,6 +428,11 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
         EndpointId = EndpointIdentity.Parse("firebird"),
         OperationKind = EndpointOperationKind.DestinationVerifyFinalize,
+        RunId = "run-1",
+        SourceEndpointId = EndpointIdentity.Parse("aegis"),
+        DestinationEndpointId = EndpointIdentity.Parse("firebird"),
+        SourceSide = EndpointSide.Left,
+        DestinationSide = EndpointSide.Right,
         DestinationPath = @"D:\Target\file.bin",
         StagedPayloadPath = @"D:\.aegissync-staging\file.bin",
         ExpectedSizeBytes = 12,
@@ -272,6 +450,9 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
         EndpointId = EndpointIdentity.Parse("firebird"),
         OperationKind = EndpointOperationKind.SourceTransferBatch,
+        RunId = "run-1",
+        SourceEndpointId = EndpointIdentity.Parse("firebird"),
+        DestinationEndpointId = EndpointIdentity.Parse("aegis"),
         RequestedAt = Now,
         Items =
         [
@@ -279,6 +460,8 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
             {
                 ActionId = "act-0001",
                 RelativePath = "file.bin",
+                SourceSide = EndpointSide.Left,
+                DestinationSide = EndpointSide.Right,
                 SourcePath = @"C:\Source\file.bin",
                 DestinationPath = @"D:\Target\file.bin",
                 StagedPayloadPath = @"D:\.aegissync-staging\file.bin",

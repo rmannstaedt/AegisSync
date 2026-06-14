@@ -53,6 +53,25 @@ public sealed class EndpointExecutionContractTests
     }
 
     [Fact]
+    public void SourcePushRequest_AllowsRowLocalRightToLeftDirectionAndRejectsSameSide()
+    {
+        var rightToLeft = (SourcePushRequest() with
+        {
+            SourceSide = EndpointSide.Right,
+            DestinationSide = EndpointSide.Left
+        }).Validate();
+
+        Assert.Equal(EndpointSide.Right, rightToLeft.SourceSide);
+        Assert.Equal(EndpointSide.Left, rightToLeft.DestinationSide);
+
+        Assert.Throws<ArgumentException>((Action)(() => (SourcePushRequest() with
+        {
+            SourceSide = EndpointSide.Left,
+            DestinationSide = EndpointSide.Left
+        }).Validate()));
+    }
+
+    [Fact]
     public void DestinationVerifyFinalizeRequest_RequiresChecksumAndFinalizationFields()
     {
         var request = DestinationRequest().Validate();
@@ -65,6 +84,40 @@ public sealed class EndpointExecutionContractTests
 
         var invalid = request with { ExpectedChecksum = "" };
         Assert.Throws<ArgumentException>((Action)(() => invalid.Validate()));
+    }
+
+    [Fact]
+    public void DestinationVerifyFinalizeItem_CarriesSourceProofLocator()
+    {
+        var item = DestinationItem().Validate();
+
+        Assert.Equal(@"H:\EndpointJobs\working\exec-1-source.act-0001.endpoint-source-proof.json", item.SourceProofPath);
+        Assert.Null((item with { ExpectedChecksum = null }).Validate().ExpectedChecksum);
+
+        Assert.Throws<ArgumentException>((Action)(() => (item with
+        {
+            SourceProofPath = ""
+        }).Validate()));
+
+        Assert.Throws<ArgumentException>((Action)(() => (item with
+        {
+            ExpectedChecksum = null,
+            SourceProofPath = null
+        }).Validate()));
+    }
+
+    [Fact]
+    public void EndpointJobLayout_ComputesDurableItemStateAndSourceProofPaths()
+    {
+        Assert.Equal(
+            @"H:\EndpointJobs\working\op-1.act-0001.endpoint-item-state.json",
+            EndpointJobLayout.EndpointWorkItemStatePath(@"H:\EndpointJobs", "op-1", "act-0001"));
+        Assert.Equal(
+            @"H:\EndpointJobs\working\op-1.act-0001.endpoint-source-proof.json",
+            EndpointJobLayout.EndpointSourceProofPath(@"H:\EndpointJobs", "op-1", "act-0001"));
+
+        Assert.Throws<InvalidDataException>((Action)(() =>
+            EndpointJobLayout.EndpointSourceProofPath(@"H:\EndpointJobs", "op-1", @"bad\segment")));
     }
 
     [Fact]
@@ -116,6 +169,7 @@ public sealed class EndpointExecutionContractTests
         [
             "CancelExecutionAsync",
             "GetExecutionStatusAsync",
+            "GetSourceProofPath",
             "SubmitDestinationVerifyFinalizeAsync",
             "SubmitDestinationVerifyFinalizeBatchAsync",
             "SubmitSourcePushAsync",
@@ -153,6 +207,8 @@ public sealed class EndpointExecutionContractTests
         RunId: "run-1",
         ActionId: "act-0001",
         RelativePath: RelativeFilePath.Parse("photos/a.jpg"),
+        SourceSide: EndpointSide.Left,
+        DestinationSide: EndpointSide.Right,
         SourcePath: @"D:\Photos\a.jpg",
         DestinationStagedPayloadPath: @"H:\.AegisSyncStaging\incoming\payload.aegissync-part",
         FinalDestinationPath: @"H:\Photos\a.jpg",
@@ -174,6 +230,8 @@ public sealed class EndpointExecutionContractTests
         RunId: "run-1",
         ActionId: "act-0001",
         RelativePath: RelativeFilePath.Parse("photos/a.jpg"),
+        SourceSide: EndpointSide.Left,
+        DestinationSide: EndpointSide.Right,
         StagedPayloadPath: @"H:\.AegisSyncStaging\incoming\payload.aegissync-part",
         FinalDestinationPath: @"H:\Photos\a.jpg",
         ExpectedSizeBytes: 100,
@@ -181,6 +239,20 @@ public sealed class EndpointExecutionContractTests
         ExpectedChecksumAlgorithm: "SHA-256",
         FinalizationMode: FinalizationMode.CreateNew,
         ExpectedLastModifiedUtc: PlannedAt);
+
+    private static EndpointDestinationVerifyFinalizeItem DestinationItem() => new(
+        ActionId: "act-0001",
+        RelativePath: RelativeFilePath.Parse("photos/a.jpg"),
+        SourceSide: EndpointSide.Left,
+        DestinationSide: EndpointSide.Right,
+        StagedPayloadPath: @"H:\.AegisSyncStaging\incoming\payload.aegissync-part",
+        FinalDestinationPath: @"H:\Photos\a.jpg",
+        ExpectedSizeBytes: 100,
+        ExpectedChecksum: "abc123",
+        ExpectedChecksumAlgorithm: "SHA-256",
+        FinalizationMode: FinalizationMode.CreateNew,
+        ExpectedLastModifiedUtc: PlannedAt,
+        SourceProofPath: @"H:\EndpointJobs\working\exec-1-source.act-0001.endpoint-source-proof.json");
 
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {

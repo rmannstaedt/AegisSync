@@ -35,6 +35,11 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             OrchestratorId = _orchestratorId,
             EndpointId = request.SourceEndpointId,
             OperationKind = EndpointOperationKind.SourceTransfer,
+            RunId = request.RunId,
+            SourceEndpointId = request.SourceEndpointId,
+            DestinationEndpointId = request.DestinationEndpointId,
+            SourceSide = request.SourceSide,
+            DestinationSide = request.DestinationSide,
             SourcePath = request.SourcePath,
             DestinationPath = request.FinalDestinationPath,
             StagedPayloadPath = request.DestinationStagedPayloadPath,
@@ -86,11 +91,16 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             OrchestratorId = _orchestratorId,
             EndpointId = request.SourceEndpointId,
             OperationKind = EndpointOperationKind.SourceTransferBatch,
+            RunId = request.RunId,
+            SourceEndpointId = request.SourceEndpointId,
+            DestinationEndpointId = request.DestinationEndpointId,
             RequestedAt = submittedAt,
             Items = request.Items.Select(item => new EndpointWorkItem
             {
                 ActionId = item.ActionId,
                 RelativePath = item.RelativePath.Value,
+                SourceSide = item.SourceSide,
+                DestinationSide = item.DestinationSide,
                 SourcePath = item.SourcePath,
                 DestinationPath = item.FinalDestinationPath,
                 StagedPayloadPath = item.DestinationStagedPayloadPath,
@@ -138,6 +148,11 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             OrchestratorId = _orchestratorId,
             EndpointId = request.DestinationEndpointId,
             OperationKind = EndpointOperationKind.DestinationVerifyFinalize,
+            RunId = request.RunId,
+            SourceEndpointId = request.SourceEndpointId,
+            DestinationEndpointId = request.DestinationEndpointId,
+            SourceSide = request.SourceSide,
+            DestinationSide = request.DestinationSide,
             DestinationPath = request.FinalDestinationPath,
             StagedPayloadPath = request.StagedPayloadPath,
             ExpectedSizeBytes = request.ExpectedSizeBytes,
@@ -179,6 +194,21 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         CancellationToken cancellationToken = default) =>
         SubmitDestinationVerifyFinalizeBatchCoreAsync(request, cancellationToken);
 
+    public string GetSourceProofPath(
+        EndpointIdentity sourceEndpointId,
+        EndpointOperationId sourceOperationId,
+        string actionId)
+    {
+        ArgumentNullException.ThrowIfNull(sourceEndpointId);
+        ArgumentNullException.ThrowIfNull(sourceOperationId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(actionId);
+
+        return EndpointJobLayout.EndpointSourceProofPath(
+            _endpointJobRoots.GetRequired(sourceEndpointId),
+            sourceOperationId.Value,
+            actionId);
+    }
+
     private async Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchCoreAsync(
         EndpointDestinationVerifyFinalizeBatchRequest request,
         CancellationToken cancellationToken)
@@ -191,13 +221,19 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             OrchestratorId = _orchestratorId,
             EndpointId = request.DestinationEndpointId,
             OperationKind = EndpointOperationKind.DestinationVerifyFinalizeBatch,
+            RunId = request.RunId,
+            SourceEndpointId = request.SourceEndpointId,
+            DestinationEndpointId = request.DestinationEndpointId,
             RequestedAt = submittedAt,
             Items = request.Items.Select(item => new EndpointWorkItem
             {
                 ActionId = item.ActionId,
                 RelativePath = item.RelativePath.Value,
+                SourceSide = item.SourceSide,
+                DestinationSide = item.DestinationSide,
                 DestinationPath = item.FinalDestinationPath,
                 StagedPayloadPath = item.StagedPayloadPath,
+                SourceProofPath = item.SourceProofPath,
                 ExpectedSizeBytes = item.ExpectedSizeBytes,
                 ExpectedLastModifiedUtc = item.ExpectedLastModifiedUtc,
                 ExpectedChecksum = item.ExpectedChecksum,

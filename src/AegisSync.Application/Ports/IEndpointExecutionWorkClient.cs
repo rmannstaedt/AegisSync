@@ -18,6 +18,11 @@ public interface IEndpointExecutionWorkClient
         EndpointDestinationVerifyFinalizeBatchRequest request,
         CancellationToken cancellationToken = default);
 
+    string GetSourceProofPath(
+        EndpointIdentity sourceEndpointId,
+        EndpointOperationId sourceOperationId,
+        string actionId);
+
     Task<EndpointExecutionStatusSnapshot?> GetExecutionStatusAsync(
         EndpointOperationId operationId,
         CancellationToken cancellationToken = default);

@@ -31,53 +31,175 @@ public sealed class EndpointWorkRecoveryService
             cancellationToken.ThrowIfCancellationRequested();
 
             var operationId = OperationIdFromRequestPath(requestPath);
-            var message = "Endpoint restarted with a claimed endpoint-work request; request failed closed for operator inspection.";
+            if (MoveRequestWithTerminalResultIfPresent(endpointJobsFolder, requestPath, operationId, items))
+                continue;
 
-            EndpointIdentity resultEndpointId = endpointId;
+            EndpointWorkRequest request;
             try
             {
-                var request = await _artifacts.ReadRequestAsync(requestPath, cancellationToken);
-                resultEndpointId = request.EndpointId;
+                request = (await _artifacts.ReadRequestAsync(requestPath, cancellationToken)).Validate();
             }
             catch (OperationCanceledException) { throw; }
-            catch
+            catch (Exception ex)
             {
-                message = "Endpoint restarted with malformed claimed endpoint-work request; request failed closed for operator inspection.";
+                await FailClaimedRequestAsync(
+                    endpointJobsFolder,
+                    requestPath,
+                    operationId,
+                    endpointId,
+                    "Endpoint restarted with malformed claimed endpoint-work request; request failed closed for operator inspection.",
+                    ex.Message,
+                    cancellationToken);
+                items.Add(new RecoveredEndpointWorkItem(
+                    operationId.Value,
+                    EndpointWorkRecoveryOutcome.FailedClaimedRequest,
+                    "Endpoint restarted with malformed claimed endpoint-work request; request failed closed for operator inspection."));
+                continue;
             }
 
-            await _artifacts.WriteResultAsync(new EndpointWorkResult
+            if (!string.Equals(request.OperationId.Value, operationId.Value, StringComparison.Ordinal) ||
+                !string.Equals(request.EndpointId.Value, endpointId.Value, StringComparison.Ordinal))
             {
-                OperationId = operationId,
-                EndpointId = resultEndpointId,
-                Status = EndpointOperationStatus.Failed,
-                CompletedAt = _clock.UtcNow,
-                FailureKind = EndpointFailureKind.ClaimedRequestRecovered,
-                Message = message
-            }, EndpointJobLayout.FailedEndpointWorkFailurePath(endpointJobsFolder, operationId.Value), cancellationToken);
+                var message = !string.Equals(request.OperationId.Value, operationId.Value, StringComparison.Ordinal)
+                    ? $"Claimed endpoint-work file name operation '{operationId.Value}' does not match request operation '{request.OperationId.Value}'."
+                    : $"Endpoint work request targets endpoint '{request.EndpointId.Value}', not local endpoint '{endpointId.Value}'.";
+                await FailClaimedRequestAsync(
+                    endpointJobsFolder,
+                    requestPath,
+                    operationId,
+                    endpointId,
+                    message,
+                    message,
+                    cancellationToken);
+                items.Add(new RecoveredEndpointWorkItem(
+                    operationId.Value,
+                    EndpointWorkRecoveryOutcome.FailedClaimedRequest,
+                    message));
+                continue;
+            }
 
-            MoveRequestToFailed(endpointJobsFolder, requestPath, operationId);
+            var recoverMessage = TryMoveRequestToIncoming(endpointJobsFolder, requestPath, operationId);
+            if (recoverMessage is not null)
+            {
+                await FailClaimedRequestAsync(
+                    endpointJobsFolder,
+                    requestPath,
+                    operationId,
+                    endpointId,
+                    recoverMessage,
+                    recoverMessage,
+                    cancellationToken);
+                items.Add(new RecoveredEndpointWorkItem(
+                    operationId.Value,
+                    EndpointWorkRecoveryOutcome.FailedClaimedRequest,
+                    recoverMessage));
+                continue;
+            }
+
             items.Add(new RecoveredEndpointWorkItem(
                 operationId.Value,
-                EndpointWorkRecoveryOutcome.FailedClaimedRequest,
-                message));
+                EndpointWorkRecoveryOutcome.RecoveredClaimedRequest,
+                "Endpoint restarted with valid claimed endpoint-work request; request recovered for normal processing."));
         }
 
         return new EndpointWorkRecoveryReport(items);
     }
 
-    private void MoveRequestToFailed(
+    private bool MoveRequestWithTerminalResultIfPresent(
+        string endpointJobsFolder,
+        string requestPath,
+        EndpointOperationId operationId,
+        List<RecoveredEndpointWorkItem> items)
+    {
+        if (_artifacts.ResultExists(EndpointJobLayout.CompletedEndpointWorkResultPath(endpointJobsFolder, operationId.Value)))
+        {
+            MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, operationId, failed: false);
+            items.Add(new RecoveredEndpointWorkItem(
+                operationId.Value,
+                EndpointWorkRecoveryOutcome.TerminalResultPreserved,
+                "Endpoint restarted with claimed endpoint-work request, but a completed result already exists."));
+            return true;
+        }
+
+        if (_artifacts.ResultExists(EndpointJobLayout.FailedEndpointWorkFailurePath(endpointJobsFolder, operationId.Value)))
+        {
+            MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, operationId, failed: true);
+            items.Add(new RecoveredEndpointWorkItem(
+                operationId.Value,
+                EndpointWorkRecoveryOutcome.TerminalResultPreserved,
+                "Endpoint restarted with claimed endpoint-work request, but a failed result already exists."));
+            return true;
+        }
+
+        return false;
+    }
+
+    private async Task FailClaimedRequestAsync(
+        string endpointJobsFolder,
+        string requestPath,
+        EndpointOperationId operationId,
+        EndpointIdentity endpointId,
+        string message,
+        string? detail,
+        CancellationToken cancellationToken)
+    {
+        await _artifacts.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = operationId,
+            EndpointId = endpointId,
+            Status = EndpointOperationStatus.Failed,
+            CompletedAt = _clock.UtcNow,
+            FailureKind = EndpointFailureKind.ClaimedRequestRecovered,
+            Message = string.IsNullOrWhiteSpace(detail) ? message : $"{message} {detail}"
+        }, EndpointJobLayout.FailedEndpointWorkFailurePath(endpointJobsFolder, operationId.Value), cancellationToken);
+
+        MoveRequestToTerminalFolder(endpointJobsFolder, requestPath, operationId, failed: true);
+    }
+
+    private string? TryMoveRequestToIncoming(
         string endpointJobsFolder,
         string requestPath,
         EndpointOperationId operationId)
     {
         if (!_fs.FileExists(requestPath))
+            return null;
+
+        var incomingPath = Path.Combine(
+            EndpointJobLayout.Incoming(endpointJobsFolder),
+            EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value));
+        if (_fs.FileExists(incomingPath))
+            return $"Endpoint restarted with duplicate incoming and claimed endpoint-work request for operation '{operationId.Value}'; claimed request failed closed for operator inspection.";
+
+        _fs.EnsureDirectoryFor(incomingPath);
+        try
+        {
+            _fs.Move(requestPath, incomingPath, overwrite: false);
+        }
+        catch (IOException ex)
+        {
+            return $"Endpoint could not recover claimed endpoint-work request for operation '{operationId.Value}': {ex.Message}";
+        }
+
+        return null;
+    }
+
+    private void MoveRequestToTerminalFolder(
+        string endpointJobsFolder,
+        string requestPath,
+        EndpointOperationId operationId,
+        bool failed)
+    {
+        if (!_fs.FileExists(requestPath))
             return;
 
-        var failedDir = Path.Combine(endpointJobsFolder, EndpointJobLayout.FailedDir, operationId.Value);
-        _fs.EnsureDirectory(failedDir);
+        var terminalDir = Path.Combine(
+            endpointJobsFolder,
+            failed ? EndpointJobLayout.FailedDir : EndpointJobLayout.CompletedDir,
+            operationId.Value);
+        _fs.EnsureDirectory(terminalDir);
         _fs.Move(
             requestPath,
-            Path.Combine(failedDir, EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value)),
+            Path.Combine(terminalDir, EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value)),
             overwrite: true);
     }
 
@@ -97,7 +219,9 @@ public sealed class EndpointWorkRecoveryService
 
 public enum EndpointWorkRecoveryOutcome
 {
-    FailedClaimedRequest
+    FailedClaimedRequest,
+    RecoveredClaimedRequest,
+    TerminalResultPreserved
 }
 
 public sealed record RecoveredEndpointWorkItem(

@@ -61,7 +61,7 @@ public sealed class EndpointWorkRunner
             try { outcome = await completed; }
             catch (OperationCanceledException) { return; }
 
-            if (outcome is null)
+            if (outcome is null || outcome.Status == EndpointOperationStatus.Running)
             {
                 try { await Task.Delay(_idlePollInterval, cancellationToken); }
                 catch (OperationCanceledException) { return; }

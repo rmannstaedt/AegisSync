@@ -327,7 +327,12 @@ public sealed class JobStoreIntegrationTests : IDisposable
             CreatedAt = new DateTimeOffset(2026, 6, 4, 12, 0, 0, TimeSpan.Zero),
             DestinationSpaceProofSatisfied = true,
             PlanSafetyProofSatisfied = true,
-            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind
+            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+            EndpointOperationIds =
+            [
+                "smoke-dispatch-proof-copy-batch-source",
+                "smoke-dispatch-proof-copy-batch-destination"
+            ]
         };
 
         await store.UpdateExecutionDispatchProofAsync(job, proof);
@@ -335,7 +340,13 @@ public sealed class JobStoreIntegrationTests : IDisposable
 
         var loaded = await store.LoadJobAsync("smoke-dispatch-proof");
         Assert.Equal(JobStatus.Running, loaded.Metadata.Status);
-        Assert.Equal(proof, loaded.Metadata.ExecutionDispatchProof);
+        Assert.NotNull(loaded.Metadata.ExecutionDispatchProof);
+        Assert.Equal(proof.ProofId, loaded.Metadata.ExecutionDispatchProof.ProofId);
+        Assert.Equal(proof.CreatedAt, loaded.Metadata.ExecutionDispatchProof.CreatedAt);
+        Assert.Equal(proof.DestinationSpaceProofSatisfied, loaded.Metadata.ExecutionDispatchProof.DestinationSpaceProofSatisfied);
+        Assert.Equal(proof.PlanSafetyProofSatisfied, loaded.Metadata.ExecutionDispatchProof.PlanSafetyProofSatisfied);
+        Assert.Equal(proof.ExecutorKind, loaded.Metadata.ExecutionDispatchProof.ExecutorKind);
+        Assert.Equal(proof.EndpointOperationIds, loaded.Metadata.ExecutionDispatchProof.EndpointOperationIds);
     }
 
     [Fact]

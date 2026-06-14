@@ -111,157 +111,67 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         }
 
         var sourceOperationId = OperationId(job.RunId, "copy-batch", "source");
+        var destinationOperationId = OperationId(job.RunId, "copy-batch", "destination");
+        var batchItems = actions.Select(action =>
+        {
+            var finalDestinationPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);
+            var stagedPayloadPath = Path.Combine(
+                DestinationVolumeStagingPaths.ResolveStagingRoot(finalDestinationPath, _options.DestinationStagingRoot),
+                "incoming",
+                StagedPayloadName.Generate(job.RunId, action.ActionId, action.RelativePath));
+            var finalizationMode = action.Type == SyncActionType.CopyOverwrite
+                ? FinalizationMode.Overwrite
+                : FinalizationMode.CreateNew;
+            var sourceProofPath = _endpointClient.GetSourceProofPath(
+                _options.SourceEndpointId,
+                sourceOperationId,
+                action.ActionId);
+            return new CopyBatchItemPlan(
+                action,
+                finalDestinationPath,
+                stagedPayloadPath,
+                finalizationMode,
+                sourceProofPath);
+        }).ToArray();
+
         var sourceRequest = new EndpointSourceTransferBatchRequest(
             sourceOperationId,
             _options.SourceEndpointId,
             _options.DestinationEndpointId,
             job.RunId,
-            actions.Select(action =>
-            {
-                var finalDestinationPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);
-                return new EndpointSourceTransferItem(
-                    action.ActionId,
-                    action.RelativePath,
-                    CombineUnderRoot(job.Plan.LeftRoot, action.RelativePath),
-                    Path.Combine(
-                        DestinationVolumeStagingPaths.ResolveStagingRoot(finalDestinationPath, _options.DestinationStagingRoot),
-                        "incoming",
-                        StagedPayloadName.Generate(job.RunId, action.ActionId, action.RelativePath)),
-                    finalDestinationPath,
-                    action.Type == SyncActionType.CopyOverwrite ? FinalizationMode.Overwrite : FinalizationMode.CreateNew,
+            batchItems.Select(item =>
+                new EndpointSourceTransferItem(
+                    item.Action.ActionId,
+                    item.Action.RelativePath,
+                    EndpointSide.Left,
+                    EndpointSide.Right,
+                    CombineUnderRoot(job.Plan.LeftRoot, item.Action.RelativePath),
+                    item.StagedPayloadPath,
+                    item.FinalDestinationPath,
+                    item.FinalizationMode,
                     new EndpointSourcePlanProof(
-                        action.ExpectedSizeBytes!.Value,
-                        action.ExpectedLastModifiedUtc!.Value,
-                        action.ExpectedChecksum,
-                        action.ExpectedChecksumAlgorithm));
-            }).ToArray(),
+                        item.Action.ExpectedSizeBytes!.Value,
+                        item.Action.ExpectedLastModifiedUtc!.Value,
+                        item.Action.ExpectedChecksum,
+                        item.Action.ExpectedChecksumAlgorithm))).ToArray(),
             dispatchPreconditions);
 
-        await _endpointClient.SubmitSourceTransferBatchAsync(sourceRequest, cancellationToken);
-        EndpointExecutionStatusSnapshot? sourceStatus;
-        var sourceObservedActions = new HashSet<string>(StringComparer.Ordinal);
-        var sourceResultEmittedActions = new HashSet<string>(StringComparer.Ordinal);
-        try
-        {
-            sourceStatus = await AwaitTerminalStatusAsync(
-                sourceOperationId,
-                status => EmitBatchSourceProgressAsync(
-                    job,
-                    actionsById,
-                    sourceObservedActions,
-                    sourceResultEmittedActions,
-                    status,
-                    cancellationToken),
-                cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            foreach (var action in actions)
-            {
-                var currentState = sourceObservedActions.Contains(action.ActionId)
-                    ? ActionState.CopyingToStaging
-                    : ActionState.Approved;
-                await EmitCancellationRequestedAsync(job, action, currentState, sourceOperationId);
-            }
-            throw;
-        }
-        if (sourceStatus?.Items is null)
-        {
-            await FailBatchAsync(job, actions, ActionState.CopyingToStaging, "Source endpoint did not return batch item results.", cancellationToken);
-            return;
-        }
-
-        var sourceItems = sourceStatus.Items.ToDictionary(item => item.ActionId, StringComparer.Ordinal);
-        var destinationItems = new List<EndpointDestinationVerifyFinalizeItem>();
-        foreach (var action in actions)
-        {
-            if (!sourceItems.TryGetValue(action.ActionId, out var item))
-            {
-                await EmitAsync(
-                    job,
-                    action,
-                    sourceObservedActions.Contains(action.ActionId) ? ActionState.CopyingToStaging : ActionState.Approved,
-                    ActionState.Failed,
-                    "Source endpoint did not return a result for this action.",
-                    FailureDetails(sourceStatus),
-                    cancellationToken);
-                continue;
-            }
-
-            var proofChecksum = string.IsNullOrWhiteSpace(item.ActualChecksum)
-                ? action.ExpectedChecksum
-                : item.ActualChecksum;
-            var proofChecksumAlgorithm = string.IsNullOrWhiteSpace(item.ChecksumAlgorithm)
-                ? action.ExpectedChecksumAlgorithm
-                : item.ChecksumAlgorithm;
-
-            if (item.Status != EndpointExecutionStatus.Succeeded ||
-                string.IsNullOrWhiteSpace(proofChecksum) ||
-                string.IsNullOrWhiteSpace(proofChecksumAlgorithm))
-            {
-                if (sourceResultEmittedActions.Add(action.ActionId))
-                {
-                    await EmitAsync(
-                        job,
-                        action,
-                        sourceObservedActions.Contains(action.ActionId) ? ActionState.CopyingToStaging : ActionState.Approved,
-                        ActionState.Failed,
-                        $"Source endpoint failed: {item.Failure?.Message ?? item.Status.ToString()}.",
-                        FailureDetails(item),
-                        cancellationToken);
-                }
-                continue;
-            }
-
-            if (!string.IsNullOrWhiteSpace(action.ExpectedChecksum) &&
-                !string.IsNullOrWhiteSpace(item.ActualChecksum) &&
-                !string.Equals(action.ExpectedChecksum, item.ActualChecksum, StringComparison.OrdinalIgnoreCase))
-            {
-                if (sourceResultEmittedActions.Add(action.ActionId))
-                {
-                    await EmitAsync(
-                        job,
-                        action,
-                        sourceObservedActions.Contains(action.ActionId) ? ActionState.CopyingToStaging : ActionState.Approved,
-                        ActionState.Failed,
-                        "Source endpoint checksum did not match the approved plan.",
-                        FailureDetails(item),
-                        cancellationToken);
-                }
-                continue;
-            }
-
-            var finalSize = item.FinalSizeBytes ?? action.ExpectedSizeBytes!.Value;
-            if (sourceResultEmittedActions.Add(action.ActionId))
-            {
-                await EmitAsync(
-                    job,
-                    action,
-                    sourceObservedActions.Contains(action.ActionId) ? ActionState.CopyingToStaging : ActionState.Approved,
-                    ActionState.CopiedToStaging,
-                    $"Source endpoint staged {finalSize} bytes; hash={proofChecksum}.",
-                    SourceResultDetails(sourceOperationId, item, proofChecksum, finalSize),
-                    cancellationToken);
-            }
-
-            destinationItems.Add(new EndpointDestinationVerifyFinalizeItem(
-                action.ActionId,
-                action.RelativePath,
-                item.StagedPayloadPath ?? "",
-                item.FinalDestinationPath ?? CombineUnderRoot(job.Plan.RightRoot, action.RelativePath),
-                finalSize,
-                proofChecksum,
-                proofChecksumAlgorithm,
-                action.Type == SyncActionType.CopyOverwrite ? FinalizationMode.Overwrite : FinalizationMode.CreateNew,
-                action.ExpectedDestinationSizeBytes,
-                action.ExpectedDestinationLastModifiedUtc,
-                action.ExpectedLastModifiedUtc!.Value));
-        }
-
-        if (destinationItems.Count == 0)
-            return;
-
-        var destinationOperationId = OperationId(job.RunId, "copy-batch", "destination");
+        var destinationItems = batchItems.Select(item =>
+            new EndpointDestinationVerifyFinalizeItem(
+                item.Action.ActionId,
+                item.Action.RelativePath,
+                EndpointSide.Left,
+                EndpointSide.Right,
+                item.StagedPayloadPath,
+                item.FinalDestinationPath,
+                item.Action.ExpectedSizeBytes!.Value,
+                item.Action.ExpectedChecksum,
+                item.Action.ExpectedChecksumAlgorithm ?? "SHA-256",
+                item.FinalizationMode,
+                item.Action.ExpectedDestinationSizeBytes,
+                item.Action.ExpectedDestinationLastModifiedUtc,
+                item.Action.ExpectedLastModifiedUtc!.Value,
+                item.SourceProofPath)).ToArray();
         var destinationRequest = new EndpointDestinationVerifyFinalizeBatchRequest(
             destinationOperationId,
             _options.SourceEndpointId,
@@ -269,41 +179,68 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             job.RunId,
             destinationItems);
 
+        await _endpointClient.SubmitSourceTransferBatchAsync(sourceRequest, cancellationToken);
         await _endpointClient.SubmitDestinationVerifyFinalizeBatchAsync(destinationRequest, cancellationToken);
+
+        EndpointExecutionStatusSnapshot? sourceStatus;
+        var sourceObservedActions = new HashSet<string>(StringComparer.Ordinal);
+        var sourceResultEmittedActions = new HashSet<string>(StringComparer.Ordinal);
+        sourceStatus = await AwaitTerminalStatusAsync(
+            sourceOperationId,
+            status => EmitBatchSourceProgressAsync(
+                job,
+                actionsById,
+                sourceObservedActions,
+                sourceResultEmittedActions,
+                status,
+                cancellationToken),
+            cancellationToken);
+
+        if (sourceStatus?.Items is not null)
+        {
+            foreach (var item in sourceStatus.Items)
+            {
+                if (!actionsById.TryGetValue(item.ActionId, out var action))
+                    continue;
+                if (item.Status == EndpointExecutionStatus.Succeeded)
+                    continue;
+                if (!sourceResultEmittedActions.Add(action.ActionId))
+                    continue;
+
+                await EmitAsync(
+                    job,
+                    action,
+                    sourceObservedActions.Contains(action.ActionId) ? ActionState.CopyingToStaging : ActionState.Approved,
+                    item.Status == EndpointExecutionStatus.DestinationVerificationFailed
+                        ? ActionState.DestinationVerificationFailed
+                        : ActionState.Failed,
+                    $"Source endpoint failed: {item.Failure?.Message ?? item.Status.ToString()}.",
+                    FailureDetails(item),
+                    cancellationToken);
+            }
+        }
+
+        if (sourceStatus is null)
+            throw new EndpointWorkStillRunningException(
+                $"Endpoint source operation '{sourceOperationId.Value}' is still running or not yet observable.");
+
         EndpointExecutionStatusSnapshot? destinationStatus;
         var destinationObservedActions = new HashSet<string>(StringComparer.Ordinal);
         var destinationResultEmittedActions = new HashSet<string>(StringComparer.Ordinal);
-        try
-        {
-            destinationStatus = await AwaitTerminalStatusAsync(
-                destinationOperationId,
-                status => EmitBatchDestinationProgressAsync(
-                    job,
-                    actionsById,
-                    destinationObservedActions,
-                    destinationResultEmittedActions,
-                    status,
-                    cancellationToken),
-                cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            foreach (var item in destinationItems)
-            {
-                var action = actions.Single(action => action.ActionId == item.ActionId);
-                var currentState = destinationObservedActions.Contains(action.ActionId)
-                    ? ActionState.DestinationVerifying
-                    : ActionState.CopiedToStaging;
-                await EmitCancellationRequestedAsync(job, action, currentState, destinationOperationId);
-            }
-            throw;
-        }
+        destinationStatus = await AwaitTerminalStatusAsync(
+            destinationOperationId,
+            status => EmitBatchDestinationProgressAsync(
+                job,
+                actionsById,
+                destinationObservedActions,
+                destinationResultEmittedActions,
+                status,
+                cancellationToken),
+            cancellationToken);
+
         if (destinationStatus?.Items is null)
-        {
-            var affected = actions.Where(action => destinationItems.Any(item => item.ActionId == action.ActionId)).ToArray();
-            await FailBatchAsync(job, affected, ActionState.DestinationVerifying, "Destination endpoint did not return batch item results.", cancellationToken);
-            return;
-        }
+            throw new EndpointWorkStillRunningException(
+                $"Endpoint destination operation '{destinationOperationId.Value}' is still running or not yet observable.");
 
         var destinationByActionId = destinationStatus.Items.ToDictionary(item => item.ActionId, StringComparer.Ordinal);
         foreach (var item in destinationItems)
@@ -387,7 +324,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 new Dictionary<string, string>
                 {
                     ["actualHash"] = result.ActualChecksum ?? "",
-                    ["expectedHash"] = result.ExpectedChecksum ?? item.ExpectedChecksum,
+                    ["expectedHash"] = result.ExpectedChecksum ?? item.ExpectedChecksum ?? "",
                     ["destinationOperationId"] = destinationOperationId.Value
                 },
                 cancellationToken);
@@ -544,6 +481,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             job.RunId,
             action.ActionId,
             action.RelativePath,
+            EndpointSide.Left,
+            EndpointSide.Right,
             sourcePath,
             stagedPayloadPath,
             finalDestinationPath,
@@ -679,6 +618,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             job.RunId,
             action.ActionId,
             action.RelativePath,
+            EndpointSide.Left,
+            EndpointSide.Right,
             sourceStatus.StagedPayloadPath ?? stagedPayloadPath,
             finalDestinationPath,
             sourceStatus.FinalSizeBytes ?? action.ExpectedSizeBytes.Value,
@@ -784,48 +725,44 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         Func<EndpointExecutionStatusSnapshot, Task>? observeProgressAsync,
         CancellationToken cancellationToken)
     {
-        try
+        var deadline = _clock.UtcNow + _options.PerActionTimeout;
+        var lastObservedBytes = 0L;
+        string? lastObservedItemSignature = null;
+        string? lastObservedActionId = null;
+        while (_clock.UtcNow < deadline)
         {
-            var deadline = _clock.UtcNow + _options.PerActionTimeout;
-            var lastObservedBytes = 0L;
-            string? lastObservedItemSignature = null;
-            string? lastObservedActionId = null;
-            while (_clock.UtcNow < deadline)
+            cancellationToken.ThrowIfCancellationRequested();
+            var status = await _endpointClient.GetExecutionStatusAsync(operationId, cancellationToken);
+            if (status is not null && EndpointExecutionStatusRules.IsTerminal(status.Status))
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                var status = await _endpointClient.GetExecutionStatusAsync(operationId, cancellationToken);
-                if (status is not null && EndpointExecutionStatusRules.IsTerminal(status.Status))
-                    return status;
+                if (observeProgressAsync is not null)
+                    await observeProgressAsync(status);
 
-                if (status is not null && observeProgressAsync is not null)
-                {
-                    var actionChanged = !string.IsNullOrWhiteSpace(status.CurrentActionId) &&
-                                        !string.Equals(status.CurrentActionId, lastObservedActionId, StringComparison.Ordinal);
-                    var bytesAdvanced = status.BytesProcessed > 0 &&
-                                        (actionChanged || status.BytesProcessed > lastObservedBytes);
-                    var itemSignature = ItemSignature(status.Items);
-                    var itemsChanged = itemSignature is not null &&
-                                       !string.Equals(itemSignature, lastObservedItemSignature, StringComparison.Ordinal);
-                    if (bytesAdvanced || itemsChanged)
-                    {
-                        await observeProgressAsync(status);
-                        lastObservedActionId = status.CurrentActionId;
-                        lastObservedBytes = status.BytesProcessed;
-                        lastObservedItemSignature = itemSignature ?? lastObservedItemSignature;
-                    }
-                }
-
-                await Task.Delay(_options.PollInterval, cancellationToken);
+                return status;
             }
 
-            return null;
+            if (status is not null && observeProgressAsync is not null)
+            {
+                var actionChanged = !string.IsNullOrWhiteSpace(status.CurrentActionId) &&
+                                    !string.Equals(status.CurrentActionId, lastObservedActionId, StringComparison.Ordinal);
+                var bytesAdvanced = status.BytesProcessed > 0 &&
+                                    (actionChanged || status.BytesProcessed > lastObservedBytes);
+                var itemSignature = ItemSignature(status.Items);
+                var itemsChanged = itemSignature is not null &&
+                                   !string.Equals(itemSignature, lastObservedItemSignature, StringComparison.Ordinal);
+                if (bytesAdvanced || itemsChanged)
+                {
+                    await observeProgressAsync(status);
+                    lastObservedActionId = status.CurrentActionId;
+                    lastObservedBytes = status.BytesProcessed;
+                    lastObservedItemSignature = itemSignature ?? lastObservedItemSignature;
+                }
+            }
+
+            await Task.Delay(_options.PollInterval, cancellationToken);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            try { await _endpointClient.CancelExecutionAsync(operationId, CancellationToken.None); }
-            catch { /* cancellation must keep propagating even if the endpoint is already gone */ }
-            throw;
-        }
+
+        return null;
     }
 
     private async Task EmitBatchSourceProgressAsync(
@@ -1135,6 +1072,13 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             Type: SyncActionType.CopyNew or SyncActionType.CopyOverwrite,
             Approval: not PlanActionApproval.Ignore
         };
+
+    private sealed record CopyBatchItemPlan(
+        SyncAction Action,
+        string FinalDestinationPath,
+        string StagedPayloadPath,
+        FinalizationMode FinalizationMode,
+        string SourceProofPath);
 
     private static Dictionary<string, string> FailureDetails(EndpointExecutionItemStatus status)
     {

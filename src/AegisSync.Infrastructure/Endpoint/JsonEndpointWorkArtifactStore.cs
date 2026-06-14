@@ -34,7 +34,12 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             OrchestratorId = OrchestratorIdentity.Parse(root.GetProperty("orchestratorId").GetString()!),
             EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
             OperationKind = Enum.Parse<EndpointOperationKind>(root.GetProperty("operationKind").GetString()!, ignoreCase: true),
+            RunId = ReadNullableString(root, "runId"),
             Side = ReadNullableEnum<EndpointSide>(root, "side"),
+            SourceEndpointId = ReadNullableEndpointIdentity(root, "sourceEndpointId"),
+            DestinationEndpointId = ReadNullableEndpointIdentity(root, "destinationEndpointId"),
+            SourceSide = ReadNullableEnum<EndpointSide>(root, "sourceSide"),
+            DestinationSide = ReadNullableEnum<EndpointSide>(root, "destinationSide"),
             FolderPairId = ReadNullableString(root, "folderPairId"),
             RootPath = ReadNullableString(root, "rootPath"),
             AllowMissingAsEmpty = ReadNullableBool(root, "allowMissingAsEmpty") ?? false,
@@ -217,6 +222,81 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         }.Validate();
     }
 
+    public async Task WriteItemStateAsync(
+        EndpointWorkItemState state,
+        string path,
+        CancellationToken cancellationToken = default) =>
+        await WriteJsonAtomicAsync(path, ItemStateDto(state.Validate()), cancellationToken);
+
+    public async Task<EndpointWorkItemState?> TryReadItemStateAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        return await ReadItemStateAsync(path, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<EndpointWorkItemState>> ReadItemStatesAsync(
+        string directory,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Directory.Exists(directory))
+            return [];
+
+        var states = new List<EndpointWorkItemState>();
+        foreach (var path in Directory
+            .EnumerateFiles(directory, "*.endpoint-item-state.json", SearchOption.TopDirectoryOnly)
+            .Order(StringComparer.OrdinalIgnoreCase))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            states.Add(await ReadItemStateAsync(path, cancellationToken));
+        }
+
+        return states;
+    }
+
+    public async Task WriteSourceProofAsync(
+        EndpointSourceProof proof,
+        string path,
+        CancellationToken cancellationToken = default) =>
+        await WriteJsonAtomicAsync(path, SourceProofDto(proof.Validate()), cancellationToken);
+
+    public async Task<EndpointSourceProof?> TryReadSourceProofAsync(
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        var root = doc.RootElement;
+        EnsureSchema(root, "Endpoint source proof");
+
+        return new EndpointSourceProof
+        {
+            SchemaVersion = ReadSchema(root),
+            OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
+            RunId = root.GetProperty("runId").GetString()!,
+            ActionId = root.GetProperty("actionId").GetString()!,
+            RelativePath = root.GetProperty("relativePath").GetString()!,
+            SourceSide = Enum.Parse<EndpointSide>(root.GetProperty("sourceSide").GetString()!, ignoreCase: true),
+            DestinationSide = Enum.Parse<EndpointSide>(root.GetProperty("destinationSide").GetString()!, ignoreCase: true),
+            SourceEndpointId = EndpointIdentity.Parse(root.GetProperty("sourceEndpointId").GetString()!),
+            DestinationEndpointId = EndpointIdentity.Parse(root.GetProperty("destinationEndpointId").GetString()!),
+            StagedPayloadPath = root.GetProperty("stagedPayloadPath").GetString()!,
+            FinalDestinationPath = root.GetProperty("finalDestinationPath").GetString()!,
+            FinalSizeBytes = root.GetProperty("finalSizeBytes").GetInt64(),
+            Checksum = root.GetProperty("checksum").GetString()!,
+            ChecksumAlgorithm = root.GetProperty("checksumAlgorithm").GetString()!,
+            ExpectedSourceSizeBytes = root.GetProperty("expectedSourceSizeBytes").GetInt64(),
+            ExpectedSourceLastModifiedUtc = root.GetProperty("expectedSourceLastModifiedUtc").GetDateTimeOffset(),
+            FinalizationMode = Enum.Parse<FinalizationMode>(root.GetProperty("finalizationMode").GetString()!, ignoreCase: true),
+            CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset()
+        }.Validate();
+    }
+
     public async Task WriteOwnershipMarkerAsync(
         EndpointWorkOwnershipMarker marker,
         string path,
@@ -238,6 +318,39 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             OwnerId = root.GetProperty("ownerId").GetString()!,
             Purpose = root.GetProperty("purpose").GetString()!,
             CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset()
+        }.Validate();
+    }
+
+    private static async Task<EndpointWorkItemState> ReadItemStateAsync(
+        string path,
+        CancellationToken cancellationToken)
+    {
+        using var doc = await ReadDocumentAsync(path, cancellationToken);
+        var root = doc.RootElement;
+        EnsureSchema(root, "Endpoint item state");
+
+        return new EndpointWorkItemState
+        {
+            SchemaVersion = ReadSchema(root),
+            OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
+            EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
+            RunId = root.GetProperty("runId").GetString()!,
+            ActionId = root.GetProperty("actionId").GetString()!,
+            RelativePath = root.GetProperty("relativePath").GetString()!,
+            SourceSide = Enum.Parse<EndpointSide>(root.GetProperty("sourceSide").GetString()!, ignoreCase: true),
+            DestinationSide = Enum.Parse<EndpointSide>(root.GetProperty("destinationSide").GetString()!, ignoreCase: true),
+            Status = Enum.Parse<EndpointWorkItemStatus>(root.GetProperty("status").GetString()!, ignoreCase: true),
+            AttemptCount = ReadNullableInt(root, "attemptCount") ?? 0,
+            LastFailureKind = ReadNullableEnum<EndpointFailureKind>(root, "lastFailureKind"),
+            LastFailureMessage = ReadNullableString(root, "lastFailureMessage"),
+            SourceProofPath = ReadNullableString(root, "sourceProofPath"),
+            StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
+            FinalDestinationPath = ReadNullableString(root, "finalDestinationPath"),
+            ExpectedChecksum = ReadNullableString(root, "expectedChecksum"),
+            ActualChecksum = ReadNullableString(root, "actualChecksum"),
+            ChecksumAlgorithm = ReadNullableString(root, "checksumAlgorithm"),
+            FinalSizeBytes = ReadNullableLong(root, "finalSizeBytes"),
+            UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset()
         }.Validate();
     }
 
@@ -303,6 +416,11 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         };
     }
 
+    private static EndpointIdentity? ReadNullableEndpointIdentity(JsonElement parent, string name) =>
+        parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
+            ? EndpointIdentity.Parse(el.GetString()!)
+            : null;
+
     private static string? ReadNullableString(JsonElement parent, string name) =>
         parent.TryGetProperty(name, out var el) && el.ValueKind != JsonValueKind.Null
             ? el.GetString()
@@ -353,9 +471,12 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         {
             ActionId = item.GetProperty("actionId").GetString()!,
             RelativePath = item.GetProperty("relativePath").GetString()!,
+            SourceSide = ReadNullableEnum<EndpointSide>(item, "sourceSide"),
+            DestinationSide = ReadNullableEnum<EndpointSide>(item, "destinationSide"),
             SourcePath = ReadNullableString(item, "sourcePath"),
             DestinationPath = ReadNullableString(item, "destinationPath"),
             StagedPayloadPath = ReadNullableString(item, "stagedPayloadPath"),
+            SourceProofPath = ReadNullableString(item, "sourceProofPath"),
             ExpectedSizeBytes = ReadNullableLong(item, "expectedSizeBytes"),
             ExpectedLastModifiedUtc = ReadNullableDateTimeOffset(item, "expectedLastModifiedUtc"),
             ExpectedChecksum = ReadNullableString(item, "expectedChecksum"),
@@ -394,7 +515,12 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         orchestratorId = request.OrchestratorId.Value,
         endpointId = request.EndpointId.Value,
         operationKind = request.OperationKind.ToString(),
+        runId = request.RunId,
         side = request.Side?.ToString(),
+        sourceEndpointId = request.SourceEndpointId?.Value,
+        destinationEndpointId = request.DestinationEndpointId?.Value,
+        sourceSide = request.SourceSide?.ToString(),
+        destinationSide = request.DestinationSide?.ToString(),
         folderPairId = request.FolderPairId,
         rootPath = request.RootPath,
         allowMissingAsEmpty = request.AllowMissingAsEmpty,
@@ -428,9 +554,12 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     {
         actionId = item.ActionId,
         relativePath = item.RelativePath,
+        sourceSide = item.SourceSide?.ToString(),
+        destinationSide = item.DestinationSide?.ToString(),
         sourcePath = item.SourcePath,
         destinationPath = item.DestinationPath,
         stagedPayloadPath = item.StagedPayloadPath,
+        sourceProofPath = item.SourceProofPath,
         expectedSizeBytes = item.ExpectedSizeBytes,
         expectedLastModifiedUtc = item.ExpectedLastModifiedUtc,
         expectedChecksum = item.ExpectedChecksum,
@@ -468,6 +597,52 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         state = activity.State,
         message = activity.Message,
         timestamp = activity.Timestamp
+    };
+
+    private static object ItemStateDto(EndpointWorkItemState state) => new
+    {
+        schemaVersion = state.SchemaVersion,
+        operationId = state.OperationId.Value,
+        endpointId = state.EndpointId.Value,
+        runId = state.RunId,
+        actionId = state.ActionId,
+        relativePath = state.RelativePath,
+        sourceSide = state.SourceSide.ToString(),
+        destinationSide = state.DestinationSide.ToString(),
+        status = state.Status.ToString(),
+        attemptCount = state.AttemptCount,
+        lastFailureKind = state.LastFailureKind?.ToString(),
+        lastFailureMessage = state.LastFailureMessage,
+        sourceProofPath = state.SourceProofPath,
+        stagedPayloadPath = state.StagedPayloadPath,
+        finalDestinationPath = state.FinalDestinationPath,
+        expectedChecksum = state.ExpectedChecksum,
+        actualChecksum = state.ActualChecksum,
+        checksumAlgorithm = state.ChecksumAlgorithm,
+        finalSizeBytes = state.FinalSizeBytes,
+        updatedAt = state.UpdatedAt
+    };
+
+    private static object SourceProofDto(EndpointSourceProof proof) => new
+    {
+        schemaVersion = proof.SchemaVersion,
+        operationId = proof.OperationId.Value,
+        runId = proof.RunId,
+        actionId = proof.ActionId,
+        relativePath = proof.RelativePath,
+        sourceSide = proof.SourceSide.ToString(),
+        destinationSide = proof.DestinationSide.ToString(),
+        sourceEndpointId = proof.SourceEndpointId.Value,
+        destinationEndpointId = proof.DestinationEndpointId.Value,
+        stagedPayloadPath = proof.StagedPayloadPath,
+        finalDestinationPath = proof.FinalDestinationPath,
+        finalSizeBytes = proof.FinalSizeBytes,
+        checksum = proof.Checksum,
+        checksumAlgorithm = proof.ChecksumAlgorithm,
+        expectedSourceSizeBytes = proof.ExpectedSourceSizeBytes,
+        expectedSourceLastModifiedUtc = proof.ExpectedSourceLastModifiedUtc,
+        finalizationMode = proof.FinalizationMode.ToString(),
+        createdAt = proof.CreatedAt
     };
 
     private static object ResultDto(EndpointWorkResult result) => new

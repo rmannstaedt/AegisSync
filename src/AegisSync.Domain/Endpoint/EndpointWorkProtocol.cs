@@ -4,9 +4,12 @@ public sealed record EndpointWorkItem
 {
     public required string ActionId { get; init; }
     public required string RelativePath { get; init; }
+    public EndpointSide? SourceSide { get; init; }
+    public EndpointSide? DestinationSide { get; init; }
     public string? SourcePath { get; init; }
     public string? DestinationPath { get; init; }
     public string? StagedPayloadPath { get; init; }
+    public string? SourceProofPath { get; init; }
     public long? ExpectedSizeBytes { get; init; }
     public DateTimeOffset? ExpectedLastModifiedUtc { get; init; }
     public string? ExpectedChecksum { get; init; }
@@ -22,6 +25,7 @@ public sealed record EndpointWorkItem
         switch (operationKind)
         {
             case EndpointOperationKind.SourceTransferBatch:
+                ValidateDirection();
                 ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
@@ -34,9 +38,13 @@ public sealed record EndpointWorkItem
                 EndpointWorkRequest.ValidateEnum(FinalizationMode.Value, nameof(FinalizationMode));
                 break;
             case EndpointOperationKind.DestinationVerifyFinalizeBatch:
+                ValidateDirection();
                 ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
-                ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksum);
+                if (string.IsNullOrWhiteSpace(ExpectedChecksum) && string.IsNullOrWhiteSpace(SourceProofPath))
+                    throw new ArgumentException(
+                        "ExpectedChecksum is required for destination finalization items unless SourceProofPath is supplied.",
+                        nameof(ExpectedChecksum));
                 if (ExpectedLastModifiedUtc is null)
                     throw new ArgumentException("ExpectedLastModifiedUtc is required for destination finalization items.", nameof(ExpectedLastModifiedUtc));
                 if (ExpectedSizeBytes is null or < 0)
@@ -49,7 +57,22 @@ public sealed record EndpointWorkItem
                 throw new ArgumentOutOfRangeException(nameof(operationKind), operationKind, "Endpoint operation kind does not support batch items.");
         }
 
+        if (SourceProofPath is not null)
+            ArgumentException.ThrowIfNullOrWhiteSpace(SourceProofPath);
+
         return this;
+    }
+
+    private void ValidateDirection()
+    {
+        if (SourceSide is null)
+            throw new ArgumentException("SourceSide is required for endpoint-work items.", nameof(SourceSide));
+        if (DestinationSide is null)
+            throw new ArgumentException("DestinationSide is required for endpoint-work items.", nameof(DestinationSide));
+        EndpointWorkRequest.ValidateEnum(SourceSide.Value, nameof(SourceSide));
+        EndpointWorkRequest.ValidateEnum(DestinationSide.Value, nameof(DestinationSide));
+        if (SourceSide == DestinationSide)
+            throw new ArgumentException("SourceSide and DestinationSide must be different for endpoint-work items.");
     }
 }
 
@@ -62,7 +85,12 @@ public sealed record EndpointWorkRequest
     public required OrchestratorIdentity OrchestratorId { get; init; }
     public required EndpointIdentity EndpointId { get; init; }
     public required EndpointOperationKind OperationKind { get; init; }
+    public string? RunId { get; init; }
     public EndpointSide? Side { get; init; }
+    public EndpointIdentity? SourceEndpointId { get; init; }
+    public EndpointIdentity? DestinationEndpointId { get; init; }
+    public EndpointSide? SourceSide { get; init; }
+    public EndpointSide? DestinationSide { get; init; }
     public string? FolderPairId { get; init; }
     public string? RootPath { get; init; }
     public bool AllowMissingAsEmpty { get; init; }
@@ -106,6 +134,9 @@ public sealed record EndpointWorkRequest
                 }
                 break;
             case EndpointOperationKind.SourceTransfer:
+                ValidateTransferEndpointIds();
+                ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+                ValidateDirection();
                 ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
@@ -116,12 +147,17 @@ public sealed record EndpointWorkRequest
                 break;
             case EndpointOperationKind.SourceTransferBatch:
             case EndpointOperationKind.DestinationVerifyFinalizeBatch:
+                ValidateTransferEndpointIds();
+                ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
                 if (Items is not { Count: > 0 })
                     throw new ArgumentException("At least one endpoint-work item is required for batch work.", nameof(Items));
                 foreach (var item in Items)
                     item.Validate(OperationKind);
                 break;
             case EndpointOperationKind.DestinationVerifyFinalize:
+                ValidateTransferEndpointIds();
+                ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+                ValidateDirection();
                 ArgumentException.ThrowIfNullOrWhiteSpace(DestinationPath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
                 ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksum);
@@ -140,6 +176,24 @@ public sealed record EndpointWorkRequest
         }
 
         return this;
+    }
+
+    private void ValidateTransferEndpointIds()
+    {
+        ArgumentNullException.ThrowIfNull(SourceEndpointId);
+        ArgumentNullException.ThrowIfNull(DestinationEndpointId);
+    }
+
+    private void ValidateDirection()
+    {
+        if (SourceSide is null)
+            throw new ArgumentException("SourceSide is required for endpoint transfer work.", nameof(SourceSide));
+        if (DestinationSide is null)
+            throw new ArgumentException("DestinationSide is required for endpoint transfer work.", nameof(DestinationSide));
+        ValidateEnum(SourceSide.Value, nameof(SourceSide));
+        ValidateEnum(DestinationSide.Value, nameof(DestinationSide));
+        if (SourceSide == DestinationSide)
+            throw new ArgumentException("SourceSide and DestinationSide must be different for endpoint transfer work.");
     }
 
     internal static void ValidateSchema(string schemaVersion, string parameterName)
@@ -223,6 +277,156 @@ public sealed record EndpointWorkActivity
             throw new ArgumentOutOfRangeException(nameof(SequenceNumber), SequenceNumber, "Activity sequence cannot be negative.");
         ArgumentException.ThrowIfNullOrWhiteSpace(RelativePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(State);
+        return this;
+    }
+}
+
+public enum EndpointWorkItemStatus
+{
+    Queued,
+    SourceProving,
+    StagingPayload,
+    PayloadStaged,
+    WaitingForSourceProof,
+    DestinationVerifying,
+    DestinationVerificationFailed,
+    DestinationFinalizing,
+    Succeeded,
+    Failed,
+    Cancelled,
+    Rejected
+}
+
+public static class EndpointWorkItemStatusRules
+{
+    public static bool IsTerminal(EndpointWorkItemStatus status) =>
+        status is EndpointWorkItemStatus.Succeeded
+            or EndpointWorkItemStatus.Failed
+            or EndpointWorkItemStatus.Cancelled
+            or EndpointWorkItemStatus.Rejected
+            or EndpointWorkItemStatus.DestinationVerificationFailed;
+}
+
+public sealed record EndpointWorkItemState
+{
+    public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
+    public required EndpointOperationId OperationId { get; init; }
+    public required EndpointIdentity EndpointId { get; init; }
+    public required string RunId { get; init; }
+    public required string ActionId { get; init; }
+    public required string RelativePath { get; init; }
+    public required EndpointSide SourceSide { get; init; }
+    public required EndpointSide DestinationSide { get; init; }
+    public required EndpointWorkItemStatus Status { get; init; }
+    public int AttemptCount { get; init; }
+    public EndpointFailureKind? LastFailureKind { get; init; }
+    public string? LastFailureMessage { get; init; }
+    public string? SourceProofPath { get; init; }
+    public string? StagedPayloadPath { get; init; }
+    public string? FinalDestinationPath { get; init; }
+    public string? ExpectedChecksum { get; init; }
+    public string? ActualChecksum { get; init; }
+    public string? ChecksumAlgorithm { get; init; }
+    public long? FinalSizeBytes { get; init; }
+    public required DateTimeOffset UpdatedAt { get; init; }
+
+    public EndpointWorkItemState Validate()
+    {
+        EndpointWorkRequest.ValidateSchema(SchemaVersion, nameof(SchemaVersion));
+        ArgumentNullException.ThrowIfNull(OperationId);
+        ArgumentNullException.ThrowIfNull(EndpointId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RelativePath);
+        ValidateDirection(SourceSide, DestinationSide);
+        EndpointWorkRequest.ValidateEnum(Status, nameof(Status));
+        if (AttemptCount < 0)
+            throw new ArgumentOutOfRangeException(nameof(AttemptCount), AttemptCount, "Attempt count cannot be negative.");
+        if (LastFailureKind is not null)
+            EndpointWorkRequest.ValidateEnum(LastFailureKind.Value, nameof(LastFailureKind));
+        ValidateOptionalText(LastFailureMessage, nameof(LastFailureMessage));
+        ValidateOptionalText(SourceProofPath, nameof(SourceProofPath));
+        ValidateOptionalText(StagedPayloadPath, nameof(StagedPayloadPath));
+        ValidateOptionalText(FinalDestinationPath, nameof(FinalDestinationPath));
+        ValidateOptionalText(ExpectedChecksum, nameof(ExpectedChecksum));
+        ValidateOptionalText(ActualChecksum, nameof(ActualChecksum));
+        ValidateOptionalText(ChecksumAlgorithm, nameof(ChecksumAlgorithm));
+        if (FinalSizeBytes is < 0)
+            throw new ArgumentOutOfRangeException(nameof(FinalSizeBytes), FinalSizeBytes, "Final size cannot be negative.");
+
+        var hasChecksum = !string.IsNullOrWhiteSpace(ExpectedChecksum)
+            || !string.IsNullOrWhiteSpace(ActualChecksum);
+        var hasAlgorithm = !string.IsNullOrWhiteSpace(ChecksumAlgorithm);
+        if (hasChecksum != hasAlgorithm)
+            throw new ArgumentException("Checksum values and checksum algorithm must be supplied together.");
+
+        if (UpdatedAt == default)
+            throw new ArgumentException("UpdatedAt is required.", nameof(UpdatedAt));
+        return this;
+    }
+
+    private static void ValidateOptionalText(string? value, string parameterName)
+    {
+        if (value is not null)
+            ArgumentException.ThrowIfNullOrWhiteSpace(value, parameterName);
+    }
+
+    private static void ValidateDirection(EndpointSide sourceSide, EndpointSide destinationSide)
+    {
+        EndpointWorkRequest.ValidateEnum(sourceSide, nameof(SourceSide));
+        EndpointWorkRequest.ValidateEnum(destinationSide, nameof(DestinationSide));
+        if (sourceSide == destinationSide)
+            throw new ArgumentException("SourceSide and DestinationSide must be different.");
+    }
+}
+
+public sealed record EndpointSourceProof
+{
+    public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
+    public required EndpointOperationId OperationId { get; init; }
+    public required string RunId { get; init; }
+    public required string ActionId { get; init; }
+    public required string RelativePath { get; init; }
+    public required EndpointSide SourceSide { get; init; }
+    public required EndpointSide DestinationSide { get; init; }
+    public required EndpointIdentity SourceEndpointId { get; init; }
+    public required EndpointIdentity DestinationEndpointId { get; init; }
+    public required string StagedPayloadPath { get; init; }
+    public required string FinalDestinationPath { get; init; }
+    public required long FinalSizeBytes { get; init; }
+    public required string Checksum { get; init; }
+    public required string ChecksumAlgorithm { get; init; }
+    public required long ExpectedSourceSizeBytes { get; init; }
+    public required DateTimeOffset ExpectedSourceLastModifiedUtc { get; init; }
+    public required FinalizationMode FinalizationMode { get; init; }
+    public required DateTimeOffset CreatedAt { get; init; }
+
+    public EndpointSourceProof Validate()
+    {
+        EndpointWorkRequest.ValidateSchema(SchemaVersion, nameof(SchemaVersion));
+        ArgumentNullException.ThrowIfNull(OperationId);
+        ArgumentNullException.ThrowIfNull(SourceEndpointId);
+        ArgumentNullException.ThrowIfNull(DestinationEndpointId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(RelativePath);
+        EndpointWorkRequest.ValidateEnum(SourceSide, nameof(SourceSide));
+        EndpointWorkRequest.ValidateEnum(DestinationSide, nameof(DestinationSide));
+        if (SourceSide == DestinationSide)
+            throw new ArgumentException("SourceSide and DestinationSide must be different.");
+        ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(FinalDestinationPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(Checksum);
+        ArgumentException.ThrowIfNullOrWhiteSpace(ChecksumAlgorithm);
+        if (FinalSizeBytes < 0)
+            throw new ArgumentOutOfRangeException(nameof(FinalSizeBytes), FinalSizeBytes, "Final size cannot be negative.");
+        if (ExpectedSourceSizeBytes < 0)
+            throw new ArgumentOutOfRangeException(nameof(ExpectedSourceSizeBytes), ExpectedSourceSizeBytes, "Expected source size cannot be negative.");
+        if (ExpectedSourceLastModifiedUtc == default)
+            throw new ArgumentException("Expected source modified timestamp is required.", nameof(ExpectedSourceLastModifiedUtc));
+        EndpointWorkRequest.ValidateEnum(FinalizationMode, nameof(FinalizationMode));
+        if (CreatedAt == default)
+            throw new ArgumentException("CreatedAt is required.", nameof(CreatedAt));
         return this;
     }
 }

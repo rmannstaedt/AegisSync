@@ -141,10 +141,12 @@ public sealed class OrchestratorPlanSubmissionService
 
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
 
+        var usesEndpointPreconditionedExecutor = _executor is IEndpointPreconditionedStagedPlanExecutor;
         try
         {
-            if (_executor is IEndpointPreconditionedStagedPlanExecutor preconditionedExecutor)
+            if (usesEndpointPreconditionedExecutor)
             {
+                var preconditionedExecutor = (IEndpointPreconditionedStagedPlanExecutor)_executor;
                 await preconditionedExecutor.ExecuteAsync(
                     job,
                     string.Empty,
@@ -186,11 +188,20 @@ public sealed class OrchestratorPlanSubmissionService
             // Leave status = Running so orchestrator recovery picks the job up on restart.
             throw;
         }
+        catch (EndpointWorkStillRunningException ex)
+        {
+            var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Running, CancellationToken.None);
+            return OrchestratorPlanSubmissionResult.Running(
+                job,
+                report,
+                $"Endpoint work dispatched and still running: {ex.Message}");
+        }
         catch (Exception ex)
         {
             var message = await FailRunningJobAsync(
                 job,
                 $"Execution failed: {ex.Message}",
+                markNonTerminalActionsFailed: !usesEndpointPreconditionedExecutor,
                 CancellationToken.None);
             return OrchestratorPlanSubmissionResult.Failure(job.RunId, message, job.JobFolder);
         }
@@ -256,8 +267,28 @@ public sealed class OrchestratorPlanSubmissionService
             CreatedAt = job.Metadata.CreatedAt,
             DestinationSpaceProofSatisfied = dispatchPreconditions.DestinationSpaceProofSatisfied,
             PlanSafetyProofSatisfied = dispatchPreconditions.PlanSafetyProofSatisfied,
-            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind
+            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+            EndpointOperationIds = EndpointOperationIds(job)
         }.Validate();
+
+    private static IReadOnlyList<string> EndpointOperationIds(JobHandle job)
+    {
+        if (!job.Plan.Actions.Any(IsRunnableCopyAction))
+            return Array.Empty<string>();
+
+        return
+        [
+            EndpointOperationId.Parse($"{job.RunId}-copy-batch-source").Value,
+            EndpointOperationId.Parse($"{job.RunId}-copy-batch-destination").Value
+        ];
+    }
+
+    private static bool IsRunnableCopyAction(SyncAction action) =>
+        action is
+        {
+            Type: SyncActionType.CopyNew or SyncActionType.CopyOverwrite,
+            Approval: not PlanActionApproval.Ignore
+        };
 
     private async Task<RunReport> WriteCurrentStateAndReportsAsync(
         JobHandle job,
@@ -338,13 +369,16 @@ public sealed class OrchestratorPlanSubmissionService
     private async Task<string> FailRunningJobAsync(
         JobHandle job,
         string message,
+        bool markNonTerminalActionsFailed,
         CancellationToken cancellationToken)
     {
         var resultMessage = message;
         var failureSummary = JobActionFailureSummary.None;
         try
         {
-            await AppendFailedEventsForNonTerminalActionsAsync(job, message, cancellationToken);
+            if (markNonTerminalActionsFailed)
+                await AppendFailedEventsForNonTerminalActionsAsync(job, message, cancellationToken);
+
             var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
             failureSummary = JobActionFailureSummary.From(report.Summary);
         }

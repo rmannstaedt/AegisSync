@@ -17,6 +17,15 @@ public sealed record OrchestratorPlanSubmissionResult
         Message = "Job completed."
     };
 
+    public static OrchestratorPlanSubmissionResult Running(JobHandle job, RunReport report, string message) => new()
+    {
+        Succeeded = true,
+        RunId = job.RunId,
+        JobFolder = job.JobFolder,
+        Summary = report.Summary,
+        Message = message
+    };
+
     public static OrchestratorPlanSubmissionResult Failure(string runId, string message, string? jobFolder = null) => new()
     {
         Succeeded = false,

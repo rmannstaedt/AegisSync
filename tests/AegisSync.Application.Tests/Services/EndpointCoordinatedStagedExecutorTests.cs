@@ -63,6 +63,12 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         Assert.Equal(["act-0001", "act-0002"], sourceBatch.Items.Select(item => item.ActionId).ToArray());
         var destinationBatch = Assert.Single(client.DestinationBatchRequests);
         Assert.Equal(["act-0001", "act-0002"], destinationBatch.Items.Select(item => item.ActionId).ToArray());
+        Assert.All(destinationBatch.Items, item => Assert.False(string.IsNullOrWhiteSpace(item.SourceProofPath)));
+        var destinationSubmit = client.CallLog.IndexOf("submit-destination-batch");
+        var firstStatusPoll = client.CallLog.FindIndex(entry => entry.StartsWith("status:", StringComparison.Ordinal));
+        Assert.True(destinationSubmit >= 0);
+        Assert.True(firstStatusPoll >= 0);
+        Assert.True(destinationSubmit < firstStatusPoll);
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
         Assert.All(states, state => Assert.Equal(ActionState.Finalized, state.State));
     }
@@ -584,7 +590,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
-    public async Task ExecuteAsync_WhenCancelledDuringEndpointWait_CancelsEndpointOperationAndLogsDurableEvent()
+    public async Task ExecuteAsync_WhenCancelledDuringEndpointWait_DoesNotCancelEndpointOperationImplicitly()
     {
         var bytes = "cancel-me"u8.ToArray();
         var client = new BlockingEndpointExecutionWorkClient();
@@ -603,12 +609,9 @@ public sealed class EndpointCoordinatedStagedExecutorTests
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => execute);
 
-        var cancelled = Assert.Single(client.CancelledOperations);
-        Assert.EndsWith("-source", cancelled.Value, StringComparison.Ordinal);
-        Assert.Contains(Events(job), e =>
-            e.ToState == e.FromState &&
-            (e.Message ?? "").Contains("Cancellation requested", StringComparison.OrdinalIgnoreCase) &&
-            e.Details?["endpointOperationId"] == cancelled.Value);
+        Assert.Empty(client.CancelledOperations);
+        Assert.DoesNotContain(Events(job), e =>
+            (e.Message ?? "").Contains("Cancellation requested", StringComparison.OrdinalIgnoreCase));
     }
 
     private static EndpointCoordinatedStagedExecutor BuildExecutor(IEndpointExecutionWorkClient client) =>
@@ -714,6 +717,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         public List<EndpointDestinationVerifyFinalizeRequest> DestinationRequests { get; } = [];
         public List<EndpointSourceTransferBatchRequest> SourceBatchRequests { get; } = [];
         public List<EndpointDestinationVerifyFinalizeBatchRequest> DestinationBatchRequests { get; } = [];
+        public List<string> CallLog { get; } = [];
 
         public Func<EndpointSourcePushRequest, EndpointExecutionStatusSnapshot>? SourceStatusFactory { get; init; }
         public Func<EndpointDestinationVerifyFinalizeRequest, EndpointExecutionStatusSnapshot>? DestinationStatusFactory { get; init; }
@@ -728,6 +732,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             EndpointSourcePushRequest request,
             CancellationToken cancellationToken = default)
         {
+            CallLog.Add("submit-source");
             SourceRequests.Add(request);
             if (SourceStatusSequenceFactory?.Invoke(request) is { } sourceSequence)
                 _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(sourceSequence);
@@ -746,6 +751,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             EndpointSourceTransferBatchRequest request,
             CancellationToken cancellationToken = default)
         {
+            CallLog.Add("submit-source-batch");
             SourceBatchRequests.Add(request);
             if (SourceBatchStatusSequenceFactory?.Invoke(request) is { } sourceSequence)
             {
@@ -786,6 +792,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             EndpointDestinationVerifyFinalizeRequest request,
             CancellationToken cancellationToken = default)
         {
+            CallLog.Add("submit-destination");
             DestinationRequests.Add(request);
             if (DestinationStatusSequenceFactory?.Invoke(request) is { } destinationSequence)
                 _statusSequences[request.OperationId] = new Queue<EndpointExecutionStatusSnapshot>(destinationSequence);
@@ -818,6 +825,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             EndpointDestinationVerifyFinalizeBatchRequest request,
             CancellationToken cancellationToken = default)
         {
+            CallLog.Add("submit-destination-batch");
             DestinationBatchRequests.Add(request);
             if (DestinationBatchStatusSequenceFactory?.Invoke(request) is { } destinationSequence)
             {
@@ -854,10 +862,20 @@ public sealed class EndpointCoordinatedStagedExecutorTests
                 Now));
         }
 
+        public string GetSourceProofPath(
+            EndpointIdentity sourceEndpointId,
+            EndpointOperationId sourceOperationId,
+            string actionId) =>
+            EndpointJobLayout.EndpointSourceProofPath(
+                @"H:\EndpointJobs",
+                sourceOperationId.Value,
+                actionId);
+
         public Task<EndpointExecutionStatusSnapshot?> GetExecutionStatusAsync(
             EndpointOperationId operationId,
             CancellationToken cancellationToken = default)
         {
+            CallLog.Add($"status:{operationId.Value}");
             if (_statusSequences.TryGetValue(operationId, out var sequence) && sequence.Count > 0)
             {
                 var next = sequence.Dequeue();
@@ -935,8 +953,24 @@ public sealed class EndpointCoordinatedStagedExecutorTests
 
         public Task<EndpointOperationSubmission> SubmitDestinationVerifyFinalizeBatchAsync(
             EndpointDestinationVerifyFinalizeBatchRequest request,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            CancellationToken cancellationToken = default)
+        {
+            return Task.FromResult(new EndpointOperationSubmission(
+                request.OperationId,
+                request.DestinationEndpointId,
+                request.OperationKind,
+                EndpointOperationStatus.Running,
+                Now));
+        }
+
+        public string GetSourceProofPath(
+            EndpointIdentity sourceEndpointId,
+            EndpointOperationId sourceOperationId,
+            string actionId) =>
+            EndpointJobLayout.EndpointSourceProofPath(
+                @"H:\EndpointJobs",
+                sourceOperationId.Value,
+                actionId);
 
         public async Task<EndpointExecutionStatusSnapshot?> GetExecutionStatusAsync(
             EndpointOperationId operationId,

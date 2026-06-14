@@ -50,6 +50,8 @@ public sealed record EndpointSourcePushRequest(
     string RunId,
     string ActionId,
     RelativeFilePath RelativePath,
+    EndpointSide SourceSide,
+    EndpointSide DestinationSide,
     string SourcePath,
     string DestinationStagedPayloadPath,
     string FinalDestinationPath,
@@ -69,6 +71,7 @@ public sealed record EndpointSourcePushRequest(
         ArgumentNullException.ThrowIfNull(DispatchPreconditions);
         ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
         ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        EndpointExecutionValidation.ValidateDirection(SourceSide, DestinationSide);
         ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(DestinationStagedPayloadPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(FinalDestinationPath);
@@ -83,6 +86,8 @@ public sealed record EndpointSourcePushRequest(
 public sealed record EndpointSourceTransferItem(
     string ActionId,
     RelativeFilePath RelativePath,
+    EndpointSide SourceSide,
+    EndpointSide DestinationSide,
     string SourcePath,
     string DestinationStagedPayloadPath,
     string FinalDestinationPath,
@@ -93,6 +98,7 @@ public sealed record EndpointSourceTransferItem(
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
         ArgumentNullException.ThrowIfNull(RelativePath);
+        EndpointExecutionValidation.ValidateDirection(SourceSide, DestinationSide);
         ArgumentException.ThrowIfNullOrWhiteSpace(SourcePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(DestinationStagedPayloadPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(FinalDestinationPath);
@@ -136,10 +142,12 @@ public sealed record EndpointDestinationVerifyFinalizeRequest(
     string RunId,
     string ActionId,
     RelativeFilePath RelativePath,
+    EndpointSide SourceSide,
+    EndpointSide DestinationSide,
     string StagedPayloadPath,
     string FinalDestinationPath,
     long ExpectedSizeBytes,
-    string ExpectedChecksum,
+    string? ExpectedChecksum,
     string ExpectedChecksumAlgorithm,
     FinalizationMode FinalizationMode,
     long? ExpectedDestinationSizeBytes = null,
@@ -156,6 +164,7 @@ public sealed record EndpointDestinationVerifyFinalizeRequest(
         ArgumentNullException.ThrowIfNull(RelativePath);
         ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
         ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
+        EndpointExecutionValidation.ValidateDirection(SourceSide, DestinationSide);
         ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(FinalDestinationPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksum);
@@ -178,24 +187,33 @@ public sealed record EndpointDestinationVerifyFinalizeRequest(
 public sealed record EndpointDestinationVerifyFinalizeItem(
     string ActionId,
     RelativeFilePath RelativePath,
+    EndpointSide SourceSide,
+    EndpointSide DestinationSide,
     string StagedPayloadPath,
     string FinalDestinationPath,
     long ExpectedSizeBytes,
-    string ExpectedChecksum,
+    string? ExpectedChecksum,
     string ExpectedChecksumAlgorithm,
     FinalizationMode FinalizationMode,
     long? ExpectedDestinationSizeBytes = null,
     DateTimeOffset? ExpectedDestinationLastModifiedUtc = null,
-    DateTimeOffset? ExpectedLastModifiedUtc = null)
+    DateTimeOffset? ExpectedLastModifiedUtc = null,
+    string? SourceProofPath = null)
 {
     public EndpointDestinationVerifyFinalizeItem Validate()
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ActionId);
         ArgumentNullException.ThrowIfNull(RelativePath);
+        EndpointExecutionValidation.ValidateDirection(SourceSide, DestinationSide);
         ArgumentException.ThrowIfNullOrWhiteSpace(StagedPayloadPath);
         ArgumentException.ThrowIfNullOrWhiteSpace(FinalDestinationPath);
-        ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksum);
+        if (string.IsNullOrWhiteSpace(ExpectedChecksum) && string.IsNullOrWhiteSpace(SourceProofPath))
+            throw new ArgumentException(
+                "Expected checksum is required unless a source proof locator is supplied.",
+                nameof(ExpectedChecksum));
         ArgumentException.ThrowIfNullOrWhiteSpace(ExpectedChecksumAlgorithm);
+        if (SourceProofPath is not null)
+            ArgumentException.ThrowIfNullOrWhiteSpace(SourceProofPath);
         EndpointExecutionValidation.ValidateEnum(FinalizationMode, nameof(FinalizationMode));
         if (ExpectedSizeBytes < 0)
             throw new ArgumentOutOfRangeException(
@@ -402,5 +420,13 @@ internal static class EndpointExecutionValidation
     {
         if (!Enum.IsDefined(value))
             throw new ArgumentOutOfRangeException(parameterName, value, $"{typeof(T).Name} value is not supported.");
+    }
+
+    public static void ValidateDirection(EndpointSide sourceSide, EndpointSide destinationSide)
+    {
+        ValidateEnum(sourceSide, nameof(sourceSide));
+        ValidateEnum(destinationSide, nameof(destinationSide));
+        if (sourceSide == destinationSide)
+            throw new ArgumentException("SourceSide and DestinationSide must be different.");
     }
 }

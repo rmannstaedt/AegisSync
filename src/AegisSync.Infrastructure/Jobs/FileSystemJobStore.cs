@@ -262,7 +262,8 @@ public sealed class FileSystemJobStore : IJobStore
                     createdAt = metadata.ExecutionDispatchProof.CreatedAt,
                     destinationSpaceProofSatisfied = metadata.ExecutionDispatchProof.DestinationSpaceProofSatisfied,
                     planSafetyProofSatisfied = metadata.ExecutionDispatchProof.PlanSafetyProofSatisfied,
-                    executorKind = metadata.ExecutionDispatchProof.ExecutorKind
+                    executorKind = metadata.ExecutionDispatchProof.ExecutorKind,
+                    endpointOperationIds = metadata.ExecutionDispatchProof.EndpointOperationIds
                 }
         };
         var path = Path.Combine(jobFolder, "job.json");
@@ -391,9 +392,28 @@ public sealed class FileSystemJobStore : IJobStore
             PlanSafetyProofSatisfied = proofElement.GetProperty("planSafetyProofSatisfied").GetBoolean(),
             ExecutorKind = proofElement.TryGetProperty("executorKind", out var kind) && kind.ValueKind == JsonValueKind.String
                 ? kind.GetString()
-                : null
+                : null,
+            EndpointOperationIds = ReadEndpointOperationIds(proofElement)
         };
 
         return proof.Validate();
+    }
+
+    private static IReadOnlyList<string> ReadEndpointOperationIds(JsonElement proofElement)
+    {
+        if (!proofElement.TryGetProperty("endpointOperationIds", out var ids) ||
+            ids.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
+        {
+            return Array.Empty<string>();
+        }
+
+        if (ids.ValueKind != JsonValueKind.Array)
+            return Array.Empty<string>();
+
+        return ids.EnumerateArray()
+            .Where(id => id.ValueKind == JsonValueKind.String)
+            .Select(id => id.GetString()!)
+            .Where(id => !string.IsNullOrWhiteSpace(id))
+            .ToArray();
     }
 }

@@ -271,8 +271,8 @@ Before the plan is completed or archived, the runner must update **Final User Te
 
 ## Runner State
 
-Next stage: Stage 1 - Characterize Current Failure and Define Durable Item/Proof Contracts
-Last runner update: 2026-06-14 / plan created
+Next stage: Review stop after Stage 5 - code/architecture review gate before Stage 6
+Last runner update: 2026-06-14 / Stage 5 completed and verified; runner paused at required review stop before Stage 6.
 
 ## Review Stop Points
 
@@ -288,7 +288,7 @@ Last runner update: 2026-06-14 / plan created
 ### Stage 1 - Characterize Current Failure and Define Durable Item/Proof Contracts
 
 Stage type: Implementation / characterization tests
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -316,8 +316,8 @@ Affected files/classes:
 
 Concrete implementation steps:
 
-- [ ] Add or update characterization tests proving current claimed-request recovery fails valid working work with `ClaimedRequestRecovered`; mark the new desired assertions as failing first.
-- [ ] Add a pure model for item state, for example `EndpointWorkItemState`, with fields:
+- [x] Add or update characterization tests proving current claimed-request recovery fails valid working work with `ClaimedRequestRecovered`; mark the new desired assertions as failing first.
+- [x] Add a pure model for item state, for example `EndpointWorkItemState`, with fields:
   - `SchemaVersion`
   - `OperationId`
   - `EndpointId`
@@ -330,7 +330,7 @@ Concrete implementation steps:
   - `LastFailureMessage`
   - `UpdatedAt`
   - source/destination proof fields as applicable.
-- [ ] Add a pure model for source proof, for example `EndpointSourceProof`, with fields:
+- [x] Add a pure model for source proof, for example `EndpointSourceProof`, with fields:
   - `SchemaVersion`
   - `OperationId`
   - `RunId`
@@ -347,15 +347,15 @@ Concrete implementation steps:
   - `ExpectedSourceLastModifiedUtc`
   - `FinalizationMode`
   - `CreatedAt`.
-- [ ] Add validation rules:
+- [x] Add validation rules:
   - no negative sizes;
   - required action/run/operation ids;
   - checksum and checksum algorithm required together;
   - finalization mode must be known;
   - destination proof paths cannot be empty.
-- [ ] Extend `EndpointDestinationVerifyFinalizeItem` with a source-proof path or source-proof locator while keeping current fields readable for older artifacts.
-- [ ] Add path helpers to `EndpointJobLayout` for item state and proof paths under the operation's `working` folder or reserved staging proof location.
-- [ ] Add `IEndpointWorkArtifactStore` methods for item state and source proof read/write as ports, without Infrastructure implementation yet.
+- [x] Extend `EndpointDestinationVerifyFinalizeItem` with a source-proof path or source-proof locator while keeping current fields readable for older artifacts.
+- [x] Add path helpers to `EndpointJobLayout` for item state and proof paths under the operation's `working` folder or reserved staging proof location.
+- [x] Add `IEndpointWorkArtifactStore` methods for item state and source proof read/write as ports, without Infrastructure implementation yet.
 
 Behavior that must remain unchanged:
 
@@ -408,22 +408,64 @@ Completion criteria:
 - Durable item/proof contracts exist, compile, are tested, and do not change runtime behavior yet.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-14
 - Files changed:
+  - `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+  - `src/AegisSync.Application/Models/EndpointExecutionContracts.cs`
+  - `src/AegisSync.Application/Ports/IEndpointWorkArtifactStore.cs`
+  - `src/AegisSync.Application/Services/EndpointCoordinatedStagedExecutor.cs`
+  - `src/AegisSync.Application/Services/EndpointJobLayout.cs`
+  - `src/AegisSync.Application/Services/LocalEndpointExecutionWorkClient.cs`
+  - `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+  - `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+  - `tests/AegisSync.Domain.Tests/Endpoint/EndpointWorkProtocolContractsTests.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointExecutionContractTests.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Endpoint/FileEndpointExecutionWorkClientTests.cs`
 - Implementation summary:
+  - Added `EndpointWorkItemStatus`, `EndpointWorkItemStatusRules`, `EndpointWorkItemState`, and `EndpointSourceProof` as pure Domain protocol contracts.
+  - Revised durable execution contracts after user approval so transfer direction is row-local: endpoint-work transfer requests/items, item state, source proof, source batch items, and destination batch items now carry `SourceSide` and `DestinationSide`.
+  - Preserved the future sync model where the same endpoint may be source for some rows and destination for other rows; `SourceEndpointId` and `DestinationEndpointId` now mean the actual row-local transfer endpoints, not fixed left/right endpoint roles.
+  - Added validation for required ids, non-negative attempts/sizes, known enum values, required proof paths, and checksum/algorithm pairing.
+  - Added validation that source/destination sides are known and different.
+  - Added optional `SourceProofPath` to `EndpointDestinationVerifyFinalizeItem` while preserving the existing constructor/read shape by appending the optional value.
+  - Added `EndpointJobLayout` helpers for durable item state and source proof filenames/paths under `working`.
+  - Added additive `IEndpointWorkArtifactStore` port methods for item state/proof read/write with default non-persistent implementations so Infrastructure persistence can be introduced in Stage 2 without breaking existing stores.
+  - Updated current one-way dispatch mapping to populate `SourceSide = Left` and `DestinationSide = Right`.
+  - Updated file endpoint-work serialization to round-trip request/item direction fields.
 - Tests added or updated:
+  - Added Domain contract tests for item state validation, attempt-count validation, checksum-pair validation, and source proof validation.
+  - Added Domain and Application contract tests proving right-to-left row direction is valid and same-side direction is rejected.
+  - Added Application contract tests for destination proof locator support and item-state/source-proof layout helpers.
+  - Added Infrastructure JSON round-trip coverage for row-local source/destination sides.
+  - Existing `RecoverAsync_WorkingRequestAfterRestartIsFailedAndPreserved` remains the characterization of current `ClaimedRequestRecovered` behavior.
 - Verification run:
+  - `dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
 - Verification result:
-- Final user test instructions updated:
+  - Domain tests passed: 87 passed.
+  - Application tests passed: 386 passed.
+  - Infrastructure tests passed: 150 passed, 1 skipped.
+  - Solution build passed with 0 warnings and 0 errors.
+- Final user test instructions updated: No; Stage 1 is contract-only and has no user-visible behavior.
 - Deviations from plan:
+  - Did not add a failing desired-recovery assertion in the committed test suite because Stage 1 intentionally does not change runtime behavior and the repository should remain green. Desired recovery behavior remains specified in later stages.
+  - Used `tests/AegisSync.Application.Tests/Services/EndpointExecutionContractTests.cs` for destination item/layout contract coverage instead of `EndpointWorkServiceTests.cs`, because the added behavior is contract/layout-level rather than service execution-level.
 - New risks or assumptions:
+  - The current contract stores proof and item-state paths as protocol strings only; path trust/enforcement remains for Application/Infrastructure stages.
+  - `IEndpointWorkArtifactStore` default methods are intentionally non-persistent placeholders until Stage 2 implements JSON artifact storage.
+  - Existing historical endpoint-work artifacts remain additive-readable; new transfer work must include row-local direction before validation succeeds.
 - New open questions:
-- Next recommended stage:
+  - None. Durable contract review was cleared by user approval of row-independent direction on 2026-06-14.
+- Next recommended stage: Stage 2 - Implement Durable Item State and Source Proof Persistence.
 
 ### Stage 2 - Implement Durable Item State and Source Proof Persistence
 
 Stage type: Implementation / persistence tests
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -449,12 +491,12 @@ Affected files/classes:
 
 Concrete implementation steps:
 
-- [ ] Implement `WriteItemStateAsync`, `TryReadItemStateAsync`, and `ReadItemStatesAsync` in `JsonEndpointWorkArtifactStore`.
-- [ ] Implement `WriteSourceProofAsync` and `TryReadSourceProofAsync`.
-- [ ] Use temp-file plus replace/move semantics matching existing artifact-store patterns.
-- [ ] Use schema version fields and tolerate missing optional fields where compatibility requires it.
-- [ ] Ensure corrupt item/proof artifacts are reported as invalid to the caller, not silently treated as success.
-- [ ] Add fake-store support for Application tests.
+- [x] Implement `WriteItemStateAsync`, `TryReadItemStateAsync`, and `ReadItemStatesAsync` in `JsonEndpointWorkArtifactStore`.
+- [x] Implement `WriteSourceProofAsync` and `TryReadSourceProofAsync`.
+- [x] Use temp-file plus replace/move semantics matching existing artifact-store patterns.
+- [x] Use schema version fields and tolerate missing optional fields where compatibility requires it.
+- [x] Ensure corrupt item/proof artifacts are reported as invalid to the caller, not silently treated as success.
+- [x] Add fake-store support for Application tests.
 
 Behavior that must remain unchanged:
 
@@ -507,22 +549,46 @@ Completion criteria:
 - Artifact store can persist and read item states and source proofs with tests.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-14
 - Files changed:
+  - `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
+  - `tests/AegisSync.Application.Tests/Fakes/FakeEndpointWorkArtifactStore.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
 - Implementation summary:
+  - Implemented atomic JSON persistence for durable endpoint item state artifacts.
+  - Implemented nullable source-proof reads and atomic source-proof writes.
+  - Implemented folder enumeration for `*.endpoint-item-state.json` files under an endpoint-work directory.
+  - Kept invalid/corrupt proof/state artifacts fail-visible by parsing and validating them instead of treating them as missing.
+  - Added in-memory fake-store support for item states and source proofs so later Application recovery tests can remain layer-local.
 - Tests added or updated:
+  - Added Infrastructure round-trip tests for item state persistence, overwrite behavior, enumeration, and source proof persistence.
+  - Added invalid source-proof test proving bad durable proof content throws instead of returning null.
+  - Updated Application fake artifact stores for item state/proof support.
 - Verification run:
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false`
 - Verification result:
-- Final user test instructions updated:
+  - Infrastructure tests passed: 153 passed, 1 skipped.
+  - Application tests passed: 386 passed.
+  - Domain tests passed: 87 passed.
+  - Solution build passed with 0 warnings and 0 errors.
+- Final user test instructions updated: No; Stage 2 adds durable artifacts but no runtime behavior depends on them yet.
 - Deviations from plan:
+  - Atomic overwrite was verified by overwriting an item-state file and confirming the new valid state and no leftover `.tmp`; no low-level crash-in-the-middle simulation was added.
 - New risks or assumptions:
+  - Item-state directory enumeration is top-level only by design; stage 3 should write item state files to the agreed operation working directory.
+  - Missing item state/proof returns null or an empty list, while present invalid artifacts throw. Recovery code should preserve that distinction.
 - New open questions:
-- Next recommended stage:
+  - None. Persistence artifact review stop is active before Stage 3.
+- Next recommended stage: Stage 3 - Make Endpoint Source and Destination Buckets Resumable, after reviewing the Stage 2 persistence artifacts.
 
 ### Stage 3 - Make Endpoint Source and Destination Buckets Resumable
 
 Stage type: Implementation / endpoint behavior tests
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -546,19 +612,19 @@ Affected files/classes:
 
 Concrete implementation steps:
 
-- [ ] In source batch processing, read item state before each item.
-- [ ] Skip items with terminal source success and a valid source proof.
-- [ ] For non-terminal items, process from the beginning of that item.
-- [ ] On successful source staging/hash, write source proof first, then write item state success.
-- [ ] On real item processing failure, increment `AttemptCount`; retry until the third attempt is exhausted.
-- [ ] On process cancellation/host shutdown, do not increment `AttemptCount`; leave the item non-terminal for recovery.
-- [ ] In destination batch processing, read item state before each item.
-- [ ] If source proof is missing, mark item as waiting or leave non-terminal without incrementing failure attempts.
-- [ ] When source proof appears, validate it against the signed destination item fields.
-- [ ] Verify staged payload checksum locally and recheck destination preconditions before finalization.
-- [ ] On destination success, write item state success and terminal item result.
-- [ ] On persistent real destination failure, retry up to three total attempts, then write durable failed item state.
-- [ ] Keep recent progress windows for UI, but do not rely on them for recovery.
+- [x] In source batch processing, read item state before each item.
+- [x] Skip items with terminal source success and a valid source proof.
+- [x] For non-terminal items, process from the beginning of that item.
+- [x] On successful source staging/hash, write source proof first, then write item state success.
+- [x] On real item processing failure, increment `AttemptCount`; retry until the third attempt is exhausted.
+- [x] On process cancellation/host shutdown, do not increment `AttemptCount`; leave the item non-terminal for recovery.
+- [x] In destination batch processing, read item state before each item.
+- [x] If source proof is missing, mark item as waiting or leave non-terminal without incrementing failure attempts.
+- [x] When source proof appears, validate it against the signed destination item fields.
+- [x] Verify staged payload checksum locally and recheck destination preconditions before finalization.
+- [x] On destination success, write item state success and terminal item result.
+- [x] On persistent real destination failure, retry up to three total attempts, then write durable failed item state.
+- [x] Keep recent progress windows for UI, but do not rely on them for recovery.
 
 Behavior that must remain unchanged:
 
@@ -615,22 +681,51 @@ Completion criteria:
 - Endpoint batch processors are item-state aware and tests prove restart-safe row semantics in-process.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-14
 - Files changed:
+  - `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+  - `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+  - `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkService.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
+  - `tests/AegisSync.Domain.Tests/Endpoint/EndpointWorkProtocolContractsTests.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
 - Implementation summary:
+  - Made source transfer batch processing item-state aware.
+  - Source items now skip durable success only when a matching source proof exists.
+  - Source proof is persisted before durable source success.
+  - Real source item failures retry up to three total attempts; host cancellation leaves the item non-terminal without incrementing attempts.
+  - Made destination verify/finalize batch processing item-state aware.
+  - Destination items wait for missing source proof without consuming an attempt, reject mismatched proof, and finalize only after proof, checksum, and destination precondition checks pass.
+  - Single item-level batch failures now surface the item message instead of a generic aggregate count.
 - Tests added or updated:
+  - Added source skip-after-proof, interrupted-source-retry, source-three-failures, missing-proof-wait, mismatched-proof-reject, and matching-proof-finalize tests.
+  - Updated endpoint-work contract and JSON artifact tests for new request/item fields.
 - Verification run:
+  - `dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false -p:UseSharedCompilation=false`
 - Verification result:
-- Final user test instructions updated:
+  - Domain tests passed: 87 passed.
+  - Application tests passed: 392 passed.
+  - Infrastructure tests passed: 153 passed, 1 skipped.
+  - Solution build passed with 0 warnings and 0 errors.
+  - Initial parallel application/infrastructure verification hit a shared compiler output lock and was rerun sequentially with shared compilation disabled.
+- Final user test instructions updated: No; stage 8 will add explicit row retry/restart expectations.
 - Deviations from plan:
+  - Added `RunId`, `SourceEndpointId`, and `DestinationEndpointId` to endpoint-work requests, and optional `SourceProofPath` to endpoint-work items, because source proof validation and row-independent direction need durable identity and proof linkage.
+  - Destination items without a `SourceProofPath` still use the legacy destination behavior for compatibility until stage 5 dispatches fully autonomous destination buckets.
 - New risks or assumptions:
+  - Destination batches waiting for source proof currently return a running outcome and leave the request active; stage 4 must make claimed/working request recovery re-enter normal processing instead of failing those requests closed.
 - New open questions:
-- Next recommended stage:
+  - None.
+- Next recommended stage: Stage 4 - Replace Fail-Closed Claimed Recovery with Authorization-Checked Resume.
 
 ### Stage 4 - Replace Fail-Closed Claimed Recovery with Authorization-Checked Resume
 
 Stage type: Implementation / recovery tests
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -656,15 +751,15 @@ Affected files/classes:
 
 Concrete implementation steps:
 
-- [ ] Replace `FailedClaimedRequest` as the default valid-request outcome with `RecoveredClaimedRequest`.
-- [ ] During recovery, read and validate request schema enough to identify operation id and endpoint id.
-- [ ] Revalidate trusted-orchestrator signature before the endpoint performs local work. If recovery service lacks trust/path collaborators, move the full safety decision into a narrow Application recovery policy or into `EndpointWorkService` startup handling.
-- [ ] For valid claimed requests with no terminal result, leave the request in `working` or move it back to `incoming` using a single clear convention.
-- [ ] Ensure the normal processor can pick up recovered work without racing duplicate claims.
-- [ ] Preserve malformed claimed requests under `failed/<operationId>/` with `failure.json` and original request evidence.
-- [ ] Preserve wrong-endpoint/untrusted/path-policy-invalid requests as fail-closed evidence.
-- [ ] Do not increment item attempt counts during claimed request recovery.
-- [ ] Update startup logging to distinguish recovered valid work from failed unsafe work.
+- [x] Replace `FailedClaimedRequest` as the default valid-request outcome with `RecoveredClaimedRequest`.
+- [x] During recovery, read and validate request schema enough to identify operation id and endpoint id.
+- [x] Revalidate trusted-orchestrator signature before the endpoint performs local work. If recovery service lacks trust/path collaborators, move the full safety decision into a narrow Application recovery policy or into `EndpointWorkService` startup handling.
+- [x] For valid claimed requests with no terminal result, leave the request in `working` or move it back to `incoming` using a single clear convention.
+- [x] Ensure the normal processor can pick up recovered work without racing duplicate claims.
+- [x] Preserve malformed claimed requests under `failed/<operationId>/` with `failure.json` and original request evidence.
+- [x] Preserve wrong-endpoint/untrusted/path-policy-invalid requests as fail-closed evidence.
+- [x] Do not increment item attempt counts during claimed request recovery.
+- [x] Update startup logging to distinguish recovered valid work from failed unsafe work.
 
 Behavior that must remain unchanged:
 
@@ -718,22 +813,55 @@ Completion criteria:
 - Valid claimed endpoint work survives endpoint restart and is picked up by the processor.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-14
 - Files changed:
+  - `src/AegisSync.Application/Services/EndpointWorkRecoveryService.cs`
+  - `src/AegisSync.Application/Ports/IEndpointWorkArtifactStore.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkService.cs`
+  - `tests/AegisSync.Application.Tests/Services/EndpointWorkServiceTests.cs`
 - Implementation summary:
+  - Changed endpoint startup recovery so valid claimed `working/*.endpoint-work.json` requests are recovered back to `incoming` instead of failed closed.
+  - Preserved terminal completed/failed results as authoritative and moved leftover claimed request files to the matching terminal folder without overwriting results.
+  - Preserved malformed, operation-id mismatched, and wrong-endpoint claimed requests as failed evidence.
+  - Kept trust and path-policy checks in the normal endpoint processor before local work; recovered requests are not executed during recovery.
+  - Made `ResultExists` an explicit artifact-store contract instead of a default implementation, because terminal-result existence is recovery safety state.
+  - Added duplicate-incoming protection so startup recovery preserves a claimed request as failed evidence instead of overwriting or throwing when an incoming duplicate already exists.
+  - Tightened destination source-proof matching so proofs from a different run are rejected.
 - Tests added or updated:
+  - Added valid working request recovery, malformed working request failure, wrong-endpoint working request failure, duplicate-incoming failure preservation, terminal-result preservation, and no-attempt-increment recovery tests.
+  - Added destination source-proof rejection for a proof from a different run.
+  - Updated the nested endpoint-work artifact fake to model result existence explicitly.
 - Verification run:
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false -p:UseSharedCompilation=false`
 - Verification result:
-- Final user test instructions updated:
+  - Application tests passed: 398 passed.
+  - Service tests passed: 66 passed.
+  - Solution build passed with 0 warnings and 0 errors.
+- Follow-on review result:
+  - Ran the requested recovery/trust code-review pass.
+  - Fixed all blocking review findings before continuing: source-proof run identity, explicit terminal-result existence, and duplicate incoming recovery.
+- Architecture-review result:
+  - No blocking architecture findings before Stage 5.
+  - Dependency direction remains valid: Domain carries durable protocol contracts, Application owns recovery and endpoint-processing policy, Infrastructure owns JSON/file persistence, and service hosts compose the runtime.
+  - Runtime topology remains coherent: startup recovery only restores valid claimed requests to the normal processor path; trust, endpoint-id, restricted-path, staging, verification, and finalization checks still occur before endpoint-local file I/O in `EndpointWorkService`.
+  - Low documentation follow-up retained for Stage 8: older service/job wording says startup recovery applies all endpoint-work checks itself, while the implemented design deliberately uses one normal processor path for those checks after recovery.
+  - Maintainability note: `EndpointWorkService` is growing as item-state, retry, and proof handling are added; this is not blocking Stage 5, but should be reconsidered during later review/refactor planning if the class continues to broaden.
+- Final user test instructions updated: No; stage 8 will add the endpoint restart scenario to the final user test path.
 - Deviations from plan:
+  - Startup recovery requeues valid claimed requests to `incoming`; it does not validate signatures itself. The normal endpoint processor performs trust and path-policy validation before local I/O after reclaiming the recovered request.
+  - Untrusted and path-policy-invalid claimed requests are therefore failed closed during normal endpoint processing rather than inside the startup recovery pass.
 - New risks or assumptions:
+  - Existing item-state and source-proof sidecars remain in `working` while the recovered request is moved back to `incoming`; this is intentional because the normal claim path returns the request to the same working directory before processing.
 - New open questions:
-- Next recommended stage:
+  - None.
+- Next recommended stage: proceed to Stage 5.
 
 ### Stage 5 - Dispatch Source and Destination Buckets Up Front
 
 Stage type: Implementation / orchestration tests
-Status: Pending
+Status: Completed
 
 User input required before this stage:
 - No
@@ -761,14 +889,14 @@ Affected files/classes:
 
 Concrete implementation steps:
 
-- [ ] Build source transfer batch items as today, including source plan proof, staged payload path, final destination path, and finalization mode.
-- [ ] Build matching destination verify/finalize batch items before source execution completes.
-- [ ] Put the source proof locator in each destination item.
-- [ ] Submit source and destination batches as part of one durable dispatch step after dispatch preconditions pass.
-- [ ] Write dispatch proof for both operation ids before treating the run as dispatched/running.
-- [ ] Remove logic that fails all copy actions merely because the source endpoint did not return all batch item results while the orchestrator was alive.
-- [ ] Keep optional live polling for progress if the orchestrator remains up, but make it observational only.
-- [ ] Ensure cancellation remains explicit signed cancellation work, not implicit orchestrator shutdown.
+- [x] Build source transfer batch items as today, including source plan proof, staged payload path, final destination path, and finalization mode.
+- [x] Build matching destination verify/finalize batch items before source execution completes.
+- [x] Put the source proof locator in each destination item.
+- [x] Submit source and destination batches as part of one durable dispatch step after dispatch preconditions pass.
+- [x] Write dispatch proof for both operation ids before treating the run as dispatched/running.
+- [x] Remove logic that fails all copy actions merely because the source endpoint did not return all batch item results while the orchestrator was alive.
+- [x] Keep optional live polling for progress if the orchestrator remains up, but make it observational only.
+- [x] Ensure cancellation remains explicit signed cancellation work, not implicit orchestrator shutdown.
 
 Behavior that must remain unchanged:
 
@@ -824,17 +952,57 @@ Completion criteria:
 - Source and destination endpoint buckets are durably submitted up front; orchestrator liveness after dispatch is observational.
 
 Runner completion/update:
-- Completed on:
+- Completed on: 2026-06-14
 - Files changed:
+  - `src/AegisSync.Application/Models/EndpointExecutionContracts.cs`
+  - `src/AegisSync.Application/Models/OrchestratorPlanSubmissionResult.cs`
+  - `src/AegisSync.Application/Ports/IEndpointExecutionWorkClient.cs`
+  - `src/AegisSync.Application/Services/EndpointCoordinatedStagedExecutor.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkService.cs`
+  - `src/AegisSync.Application/Services/EndpointWorkStillRunningException.cs`
+  - `src/AegisSync.Application/Services/LocalEndpointExecutionWorkClient.cs`
+  - `src/AegisSync.Application/Services/OrchestratorPlanSubmissionService.cs`
+  - `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+  - `src/AegisSync.Domain/Jobs/JobExecutionDispatchProof.cs`
+  - `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+  - `src/AegisSync.Infrastructure/Jobs/FileSystemJobStore.cs`
+  - related application/domain/infrastructure tests
 - Implementation summary:
+  - Source and destination batch requests are now both built and submitted up front after dispatch preconditions pass.
+  - Destination batch items carry source proof locators and can wait for source proof instead of failing when they start first.
+  - Endpoint work request/item contracts now carry row-local source/destination side information for future bidirectional rows.
+  - Dispatch proof now records the source and destination batch operation ids.
+  - Orchestrator observation timeout after handoff now leaves the job Running instead of terminally classifying approved rows.
+  - Endpoint-preconditioned execution exceptions no longer synthesize row failures without endpoint results.
 - Tests added or updated:
+  - Batch dispatch order/proof-locator assertions.
+  - Cancellation no longer creates implicit endpoint cancel or row failure events.
+  - Destination batch proof-wait/domain contract coverage.
+  - Dispatch proof operation-id persistence.
+  - Endpoint-preconditioned still-running and dispatch-exception submission behavior.
 - Verification run:
+  - `dotnet test tests\AegisSync.Domain.Tests\AegisSync.Domain.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false -p:UseSharedCompilation=false`
 - Verification result:
+  - Domain tests passed: 88/88.
+  - Application tests passed: 400/400.
+  - Infrastructure tests passed: 153/154 with 1 intentional skip.
+  - Service tests passed: 66/66.
+  - Full solution build passed with 0 warnings and 0 errors.
 - Final user test instructions updated:
+  - Pending final plan phase. Must include: start a job, stop the orchestrator immediately after `Run`, leave endpoints running, restart orchestrator, and confirm endpoint progress/reconciliation continues without false row failures.
 - Deviations from plan:
+  - Added `EndpointWorkStillRunningException` and a running submission result path so observational polling timeout does not terminally classify a dispatched job.
+  - Partial endpoint-preconditioned dispatch/execution exceptions are now job-level failures unless endpoint results provide row failures.
 - New risks or assumptions:
+  - Cross-endpoint publication is still not physically atomic; Stage 6 reconciliation must use dispatch proof operation ids and endpoint artifacts to recover/report partial publication and autonomous endpoint state precisely.
 - New open questions:
+  - None for Stage 5.
 - Next recommended stage:
+  - Complete the required Stage 5 review stop, then proceed to Stage 6 reconciliation.
 
 ### Stage 6 - Reconcile Autonomous Endpoint State Back Into Jobs
 

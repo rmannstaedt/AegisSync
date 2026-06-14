@@ -479,6 +479,61 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             (e.Message ?? "").Contains("executor failed"));
     }
 
+    [Fact]
+    public async Task ProcessAsync_EndpointPreconditionedExecutionException_DoesNotFailRowsWithoutEndpointResult()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(
+            store,
+            new FakePlanReader(Plan()),
+            new ThrowingPreconditionedExecutor("destination publish failed"));
+
+        var result = await service.ProcessAsync(
+            new OrchestratorPlanSubmissionRequest
+            {
+                RunId = "run-endpoint-dispatch-failed",
+                PlanPath = "plan.json",
+                SubmittedAt = Now
+            });
+
+        Assert.False(result.Succeeded);
+        Assert.NotNull(result.JobFolder);
+        Assert.Equal([JobStatus.Running, JobStatus.Failed], store.StatusTransitions);
+        Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Approved);
+        Assert.DoesNotContain(((FakeActionEventLog)store.CreatedJob!.EventLog).Events, e =>
+            e.ActionId == "act-0001" &&
+            e.ToState == ActionState.Failed);
+        Assert.Contains("report.md", store.Reports.Keys);
+        Assert.Contains("destination publish failed", result.Message);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_EndpointWorkStillRunning_LeavesJobRunningAndWritesInspectionArtifacts()
+    {
+        var store = new FakeJobStore();
+        var service = BuildService(
+            store,
+            new FakePlanReader(Plan()),
+            new StillRunningPreconditionedExecutor());
+
+        var result = await service.ProcessAsync(
+            new OrchestratorPlanSubmissionRequest
+            {
+                RunId = "run-endpoint-still-running",
+                PlanPath = "plan.json",
+                SubmittedAt = Now
+            });
+
+        Assert.True(result.Succeeded);
+        Assert.Equal([JobStatus.Running], store.StatusTransitions);
+        Assert.Contains(store.WrittenStates, s => s.ActionId == "act-0001" && s.State == ActionState.Approved);
+        Assert.DoesNotContain(((FakeActionEventLog)store.CreatedJob!.EventLog).Events, e =>
+            e.ActionId == "act-0001" &&
+            e.ToState == ActionState.Failed);
+        Assert.Contains("report.md", store.Reports.Keys);
+        Assert.Contains("still running", result.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static OrchestratorPlanSubmissionService BuildService(
         FakeJobStore store,
         ISyncPlanReader planReader,
@@ -657,6 +712,38 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             string endpointJobsFolder,
             CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException(message);
+    }
+
+    private sealed class ThrowingPreconditionedExecutor(string message) : IEndpointPreconditionedStagedPlanExecutor
+    {
+        public Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Expected dispatch preconditions.");
+
+        public Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            EndpointExecutionDispatchPreconditions dispatchPreconditions,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException(message);
+    }
+
+    private sealed class StillRunningPreconditionedExecutor : IEndpointPreconditionedStagedPlanExecutor
+    {
+        public Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            CancellationToken cancellationToken = default) =>
+            throw new InvalidOperationException("Expected dispatch preconditions.");
+
+        public Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            EndpointExecutionDispatchPreconditions dispatchPreconditions,
+            CancellationToken cancellationToken = default) =>
+            throw new EndpointWorkStillRunningException("source and destination buckets are still running");
     }
 
     private sealed class ProofRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor

@@ -6,6 +6,8 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     public Dictionary<string, EndpointWorkProgress> Progress { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, List<EndpointWorkActivity>> Activity { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, EndpointWorkResult> Results { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, EndpointWorkItemState> ItemStates { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public Dictionary<string, EndpointSourceProof> SourceProofs { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> ResultReadPaths { get; } = [];
 
     public Task WriteRequestAsync(
@@ -78,4 +80,42 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         ResultReadPaths.Add(path);
         return Task.FromResult(Results[path]);
     }
+
+    public Task WriteItemStateAsync(
+        EndpointWorkItemState state,
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        ItemStates[path] = state;
+        return Task.CompletedTask;
+    }
+
+    public Task<EndpointWorkItemState?> TryReadItemStateAsync(
+        string path,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(ItemStates.TryGetValue(path, out var state) ? state : null);
+
+    public Task<IReadOnlyList<EndpointWorkItemState>> ReadItemStatesAsync(
+        string directory,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<EndpointWorkItemState>>(
+            ItemStates
+                .Where(pair => string.Equals(Path.GetDirectoryName(pair.Key), directory, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(pair => pair.Key, StringComparer.OrdinalIgnoreCase)
+                .Select(pair => pair.Value)
+                .ToArray());
+
+    public Task WriteSourceProofAsync(
+        EndpointSourceProof proof,
+        string path,
+        CancellationToken cancellationToken = default)
+    {
+        SourceProofs[path] = proof;
+        return Task.CompletedTask;
+    }
+
+    public Task<EndpointSourceProof?> TryReadSourceProofAsync(
+        string path,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(SourceProofs.TryGetValue(path, out var proof) ? proof : null);
 }
