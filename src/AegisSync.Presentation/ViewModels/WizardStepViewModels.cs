@@ -1876,6 +1876,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private JobExecutionProgressDto? _runExecutionProgress;
 
+    [ObservableProperty]
+    private bool _isRunExecutionProgressDetailsExpanded = true;
+
     public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } = PlanReviewFilterOptions.TypeFilters;
     public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } = PlanReviewFilterOptions.DecisionFilters;
     public ObservableCollection<PlanActionReasonFilterOption> ReasonFilters { get; } = [];
@@ -2002,6 +2005,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public string RunExecutionVerifyProgressText => RunExecutionProgress is not { } progress || !HasRunExecutionProgress
         ? ""
         : ExecutionProgressDisplayFormatter.FormatCompactVerifyProgress(progress);
+    public string RunExecutionProgressDetailsGlyph => IsRunExecutionProgressDetailsExpanded ? "v" : ">";
     public int ApprovalRevision => _approvalRevision;
     public string PlanPath => Review.PlanPathDisplay;
     public string ReviewStatusText => !HasPlan
@@ -2130,6 +2134,10 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [RelayCommand]
     public void ClearFilter() => FilterText = null;
 
+    [RelayCommand]
+    public void ToggleRunExecutionProgressDetails() =>
+        IsRunExecutionProgressDetailsExpanded = !IsRunExecutionProgressDetailsExpanded;
+
     public void ApplyApprovalToRows(IEnumerable<SyncPlanRowViewModel> rows, string approval)
     {
         if (string.IsNullOrWhiteSpace(approval))
@@ -2213,6 +2221,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(RunExecutionCopyProgressText));
         OnPropertyChanged(nameof(RunExecutionVerifyProgressText));
     }
+
+    partial void OnIsRunExecutionProgressDetailsExpandedChanged(bool value) =>
+        OnPropertyChanged(nameof(RunExecutionProgressDetailsGlyph));
 
     partial void OnSelectedReviewRowChanged(SyncPlanRowViewModel? value)
     {

@@ -59,7 +59,8 @@ internal static class ExecutionProgressDisplayFormatter
         if (FormatCompactVerifyRates(progress) is { Length: > 0 } rates)
             parts.Add(rates);
 
-        parts.Add($"ETA {FormatPhaseEta(progress, ProgressPhase.Verify, isPaused: false)}");
+        var etaText = FormatPhaseEta(progress, ProgressPhase.Verify, isPaused: false);
+        parts.Add(IsVerifyAwaitingCopy(progress) ? etaText : $"ETA {etaText}");
         return string.Join(" · ", parts);
     }
 
@@ -136,7 +137,7 @@ internal static class ExecutionProgressDisplayFormatter
         if (progress.CautiousEtaSeconds is > 0 &&
             progress.EtaEstimateSource == ProgressEstimateSource.Historical)
         {
-            var text = $"about {FormatEtaDuration(progress.CautiousEtaSeconds.Value)}, using previous runs until live speed is measured";
+            var text = $"about {FormatEtaDuration(progress.CautiousEtaSeconds.Value)}";
             return isPaused ? $"{text} (paused)" : text;
         }
 
@@ -147,18 +148,14 @@ internal static class ExecutionProgressDisplayFormatter
             progress.EtaConfidence,
             isPaused);
 
-        if (progress.CautiousEtaSeconds is > 0 &&
-            progress.EtaEstimateSource == ProgressEstimateSource.Mixed &&
-            progress.HistoricalSampleCount is > 0)
-        {
-            eta = $"{eta}, partly using previous runs";
-        }
-
         return eta;
     }
 
     private static string FormatPhaseEta(JobExecutionProgressDto progress, ProgressPhase phase, bool isPaused)
     {
+        if (phase == ProgressPhase.Verify && IsVerifyAwaitingCopy(progress))
+            return isPaused ? "Awaiting copy completion... (paused)" : "Awaiting copy...";
+
         var phaseEtaSeconds = PhaseEtaSeconds(progress, phase);
         var remainingBytes = phase == ProgressPhase.Copy
             ? progress.RemainingCopyBytes
@@ -178,7 +175,7 @@ internal static class ExecutionProgressDisplayFormatter
         if (phaseEtaSeconds is > 0 &&
             progress.EtaEstimateSource == ProgressEstimateSource.Historical)
         {
-            var text = $"about {FormatEtaDuration(phaseEtaSeconds.Value)}, using previous runs until live speed is measured";
+            var text = $"about {FormatEtaDuration(phaseEtaSeconds.Value)}";
             return isPaused ? $"{text} (paused)" : text;
         }
 
@@ -186,11 +183,16 @@ internal static class ExecutionProgressDisplayFormatter
             ? "complete"
             : $"about {FormatEtaDuration(phaseEtaSeconds.Value)}";
 
-        if (phaseEtaSeconds > 0 && progress.EtaEstimateSource == ProgressEstimateSource.Mixed)
-            etaText = $"{etaText}, partly using previous runs";
-
         return isPaused ? $"{etaText} (paused)" : etaText;
     }
+
+    private static bool IsVerifyAwaitingCopy(JobExecutionProgressDto progress) =>
+        progress.TotalVerifyBytes > 0 &&
+        progress.RemainingVerifyBytes > 0 &&
+        progress.RemainingCopyBytes > 0 &&
+        progress.VerifiedBytes <= 0 &&
+        progress.CurrentVerifyMegabytesPerSecond is not > 0 &&
+        progress.OneMinuteVerifyMegabytesPerSecond is not > 0;
 
     private static double? PhaseEtaSeconds(JobExecutionProgressDto progress, ProgressPhase phase)
     {

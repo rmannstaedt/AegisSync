@@ -1720,7 +1720,20 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains("Copy 50 MB of 100 MB", vm.PlanReviewStep.RunExecutionCopyProgressText);
         Assert.Contains("ETA about", vm.PlanReviewStep.RunExecutionCopyProgressText);
         Assert.Contains("Verify 0 bytes of 100 MB", vm.PlanReviewStep.RunExecutionVerifyProgressText);
-        Assert.Contains("ETA waiting for verification speed...", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.Contains("Awaiting copy...", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.DoesNotContain("ETA", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.True(vm.PlanReviewStep.IsRunExecutionProgressDetailsExpanded);
+        Assert.Equal("v", vm.PlanReviewStep.RunExecutionProgressDetailsGlyph);
+
+        vm.PlanReviewStep.ToggleRunExecutionProgressDetailsCommand.Execute(null);
+
+        Assert.False(vm.PlanReviewStep.IsRunExecutionProgressDetailsExpanded);
+        Assert.Equal(">", vm.PlanReviewStep.RunExecutionProgressDetailsGlyph);
+
+        vm.PlanReviewStep.ToggleRunExecutionProgressDetailsCommand.Execute(null);
+
+        Assert.True(vm.PlanReviewStep.IsRunExecutionProgressDetailsExpanded);
+        Assert.Equal("v", vm.PlanReviewStep.RunExecutionProgressDetailsGlyph);
     }
 
     [Fact]
@@ -1761,9 +1774,9 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
         Assert.Contains("ETA measuring copy speed...", vm.PlanReviewStep.RunExecutionCopyProgressText);
-        Assert.Contains("ETA measuring verification speed...", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.Contains("Awaiting copy...", vm.PlanReviewStep.RunExecutionVerifyProgressText);
         Assert.DoesNotContain("ETA estimating", vm.PlanReviewStep.RunExecutionCopyProgressText);
-        Assert.DoesNotContain("ETA estimating", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.DoesNotContain("ETA", vm.PlanReviewStep.RunExecutionVerifyProgressText);
     }
 
     [Fact]
@@ -1809,9 +1822,8 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains("MB/s now", vm.PlanReviewStep.RunExecutionCopyProgressText);
         Assert.Contains("ETA about", vm.PlanReviewStep.RunExecutionCopyProgressText);
         Assert.Contains("Verify", vm.PlanReviewStep.RunExecutionVerifyProgressText);
-        Assert.Contains("ETA waiting for verification speed...", vm.PlanReviewStep.RunExecutionVerifyProgressText);
-        Assert.DoesNotContain("ETA measuring...", vm.PlanReviewStep.RunExecutionVerifyProgressText);
-        Assert.DoesNotContain("ETA complete", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.Contains("Awaiting copy...", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.DoesNotContain("ETA", vm.PlanReviewStep.RunExecutionVerifyProgressText);
     }
 
     [Fact]
@@ -1855,9 +1867,10 @@ public sealed class NewJobWizardViewModelTests
 
         Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
         Assert.Contains("ETA about 6 min", vm.PlanReviewStep.RunExecutionCopyProgressText);
-        Assert.Contains("using previous runs until live speed is measured", vm.PlanReviewStep.RunExecutionCopyProgressText);
-        Assert.Contains("ETA about 6 min", vm.PlanReviewStep.RunExecutionVerifyProgressText);
-        Assert.Contains("using previous runs until live speed is measured", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.DoesNotContain("previous runs", vm.PlanReviewStep.RunExecutionCopyProgressText);
+        Assert.Contains("Awaiting copy...", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.DoesNotContain("ETA", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.DoesNotContain("previous runs", vm.PlanReviewStep.RunExecutionVerifyProgressText);
     }
 
     [Fact]

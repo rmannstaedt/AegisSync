@@ -437,7 +437,8 @@ public sealed class JobDetailsViewModelTests
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
 
-        Assert.Contains("Run ETA: about 12 min, using previous runs until live speed is measured", vm.TransferProgressText);
+        Assert.Contains("Run ETA: about 12 min", vm.TransferProgressText);
+        Assert.DoesNotContain("previous runs", vm.TransferProgressText);
     }
 
     [Fact]

@@ -1142,13 +1142,29 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
                             <TextBlock Grid.Row="0"
+                                       Grid.Column="0"
                                        Text="{Binding RunExecutionProgressText}"
                                        FontSize="12"
                                        Foreground="#57606A"
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip="{Binding RunExecutionProgressText}" />
+                            <Button Grid.Row="0"
+                                    Grid.RowSpan="2"
+                                    Grid.Column="1"
+                                    Content="{Binding RunExecutionProgressDetailsGlyph}"
+                                    Command="{Binding ToggleRunExecutionProgressDetailsCommand}"
+                                    Style="{StaticResource PlanTreeExpanderButtonStyle}"
+                                    HorizontalAlignment="Right"
+                                    VerticalAlignment="Center"
+                                    Margin="4,0,0,0"
+                                    ToolTip="Show or hide copy and verify progress details." />
                             <ProgressBar Grid.Row="1"
+                                         Grid.Column="0"
                                          Height="7"
                                          Minimum="0"
                                          Maximum="100"
@@ -1157,19 +1173,43 @@
                                          behaviors:AnimatedProgressBar.AnimationDurationMilliseconds="900"
                                          Margin="0,3,0,0" />
                             <TextBlock Grid.Row="2"
+                                       Grid.ColumnSpan="2"
                                        Text="{Binding RunExecutionCopyProgressText}"
                                        FontSize="12"
                                        Foreground="#57606A"
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip="{Binding RunExecutionCopyProgressText}"
-                                       Margin="0,3,0,0" />
+                                       Margin="0,3,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsRunExecutionProgressDetailsExpanded}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                             <TextBlock Grid.Row="3"
+                                       Grid.ColumnSpan="2"
                                        Text="{Binding RunExecutionVerifyProgressText}"
                                        FontSize="12"
                                        Foreground="#57606A"
                                        TextTrimming="CharacterEllipsis"
                                        ToolTip="{Binding RunExecutionVerifyProgressText}"
-                                       Margin="0,1,0,0" />
+                                       Margin="0,1,0,0">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsRunExecutionProgressDetailsExpanded}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </Grid>
                     </Grid>
 
