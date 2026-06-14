@@ -29,6 +29,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
     public InMemoryJobPauseController PauseController { get; }
     public FileSystemJobStore JobStore { get; }
     public IWizardTaskStore WizardTaskStore { get; }
+    public OrchestratorRecoveryStatus RecoveryStatus { get; }
 
     private OrchestratorHttpHostFixture(
         WebApplication app,
@@ -44,6 +45,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         InMemoryJobPauseController pauseController,
         FileSystemJobStore jobStore,
         IWizardTaskStore wizardTaskStore,
+        OrchestratorRecoveryStatus recoveryStatus,
         CancellationTokenSource endpointStop,
         Task[] endpointRunners)
     {
@@ -62,6 +64,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         PauseController = pauseController;
         JobStore = jobStore;
         WizardTaskStore = wizardTaskStore;
+        RecoveryStatus = recoveryStatus;
     }
 
     public static async Task<OrchestratorHttpHostFixture> StartAsync(bool startEndpointRunners = false)
@@ -86,6 +89,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var jobStore = new FileSystemJobStore(jobsRoot, clock);
         var jobGroupStore = new FileSystemJobGroupStore(jobsRoot, clock);
         var pauseController = new InMemoryJobPauseController();
+        var recoveryStatus = new OrchestratorRecoveryStatus();
         var fs = new SystemFileSystem();
         var manifestWriter = new JsonlManifestWriter();
         var endpointWorkArtifactStore = new JsonEndpointWorkArtifactStore();
@@ -138,6 +142,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         builder.Services.AddSingleton<IPerformanceHistoryStore>(new JsonPerformanceHistoryStore(profilesFolder, clock));
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
+        builder.Services.AddSingleton(recoveryStatus);
         builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard(runtimeConfigurationStore));
         builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
         builder.Services.AddSingleton(new ScanService(
@@ -218,6 +223,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             app, tmp, address, submitFolder, jobsRoot, options.ServiceConfigPath,
             endpointJobRoots.RootsByEndpointId,
             profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore, wizardTaskStore,
+            recoveryStatus,
             endpointStop, endpointRunners);
     }
 

@@ -603,7 +603,11 @@ public static class OrchestratorHttpEndpoints
     private static IResult GetHealth(
         OrchestratorServiceOptions options,
         WizardWorkspaceOptions workspace,
-        RuntimeConfigurationStore configuration) => Results.Ok(new OrchestratorHealth(
+        RuntimeConfigurationStore configuration,
+        OrchestratorRecoveryStatus recoveryStatus)
+    {
+        var recovery = recoveryStatus.Snapshot;
+        return Results.Ok(new OrchestratorHealth(
         Status: "ok",
         Role: "orchestrator",
         Version: DisplayVersion,
@@ -620,7 +624,10 @@ public static class OrchestratorHttpEndpoints
         DeepVerificationRoot: workspace.ResolveDeepVerificationRoot(),
         EndpointJobRoots: options.EndpointJobRoots.RootsByEndpointId,
         Configuration: configuration.GetSnapshot(),
-        ExecutionMode: "EndpointWork"));
+        ExecutionMode: "EndpointWork",
+        RecoveryStatus: recovery.Status,
+        RecoveryMessage: recovery.Message));
+    }
 
     private static async Task<IResult> ControlJobGroupAsync(
         string groupId,

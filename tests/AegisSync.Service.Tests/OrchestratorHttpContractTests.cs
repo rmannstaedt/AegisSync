@@ -47,6 +47,19 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task Health_ReportsStartupRecoveryState()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        host.RecoveryStatus.MarkRecovering("Recovering previous jobs.");
+
+        var health = await client.GetHealthAsync();
+
+        Assert.Equal("recovering", health.RecoveryStatus);
+        Assert.Equal("Recovering previous jobs.", health.RecoveryMessage);
+    }
+
+    [Fact]
     public async Task ListJobs_NoJobs_ReturnsEmpty()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();

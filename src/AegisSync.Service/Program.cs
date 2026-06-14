@@ -348,6 +348,7 @@ static async Task<int> RunOrchestratorAsync(
     }
 
     var submitQueue = new FileSubmitQueue(submitFolder);
+    var recoveryStatus = new OrchestratorRecoveryStatus();
 
     var builder = WebApplication.CreateBuilder();
     builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(ResolveDiagnosticLogPath()));
@@ -384,6 +385,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(runtimeConfigurationStore);
     builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
     builder.Services.AddSingleton(options);
+    builder.Services.AddSingleton(recoveryStatus);
     builder.Services.AddSingleton(wizardWorkspace);
     builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
     builder.Services.AddSingleton<EndpointDeepVerificationService>();
@@ -396,6 +398,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
     builder.Services.AddSingleton(recoveryService);
+    builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
     builder.Services.AddSingleton<OrchestratorHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OrchestratorHostedService>());
     builder.Services.AddHostedService<WizardTaskHostedService>();

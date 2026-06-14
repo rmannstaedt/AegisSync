@@ -32,4 +32,44 @@ public sealed class ServiceStatusViewModelTests
         await vm.RefreshAsync();
         Assert.Equal(OrchestratorConnectionState.Degraded, vm.OrchestratorState);
     }
+
+    [Fact]
+    public async Task Refresh_HealthRecovering_MovesToRecoveringAndCarriesMessage()
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            Health = new OrchestratorHealth(
+                "ok",
+                "orchestrator",
+                "0.9 beta",
+                RecoveryStatus: "recovering",
+                RecoveryMessage: "Recovering previous jobs.")
+        };
+        var vm = new ServiceStatusViewModel(client);
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(OrchestratorConnectionState.Recovering, vm.OrchestratorState);
+        Assert.Contains("Recovering previous jobs.", vm.OrchestratorMessage);
+    }
+
+    [Fact]
+    public async Task Refresh_HealthRecoveryFailed_MovesToDegradedAndCarriesMessage()
+    {
+        var client = new FakeOrchestratorControlClient
+        {
+            Health = new OrchestratorHealth(
+                "ok",
+                "orchestrator",
+                "0.9 beta",
+                RecoveryStatus: "failed",
+                RecoveryMessage: "Recovery failed.")
+        };
+        var vm = new ServiceStatusViewModel(client);
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(OrchestratorConnectionState.Degraded, vm.OrchestratorState);
+        Assert.Contains("Recovery failed.", vm.OrchestratorMessage);
+    }
 }

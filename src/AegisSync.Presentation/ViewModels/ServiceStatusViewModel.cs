@@ -24,13 +24,20 @@ public partial class ServiceStatusViewModel : ObservableObject
         try
         {
             var health = await _client.GetHealthAsync(ct);
-            OrchestratorState = string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase)
-                ? OrchestratorConnectionState.Ok
-                : OrchestratorConnectionState.Degraded;
+            OrchestratorState = string.Equals(health.RecoveryStatus, "recovering", StringComparison.OrdinalIgnoreCase)
+                ? OrchestratorConnectionState.Recovering
+                : string.Equals(health.RecoveryStatus, "failed", StringComparison.OrdinalIgnoreCase)
+                    ? OrchestratorConnectionState.Degraded
+                    : string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase)
+                    ? OrchestratorConnectionState.Ok
+                    : OrchestratorConnectionState.Degraded;
             var endpoints = health.EndpointJobRoots is { Count: > 0 }
                 ? $"endpoints {string.Join(", ", health.EndpointJobRoots.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))}"
                 : "endpoints not reported";
-            OrchestratorMessage = $"{health.Role} v{health.Version} · {health.OrchestratorId ?? "orchestrator"} · {endpoints}";
+            var recovery = string.IsNullOrWhiteSpace(health.RecoveryMessage)
+                ? null
+                : $" · {health.RecoveryMessage}";
+            OrchestratorMessage = $"{health.Role} v{health.Version} · {health.OrchestratorId ?? "orchestrator"}{recovery} · {endpoints}";
             LastSuccessAt = DateTimeOffset.UtcNow;
         }
         catch (OperationCanceledException)
@@ -49,6 +56,7 @@ public enum OrchestratorConnectionState
 {
     Unknown,
     Ok,
+    Recovering,
     Degraded,
     Disconnected
 }

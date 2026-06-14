@@ -80,7 +80,9 @@ public sealed record OrchestratorHealth(
     string? DeepVerificationRoot = null,
     IReadOnlyDictionary<string, string>? EndpointJobRoots = null,
     RuntimeConfigurationDto? Configuration = null,
-    string? ExecutionMode = null);
+    string? ExecutionMode = null,
+    string? RecoveryStatus = null,
+    string? RecoveryMessage = null);
 
 public sealed record RuntimeConfigurationDto
 {

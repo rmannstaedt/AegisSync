@@ -106,6 +106,7 @@ public sealed class CurrentServiceTopologyCharacterizationTests
     {
         var program = ReadRepoFile("src/AegisSync.Service/Program.cs");
         var hostedService = ReadRepoFile("src/AegisSync.Service/Roles/OrchestratorHostedService.cs");
+        var startupRecovery = ReadRepoFile("src/AegisSync.Service/Roles/OrchestratorStartupRecovery.cs");
 
         Assert.Contains("OrchestratorHttpEndpoints.MapAll(app)", program);
         Assert.Contains("OrchestratorEngineEndpoints.MapAll(app)", program);
@@ -125,9 +126,12 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Contains("new OrchestratorJobRecoveryService(", program);
         Assert.Contains("new JsonPerformanceHistoryStore(", program);
         Assert.Contains("builder.Services.AddSingleton(performanceHistoryStore)", program);
-        Assert.Contains("OrchestratorJobRecoveryService recoveryService", hostedService);
-        Assert.Contains("ReconciliationEndpointJobRoots()", hostedService);
-        Assert.Contains("reconciliationRoots", hostedService);
+        Assert.Contains("builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>()", program);
+        Assert.Contains("IOrchestratorStartupRecovery startupRecovery", hostedService);
+        Assert.Contains("await Task.Yield()", hostedService);
+        Assert.Contains("OrchestratorJobRecoveryService recoveryService", startupRecovery);
+        Assert.Contains("ReconciliationEndpointJobRoots()", startupRecovery);
+        Assert.Contains("reconciliationRoots", startupRecovery);
         Assert.Contains("builder.Services.AddSingleton<OrchestratorHostedService>()", program);
         Assert.Contains("builder.Services.AddHostedService(sp => sp.GetRequiredService<OrchestratorHostedService>())", program);
         Assert.Contains("new FileEndpointRunPreparationWorker(", program);
@@ -157,6 +161,14 @@ public sealed class CurrentServiceTopologyCharacterizationTests
     private static string ReadRepoFile(string relativePath)
     {
         var normalized = relativePath.Replace('/', Path.DirectorySeparatorChar);
+        var configuredRoot = Environment.GetEnvironmentVariable("AEGISSYNC_REPO_ROOT");
+        if (!string.IsNullOrWhiteSpace(configuredRoot))
+        {
+            var configuredPath = Path.Combine(configuredRoot, normalized);
+            if (File.Exists(configuredPath))
+                return File.ReadAllText(configuredPath);
+        }
+
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
              directory is not null;
              directory = directory.Parent)

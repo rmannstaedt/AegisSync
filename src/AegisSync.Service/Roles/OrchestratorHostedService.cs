@@ -36,21 +36,18 @@ public sealed class OrchestratorHostedService : BackgroundService
     private readonly OrchestratorServiceOptions _options;
     private readonly FileSubmitQueue _submitQueue;
     private readonly OrchestratorPlanSubmissionService _submissionService;
-    private readonly OrchestratorJobRecoveryService _recoveryService;
-    private readonly IJobStore _jobStore;
+    private readonly IOrchestratorStartupRecovery _startupRecovery;
 
     public OrchestratorHostedService(
         OrchestratorServiceOptions options,
         FileSubmitQueue submitQueue,
         OrchestratorPlanSubmissionService submissionService,
-        OrchestratorJobRecoveryService recoveryService,
-        IJobStore jobStore)
+        IOrchestratorStartupRecovery startupRecovery)
     {
         _options = options;
         _submitQueue = submitQueue;
         _submissionService = submissionService;
-        _recoveryService = recoveryService;
-        _jobStore = jobStore;
+        _startupRecovery = startupRecovery;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -62,7 +59,8 @@ public sealed class OrchestratorHostedService : BackgroundService
         foreach (var root in _options.EndpointJobRoots.RootsByEndpointId.OrderBy(r => r.Key, StringComparer.OrdinalIgnoreCase))
             Console.WriteLine($"Endpoint work ({root.Key}): {root.Value}");
 
-        await RunStartupRecoveryAsync(stoppingToken);
+        await Task.Yield();
+        await _startupRecovery.RunAsync(stoppingToken);
 
         Console.WriteLine("Waiting for submit requests ... (Ctrl+C to stop)");
 
@@ -84,104 +82,6 @@ public sealed class OrchestratorHostedService : BackgroundService
         }
 
         Console.WriteLine("Orchestrator service stopped.");
-    }
-
-    private async Task RunStartupRecoveryAsync(CancellationToken ct)
-    {
-        var reconciliationRoots = ReconciliationEndpointJobRoots();
-        if (reconciliationRoots.Count == 0)
-        {
-            Console.WriteLine("[orchestrator] Recovery skipped: no endpoint roots configured.");
-        }
-        else
-        {
-            Console.WriteLine("[orchestrator] Running job-level recovery ...");
-            OrchestratorRecoveryReport? report = null;
-            try
-            {
-                report = await _recoveryService.RecoverAsync(
-                    string.Empty,
-                    reconciliationRoots,
-                    ct);
-            }
-            catch (OperationCanceledException) { throw; }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"[orchestrator] Recovery failed: {ex.Message}");
-            }
-
-            if (report is null)
-            {
-                Console.Error.WriteLine("[orchestrator] Continuing submit-claim recovery after job recovery failure.");
-            }
-            else if (report.Jobs.Count == 0)
-            {
-                Console.WriteLine("[orchestrator] Recovery: no non-terminal jobs.");
-            }
-            else
-            {
-                foreach (var job in report.Jobs)
-                {
-                    Console.WriteLine(
-                        $"[orchestrator] Recovered runId={job.RunId} outcome={job.Outcome}" +
-                        $"{(string.IsNullOrEmpty(job.Message) ? "" : $" — {job.Message}")}");
-                }
-            }
-        }
-
-        foreach (var orphan in _submitQueue.ListOrphanedProcessingFiles())
-        {
-            var request = await SubmitProtocol.TryReadAsync(orphan, ct);
-            if (request is null)
-            {
-                var failureFolder = await _submitQueue.FailProcessingFileAsync(
-                    orphan,
-                    "Submit claim could not be read during orchestrator startup recovery.",
-                    ct);
-                Console.Error.WriteLine($"[orchestrator] Moved unreadable submit claim to failed submissions: {failureFolder}");
-                continue;
-            }
-
-            try
-            {
-                var job = await _jobStore.LoadJobAsync(request.RunId, ct);
-                if (JobStatuses.IsTerminal(job.Metadata.Status))
-                {
-                    File.Delete(orphan);
-                    Console.WriteLine($"[orchestrator] Removed completed submit claim: {Path.GetFileName(orphan)}");
-                }
-                else
-                {
-                    Console.Error.WriteLine(
-                        $"[orchestrator] Left submit claim for non-terminal job runId={request.RunId}: {orphan}");
-                }
-            }
-            catch (DirectoryNotFoundException)
-            {
-                if (_submitQueue.TryRequeueProcessingFile(orphan, out var requeued))
-                    Console.WriteLine($"[orchestrator] Requeued submit claim after crash: {Path.GetFileName(requeued)}");
-                else
-                    Console.Error.WriteLine($"[orchestrator] Could not requeue submit claim; left for inspection: {orphan}");
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"[orchestrator] Could not reconcile submit claim {orphan}: {ex.Message}");
-            }
-        }
-    }
-
-    private IReadOnlyList<string> ReconciliationEndpointJobRoots()
-    {
-        var roots = new List<string>();
-        roots.AddRange(_options.EndpointJobRoots.RootsByEndpointId.Values);
-        return roots
-            .Where(root => !string.IsNullOrWhiteSpace(root))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
     }
 
     private async Task ProcessSubmitFileAsync(string submitFilePath, CancellationToken ct)

@@ -35,6 +35,14 @@ public sealed class CurrentTopologyControlClientTests
     private static string ReadRepoFile(string relativePath)
     {
         var normalized = relativePath.Replace('/', Path.DirectorySeparatorChar);
+        var configuredRoot = Environment.GetEnvironmentVariable("AEGISSYNC_REPO_ROOT");
+        if (!string.IsNullOrWhiteSpace(configuredRoot))
+        {
+            var configuredPath = Path.Combine(configuredRoot, normalized);
+            if (File.Exists(configuredPath))
+                return File.ReadAllText(configuredPath);
+        }
+
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
              directory is not null;
              directory = directory.Parent)
