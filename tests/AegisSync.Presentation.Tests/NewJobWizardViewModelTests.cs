@@ -1827,6 +1827,52 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task LoadReviewedRun_WhenVerifyIsFasterThanRemainingCopy_DoesNotShowVerifyEtaBeforeCopyEta()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        SeedReviewPlan(client, "run-1");
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            now,
+            now,
+            TotalActions: 2,
+            Approved: 0,
+            CopyingToStaging: 1,
+            DestinationVerifying: 1,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 50 * 1024 * 1024,
+                RemainingCopyBytes: 50 * 1024 * 1024,
+                CurrentMegabytesPerSecond: 10,
+                OneMinuteAverageMegabytesPerSecond: 8,
+                CautiousEtaSeconds: null,
+                LastSampleAt: now,
+                TotalVerifyBytes: 100 * 1024 * 1024,
+                VerifiedBytes: 25 * 1024 * 1024,
+                RemainingVerifyBytes: 75 * 1024 * 1024,
+                CurrentVerifyMegabytesPerSecond: 100,
+                OneMinuteVerifyMegabytesPerSecond: 80,
+                CautiousCopyEtaSeconds: 120,
+                CautiousVerifyEtaSeconds: 23));
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("run-1");
+
+        Assert.Contains("ETA about 2 min", vm.PlanReviewStep.RunExecutionCopyProgressText);
+        Assert.Contains("Verify 25 MB of 100 MB", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.Contains("ETA about 2 min", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+        Assert.DoesNotContain("ETA about 23 sec", vm.PlanReviewStep.RunExecutionVerifyProgressText);
+    }
+
+    [Fact]
     public async Task LoadReviewedRun_ForRunningSingleRunWithHistoricalEta_LabelsHistorySeed()
     {
         var now = DateTimeOffset.UtcNow;

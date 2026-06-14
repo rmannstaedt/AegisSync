@@ -172,6 +172,8 @@ internal static class ExecutionProgressDisplayFormatter
         if (phaseEtaSeconds is null)
             return FormatMissingPhaseEtaEvidence(progress, phase, isPaused);
 
+        phaseEtaSeconds = BoundVerifyEtaByCopyAvailability(progress, phase, phaseEtaSeconds.Value);
+
         if (phaseEtaSeconds is > 0 &&
             progress.EtaEstimateSource == ProgressEstimateSource.Historical)
         {
@@ -184,6 +186,21 @@ internal static class ExecutionProgressDisplayFormatter
             : $"about {FormatEtaDuration(phaseEtaSeconds.Value)}";
 
         return isPaused ? $"{etaText} (paused)" : etaText;
+    }
+
+    private static double BoundVerifyEtaByCopyAvailability(
+        JobExecutionProgressDto progress,
+        ProgressPhase phase,
+        double phaseEtaSeconds)
+    {
+        if (phase != ProgressPhase.Verify || progress.RemainingCopyBytes <= 0)
+            return phaseEtaSeconds;
+
+        var copyEtaSeconds = PhaseEtaSeconds(progress, ProgressPhase.Copy);
+        if (copyEtaSeconds is not > 0)
+            return phaseEtaSeconds;
+
+        return Math.Max(phaseEtaSeconds, copyEtaSeconds.Value);
     }
 
     private static bool IsVerifyAwaitingCopy(JobExecutionProgressDto progress) =>
