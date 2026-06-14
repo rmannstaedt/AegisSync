@@ -10,7 +10,7 @@ AegisSync is centered on:
 UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
 
-Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
+Current application version: **0.9 beta** (`0.9.0-beta` package metadata).
 
 Implemented for the current product surface:
 

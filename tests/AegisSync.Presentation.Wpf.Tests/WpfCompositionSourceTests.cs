@@ -31,6 +31,8 @@ public sealed class WpfCompositionSourceTests
 
         Assert.Contains("HasRunExecutionProgress", view);
         Assert.Contains("RunExecutionProgressText", view);
+        Assert.Contains("RunExecutionCopyProgressText", view);
+        Assert.Contains("RunExecutionVerifyProgressText", view);
         Assert.Contains("RunExecutionProgressPercent", view);
         Assert.Contains("AnimatedProgressBar.TargetValue=\"{Binding RunExecutionProgressPercent", view);
         Assert.DoesNotContain("JobExecutionProgressCalculator", view);

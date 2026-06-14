@@ -30,11 +30,15 @@ public static class JobExecutionProgressAggregator
         var averageVerify = SumPositive(list.Select(s => s.OneMinuteVerifyMegabytesPerSecond));
         var isProgressStale = list.Any(s => s is { IsProgressStale: true, RemainingCopyBytes: > 0 });
         var averageWindowSeconds = AggregateAverageWindowSeconds(list);
+        var copyEtaSeconds = CautiousEtaSeconds(remainingBytes, current, average) ??
+            AggregateKnownPhaseEta(list.Select(s => s.CautiousCopyEtaSeconds), remainingBytes);
+        var verifyEtaSeconds = CautiousEtaSeconds(remainingVerifyBytes, currentVerify, averageVerify) ??
+            AggregateKnownPhaseEta(list.Select(s => s.CautiousVerifyEtaSeconds), remainingVerifyBytes);
         var aggregateStructuredEta = SumEtaComponents(
             remainingBytes,
-            CautiousEtaSeconds(remainingBytes, current, average),
+            copyEtaSeconds,
             remainingVerifyBytes,
-            CautiousEtaSeconds(remainingVerifyBytes, currentVerify, averageVerify));
+            verifyEtaSeconds);
         var etaSeconds = isProgressStale
             ? null
             : AggregateEtaSeconds(
@@ -64,7 +68,9 @@ public static class JobExecutionProgressAggregator
             CautiousEtaLowerBoundSeconds: etaRange?.LowerSeconds,
             CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds,
             EtaEstimateSource: etaEstimateSource,
-            HistoricalSampleCount: historicalSampleCount);
+            HistoricalSampleCount: historicalSampleCount,
+            CautiousCopyEtaSeconds: copyEtaSeconds,
+            CautiousVerifyEtaSeconds: verifyEtaSeconds);
     }
 
     private static double? SumPositive(IEnumerable<double?> values)
@@ -127,6 +133,18 @@ public static class JobExecutionProgressAggregator
             return null;
 
         return (copyEtaSeconds ?? 0) + (verifyEtaSeconds ?? 0);
+    }
+
+    private static double? AggregateKnownPhaseEta(IEnumerable<double?> values, long remainingBytes)
+    {
+        if (remainingBytes <= 0)
+            return 0;
+
+        var known = values
+            .Where(v => v is not null)
+            .Select(v => v!.Value)
+            .ToArray();
+        return known.Length == 0 ? null : known.Max();
     }
 
     private static double? AggregateEtaSeconds(

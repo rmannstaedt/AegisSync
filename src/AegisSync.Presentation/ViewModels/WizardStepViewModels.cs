@@ -1996,6 +1996,12 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public string RunExecutionProgressText => RunExecutionProgress is not { } progress || !HasRunExecutionProgress
         ? ""
         : ExecutionProgressDisplayFormatter.FormatCompactProgress(progress);
+    public string RunExecutionCopyProgressText => RunExecutionProgress is not { } progress || !HasRunExecutionProgress
+        ? ""
+        : ExecutionProgressDisplayFormatter.FormatCompactCopyProgress(progress);
+    public string RunExecutionVerifyProgressText => RunExecutionProgress is not { } progress || !HasRunExecutionProgress
+        ? ""
+        : ExecutionProgressDisplayFormatter.FormatCompactVerifyProgress(progress);
     public int ApprovalRevision => _approvalRevision;
     public string PlanPath => Review.PlanPathDisplay;
     public string ReviewStatusText => !HasPlan
@@ -2204,6 +2210,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(HasRunExecutionProgress));
         OnPropertyChanged(nameof(RunExecutionProgressPercent));
         OnPropertyChanged(nameof(RunExecutionProgressText));
+        OnPropertyChanged(nameof(RunExecutionCopyProgressText));
+        OnPropertyChanged(nameof(RunExecutionVerifyProgressText));
     }
 
     partial void OnSelectedReviewRowChanged(SyncPlanRowViewModel? value)

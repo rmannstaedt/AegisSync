@@ -8,7 +8,7 @@ The endpoint preparation pipeline plan is complete and archived:
 
 There are currently no active implementation plans under `.ai/implementation-plans/active/`.
 
-Current application version: **0.8 beta** (`0.8.0-beta` package metadata).
+Current application version: **0.9 beta** (`0.9.0-beta` package metadata).
 
 The current handoff focus is post-implementation stabilization: keep documentation and agent
 context aligned with the completed preparation pipeline, endpoint-owned execution batches,
@@ -51,7 +51,7 @@ cancellation handling.
 - Orchestrator service configuration uses endpoint root maps.
 - Endpoint role runs endpoint-work processing and recovery only.
 - Setup cleanup and reports describe endpoint-work artifacts.
-- Application version metadata and presentation test health fixtures were updated to `0.8 beta`.
+- Application version metadata and presentation test health fixtures were updated to `0.9 beta`.
 - Endpoint preparation pipeline stages 1-6 were implemented and archived.
 - Preparation progress distinguishes metadata scanning from content hashing and warns about skipped
   failed folder pairs before Plan review.

@@ -37,7 +37,9 @@ public static class JobExecutionProgressCalculator
             CautiousEtaLowerBoundSeconds: etaRange?.LowerSeconds,
             CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds,
             EtaEstimateSource: etaSeconds is null ? ProgressEstimateSource.None : seed.CombinedSource,
-            HistoricalSampleCount: seed.HistoricalSampleCount);
+            HistoricalSampleCount: seed.HistoricalSampleCount,
+            CautiousCopyEtaSeconds: PhaseEtaSeconds(totalBytes, seed.CopyBytesPerSecond, isStale: false),
+            CautiousVerifyEtaSeconds: PhaseEtaSeconds(totalBytes, seed.VerifyBytesPerSecond, isStale: false));
     }
 
     public static async Task<JobExecutionProgressDto> CalculateAsync(
@@ -241,6 +243,8 @@ public static class JobExecutionProgressCalculator
             seed.VerifyBytesPerSecond,
             seed.ActionOverheadSeconds ?? 0,
             isProgressStale);
+        var copyEtaSeconds = PhaseEtaSeconds(remainingBytes, seed.CopyBytesPerSecond, isProgressStale);
+        var verifyEtaSeconds = PhaseEtaSeconds(remainingVerifyBytes, seed.VerifyBytesPerSecond, isStale: false);
         var actionEtaSeconds = CautiousActionEtaSeconds(
             currentStates,
             now,
@@ -275,7 +279,9 @@ public static class JobExecutionProgressCalculator
             CautiousEtaLowerBoundSeconds: etaRange?.LowerSeconds,
             CautiousEtaUpperBoundSeconds: etaRange?.UpperSeconds,
             EtaEstimateSource: EstimateSourceFor(etaSeconds, structuredEtaSeconds, seed),
-            HistoricalSampleCount: seed.HistoricalSampleCount);
+            HistoricalSampleCount: seed.HistoricalSampleCount,
+            CautiousCopyEtaSeconds: copyEtaSeconds,
+            CautiousVerifyEtaSeconds: verifyEtaSeconds);
     }
 
     private static double? PendingEtaSeconds(
@@ -561,6 +567,19 @@ public static class JobExecutionProgressCalculator
             seconds += remainingActions * actionOverheadSeconds;
 
         return seconds;
+    }
+
+    private static double? PhaseEtaSeconds(
+        long remainingBytes,
+        double? bytesPerSecond,
+        bool isStale)
+    {
+        if (remainingBytes <= 0)
+            return 0;
+        if (isStale || bytesPerSecond is not > 0)
+            return null;
+
+        return remainingBytes / bytesPerSecond.Value;
     }
 
     private static double? CautiousActionEtaSeconds(

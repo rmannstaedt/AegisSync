@@ -19,7 +19,9 @@ public sealed record JobExecutionProgressDto(
     double? CautiousEtaLowerBoundSeconds = null,
     double? CautiousEtaUpperBoundSeconds = null,
     ProgressEstimateSource EtaEstimateSource = ProgressEstimateSource.None,
-    int? HistoricalSampleCount = null);
+    int? HistoricalSampleCount = null,
+    double? CautiousCopyEtaSeconds = null,
+    double? CautiousVerifyEtaSeconds = null);
 
 public enum EstimateConfidence
 {

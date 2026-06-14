@@ -29,19 +29,37 @@ internal static class ExecutionProgressDisplayFormatter
 
     public static string FormatCompactProgress(JobExecutionProgressDto progress)
     {
+        return $"Overall {HashProofProgressPercent(progress).GetValueOrDefault():N0}%";
+    }
+
+    public static string FormatCompactCopyProgress(JobExecutionProgressDto progress)
+    {
         var parts = new List<string>
         {
-            $"Overall {HashProofProgressPercent(progress).GetValueOrDefault():N0}%",
             $"Copy {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)}"
         };
 
-        if (progress.TotalVerifyBytes > 0)
-            parts.Add($"Verify {FormatDisplayBytes(progress.VerifiedBytes)} of {FormatDisplayBytes(progress.TotalVerifyBytes)}");
-
-        if (FormatCompactRates(progress) is { Length: > 0 } rates)
+        if (FormatCompactCopyRates(progress) is { Length: > 0 } rates)
             parts.Add(rates);
 
-        parts.Add($"ETA {FormatEta(progress, isPaused: false)}");
+        parts.Add($"ETA {FormatPhaseEta(progress, ProgressPhase.Copy, isPaused: false)}");
+        return string.Join(" · ", parts);
+    }
+
+    public static string FormatCompactVerifyProgress(JobExecutionProgressDto progress)
+    {
+        if (progress.TotalVerifyBytes <= 0)
+            return "";
+
+        var parts = new List<string>
+        {
+            $"Verify {FormatDisplayBytes(progress.VerifiedBytes)} of {FormatDisplayBytes(progress.TotalVerifyBytes)}"
+        };
+
+        if (FormatCompactVerifyRates(progress) is { Length: > 0 } rates)
+            parts.Add(rates);
+
+        parts.Add($"ETA {FormatPhaseEta(progress, ProgressPhase.Verify, isPaused: false)}");
         return string.Join(" · ", parts);
     }
 
@@ -57,26 +75,28 @@ internal static class ExecutionProgressDisplayFormatter
         return $"Transfer: {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)} copied ({FormatDisplayBytes(progress.RemainingCopyBytes)} remaining){verifyText}  Speed: copy now {FormatCurrentCopyRate(progress)}, {FormatAverageCopyRate(progress)}{verifyRate}  Run ETA: {FormatEta(progress, isPaused)}";
     }
 
-    private static string FormatCompactRates(JobExecutionProgressDto progress)
+    private static string FormatCompactCopyRates(JobExecutionProgressDto progress)
     {
-        var rates = new List<string>();
         if (progress.CurrentMegabytesPerSecond is > 0 || progress.OneMinuteAverageMegabytesPerSecond is > 0)
         {
-            rates.Add(
-                $"Copy {FormatRate(progress.CurrentMegabytesPerSecond)} now, " +
-                $"{FormatRate(progress.OneMinuteAverageMegabytesPerSecond)} last minute");
+            return $"{FormatRate(progress.CurrentMegabytesPerSecond)} now, " +
+                $"{FormatRate(progress.OneMinuteAverageMegabytesPerSecond)} last minute";
         }
 
+        return "";
+    }
+
+    private static string FormatCompactVerifyRates(JobExecutionProgressDto progress)
+    {
         if (progress.TotalVerifyBytes > 0 &&
             (progress.CurrentVerifyMegabytesPerSecond is > 0 ||
              progress.OneMinuteVerifyMegabytesPerSecond is > 0))
         {
-            rates.Add(
-                $"Verify {FormatRate(progress.CurrentVerifyMegabytesPerSecond)} now, " +
-                $"{FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)} last minute");
+            return $"{FormatRate(progress.CurrentVerifyMegabytesPerSecond)} now, " +
+                $"{FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)} last minute";
         }
 
-        return string.Join(" · ", rates);
+        return "";
     }
 
     private static string FormatRate(double? megabytesPerSecond) =>
@@ -135,6 +155,104 @@ internal static class ExecutionProgressDisplayFormatter
         }
 
         return eta;
+    }
+
+    private static string FormatPhaseEta(JobExecutionProgressDto progress, ProgressPhase phase, bool isPaused)
+    {
+        var phaseEtaSeconds = PhaseEtaSeconds(progress, phase);
+        var remainingBytes = phase == ProgressPhase.Copy
+            ? progress.RemainingCopyBytes
+            : progress.RemainingVerifyBytes;
+
+        if (phase == ProgressPhase.Copy &&
+            progress.IsProgressStale &&
+            remainingBytes > 0 &&
+            !isPaused)
+        {
+            return "unknown";
+        }
+
+        if (phaseEtaSeconds is null)
+            return FormatMissingPhaseEtaEvidence(progress, phase, isPaused);
+
+        if (phaseEtaSeconds is > 0 &&
+            progress.EtaEstimateSource == ProgressEstimateSource.Historical)
+        {
+            var text = $"about {FormatEtaDuration(phaseEtaSeconds.Value)}, using previous runs until live speed is measured";
+            return isPaused ? $"{text} (paused)" : text;
+        }
+
+        var etaText = phaseEtaSeconds.Value <= 0
+            ? "complete"
+            : $"about {FormatEtaDuration(phaseEtaSeconds.Value)}";
+
+        if (phaseEtaSeconds > 0 && progress.EtaEstimateSource == ProgressEstimateSource.Mixed)
+            etaText = $"{etaText}, partly using previous runs";
+
+        return isPaused ? $"{etaText} (paused)" : etaText;
+    }
+
+    private static double? PhaseEtaSeconds(JobExecutionProgressDto progress, ProgressPhase phase)
+    {
+        var explicitEta = phase == ProgressPhase.Copy
+            ? progress.CautiousCopyEtaSeconds
+            : progress.CautiousVerifyEtaSeconds;
+        if (explicitEta is not null)
+            return explicitEta;
+
+        var remainingBytes = phase == ProgressPhase.Copy
+            ? progress.RemainingCopyBytes
+            : progress.RemainingVerifyBytes;
+        if (remainingBytes <= 0)
+            return 0;
+
+        var current = phase == ProgressPhase.Copy
+            ? progress.CurrentMegabytesPerSecond
+            : progress.CurrentVerifyMegabytesPerSecond;
+        var average = phase == ProgressPhase.Copy
+            ? progress.OneMinuteAverageMegabytesPerSecond
+            : progress.OneMinuteVerifyMegabytesPerSecond;
+        var rate = CautiousPhaseRate(current, average);
+        if (rate is > 0)
+            return remainingBytes / (rate.Value * 1024d * 1024d);
+
+        if (progress.EtaEstimateSource == ProgressEstimateSource.Historical &&
+            progress.CautiousEtaSeconds is > 0)
+        {
+            var totalRemaining = Math.Max(0, progress.RemainingCopyBytes) +
+                Math.Max(0, progress.RemainingVerifyBytes);
+            if (totalRemaining > 0)
+                return progress.CautiousEtaSeconds.Value * remainingBytes / totalRemaining;
+        }
+
+        return null;
+    }
+
+    private static double? CautiousPhaseRate(double? currentMegabytesPerSecond, double? averageMegabytesPerSecond)
+    {
+        if (averageMegabytesPerSecond is not > 0)
+            return null;
+        return currentMegabytesPerSecond is > 0
+            ? Math.Min(currentMegabytesPerSecond.Value, averageMegabytesPerSecond.Value)
+            : averageMegabytesPerSecond.Value;
+    }
+
+    private static string FormatMissingPhaseEtaEvidence(
+        JobExecutionProgressDto progress,
+        ProgressPhase phase,
+        bool isPaused)
+    {
+        var text = phase switch
+        {
+            ProgressPhase.Copy => "measuring copy speed...",
+            ProgressPhase.Verify when progress.VerifiedBytes > 0 ||
+                                      progress.CurrentMegabytesPerSecond is > 0 ||
+                                      progress.OneMinuteAverageMegabytesPerSecond is > 0 => "waiting for verification speed...",
+            ProgressPhase.Verify => "measuring verification speed...",
+            _ => "measuring..."
+        };
+
+        return isPaused ? $"{text} (paused)" : text;
     }
 
     private static string FormatMissingEtaEvidence(JobExecutionProgressDto progress, bool isPaused)
@@ -211,4 +329,10 @@ internal static class ExecutionProgressDisplayFormatter
 
     private static string FormatDisplayBytes(long bytes) =>
         bytes <= 0 ? "0 bytes" : PlanReviewDisplayFormatter.FormatDisplayBytes(bytes);
+
+    private enum ProgressPhase
+    {
+        Copy,
+        Verify
+    }
 }

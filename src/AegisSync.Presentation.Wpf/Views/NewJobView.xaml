@@ -1124,8 +1124,8 @@
 
                         <Grid Grid.Column="1"
                               Margin="18,0,0,4"
-                              MinWidth="360"
-                              VerticalAlignment="Center">
+                              MinWidth="520"
+                              VerticalAlignment="Top">
                             <Grid.Style>
                                 <Style TargetType="Grid">
                                     <Setter Property="Visibility" Value="Collapsed" />
@@ -1137,6 +1137,8 @@
                                 </Style>
                             </Grid.Style>
                             <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
@@ -1154,6 +1156,20 @@
                                          behaviors:AnimatedProgressBar.TargetValue="{Binding RunExecutionProgressPercent, Mode=OneWay}"
                                          behaviors:AnimatedProgressBar.AnimationDurationMilliseconds="900"
                                          Margin="0,3,0,0" />
+                            <TextBlock Grid.Row="2"
+                                       Text="{Binding RunExecutionCopyProgressText}"
+                                       FontSize="12"
+                                       Foreground="#57606A"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding RunExecutionCopyProgressText}"
+                                       Margin="0,3,0,0" />
+                            <TextBlock Grid.Row="3"
+                                       Text="{Binding RunExecutionVerifyProgressText}"
+                                       FontSize="12"
+                                       Foreground="#57606A"
+                                       TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding RunExecutionVerifyProgressText}"
+                                       Margin="0,1,0,0" />
                         </Grid>
                     </Grid>
 
