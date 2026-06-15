@@ -1,6 +1,6 @@
 # AegisSync Progress Context
 
-Current date: 2026-06-14
+Current date: 2026-06-15
 
 ## Current state
 
@@ -22,8 +22,8 @@ Implemented for the current product surface:
 - signed trusted-orchestrator endpoint-work requests;
 - endpoint-local file stats, enumeration, hashing, source proof, destination verification, and
   finalization;
-- endpoint-work progress, completed result, failed result, failed payload, and item-result
-  artifacts;
+- endpoint-work progress, activity, item-state, source-proof, completed result, failed result,
+  failed payload, and item-result artifacts;
 - orchestrator durable job state, recovery, reconciliation, progress aggregation, reports, and
   failed-submission handling;
 - destination-space proof before copy-action execution;
@@ -37,9 +37,8 @@ Implemented for the current product surface:
 - The endpoint preparation pipeline plan is complete and archived under
   `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
 - Active implementation plan:
-  `.ai/implementation-plans/active/2026-06-13-complete-performance-progress-and-eta-plan.md`
-  is in final review/documentation closeout for the Review-plan progress, ETA, performance-history,
-  and report-summary feature.
+  `.ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md`
+  is in Stage 8 documentation/review closeout for endpoint-autonomous execution and recovery.
 - Endpoint preparation now runs as a folder-pair/root-granular pipeline:
   - endpoints schedule scan/hash work through endpoint-owned volume lanes;
   - metadata enumeration uses a distinct priority lane and does not wait behind content hashing for
@@ -56,6 +55,13 @@ Implemented for the current product surface:
 - Normal sync execution now submits endpoint-owned action batches instead of micromanaging one file
   at a time. Endpoints report item-level progress/results so the orchestrator and UI can show
   per-file execution state.
+- Approved sync execution now dispatches signed source and destination endpoint buckets up front
+  after plan approval. Endpoints execute valid signed buckets autonomously and recover claimed work
+  after endpoint restart. Destination buckets wait for source proof/payload and do not require the
+  orchestrator to be live after source staging completes.
+- Completed rows remain completed across restart. Process-down recovery does not count as a row
+  failure attempt. Real row processing failures retry twice, for three total attempts, before the
+  row is marked failed.
 - Copied payload proof hashing now distinguishes preparation compare evidence from execution proof:
   source-side proof is produced exactly once for a copied payload, reusing an approved preparation
   checksum when available and hashing while staging otherwise. Destination staged-payload
@@ -84,8 +90,11 @@ Implemented for the current product surface:
   throughput, overhead measurements, prior-history comparison, and anomaly notes.
 - The Jobs page still has a summary/details pane for selected runs and technical diagnostics, but
   Review plan is the primary normal-run inspection surface.
-- Orchestrator HTTP event polling now treats request cancellation during shutdown/client disconnect
-  as a client-closed response instead of surfacing a developer exception.
+- Orchestrator HTTP job/event polling opportunistically reconciles non-terminal retained jobs from
+  durable endpoint item/result evidence and serializes reconciliation per run to avoid duplicate
+  synthetic recovery events.
+- Orchestrator HTTP event polling treats request cancellation during shutdown/client disconnect as
+  a client-closed response instead of surfacing a developer exception.
 
 ## Recent documentation progress
 

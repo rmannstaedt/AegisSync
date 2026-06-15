@@ -200,6 +200,45 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.Equal([JobStatus.Completed], store.StatusTransitionsFor(job.RunId));
     }
 
+    [Fact]
+    public async Task RecoverAsync_PreconditionedExecutorStillRunning_KeepsJobRunningAndDoesNotFailRows()
+    {
+        var store = new InMemoryJobStore();
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = "proof-run-still-running",
+            CreatedAt = Now,
+            DestinationSpaceProofSatisfied = true,
+            PlanSafetyProofSatisfied = true,
+            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+            EndpointOperationIds =
+            [
+                "run-still-running-copy-batch-source",
+                "run-still-running-copy-batch-destination"
+            ]
+        };
+        var job = await store.SeedJobAsync("run-still-running", JobStatus.Running, proof, "act-0001");
+        var executor = new PreconditionedRecoveryExecutor
+        {
+            ThrowStillRunning = true
+        };
+        var svc = BuildRecovery(store, executor);
+
+        var report = await svc.RecoverAsync(Jobs);
+
+        var recovered = Assert.Single(report.Jobs);
+        Assert.Equal("run-still-running", recovered.RunId);
+        Assert.Equal(RecoveryOutcome.Running, recovered.Outcome);
+        Assert.Contains("still running", recovered.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("proof-run-still-running", recovered.Message, StringComparison.Ordinal);
+        Assert.Contains("run-still-running-copy-batch-source", recovered.Message, StringComparison.Ordinal);
+        Assert.Contains("run-still-running-copy-batch-destination", recovered.Message, StringComparison.Ordinal);
+        Assert.Equal([JobStatus.Running], store.StatusTransitionsFor(job.RunId));
+        Assert.Contains("report.md", store.ReportsFor(job.RunId).Keys);
+        Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
+        Assert.DoesNotContain(((FakeActionEventLog)job.EventLog).Events, e => e.ToState == ActionState.Failed);
+    }
+
     private static OrchestratorJobRecoveryService BuildRecovery(
         InMemoryJobStore store,
         IStagedPlanExecutor executor) =>
@@ -281,6 +320,9 @@ public sealed class OrchestratorJobRecoveryServiceTests
             WasInvoked = true;
             RunId = job.RunId;
             DispatchPreconditions = dispatchPreconditions;
+            if (ThrowStillRunning)
+                throw new EndpointWorkStillRunningException("source and destination buckets are still running");
+
             foreach (var action in job.Plan.Actions)
             {
                 await job.EventLog.AppendAsync(new ActionEvent
@@ -293,6 +335,8 @@ public sealed class OrchestratorJobRecoveryServiceTests
                 }, cancellationToken);
             }
         }
+
+        public bool ThrowStillRunning { get; init; }
     }
 
     private sealed class RecoveryFakeMarkdownReportWriter : IMarkdownReportWriter

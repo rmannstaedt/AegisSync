@@ -122,7 +122,7 @@ public class OrchestratorJobRecoveryService
                 recovered.Add(new RecoveredJob(
                     summary.RunId,
                     RecoveryOutcome.Completed,
-                    $"Reconciled {reconcile.SynthesizedEventCount} endpoint event(s)."));
+                    $"Reconciled {reconcile.SynthesizedEventCount} endpoint event(s). {FormatDispatchProof(job)}"));
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -141,6 +141,15 @@ public class OrchestratorJobRecoveryService
                     "Cancelled via control channel."));
             }
             catch (OperationCanceledException) { throw; }
+            catch (EndpointWorkStillRunningException ex)
+            {
+                await WriteCurrentStateAndReportsAsync(job, JobStatus.Running, CancellationToken.None);
+                await _jobStore.UpdateStatusAsync(job, JobStatus.Running, CancellationToken.None);
+                recovered.Add(new RecoveredJob(
+                    summary.RunId,
+                    RecoveryOutcome.Running,
+                    $"Reconciled {reconcile.SynthesizedEventCount} endpoint event(s); endpoint work is still running: {ex.Message}. {FormatDispatchProof(job)}"));
+            }
             catch (Exception ex)
             {
                 var message = await FailRecoveredJobAfterExecutionExceptionAsync(
@@ -256,6 +265,18 @@ public class OrchestratorJobRecoveryService
             error = $"Endpoint dispatch proof is invalid in durable job metadata; recovery will not dispatch endpoint work: {ex.Message}";
             return false;
         }
+    }
+
+    private static string FormatDispatchProof(JobHandle job)
+    {
+        var proof = job.Metadata.ExecutionDispatchProof;
+        if (proof is null)
+            return "No autonomous dispatch proof is present.";
+
+        var operationIds = proof.EndpointOperationIds is { Count: > 0 }
+            ? string.Join(", ", proof.EndpointOperationIds)
+            : "none";
+        return $"Dispatch proof={proof.ProofId}; endpoint operations={operationIds}.";
     }
 
     private async Task FailRecoveredJobForMissingDispatchProofAsync(
@@ -396,6 +417,7 @@ public class OrchestratorJobRecoveryService
 public enum RecoveryOutcome
 {
     Completed,
+    Running,
     LoadFailed,
     ReconcileFailed,
     ExecuteFailed,

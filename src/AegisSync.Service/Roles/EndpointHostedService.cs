@@ -59,7 +59,11 @@ public sealed class EndpointHostedService : BackgroundService
             else
             {
                 foreach (var item in workReport.Items)
-                    Console.WriteLine($"[endpoint] Recovered endpointWork={item.OperationId} outcome={item.Outcome}");
+                {
+                    Console.WriteLine(
+                        $"[endpoint] Recovered endpointWork={item.OperationId} outcome={item.Outcome}" +
+                        $"{(string.IsNullOrWhiteSpace(item.Message) ? "" : $" — {item.Message}")}");
+                }
             }
         }
         catch (OperationCanceledException) { throw; }

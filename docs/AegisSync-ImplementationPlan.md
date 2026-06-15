@@ -153,7 +153,8 @@ Work:
 
 ## Risk register
 
-- False success: mitigated by endpoint-local checksum verification and terminal endpoint results.
+- False success: mitigated by endpoint-local checksum verification plus durable endpoint item,
+  source-proof, and terminal result evidence.
 - Unauthorized endpoint work: mitigated by signed trusted-orchestrator requests and endpoint-id checks.
 - Source drift: mitigated by source proof where endpoint-source work is used.
 - Destination precondition drift: mitigated by recheck before finalization.

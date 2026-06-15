@@ -172,6 +172,9 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
         builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
+        builder.Services.AddSingleton(new OrchestratorJobReconciliationService(
+            endpointWorkArtifactStore,
+            clock));
         builder.Services.AddSingleton(wizardWorkspace);
         builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
         builder.Services.AddSingleton<EndpointDeepVerificationService>();

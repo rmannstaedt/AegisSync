@@ -1097,8 +1097,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                 .ToArray());
             PlanPath = PlanReviewStep.PlanPath;
             SetPreparationSummaryAvailable(true);
-            SetSubmitMessage("Showing the retained review plan with live execution state for an already-submitted run. This view will not submit another run.");
-            WizardStatusText = "Retained review plan loaded with live execution state. This view is for inspection; it will not submit another run.";
+            SetSubmitMessage("Showing the retained review plan with reconstructed live execution state for an already-submitted run. This view will not submit another run.");
+            WizardStatusText = "Retained review plan loaded with reconstructed live execution state. AegisSync will continue reconciling durable endpoint progress; this view will not submit another run.";
             _retainedReviewLiveRun = await BuildRetainedReviewLiveRunAsync(runId, review, ct);
             _retainedReviewLastEventIndexes.Clear();
             _retainedReviewTerminalMessageRunId = null;

@@ -129,6 +129,32 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_UsesPlainLanguageForRecoveredEndpointProgress()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Running);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(
+                0,
+                "act-0001",
+                Now,
+                ActionState.CopiedToStaging,
+                ActionState.DestinationVerifying,
+                "Reconciled destination endpoint verification progress.",
+                "photo.jpg")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        var row = Assert.Single(vm.LiveFileEvents);
+        Assert.Equal("Verifying", row.DisplayState);
+        Assert.Equal("Recovered destination verification progress.", row.DisplayMessage);
+        Assert.Contains("Recovered destination verification progress.", vm.LatestActivityText);
+    }
+
+    [Fact]
     public async Task Load_DisplaysFailedOutcomeWhenCompletedRunHasFailedActions()
     {
         var client = new FakeOrchestratorControlClient();

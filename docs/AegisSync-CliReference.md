@@ -11,7 +11,9 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 
 The CLI remains a development, diagnostics, automation, and service-submission tool. Production-style
 execution is service-owned: the UI talks to the orchestrator, and the orchestrator coordinates signed
-endpoint-work requests with the endpoint services.
+endpoint-work preparation with the endpoint services. Approved sync execution is dispatched as
+signed source and destination endpoint buckets up front; endpoints execute and recover those buckets
+autonomously while the orchestrator observes and reconciles durable state.
 
 ## Build and test commands
 
@@ -170,8 +172,8 @@ aegissync submit --plan <plan.json> [--submit-folder <folder>]
 | `--submit-folder` | no | Orchestrator submit folder. Defaults to the configured ProgramData submit queue. |
 
 The submit queue is file-based. The orchestrator claims pending submit artifacts, creates durable
-jobs, runs safety gates, coordinates endpoint work, and writes failed-submission artifacts when a
-claim cannot safely become a job.
+jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint
+evidence, and writes failed-submission artifacts when a claim cannot safely become a job.
 
 ## `status`
 
@@ -287,6 +289,9 @@ Each endpoint process owns one local endpoint-work root:
   working\
     <operationId>.endpoint-work.json
     <operationId>.endpoint-progress.json
+    <operationId>.endpoint-activity.jsonl
+    <operationId>.<actionId>.endpoint-item-state.json
+    <operationId>.<actionId>.endpoint-source-proof.json
   completed\
     <operationId>\
       result.json
@@ -296,9 +301,11 @@ Each endpoint process owns one local endpoint-work root:
       payload.aegissync-failed
 ```
 
-The orchestrator writes signed requests. The endpoint claims requests, writes progress, and publishes
-one terminal result. The orchestrator reconciles job/action state from terminal endpoint-work result
-artifacts.
+The orchestrator writes signed source and destination requests after plan approval. Destination
+requests may wait for matching source proof/payload before verification and finalization. The
+endpoint claims requests, writes progress/activity/item state/source proof artifacts, and publishes
+one terminal result. The orchestrator reconciles job/action state from endpoint item state, source
+proof, and terminal endpoint-work result artifacts.
 
 ## Local service smoke path
 
@@ -316,4 +323,6 @@ AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
 - Optional restricted-path policy is evaluated before endpoint-local I/O.
 - Copy completion is not success; destination-local checksum verification is required before
   finalization.
+- Process restart is not a row processing failure attempt. Valid signed claimed work is recovered;
+  real row processing failures retry twice, for three total attempts, before a row is failed.
 - Failed endpoint work writes structured failure artifacts and may preserve failed payload evidence.

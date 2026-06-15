@@ -7,15 +7,16 @@ restricted-path policy, suspicious-batch guards, or resumability.
 ## Service roles
 
 - UI controls and observes jobs.
-- Orchestrator service owns approved job execution, durable job state, sync policy, safety gates,
-  transfer coordination, preparation coordination, progress aggregation, resume/recovery, logs, and
-  status.
+- Orchestrator service owns approved job policy, durable job state, sync policy, safety gates,
+  preparation coordination, upfront signed endpoint bucket dispatch, progress aggregation,
+  resume/recovery/reconciliation, logs, and status.
 - Endpoint services own trusted-orchestrator authorization, optional restricted-path enforcement,
   local file stats, enumeration, hashing, staged payload verification, source proof,
   finalization, failed payload handling, and result artifacts.
 - Endpoint services own local ordering and resource scheduling inside approved endpoint work
-  batches. The orchestrator chooses the policy and approved actions; endpoints decide how to chew
-  through approved local work.
+  batches. The orchestrator chooses the policy and approved actions and publishes the signed source
+  and destination buckets up front; endpoints decide how to chew through approved local work,
+  including source proof production, destination proof waiting, retry, and restart recovery.
 - Orchestrator owns suspicious-batch detection because planning, approval, submission, and
   automation policy are orchestrator-side responsibilities.
 - Public service roles are `orchestrator` and `endpoint`.
@@ -43,13 +44,18 @@ Endpoint-work roots follow this shape:
 incoming -> working -> completed/<operationId>/result.json
 incoming -> working -> failed/<operationId>/failure.json
 working/<operationId>.endpoint-progress.json
+working/<operationId>.endpoint-activity.jsonl
+working/<operationId>.<actionId>.endpoint-item-state.json
+working/<operationId>.<actionId>.endpoint-source-proof.json
 failed/<operationId>/payload.aegissync-failed when payload evidence is preserved
 ```
 
 Endpoint services must claim local work before processing and write durable completed/failed
 results. Startup recovery applies the same trusted-orchestrator authorization, optional
 restricted-path policy, and expected staging-root checks before any endpoint-local source,
-payload, or final-destination I/O.
+payload, or final-destination I/O. Process-down recovery does not count as a row processing
+failure attempt. Real row processing failures retry twice, for three total attempts, before the row
+is failed. Completed rows remain completed.
 
 File-based orchestrator submissions must not remain in `.processing.json` limbo after
 pre-execution failure. Safe/readable failures should become normal failed job artifacts; unsafe or
@@ -64,6 +70,8 @@ unreadable claims should move to `failed-submissions/<timestamp-safe-id>/` with 
 - When restricted-path mode is enabled, the configured policy must allow staged payload paths as
   well as source and final-destination paths.
 - Destination endpoint-work finalization must not begin until payload copy is complete and closed.
+- Destination endpoint-work may wait for source proof/payload, but must not finalize from source
+  proof alone.
 - Endpoint-work request/result/progress publication should be durable and inspectable.
 
 ## Verification and finalization
@@ -90,6 +98,8 @@ Before accepting a service/job change, check:
 - Are suspicious mass-change plans blocked or escalated before execution, including scheduled jobs?
 - Is finalization blocked when checksum verification fails?
 - Are failed payloads moved or recorded in a structured failed area?
+- Are endpoint process restarts recovered without counting as row processing failures?
+- Are real row failures limited to three total attempts before durable failed evidence?
 - Can a restart recover current job/action state?
 - Are completed/failed result artifacts durable and inspectable?
 - Is cleanup conservative and reportable?

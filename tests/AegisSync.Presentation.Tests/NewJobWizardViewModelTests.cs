@@ -877,6 +877,59 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task RefreshReviewedRunExecution_ForRunningRecoveredGroup_DoesNotShowFailedMessage()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var client = new FakeOrchestratorControlClient();
+        client.ReviewPlans["group-1"] = new JobReviewPlansDto(
+            "group-1",
+            "Photos",
+            "photos",
+            [
+                new JobReviewPlanDto(
+                    0,
+                    "pair-1",
+                    "Pair 1",
+                    new PlanResultDto(
+                        PlanPath: @"C:\scratch\pair-1.plan.json",
+                        LeftRoot: "L1", RightRoot: "R1",
+                        SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
+                        TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
+                        TotalCopyBytes: 10,
+                        Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]))
+            ]);
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            now,
+            now,
+            JobStatus.Running,
+            @"C:\jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", @"C:\scratch\pair-1.plan.json", "pair-1", "Pair 1", JobStatus.Running, @"C:\jobs\child-1", now)
+            ],
+            DisplayName: "Photos"));
+        client.EventsByRun["child-1"] =
+        [
+            new ActionEventDto(
+                0,
+                "act-0001",
+                now,
+                ActionState.CopiedToStaging,
+                ActionState.DestinationVerifying,
+                "Reconciled destination endpoint verification progress.",
+                "a.bin")
+        ];
+        var vm = new NewJobWizardViewModel(client);
+
+        await vm.LoadReviewedRunAsync("group-1");
+        await vm.RefreshReviewedRunExecutionAsync();
+
+        Assert.Contains("reconstructed live execution state", vm.SubmitMessage);
+        Assert.DoesNotContain("Run failed", vm.SubmitMessage);
+        Assert.Equal(ActionState.DestinationVerifying, Assert.Single(vm.PlanReviewStep.Actions).ExecutionState);
+    }
+
+    [Fact]
     public async Task LoadReviewedRun_GroupChildEventsNotReadyStillAppliesSiblingEvents()
     {
         var now = DateTimeOffset.UtcNow;
@@ -1669,6 +1722,9 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains("1 action", vm.PreparationSummaryText);
         Assert.Contains("data", vm.PreparationSummaryText);
         Assert.Contains("Retained review plan", vm.WizardStatusText);
+        Assert.Contains("reconstructed live execution state", vm.WizardStatusText);
+        Assert.Contains("durable endpoint progress", vm.WizardStatusText);
+        Assert.Contains("reconstructed live execution state", vm.SubmitMessage);
         Assert.Contains("will not submit another run", vm.SubmitMessage);
     }
 

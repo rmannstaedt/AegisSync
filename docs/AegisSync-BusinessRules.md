@@ -160,10 +160,10 @@ Jobs can resume from durable state after service restart.
 
 The UI controls and observes. Services execute.
 
-### BR-SERVICE-002 - Orchestrator service owns execution
+### BR-SERVICE-002 - Orchestrator service owns execution policy and dispatch
 
-The orchestrator service owns approved job execution, safety gates, endpoint coordination, recovery,
-progress aggregation, and reports.
+The orchestrator service owns approved job policy, safety gates, upfront endpoint bucket dispatch,
+recovery/reconciliation, progress aggregation, and reports.
 
 ### BR-SERVICE-003 - Endpoint service owns local endpoint work
 
@@ -182,9 +182,17 @@ Automation must obey the same safety gates as interactive runs.
 ### BR-SERVICE-006 - Endpoint execution batches are endpoint-owned
 
 The orchestrator submits approved work in endpoint action batches, such as the actions for a
-folder pair. Endpoints own local ordering and resource scheduling inside those approved batches.
-The orchestrator observes progress and reconciles terminal evidence; it must not micromanage copied
-files one at a time.
+folder pair. For approved execution, it submits the needed signed source and destination buckets up
+front. Endpoints own local ordering, resource scheduling, source proof production, destination
+proof waiting, verification/finalization, and restart recovery inside those approved batches. The
+orchestrator observes progress and reconciles durable endpoint evidence; it must not micromanage
+copied files one at a time.
+
+### BR-SERVICE-007 - Process restart is not row failure
+
+Endpoint, orchestrator, or UI process restart does not by itself count as a row processing failure.
+Valid signed claimed work is recovered. Real row processing failures retry twice, for three total
+attempts, before the row becomes failed.
 
 ## Staging and finalization rules
 

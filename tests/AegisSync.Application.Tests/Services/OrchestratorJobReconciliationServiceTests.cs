@@ -151,6 +151,217 @@ public sealed class OrchestratorJobReconciliationServiceTests
         Assert.Equal(countAfterFirst, log.Events.Count);
     }
 
+    [Fact]
+    public async Task Reconcile_SourceBatchItemStateSucceeded_AppendsCopiedToStagingEvent()
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-source",
+            "act-0001",
+            EndpointWorkItemStatus.Succeeded);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(1, outcome.SynthesizedEventCount);
+        var ev = Assert.Single(log.Events);
+        Assert.Equal(ActionState.CopiedToStaging, ev.ToState);
+        Assert.Equal("endpoint-work-source-item-state", ev.Details!["source"]);
+        Assert.Equal("run-1-copy-batch-source", ev.Details!["endpointOperationId"]);
+    }
+
+    [Fact]
+    public async Task Reconcile_DestinationBatchWaitingForSourceProof_DoesNotFail()
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointWorkItemStatus.WaitingForSourceProof);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(0, outcome.SynthesizedEventCount);
+        Assert.Empty(log.Events);
+    }
+
+    [Fact]
+    public async Task Reconcile_DestinationBatchItemStateVerifying_AppendsCopiedAndVerifyingEvents()
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointWorkItemStatus.DestinationVerifying);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(2, outcome.SynthesizedEventCount);
+        Assert.Equal(
+            [ActionState.CopiedToStaging, ActionState.DestinationVerifying],
+            log.Events.Select(e => e.ToState).ToArray());
+    }
+
+    [Fact]
+    public async Task Reconcile_DestinationBatchItemStateSucceeded_AppendsPathToFinalized()
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointWorkItemStatus.Succeeded);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(3, outcome.SynthesizedEventCount);
+        Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+        Assert.Equal("endpoint-work-destination-item-state", log.Events[^1].Details!["source"]);
+    }
+
+    [Fact]
+    public async Task Reconcile_DestinationBatchResultItemSucceeded_AppendsPathToFinalized()
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddBatchResultItem(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointOperationStatus.Succeeded);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(3, outcome.SynthesizedEventCount);
+        Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+        Assert.Equal("endpoint-work-destination-item-result", log.Events[^1].Details!["source"]);
+    }
+
+    [Fact]
+    public async Task Reconcile_DestinationBatchItemStateRetryExhausted_AppendsFailed()
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointWorkItemStatus.Failed,
+            attemptCount: 3);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(1, outcome.SynthesizedEventCount);
+        Assert.Equal(ActionState.Failed, log.Events[^1].ToState);
+        Assert.Equal("3", log.Events[^1].Details!["attemptCount"]);
+    }
+
+    [Fact]
+    public async Task Reconcile_DestinationBatchItemStateNonExhaustedFailure_DoesNotFail()
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointWorkItemStatus.Failed,
+            attemptCount: 1);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(0, outcome.SynthesizedEventCount);
+        Assert.Empty(log.Events);
+    }
+
+    [Fact]
+    public async Task Reconcile_BatchItemState_DoesNotDuplicateEvents()
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointWorkItemStatus.Succeeded);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+        var countAfterFirst = log.Events.Count;
+        await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(countAfterFirst, log.Events.Count);
+    }
+
+    [Fact]
+    public async Task Reconcile_ConcurrentCallsForSameRun_DoNotDuplicateSynthesizedEvents()
+    {
+        var log = new BlockingFirstReadActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointWorkItemStatus.Succeeded);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var first = svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+        await log.FirstReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var second = svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        log.AllowFirstReadToComplete.SetResult();
+        var outcomes = await Task.WhenAll(first, second);
+
+        Assert.Equal(3, outcomes.Sum(o => o.SynthesizedEventCount));
+        Assert.Equal(
+            [ActionState.CopiedToStaging, ActionState.DestinationVerifying, ActionState.Finalized],
+            log.Snapshot().Select(e => e.ToState).ToArray());
+    }
+
+    [Fact]
+    public async Task Reconcile_BatchItemFailure_DoesNotDowngradeCompletedAction()
+    {
+        var log = new FakeActionEventLog();
+        await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.Finalized));
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        AddItemState(
+            artifacts,
+            Jobs,
+            "run-1-copy-batch-destination",
+            "act-0001",
+            EndpointWorkItemStatus.Failed,
+            attemptCount: 3);
+        var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
+
+        Assert.Equal(0, outcome.SynthesizedEventCount);
+        Assert.Single(log.Events);
+        Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+    }
+
     private static void AddResult(
         FakeEndpointWorkArtifactStore artifacts,
         string root,
@@ -178,6 +389,71 @@ public sealed class OrchestratorJobReconciliationServiceTests
         };
     }
 
+    private static void AddBatchResultItem(
+        FakeEndpointWorkArtifactStore artifacts,
+        string root,
+        string operationId,
+        string actionId,
+        EndpointOperationStatus status,
+        bool failed = false)
+    {
+        var parsedOperationId = EndpointOperationId.Parse(operationId);
+        var path = failed
+            ? EndpointJobLayout.FailedEndpointWorkFailurePath(root, parsedOperationId.Value)
+            : EndpointJobLayout.CompletedEndpointWorkResultPath(root, parsedOperationId.Value);
+        artifacts.Results[path] = new EndpointWorkResult
+        {
+            OperationId = parsedOperationId,
+            EndpointId = EndpointIdentity.Parse(operationId.EndsWith("source", StringComparison.Ordinal) ? "firebird" : "aegis"),
+            Status = status == EndpointOperationStatus.Succeeded ? EndpointOperationStatus.Succeeded : EndpointOperationStatus.Failed,
+            CompletedAt = Now,
+            Items =
+            [
+                new EndpointWorkResultItem
+                {
+                    ActionId = actionId,
+                    RelativePath = $"{actionId}.bin",
+                    Status = status,
+                    ExpectedChecksum = "abc",
+                    ActualChecksum = "abc",
+                    ChecksumAlgorithm = "SHA-256",
+                    FinalSizeBytes = 10
+                }
+            ]
+        };
+    }
+
+    private static void AddItemState(
+        FakeEndpointWorkArtifactStore artifacts,
+        string root,
+        string operationId,
+        string actionId,
+        EndpointWorkItemStatus status,
+        int attemptCount = 1)
+    {
+        var parsedOperationId = EndpointOperationId.Parse(operationId);
+        var path = EndpointJobLayout.EndpointWorkItemStatePath(root, parsedOperationId.Value, actionId);
+        artifacts.ItemStates[path] = new EndpointWorkItemState
+        {
+            OperationId = parsedOperationId,
+            EndpointId = EndpointIdentity.Parse(operationId.EndsWith("source", StringComparison.Ordinal) ? "firebird" : "aegis"),
+            RunId = "run-1",
+            ActionId = actionId,
+            RelativePath = $"{actionId}.bin",
+            SourceSide = EndpointSide.Left,
+            DestinationSide = EndpointSide.Right,
+            Status = status,
+            AttemptCount = attemptCount,
+            LastFailureKind = status == EndpointWorkItemStatus.Failed ? EndpointFailureKind.EndpointReturnedError : null,
+            LastFailureMessage = status == EndpointWorkItemStatus.Failed ? "failed" : null,
+            ExpectedChecksum = "abc",
+            ActualChecksum = status == EndpointWorkItemStatus.DestinationVerificationFailed ? "zzz" : "abc",
+            ChecksumAlgorithm = "SHA-256",
+            FinalSizeBytes = 10,
+            UpdatedAt = Now
+        };
+    }
+
     private static ActionEvent Transition(string actionId, ActionState from, ActionState to) => new()
     {
         ActionId = actionId,
@@ -186,11 +462,27 @@ public sealed class OrchestratorJobReconciliationServiceTests
         ToState = to
     };
 
-    private static JobHandle Job(string runId, IActionEventLog log, params string[] actionIds) => new()
+    private static JobHandle BatchJob(string runId, IActionEventLog log, params string[] actionIds) =>
+        Job(runId, log, DispatchProof(runId), actionIds);
+
+    private static JobHandle Job(string runId, IActionEventLog log, params string[] actionIds) =>
+        Job(runId, log, dispatchProof: null, actionIds);
+
+    private static JobHandle Job(
+        string runId,
+        IActionEventLog log,
+        JobExecutionDispatchProof? dispatchProof,
+        params string[] actionIds) => new()
     {
         RunId = runId,
         JobFolder = @"C:\Jobs\" + runId,
-        Metadata = new JobMetadata { RunId = runId, CreatedAt = Now, Status = JobStatus.Running },
+        Metadata = new JobMetadata
+        {
+            RunId = runId,
+            CreatedAt = Now,
+            Status = JobStatus.Running,
+            ExecutionDispatchProof = dispatchProof
+        },
         Plan = new SyncPlan
         {
             RunIdCandidate = runId,
@@ -209,4 +501,78 @@ public sealed class OrchestratorJobReconciliationServiceTests
         },
         EventLog = log
     };
+
+    private static JobExecutionDispatchProof DispatchProof(string runId) => new()
+    {
+        ProofId = "proof-" + runId,
+        CreatedAt = Now,
+        DestinationSpaceProofSatisfied = true,
+        PlanSafetyProofSatisfied = true,
+        ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+        EndpointOperationIds =
+        [
+            $"{runId}-copy-batch-source",
+            $"{runId}-copy-batch-destination"
+        ]
+    };
+
+    private sealed class BlockingFirstReadActionEventLog : IActionEventLog
+    {
+        private readonly object _gate = new();
+        private readonly List<ActionEvent> _events = [];
+        private bool _firstReadBlocked;
+
+        public TaskCompletionSource FirstReadStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource AllowFirstReadToComplete { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task AppendAsync(ActionEvent ev, CancellationToken cancellationToken = default)
+        {
+            lock (_gate)
+            {
+                _events.Add(ev);
+            }
+
+            return Task.CompletedTask;
+        }
+
+        public async IAsyncEnumerable<ActionEvent> ReadAllAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var shouldBlock = false;
+            lock (_gate)
+            {
+                if (!_firstReadBlocked)
+                {
+                    _firstReadBlocked = true;
+                    shouldBlock = true;
+                }
+            }
+
+            if (shouldBlock)
+            {
+                FirstReadStarted.SetResult();
+                await AllowFirstReadToComplete.Task.WaitAsync(cancellationToken);
+            }
+
+            ActionEvent[] snapshot;
+            lock (_gate)
+            {
+                snapshot = [.. _events];
+            }
+
+            foreach (var ev in snapshot)
+                yield return ev;
+        }
+
+        public IReadOnlyList<ActionEvent> Snapshot()
+        {
+            lock (_gate)
+            {
+                return [.. _events];
+            }
+        }
+    }
 }

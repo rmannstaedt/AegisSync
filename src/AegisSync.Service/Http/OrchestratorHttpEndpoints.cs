@@ -231,6 +231,8 @@ public static class OrchestratorHttpEndpoints
             IClock clock,
             IPerformanceHistoryStore performanceHistoryStore,
             IFileSystem fileSystem,
+            OrchestratorJobReconciliationService reconciliation,
+            OrchestratorServiceOptions options,
             CancellationToken ct) =>
         {
             JobHandle job;
@@ -243,6 +245,7 @@ public static class OrchestratorHttpEndpoints
 
             try
             {
+                await ReconcileNonTerminalJobAsync(job, reconciliation, options, ct);
                 var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
                 var history = await TryLoadPerformanceHistoryAsync(
                     performanceHistoryStore,
@@ -707,6 +710,8 @@ public static class OrchestratorHttpEndpoints
         string runId,
         int? since,
         IJobStore jobStore,
+        OrchestratorJobReconciliationService reconciliation,
+        OrchestratorServiceOptions options,
         CancellationToken ct)
     {
         JobHandle job;
@@ -719,6 +724,7 @@ public static class OrchestratorHttpEndpoints
 
         try
         {
+            await ReconcileNonTerminalJobAsync(job, reconciliation, options, ct);
             var skip = since.GetValueOrDefault(0);
             var pathByActionId = job.Plan.Actions.ToDictionary(
                 action => action.ActionId,
@@ -750,6 +756,25 @@ public static class OrchestratorHttpEndpoints
         {
             return Results.StatusCode(ClientClosedRequestStatusCode);
         }
+    }
+
+    private static async Task ReconcileNonTerminalJobAsync(
+        JobHandle job,
+        OrchestratorJobReconciliationService reconciliation,
+        OrchestratorServiceOptions options,
+        CancellationToken ct)
+    {
+        if (JobStatuses.IsTerminal(job.Metadata.Status))
+            return;
+
+        var roots = options.EndpointJobRoots.RootsByEndpointId.Values
+            .Where(root => !string.IsNullOrWhiteSpace(root))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (roots.Length == 0)
+            return;
+
+        await reconciliation.ReconcileAsync(job, roots, ct);
     }
 
     private static string DisplayVersion =>

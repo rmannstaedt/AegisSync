@@ -43,9 +43,9 @@ The orchestrator:
 - owns durable jobs and action state;
 - coordinates preparation and endpoint manifests;
 - maps endpoint ids to endpoint-work roots;
-- creates signed endpoint-work requests;
+- creates signed endpoint-work requests for all approved execution buckets after plan approval;
 - aggregates progress;
-- reconciles terminal endpoint results;
+- observes endpoint progress and reconciles durable endpoint item/result evidence;
 - writes reports and failed-submission evidence;
 - exposes loopback HTTP for the UI.
 
@@ -59,10 +59,12 @@ Each endpoint:
 - optionally enforces restricted-path roots;
 - performs endpoint-local stats, enumeration, hashing, source proof, destination verification, and
   finalization;
-- writes progress and terminal result artifacts;
+- writes progress, item state, source proof, and terminal result artifacts;
 - preserves failed payload evidence where applicable.
 
-Endpoints do not execute arbitrary remote commands and do not decide sync policy.
+Endpoints do not execute arbitrary remote commands, do not decide sync policy, and do not create new
+destination work. They execute and recover only work already authorized by signed orchestrator
+requests.
 
 ## Run preparation architecture
 
@@ -117,21 +119,25 @@ Presentation owns ViewModels. Executable projects wire dependencies.
 ## Endpoint-work lifecycle
 
 1. Orchestrator validates an approved plan and creates durable job/action state.
-2. Orchestrator groups approved actions into endpoint-owned work batches, usually by folder pair,
-   and selects endpoint roots by endpoint id.
-3. Orchestrator writes signed requests to `<endpoint-root>\incoming\<operationId>.endpoint-work.json`.
+2. Orchestrator groups approved actions into endpoint-owned source and destination work batches,
+   usually by folder pair, selects endpoint roots by endpoint id, and records a dispatch proof.
+3. Orchestrator writes all signed source and destination requests needed for the approved bucket to
+   `<endpoint-root>\incoming\<operationId>.endpoint-work.json` before execution depends on the
+   orchestrator staying online.
 4. Endpoint validates the request schema, signature, endpoint id, operation shape, and path policy.
 5. Endpoint claims the request into `working`.
-6. Endpoint writes batch and item progress to `working\<operationId>.endpoint-progress.json`.
-7. Endpoint performs local work:
+6. Endpoint writes batch progress, activity, and per-item state to `working`.
+7. Endpoint performs local work autonomously:
    - source proof and metadata/hash evidence for source-side work, reusing approved preparation
      checksums where available and hashing while staging otherwise;
-   - staged payload verification, destination precondition recheck, and finalization for
-     destination-side work.
+   - destination-side work waits for matching source proof/payload when needed, then performs
+     staged payload verification, destination precondition recheck, and finalization.
 8. Endpoint publishes one terminal artifact:
    - `completed\<operationId>\result.json`; or
    - `failed\<operationId>\failure.json`.
-9. Orchestrator reconciles durable job/action state from terminal endpoint result evidence.
+9. Orchestrator may be offline during endpoint-local execution. When online, it reconciles durable
+   job/action state from endpoint item state, source proof/result evidence, and terminal endpoint
+   result evidence.
 10. Orchestrator writes job events and reports.
 
 ## Staging and verification
@@ -155,6 +161,7 @@ Orchestrator artifacts:
 - submit queue artifacts;
 - failed-submission folders;
 - job metadata/current state;
+- dispatch proof for submitted endpoint buckets;
 - action event logs;
 - reports;
 - setup cleanup previews and results;
@@ -165,6 +172,9 @@ Endpoint artifacts:
 - endpoint-work requests;
 - endpoint-work ownership/claim state;
 - endpoint-work progress;
+- endpoint-work activity logs;
+- per-item endpoint state;
+- source proof sidecars;
 - completed result artifacts;
 - failed result artifacts;
 - failed payload evidence under the operation's failed-result folder where safe.
@@ -178,14 +188,18 @@ Recovery is state-based, not age-based.
 Orchestrator recovery:
 
 - reloads durable jobs;
-- inspects dispatch proof and endpoint-work terminal artifacts;
-- never invents success without endpoint result evidence;
+- inspects dispatch proof, endpoint item state, source proof sidecars, and endpoint-work terminal
+  artifacts;
+- treats still-running endpoint buckets as running rather than failed;
+- never invents success without durable endpoint item/result proof;
 - records failed submissions when submit claims cannot safely become jobs.
 
 Endpoint recovery:
 
 - inspects local endpoint-work roots;
-- recovers claimed work only when ownership evidence supports it;
+- recovers valid claimed work without counting process-down recovery as a row failure attempt;
+- skips rows already durably completed;
+- retries real per-row processing failures up to three total attempts before marking the row failed;
 - revalidates trust and path policy before local I/O;
 - publishes terminal failure when work cannot safely resume.
 

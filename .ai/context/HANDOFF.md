@@ -139,7 +139,7 @@ no build was required for the documentation edits themselves.
 - Do not reintroduce compatibility aliases or transitional artifact assumptions.
 - Do not make WPF perform endpoint-local filesystem work.
 - Do not let endpoints decide sync policy.
-- Do not mark endpoint success without terminal endpoint-work result evidence.
+- Do not mark endpoint success without durable endpoint item/proof/result evidence.
 - Do not call metadata enumeration `Read` in user-facing Step 1 wording.
 - Do not rehash copied source files during execution when an approved preparation checksum already
   exists for the copied source payload.

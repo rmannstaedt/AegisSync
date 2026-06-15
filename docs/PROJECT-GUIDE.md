@@ -25,8 +25,8 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 ```
 
 - UI controls and observes.
-- Orchestrator owns policy, safety gates, preparation coordination, durable jobs, endpoint routing,
-  recovery, progress, reports, and setup cleanup.
+- Orchestrator owns policy, safety gates, preparation coordination, durable jobs, upfront endpoint
+  bucket dispatch, recovery/reconciliation, progress, reports, and setup cleanup.
 - Endpoint firebird owns FIREBIRD-local enumeration, hashing, source proof, and endpoint artifacts.
 - Endpoint aegis owns AEGIS-local enumeration, hashing, destination verification, finalization,
   failed payload evidence, and endpoint artifacts.
@@ -56,9 +56,12 @@ preflight -> compare -> plan review -> sync execution -> endpoint verification -
 3. Scan/compare builds manifests and diffs.
 4. Plan generation produces first-class JSON plan artifacts.
 5. The operator reviews and approves the plan.
-6. The orchestrator coordinates endpoint-work execution.
-7. Endpoints verify local content and publish terminal results.
-8. The orchestrator writes job state, event logs, and reports.
+6. The orchestrator dispatches all authorized source and destination endpoint-work buckets for the
+   approved run.
+7. Endpoints autonomously execute signed buckets, recover valid in-flight buckets after restart,
+   verify local content, and publish item/proof/result artifacts.
+8. The orchestrator observes endpoint progress, reconciles durable job state, writes event logs,
+   and reports.
 
 ## Safety model
 
@@ -73,10 +76,14 @@ preflight -> compare -> plan review -> sync execution -> endpoint verification -
   are already known mismatches.
 - Copied payloads still require source proof and destination-local staged-payload checksum
   verification before finalization.
+- Destination buckets wait for source proof/payload and must not finalize from source proof alone.
 - Destination finalization requires destination-local checksum verification.
 - Destination preconditions are rechecked before finalization.
 - Endpoint work must be signed by the trusted orchestrator and match the local endpoint id.
 - Optional restricted-path policy fails closed before endpoint-local I/O.
+- Endpoint/process restart recovery does not count as a row processing failure attempt.
+- Real row processing failures retry twice, for three total attempts, before the row is marked
+  failed.
 - Failed endpoint work writes durable evidence.
 - Two-way sync requires stored baseline state and is future work.
 
@@ -182,14 +189,18 @@ Each endpoint-work root contains:
 incoming\
 working\
   <operationId>.endpoint-progress.json
+  <operationId>.endpoint-activity.jsonl
+  <operationId>.<actionId>.endpoint-item-state.json
+  <operationId>.<actionId>.endpoint-source-proof.json
 completed\<operationId>\result.json
 failed\<operationId>\failure.json
 failed\<operationId>\payload.aegissync-failed
 ```
 
-The orchestrator publishes signed requests. The endpoint claims requests, writes progress, and
-publishes one terminal result. The orchestrator reconciles durable job state from terminal endpoint
-results.
+The orchestrator publishes signed source and destination requests up front after plan approval. The
+endpoint claims requests, writes progress/activity/item state/source proof artifacts, retries real
+item failures according to policy, and publishes one terminal result. The orchestrator reconciles
+durable job state from endpoint item state, source proof, and terminal result evidence.
 
 ## Performance-history artifacts
 

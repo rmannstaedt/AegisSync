@@ -29,11 +29,15 @@ Out of initial scope:
 ## 3. Terminology
 
 - **UI**: WPF control and observation surface.
-- **Orchestrator**: service role that owns policy, safety, durable jobs, endpoint coordination,
-  recovery, progress aggregation, and reports.
+- **Orchestrator**: service role that owns policy, safety, durable jobs, endpoint dispatch,
+  recovery/reconciliation, progress aggregation, and reports.
 - **Endpoint**: service role that owns local filesystem work for one machine/root set.
 - **Endpoint-work root**: local file artifact root used by an endpoint process.
 - **Endpoint-work request**: signed JSON request written by the orchestrator for endpoint-local work.
+- **Endpoint item state**: durable per-action endpoint progress/retry state inside an endpoint
+  batch.
+- **Source proof sidecar**: durable endpoint artifact proving source content/payload evidence for a
+  planned action.
 - **Terminal endpoint result**: completed or failed result artifact written by an endpoint.
 
 ## 4. Functional requirements
@@ -127,7 +131,10 @@ Rename-incoming/keep-both behavior is future work and must be explicit when impl
 
 ### FR-020 - Sync execution stage
 
-Approved execution shall be owned by the orchestrator service for service-host runs.
+Approved execution shall be initiated and authorized by the orchestrator service for service-host
+runs. After plan approval, the orchestrator shall durably dispatch the signed endpoint work buckets
+needed for the approved run so endpoints can continue local execution without the orchestrator
+remaining live.
 
 ### FR-021 - Plan revalidation
 
@@ -193,7 +200,8 @@ endpoint roots by endpoint id.
 ### FR-035 - Endpoint operations
 
 Endpoint services shall support local file stats, enumeration, hashing, source proof, destination
-verification, finalization, progress, and terminal result artifacts.
+verification, finalization, progress, per-item state, source proof sidecars, and terminal result
+artifacts.
 
 ### FR-036 - Endpoint trust and optional path restrictions
 
@@ -235,7 +243,10 @@ file, execution may reuse that checksum as source proof instead of hashing the s
 ### FR-044 - Endpoint-work request protocol
 
 The orchestrator shall publish signed endpoint-work requests only after required operation metadata
-is known. Endpoints shall process only valid signed requests addressed to their endpoint id.
+is known. Endpoints shall process only valid signed requests addressed to their endpoint id. For an
+approved execution bucket, the orchestrator shall publish both source-side and destination-side work
+up front; destination work shall wait for matching source proof/payload instead of requiring the
+orchestrator to be live after source staging completes.
 
 ### FR-045 - Endpoint verification and finalization
 
@@ -248,6 +259,14 @@ The orchestrator shall submit approved endpoint work in batches rather than as o
 micromanagement. Endpoint services shall own local ordering and resource scheduling inside an
 approved batch while the orchestrator remains responsible for policy, safety gates, progress
 aggregation, and terminal reconciliation.
+
+### FR-045B - Autonomous endpoint bucket recovery
+
+Endpoint services shall recover valid signed claimed work after process restart. Completed rows
+shall remain completed. Process-down recovery shall not count as a per-row failure attempt. Real
+per-row processing failures shall retry twice, for three total attempts, before the row becomes
+failed. Malformed, untrusted, wrong-endpoint, wrong-policy, or unsafe claimed work shall fail
+closed.
 
 ### FR-046 - Failed staged files
 

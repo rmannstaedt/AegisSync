@@ -13,8 +13,8 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
   runs, displays progress, opens reports, and previews setup cleanup. It does not hash, transfer,
   verify, finalize, or coordinate endpoint-local work directly.
 - Orchestrator owns sync policy, safety gates, durable job state, preparation coordination, endpoint
-  root routing, endpoint-work request creation, recovery/reconciliation, progress aggregation, and
-  reports.
+  root routing, upfront signed endpoint-work bucket dispatch, recovery/reconciliation, progress
+  aggregation, and reports.
 - Endpoint firebird owns FIREBIRD-local file stats, enumeration, hashing, source proof, optional
   restricted-path policy, and endpoint-work result/progress artifacts for FIREBIRD roots.
 - Endpoint aegis owns AEGIS-local file stats, enumeration, hashing, destination verification,
@@ -69,15 +69,20 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 Endpoint communication is file-based. The orchestrator is configured with an endpoint root map such
 as `firebird=<path>` and `aegis=<path>`. Each endpoint process has one local `--jobs <folder>` root.
 
-Approved sync execution is submitted as endpoint-owned batches, normally scoped to a folder pair.
-The orchestrator decides approved actions and safety gates; endpoints own local ordering, resource
-scheduling, and progress/result artifacts inside the batch.
+Approved sync execution is submitted as endpoint-owned source and destination batches, normally
+scoped to a folder pair. The orchestrator decides approved actions and safety gates, records a
+dispatch proof, and publishes the signed buckets up front. Endpoints own local ordering, resource
+scheduling, source proof production, destination proof waiting, restart recovery, and
+progress/result artifacts inside the batch.
 
 Endpoint-work roots contain:
 
 - `incoming/*.endpoint-work.json` request artifacts;
 - `working/*.endpoint-work.json` claimed artifacts;
 - `working/*.endpoint-progress.json` progress artifacts;
+- `working/*.endpoint-activity.jsonl` activity artifacts;
+- `working/*.<actionId>.endpoint-item-state.json` item-state artifacts;
+- `working/*.<actionId>.endpoint-source-proof.json` source proof sidecars;
 - `completed/<operationId>/result.json`;
 - `failed/<operationId>/failure.json`;
 - `failed/<operationId>/payload.aegissync-failed` when failed destination payload evidence is preserved.
@@ -94,10 +99,15 @@ source, payload, or destination access.
 - Source-side proof for a copied payload is produced exactly once: execution reuses an approved
   preparation checksum when available, otherwise the source endpoint hashes while staging.
 - Destination-local checksum verification is required before finalization.
+- Destination work may be authorized before source staging completes, but finalization must wait for
+  matching source proof/payload and destination-local verification.
 - Source proof must detect source drift where endpoint-source work is used.
 - Destination preconditions are rechecked before finalization.
 - Endpoint failures and failed payloads are durable and inspectable.
-- Recovery never invents endpoint success without terminal endpoint-work result evidence.
+- Completed rows remain completed across restart.
+- Process-down recovery does not count as a row processing failure attempt.
+- Real row processing failures retry twice, for three total attempts, before the row is failed.
+- Recovery never invents endpoint success without durable endpoint item/result proof.
 - Endpoint services do not execute arbitrary remote commands.
 - Destructive operations require explicit approved planned actions.
 - Suspicious batches are blocked or escalated before execution.

@@ -18,7 +18,8 @@ reports, staging metadata, baseline state, or format changes.
 - Sync plans: JSON.
 - Job metadata/current state: JSON.
 - Action event log: JSON Lines.
-- Endpoint-work requests, progress, results, and failures: JSON.
+- Endpoint-work requests, progress, item state, source proof, results, and failures: JSON.
+- Endpoint-work activity: JSON Lines.
 - Failed orchestrator submissions: preserve the claimed `.processing.json` plus `failure.json` under
   a durable `failed-submissions/` folder when no safe failed job artifact can be created.
 - Reports: Markdown or HTML plus machine-readable JSON where useful.
@@ -38,6 +39,8 @@ Artifacts should preserve enough information to connect:
 - relative path;
 - planned action;
 - execution state;
+- endpoint item retry state;
+- source proof metadata;
 - verification result;
 - failure/submission reason when execution could not start;
 - final report.
@@ -53,5 +56,5 @@ If a durable format changes:
 
 ## Cleanup
 
-Cleanup of job, staging, failed, endpoint-work, and report artifacts must be conservative and
-reportable. Never treat these artifacts as disposable build output.
+Cleanup of job, staging, failed, endpoint-work, source proof, item state, and report artifacts must
+be conservative and reportable. Never treat these artifacts as disposable build output.

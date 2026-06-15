@@ -23,7 +23,8 @@ UI -> Orchestrator -> Endpoint firebird/FIREBIRD
 ```
 
 The orchestrator is not a special endpoint. FIREBIRD and AEGIS both have endpoint services for
-local filesystem work. The orchestrator owns policy and coordination.
+local filesystem work. The orchestrator owns policy, upfront dispatch, observation, reconciliation,
+and reports.
 
 ## User workflow
 
@@ -43,15 +44,19 @@ The orchestrator turns approved actions into endpoint-work operations. It signs 
 requests and writes them into the target endpoint-work root for the addressed endpoint id.
 
 Approved work is submitted in endpoint-owned batches, typically scoped to a folder pair. The
-orchestrator decides what work is approved and observes progress and terminal evidence. Endpoints
-decide the local order and resource scheduling inside an approved batch; the orchestrator does not
-drip-feed copy actions one file at a time.
+orchestrator decides what work is approved and writes the signed source and destination buckets
+needed for that approved work up front. After dispatch, endpoints can continue without the
+orchestrator staying live. Endpoints decide the local order and resource scheduling inside an
+approved batch; the orchestrator does not drip-feed copy actions one file at a time.
 
 Endpoint services:
 
 - validate trust before local I/O;
 - optionally enforce restricted path roots;
 - calculate local hashes when required;
+- write per-item state and source proof sidecars;
+- wait for source proof/payload when destination work is authorized before the source side has
+  finished staging;
 - verify staged payloads;
 - recheck destination preconditions;
 - finalize only after verification succeeds;
@@ -63,6 +68,9 @@ copies without rehashing the source. Otherwise the source endpoint hashes while 
 destination endpoint always hashes the staged payload locally before finalization.
 
 The orchestrator reconciles those terminal results into job/action state and reports.
+When online during or after execution, it may also reconcile durable item state and source
+proof/result evidence to show truthful live progress. It must not invent success without endpoint
+proof.
 
 ## Preparation design
 
@@ -106,6 +114,9 @@ not label metadata enumeration as file content being read.
 - Destination-space proof runs before copy actions.
 - Source drift is detected where source proof is used.
 - Destination finalization requires checksum match.
+- Completed rows remain completed across restart.
+- Process-down recovery does not count as a row processing failure attempt.
+- Real row processing failures retry twice, for three total attempts, before a row is marked failed.
 - Endpoint failures preserve evidence.
 - Reports distinguish planned, copied, verified, finalized, skipped, and failed work.
 
@@ -128,6 +139,7 @@ Use stable, inspectable artifacts:
 - JSON Lines manifests and event logs;
 - JSON plans;
 - JSON endpoint-work requests/progress/results/failures;
+- JSON endpoint item states and source proof sidecars;
 - Markdown/HTML reports.
 
 Endpoint-work operation ids connect endpoint artifacts back to run id, action id, endpoint id, and

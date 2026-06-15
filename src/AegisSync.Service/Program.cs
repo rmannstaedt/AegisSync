@@ -306,7 +306,7 @@ static async Task<int> RunOrchestratorAsync(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
         destinationSpaceScheduler, planSafetyGuard, performanceHistoryStore, performanceObservationBuilder);
     var reconciliation = new OrchestratorJobReconciliationService(
-        new JsonEndpointWorkArtifactStore(),
+        endpointWorkArtifactStore,
         clock);
     var recoveryService = new OrchestratorJobRecoveryService(
         jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter,
@@ -401,6 +401,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<ISubmitPlanReferenceReader>(submitQueue);
     builder.Services.AddSingleton(submitQueue);
     builder.Services.AddSingleton(processor);
+    builder.Services.AddSingleton(reconciliation);
     builder.Services.AddSingleton(recoveryService);
     builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
     builder.Services.AddSingleton<OrchestratorHostedService>();

@@ -259,3 +259,26 @@ Implications:
   only.
 - Technical artifact commands belong behind secondary actions such as `More`, not in the primary
   inspection path.
+
+## ADR-017 - Endpoints Execute Authorized Buckets Autonomously
+
+Decision: After the user approves and runs a plan, the orchestrator signs and publishes all source
+and destination endpoint-work buckets needed for the approved folder-pair/root work up front.
+Endpoints execute and recover those already-authorized buckets autonomously. Destination buckets wait
+for matching source proof/payload before verification and finalization.
+
+Rationale: The orchestrator is a policy, dispatch, observation, reconciliation, and reporting role.
+It should not have to remain live for already-approved endpoint-local work to continue. This also
+supports future multi-endpoint topology where endpoints may be scattered across different machines,
+storage devices, or network locations.
+
+Implications:
+
+- Endpoints do not decide sync policy or create new destination work.
+- Endpoint work remains signed, endpoint-id scoped, and path-policy checked before local I/O.
+- Per-item endpoint state and source proof sidecars are durable recovery artifacts.
+- Completed rows stay completed across restart.
+- Process-down recovery does not count as a row processing failure attempt.
+- Real row processing failures retry twice, for three total attempts, before becoming failed.
+- Orchestrator recovery/reconciliation may synthesize job action events from durable endpoint item
+  state/result proof, but must not invent success without endpoint proof.

@@ -1128,6 +1128,22 @@ public partial class JobDetailsViewModel : ObservableObject
             return "Destination file verified.";
         if (rawMessage.Equals("Reported; no action taken.", StringComparison.Ordinal))
             return "Recorded in the report; no file was changed.";
+        if (rawMessage.Equals("Reconciled source endpoint staging progress.", StringComparison.Ordinal))
+            return "Recovered source endpoint progress; copying is still in progress.";
+        if (rawMessage.Equals("Reconciled from endpoint-work source item state.", StringComparison.Ordinal))
+            return "Recovered source endpoint state; waiting for destination verification.";
+        if (rawMessage.Equals("Reconciled destination endpoint progress after source staging.", StringComparison.Ordinal))
+            return "Recovered destination endpoint progress; waiting for verification or finalization.";
+        if (rawMessage.Equals("Reconciled destination endpoint verification progress.", StringComparison.Ordinal))
+            return "Recovered destination verification progress.";
+        if (rawMessage.Equals("Reconciled destination endpoint finalization progress.", StringComparison.Ordinal))
+            return "Recovered destination finalization progress.";
+        if (rawMessage.Equals("Reconciled from endpoint-work destination item result.", StringComparison.Ordinal))
+            return "Recovered completed destination result.";
+        if (rawMessage.Equals("Reconciled destination endpoint verification failure.", StringComparison.Ordinal))
+            return "Recovered destination verification failure evidence.";
+        if (rawMessage.Equals("Reconciled endpoint-work item failure.", StringComparison.Ordinal))
+            return "Recovered endpoint failure evidence.";
 
         return rawMessage;
     }

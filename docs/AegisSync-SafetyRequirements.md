@@ -78,8 +78,8 @@ closed.
 
 ### SR-STAGE-006 - Durable endpoint-work publication
 
-Endpoint-work requests, progress, completed results, and failed results should be written durably
-and inspectably.
+Endpoint-work requests, progress, activity, per-item state, source proof sidecars, completed
+results, and failed results should be written durably and inspectably.
 
 ### SR-STAGE-007 - Failed payloads are preserved or recorded
 
@@ -114,6 +114,13 @@ finalization.
 
 Completed and failed endpoint result artifacts must be durable and inspectable.
 
+### SR-ENDPOINT-006 - Autonomous endpoint recovery preserves safety gates
+
+Endpoint restart recovery must revalidate trusted-orchestrator authorization, endpoint id, operation
+kind, path policy, staged payload expectations, and destination preconditions before endpoint-local
+I/O or finalization. Recovery must not process malformed, untrusted, wrong-endpoint, wrong-policy,
+or unsafe claimed work.
+
 ## Job safety
 
 ### SR-JOB-001 - Durable approved jobs
@@ -131,6 +138,12 @@ Restart recovery should not repeat actions already finalized successfully.
 ### SR-JOB-004 - Interrupted transfers can be redone
 
 Interrupted individual transfers may be redone from the beginning.
+
+### SR-JOB-004A - Process-down recovery is not a row failure attempt
+
+Endpoint, orchestrator, UI, or host process restart must not by itself count as a per-row processing
+failure. Real row processing failures may retry twice, for three total attempts, before the row is
+marked failed.
 
 ### SR-JOB-005 - Cancellation and interruption are explicit
 

@@ -25,6 +25,9 @@ Endpoint durable state:
 - `incoming/*.endpoint-work.json`;
 - `working/*.endpoint-work.json`;
 - `working/*.endpoint-progress.json`;
+- `working/*.endpoint-activity.jsonl`;
+- `working/*.<actionId>.endpoint-item-state.json`;
+- `working/*.<actionId>.endpoint-source-proof.json`;
 - `completed/<operationId>/result.json`;
 - `failed/<operationId>/failure.json`;
 - `failed/<operationId>/payload.aegissync-failed` when payload evidence is preserved.
@@ -35,6 +38,8 @@ Endpoint-work operations are inferred from artifact placement and terminal resul
 
 - pending: request exists in `incoming`;
 - claimed/running: request exists in `working`;
+- item-running: per-item state records source proof, staging, destination verification,
+  finalization, waiting-for-proof, retry, or terminal item status;
 - completed: terminal completed result exists;
 - failed: terminal failed result exists;
 - cancelled: explicit cancellation work has produced a terminal result.
@@ -46,10 +51,16 @@ On startup, an endpoint service:
 1. Scans its local endpoint-work root.
 2. Identifies pending and claimed requests.
 3. Validates schema, trusted-orchestrator signature, endpoint id, operation kind, and path policy.
-4. Resumes or fails work based on durable ownership and terminal artifacts.
-5. Writes terminal failure evidence when work cannot safely continue.
+4. Resumes valid signed work based on durable ownership, per-item state, source proof sidecars, and
+   terminal artifacts.
+5. Skips items already durably completed.
+6. Retries real item processing failures up to three total attempts.
+7. Writes terminal failure evidence when work cannot safely continue.
 
 Endpoint recovery must not perform local I/O before authorization and path-policy checks pass.
+Process-down recovery does not count as an item failure attempt. Malformed, unsigned,
+wrong-endpoint, wrong-policy, or unsafe claimed work still fails closed with durable evidence where
+safe.
 
 ## 5. Orchestrator recovery
 
@@ -58,11 +69,15 @@ On startup, the orchestrator:
 1. Reloads durable jobs.
 2. Reconstructs action state from job metadata and event logs.
 3. Uses dispatch proof to know which endpoint operations were submitted.
-4. Reads terminal endpoint-work result artifacts from configured endpoint roots.
+4. Reads endpoint item state, source proof sidecars, and terminal endpoint-work result artifacts
+   from configured endpoint roots.
 5. Updates job/action state truthfully.
-6. Records failures when endpoint result evidence proves failure.
+6. Keeps jobs running when endpoint buckets are still active.
+7. Records failures when endpoint evidence proves real retry-exhausted or unrecoverable failure.
 
-The orchestrator must not mark an action successful without terminal endpoint result evidence.
+The orchestrator must not mark an action successful without durable endpoint proof. Destination
+finalization success requires endpoint evidence that checksum verification and finalization
+completed; source proof alone is not success.
 
 ## 6. Failed submissions
 
