@@ -1560,3 +1560,4 @@ Resolved decision:
 ## Completion Log
 
 - 2026-06-14: Plan created after user clarified the target runtime model: orchestrator initiates and observes; endpoints autonomously process all already-authorized buckets; endpoint/process-down recovery must not count as row failure attempts.
+- 2026-06-15: Fixed a recovery regression where `EndpointCoordinatedStagedExecutor` converted `EndpointWorkStillRunningException` into per-row `Failed` events for batch copy actions. Still-running/not-yet-observable endpoint work now bubbles to the orchestrator submission/recovery layer as `Running`, and `CurrentStateReplay` ignores the legacy synthetic "still running or not yet observable" failed events already written by the old bug. Added focused Application tests for both behaviors and ran the full Application test suite.

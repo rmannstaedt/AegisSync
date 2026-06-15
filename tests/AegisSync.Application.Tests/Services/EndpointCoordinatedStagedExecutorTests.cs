@@ -74,6 +74,34 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_BatchDestinationStillRunning_DoesNotMarkRowsFailed()
+    {
+        var bytes = "payload"u8.ToArray();
+        var client = new RecordingEndpointExecutionWorkClient
+        {
+            DestinationBatchStatusFactory = request => new EndpointExecutionStatusSnapshot(
+                request.OperationId,
+                EndpointIdentity.Parse("firebird"),
+                request.DestinationEndpointId,
+                request.RunId,
+                request.OperationId.Value,
+                EndpointExecutionStatus.DestinationVerifying,
+                Now,
+                Now)
+        };
+        var executor = BuildExecutor(client, new AdvancingClock(Now));
+        var job = JobWith(CopyAction("act-0001", "file.bin", bytes));
+
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() =>
+            ((IEndpointPreconditionedStagedPlanExecutor)executor).ExecuteAsync(
+                job,
+                EndpointJobs,
+                DispatchProof()));
+
+        Assert.DoesNotContain(Events(job), e => e.ToState == ActionState.Failed);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_BatchProgressMarksOnlyCurrentEndpointItemActive()
     {
         var first = "first-file"u8.ToArray();
@@ -615,9 +643,14 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     private static EndpointCoordinatedStagedExecutor BuildExecutor(IEndpointExecutionWorkClient client) =>
+        BuildExecutor(client, new FakeClock(Now));
+
+    private static EndpointCoordinatedStagedExecutor BuildExecutor(
+        IEndpointExecutionWorkClient client,
+        IClock clock) =>
         new(
             client,
-            new FakeClock(Now),
+            clock,
             new EndpointCoordinatedStagedExecutorOptions
             {
                 PollInterval = TimeSpan.FromMilliseconds(1),
@@ -894,6 +927,20 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             var status = _statuses[operationId].TransitionTo(EndpointExecutionStatus.Cancelled, Now);
             _statuses[operationId] = status;
             return Task.FromResult(status);
+        }
+    }
+
+    private sealed class AdvancingClock(DateTimeOffset initial) : IClock
+    {
+        private DateTimeOffset _now = initial;
+
+        public DateTimeOffset UtcNow
+        {
+            get
+            {
+                _now = _now.AddSeconds(1);
+                return _now;
+            }
         }
     }
 

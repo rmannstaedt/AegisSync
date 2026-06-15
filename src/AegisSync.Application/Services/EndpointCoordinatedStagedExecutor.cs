@@ -69,6 +69,10 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         {
             throw;
         }
+        catch (EndpointWorkStillRunningException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             foreach (var action in actions)
