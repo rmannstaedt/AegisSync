@@ -55,7 +55,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         if (!File.Exists(path))
             throw new DirectoryNotFoundException($"Job group not found: {groupFolder}");
 
-        await using var stream = File.OpenRead(path);
+        await using var stream = OpenReadCooperatively(path);
         var dto = await JsonSerializer.DeserializeAsync<JobGroupFileDto>(stream, Options, cancellationToken)
             ?? throw new InvalidDataException($"Could not read job group: {path}");
 
@@ -77,7 +77,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
 
             try
             {
-                await using var stream = File.OpenRead(path);
+                await using var stream = OpenReadCooperatively(path);
                 var dto = await JsonSerializer.DeserializeAsync<JobGroupFileDto>(stream, Options, cancellationToken);
                 if (dto is not null)
                     groups.Add(ToRecord(folder, dto));
@@ -110,10 +110,44 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         };
 
         var path = Path.Combine(record.GroupFolder, "group.json");
-        await using var stream = new FileStream(
-            path, FileMode.Create, FileAccess.Write, FileShare.None,
-            bufferSize: 4096, useAsync: true);
-        await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
+        await WriteJsonAtomicallyAsync(path, dto, ct);
+    }
+
+    private static FileStream OpenReadCooperatively(string path) =>
+        new(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+
+    private static async Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct)
+    {
+        var directory = Path.GetDirectoryName(path)
+            ?? throw new InvalidOperationException($"Path has no directory: {path}");
+        Directory.CreateDirectory(directory);
+        var tempPath = Path.Combine(directory, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+        try
+        {
+            await using (var stream = new FileStream(
+                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 4096, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
+                await stream.FlushAsync(ct);
+            }
+
+            if (File.Exists(path))
+                File.Replace(tempPath, path, destinationBackupFileName: null);
+            else
+                File.Move(tempPath, path);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
     }
 
     private static JobGroupRecord ToRecord(string groupFolder, JobGroupFileDto dto) =>

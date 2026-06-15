@@ -1437,6 +1437,79 @@ Runner completion/update:
 - Next recommended stage:
   - User acceptance test, then move this plan to `.ai/implementation-plans/completed/` and update Visual Studio solution bookkeeping.
 
+Runner follow-up/update:
+- Completed on: 2026-06-15
+- Trigger:
+  - During manual Visual Studio restart testing, resumed job reconciliation threw `System.IO.IOException` opening `C:\Tmp\AegisSync\Jobs\<runId>\action-events.jsonl` from `JsonlActionEventLog.AppendAsync`.
+- Root cause:
+  - `JsonlActionEventLog` opened append handles with `FileShare.Read` and serialized writes only per log object instance. Recovery/reconciliation may create multiple log handles for the same job, and Visual Studio restart scenarios can overlap service instances. The append-only job action history therefore needed the same cooperative sharing model used by endpoint activity logs plus path-level in-process serialization.
+- Files changed:
+  - `src/AegisSync.Infrastructure/Jobs/JsonlActionEventLog.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Jobs/JobStoreIntegrationTests.cs`
+- Implementation summary:
+  - Added a regression test proving the action event log can append while another append-capable handle is open.
+  - Changed action-event appends to use a static per-path write lock and `FileShare.ReadWrite | FileShare.Delete`.
+- Tests added or updated:
+  - Added `EventLog_Append_AllowsConcurrentAppendHandle`.
+- Verification run:
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --filter "FullyQualifiedName~JobStoreIntegrationTests.EventLog_Append_AllowsConcurrentAppendHandle" -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false -p:UseSharedCompilation=false`
+- Verification result:
+  - Focused regression test passed: 1/1.
+  - Infrastructure tests passed: 154/154, 1 skipped.
+  - Application tests passed: 411/411.
+  - Service tests passed: 66/66.
+  - Full solution build passed with 0 warnings and 0 errors.
+- New risks or assumptions:
+  - This fixes cooperative file-open sharing and same-process duplicate log handles. It does not introduce a global named mutex for arbitrary external writers, so unrelated tools that open the job action log exclusively can still block appends.
+- New open questions:
+  - None.
+
+Runner follow-up/update:
+- Completed on: 2026-06-15
+- Trigger:
+  - After fixing the action-event append sharing issue, the remaining low-severity review findings were accepted for cleanup because they could cause annoying dropped diagnostics or transient file-sharing friction during Visual Studio restart/testing workflows.
+- Root cause:
+  - `current-state.json` was rewritten directly with an exclusive handle, unlike `job.json`.
+  - `group.json` was written directly and read through restrictive `File.OpenRead` handles.
+  - UI runtime and WPF crash logs used `File.AppendAllText`, which can silently drop diagnostic lines when another append-capable handle is open.
+- Files changed:
+  - `src/AegisSync.Infrastructure/Jobs/FileSystemJobStore.cs`
+  - `src/AegisSync.Infrastructure/Jobs/FileSystemJobGroupStore.cs`
+  - `src/AegisSync.Presentation.Wpf/Services/UiRuntimeLog.cs`
+  - `src/AegisSync.Presentation.Wpf/Services/WpfCrashLog.cs`
+  - `tests/AegisSync.Infrastructure.Tests/Jobs/JobStoreIntegrationTests.cs`
+  - `tests/AegisSync.Presentation.Wpf.Tests/UiRuntimeLogTests.cs`
+- Implementation summary:
+  - `current-state.json` now uses temp-file write plus replace/move publication, matching the existing job metadata durability pattern.
+  - `group.json` now uses cooperative readers and temp-file atomic publication.
+  - UI runtime and WPF crash logs now append with `FileShare.ReadWrite | FileShare.Delete`; the crash log also serializes in-process writes with a static lock.
+- Tests added or updated:
+  - Added `WriteCurrentState_CanReplaceJsonWhileReaderHasFileOpen`.
+  - Added `WritePreservesLineWhileAppendHandleIsOpen`.
+  - Added `CrashLogPreservesLineWhileAppendHandleIsOpen`.
+- Verification run:
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj --filter "FullyQualifiedName~WriteCurrentState_CanReplaceJsonWhileReaderHasFileOpen|FullyQualifiedName~EventLog_Append_AllowsConcurrentAppendHandle" -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj --filter "FullyQualifiedName~UiRuntimeLogTests" -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false -p:UseSharedCompilation=false`
+  - `dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false -p:UseSharedCompilation=false`
+- Verification result:
+  - Focused Infrastructure regressions passed: 2/2.
+  - Infrastructure tests passed: 155/155, 1 skipped.
+  - Focused WPF log tests passed: 4/4.
+  - Service tests passed: 66/66.
+  - Full solution build passed with 0 warnings and 0 errors.
+- Deviations from plan:
+  - This was a post-review hardening follow-up, not part of the original stage list.
+- New risks or assumptions:
+  - These changes make AegisSync-owned readers/writers cooperative. External tools that open artifacts with exclusive sharing can still block writers.
+- New open questions:
+  - None.
+
 ## Overall Verification Strategy
 
 Use focused tests after each stage and a full safety pass before completion:

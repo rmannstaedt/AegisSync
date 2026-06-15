@@ -86,7 +86,13 @@ public sealed class UiRuntimeLog
                     CleanupExpired();
                     RotateIfNeeded();
                     var line = $"[{clock():O}] {message}{Environment.NewLine}";
-                    File.AppendAllText(_path, line);
+                    using var stream = new FileStream(
+                        _path,
+                        FileMode.Append,
+                        FileAccess.Write,
+                        FileShare.ReadWrite | FileShare.Delete);
+                    using var writer = new StreamWriter(stream);
+                    writer.Write(line);
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {

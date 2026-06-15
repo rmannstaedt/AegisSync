@@ -174,11 +174,10 @@ public sealed class FileSystemJobStore : IJobStore
             }).ToArray()
         };
 
-        var path = Path.Combine(job.JobFolder, "current-state.json");
-        await using var stream = new FileStream(
-            path, FileMode.Create, FileAccess.Write, FileShare.None,
-            bufferSize: 4096, useAsync: true);
-        await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
+        await WriteJsonAtomicallyAsync(
+            Path.Combine(job.JobFolder, "current-state.json"),
+            dto,
+            cancellationToken);
     }
 
     public async Task WriteReportAsync(
@@ -266,8 +265,15 @@ public sealed class FileSystemJobStore : IJobStore
                     endpointOperationIds = metadata.ExecutionDispatchProof.EndpointOperationIds
                 }
         };
-        var path = Path.Combine(jobFolder, "job.json");
-        var tempPath = Path.Combine(jobFolder, $".job.{Guid.NewGuid():N}.tmp");
+        await WriteJsonAtomicallyAsync(Path.Combine(jobFolder, "job.json"), dto, ct);
+    }
+
+    private static async Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct)
+    {
+        var directory = Path.GetDirectoryName(path)
+            ?? throw new InvalidOperationException($"Path has no directory: {path}");
+        Directory.CreateDirectory(directory);
+        var tempPath = Path.Combine(directory, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
         try
         {
             await using (var stream = new FileStream(

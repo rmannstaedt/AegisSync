@@ -9,6 +9,7 @@ internal static class WpfCrashLog
 {
     private const string PathEnvironmentVariable = "AEGISSYNC_WPF_CRASH_LOG";
     private static readonly TimeSpan Retention = TimeSpan.FromHours(24);
+    private static readonly object WriteGate = new();
 
     public static string DefaultPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -54,7 +55,16 @@ internal static class WpfCrashLog
                 .AppendLine(exception?.ToString() ?? fallback ?? "<no exception object>")
                 .AppendLine();
 
-            File.AppendAllText(path, builder.ToString());
+            lock (WriteGate)
+            {
+                using var stream = new FileStream(
+                    path,
+                    FileMode.Append,
+                    FileAccess.Write,
+                    FileShare.ReadWrite | FileShare.Delete);
+                using var writer = new StreamWriter(stream, Encoding.UTF8);
+                writer.Write(builder.ToString());
+            }
         }
         catch
         {

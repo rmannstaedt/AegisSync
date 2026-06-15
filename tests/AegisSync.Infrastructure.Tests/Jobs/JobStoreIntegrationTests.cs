@@ -221,6 +221,43 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task EventLog_Append_AllowsConcurrentAppendHandle()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-concurrent-append"));
+        var eventLogPath = Path.Combine(job.JobFolder, "action-events.jsonl");
+
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "first"
+        });
+
+        await using var appendHandle = new FileStream(
+            eventLogPath,
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.ReadWrite | FileShare.Delete);
+
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0002",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 1, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopiedToStaging,
+            Message = "second"
+        });
+
+        var events = new List<ActionEvent>();
+        await foreach (var e in job.EventLog.ReadAllAsync()) events.Add(e);
+
+        Assert.Equal(["first", "second"], events.Select(e => e.Message));
+    }
+
+    [Fact]
     public async Task EventLog_ReadAll_ReportsMalformedMiddleLine()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
@@ -292,6 +329,35 @@ public sealed class JobStoreIntegrationTests : IDisposable
         Assert.True(File.Exists(path));
         var json = await File.ReadAllTextAsync(path);
         Assert.Contains("\"act-0001\"", json);
+        Assert.Contains("\"Finalized\"", json);
+    }
+
+    [Fact]
+    public async Task WriteCurrentState_CanReplaceJsonWhileReaderHasFileOpen()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-live-current-state"));
+        var path = Path.Combine(job.JobFolder, "current-state.json");
+
+        await store.WriteCurrentStateAsync(job,
+        [
+            new ActionCurrentState { ActionId = "act-0001", State = ActionState.CopyingToStaging }
+        ]);
+
+        await using var reader = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+
+        await store.WriteCurrentStateAsync(job,
+        [
+            new ActionCurrentState { ActionId = "act-0001", State = ActionState.Finalized }
+        ]);
+
+        var json = await File.ReadAllTextAsync(path);
         Assert.Contains("\"Finalized\"", json);
     }
 

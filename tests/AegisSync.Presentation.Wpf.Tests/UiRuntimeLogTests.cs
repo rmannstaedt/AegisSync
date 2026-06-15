@@ -44,6 +44,38 @@ public sealed class UiRuntimeLogTests
     }
 
     [Fact]
+    public void WritePreservesLineWhileAppendHandleIsOpen()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"aegissync-ui-log-test-{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var log = AegisSync.Presentation.Wpf.Services.UiRuntimeLog.CreateForTesting(
+                directory,
+                () => new DateTimeOffset(2026, 6, 14, 12, 30, 0, TimeSpan.Zero),
+                TimeSpan.FromHours(24),
+                maxBytes: 1024);
+
+            log.Write("first");
+
+            using var appendHandle = new FileStream(
+                log.FilePath,
+                FileMode.Append,
+                FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete);
+
+            log.Write("second");
+
+            Assert.Contains("second", ReadAllTextCooperatively(log.FilePath));
+        }
+        finally
+        {
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void CrashLogCleanupRemovesExpiredCrashLogButLeavesJobHistory()
     {
         var directory = Path.Combine(Path.GetTempPath(), $"aegissync-crash-log-test-{Guid.NewGuid():N}");
@@ -70,5 +102,56 @@ public sealed class UiRuntimeLogTests
             if (Directory.Exists(directory))
                 Directory.Delete(directory, recursive: true);
         }
+    }
+
+    [Fact]
+    public void CrashLogPreservesLineWhileAppendHandleIsOpen()
+    {
+        var directory = Path.Combine(Path.GetTempPath(), $"aegissync-crash-log-test-{Guid.NewGuid():N}");
+        var previousPath = Environment.GetEnvironmentVariable("AEGISSYNC_WPF_CRASH_LOG");
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var crashLog = Path.Combine(directory, "crash.log");
+            Environment.SetEnvironmentVariable("AEGISSYNC_WPF_CRASH_LOG", crashLog);
+
+            WriteCrashLogForTesting("first");
+
+            using var appendHandle = new FileStream(
+                crashLog,
+                FileMode.Append,
+                FileAccess.Write,
+                FileShare.ReadWrite | FileShare.Delete);
+
+            WriteCrashLogForTesting("second");
+
+            Assert.Contains("second", ReadAllTextCooperatively(crashLog));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("AEGISSYNC_WPF_CRASH_LOG", previousPath);
+            if (Directory.Exists(directory))
+                Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static void WriteCrashLogForTesting(string message)
+    {
+        var method = typeof(AegisSync.Presentation.Wpf.Services.WpfCrashLog).GetMethod(
+            "Write",
+            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+        Assert.NotNull(method);
+        method.Invoke(null, ["Test", null, message]);
+    }
+
+    private static string ReadAllTextCooperatively(string path)
+    {
+        using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
     }
 }
