@@ -50,7 +50,7 @@ If `.ai/` exists, read the relevant files there too. Especially consider:
 If referenced `.ai/` files do not exist, do not block. Use the repository docs as the source of truth.
 
 If the task touches WPF profile editing, folder-pair editing, plan-review grids, filtering, action approval/skipping, progress display,
-report viewing, or UI state, also read:
+report viewing, editor bindings, or UI state or transition, also read:
 
 - `.ai/standards/ui-design-standards.md`, if it exists
 - `.ai/standards/ui-mechanics.md`, if it exists

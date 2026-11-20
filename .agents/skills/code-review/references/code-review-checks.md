@@ -63,6 +63,65 @@ Check for:
 - overly broad NuGet dependencies for a small task;
 - public XML docs that promise behavior the implementation does not provide.
 
+## C#/.NET-Specific Checks
+
+Check for:
+
+- nullable annotations that do not match runtime behavior;
+- `default` values for enums/structs becoming valid business state accidentally;
+- inappropriate `async void` outside event handlers;
+- `.Result`, `.Wait()`, or synchronous blocking on async work;
+- missing `ConfigureAwait` discipline in general-purpose libraries where the project expects it;
+- hidden deferred execution or repeated enumeration of expensive `IEnumerable<T>` sequences;
+- LINQ queries that re-run I/O, database, or expensive computation unexpectedly;
+- mutable `static` state or singleton state that leaks between operations/tests/users;
+- incorrect `IDisposable`/`IAsyncDisposable` ownership;
+- event subscriptions that retain ViewModels, services, controls, or background objects longer than intended;
+- `CancellationToken` accepted but not passed through;
+- `Task.Run` used to hide blocking I/O or CPU work in the wrong layer;
+- culture-sensitive string or number behavior in machine-readable paths, tokens, JSON, IDs, or durable formats;
+- `DateTime.Now` or local time used as durable workflow state where UTC/`DateTimeOffset` is required;
+- unbounded `ToList()`, `ReadAllText`, `ReadAllBytes`, buffering, or materialization of user-supplied/large data;
+- incorrect DI lifetimes, especially singleton services capturing scoped services or mutable per-operation state;
+- overly broad NuGet dependencies for a small task;
+- public XML docs that promise behavior the implementation does not provide.
+
+## Timing, Ordering, Scheduling, and Machine-Speed Checks
+
+Apply whenever correctness, completion, stability, retries, UI realization, external readiness, or tests depend on elapsed time or scheduled work.
+
+Search the relevant scope for fixed and configurable timing mechanisms, including:
+
+- `Thread.Sleep`, finite `Task.Delay`, timers, polling loops, `SpinWait`, `WaitAsync`, `WaitForExit`, and cancellation sources created with a timeout;
+- hard-coded connection, process, network, startup, shutdown, retry, lease, debounce, and command timeouts;
+- bounded retry or stabilization counts, dispatcher/scheduler priorities, render/layout passes, event-loop turns, and one-shot deferred callbacks;
+- clock reads, timestamp-difference sleeps, wall-clock deadlines, and assumptions about timer or filesystem timestamp resolution;
+- tests with fixed sleeps, short observation windows, hard deadlines, or performance thresholds.
+
+For every occurrence, determine:
+
+- whether it is deliberate UX behavior, a performance budget, a safety circuit breaker, or an implicit proof that asynchronous work has completed;
+- what observable state, event, predicate, acknowledgement, generation/version, or durable record actually proves completion;
+- whether late or out-of-order work can occur after the code or test has declared success, stability, cancellation, failure, or disposal;
+- whether a slower or busier machine, remote desktop, large dataset, cold service, slow disk/network, virtualization, debugger, or loaded CI runner changes correctness rather than merely latency;
+- whether retries or dispatcher passes are paced by elapsed time or by event-loop opportunities, and whether the bounded count can be exhausted before the required condition becomes true;
+- whether timeout expiry is distinguished truthfully from user cancellation, external failure, retry exhaustion, and partial success;
+- whether stale operations are cancelled, versioned, or prevented from overwriting newer state;
+- whether configured timeouts are appropriate for the deployment environment and remain cancellable;
+- whether performance thresholds are isolated from functional tests and documented against representative hardware.
+
+Report fixed timing as a correctness finding when success depends on “enough time probably passed” or “enough scheduler passes probably ran.” Prefer state/event-driven completion, explicit acknowledgements, generation tokens, or predicate-based waiting. Retain a timeout or attempt cap only as a cancellation, diagnostic, or failure boundary—not as proof that the operation succeeded.
+
+Treat tests with special care:
+
+- a fixed wait before a positive assertion can false-fail on a slower system;
+- a fixed observation window before a negative or stability assertion can false-pass when the forbidden or regressive event occurs later;
+- polling with a deadline is more adaptive than a fixed sleep, but its upper bound can still create hardware-dependent failures;
+- replace timing-based proof with observable completion or quiescence signals where feasible;
+- centralize unavoidable test timeouts, use a monotonic clock, make environment scaling explicit, and keep performance regression tests separate from functional correctness.
+
+Do not report ordinary debounce intervals, tooltip durations, intentional simulation delays, or documented performance budgets as correctness bugs merely because they are numeric. Verify their guards, cancellation, stale-result handling, configurability, and classification.
+
 ## Contract and API Checks
 
 A contract includes names, signatures, nullability, exceptions, result models, comments, XML docs, tests, and caller assumptions.
@@ -270,12 +329,17 @@ Apply only when relevant.
 Check whether:
 
 - UI state remains typed, truthful, and stable;
+- every route that can mutate an editable model has been identified: two-way or one-way-to-source bindings and their update triggers, validation/converters, event handlers, commands, behaviors, selection/current-item synchronization, collection-view state, and deferred callbacks;
+- framework-generated or programmatic selection, current-item, focus, validation, `DataContext`, or `ItemsSource` changes are prevented from masquerading as user edits;
+- controls and item sources with different lifetimes do not share mutable selection/current-item state across records, windows, dialogs, sessions, or reused view models;
 - late or out-of-order data can regress visible state or overwrite current selection;
 - UI code starts doing backend execution, persistence, verification, migration, or workflow ownership;
 - dangerous, destructive, partial, skipped, failed, cancelled, unauthorized, or unverified states are visible before and after action;
 - command availability, cancellation, progress, disabled reasons, and errors are understandable;
 - UI thread remains responsive;
 - WPF collection and property notifications occur on the appropriate thread;
+- WPF editable selectors deliberately control `ComboBox.Text`, `SelectedItem`/`SelectedValue`, `IsSynchronizedWithCurrentItem`, default `ICollectionView` current position, and source-update timing when an item source is shared or a record context can change;
+- deferred dispatcher work captures or validates the exact record/view-model identity it was scheduled for before it writes, restores focus, or commits a value;
 - binding failures, converter behavior, validation errors, and accessibility names are considered;
 - tests cover ViewModel state transitions, stale update handling, command availability, and critical UI workflows.
 
@@ -302,6 +366,7 @@ Check whether tests cover behavior at the level where risk lives:
 - failure, exception, cancellation, timeout, retry, resume, partial success, and repeated-run paths;
 - boundary tests for serialization, persistence, paths, network, database, CLI, UI, and external APIs;
 - integration or scenario tests when behavior crosses important layers;
+- producer-transition-observer lifecycle scenarios for unintended mutation or state leakage, such as edit and save record A, open record B, verify untouched fields, discard/close, reopen B, and verify again;
 - characterization tests before risky refactoring;
 - tests proving false success, hidden partial failure, and misleading durable state cannot occur.
 
