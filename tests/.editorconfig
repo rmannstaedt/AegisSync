@@ -1,0 +1,3 @@
+[*.cs]
+# Surface xUnit's test cancellation guidance in the editor.
+dotnet_diagnostic.xUnit1051.severity = suggestion

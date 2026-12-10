@@ -26,7 +26,7 @@ desktop test project use a Windows-specific target. SDK `11.0.101` and runtime `
 ASP.NET Core runtimes, are installed. The NuGet v3 package index published the following stable
 versions on 2026-12-10.
 
-| Package | Current | Upgrade target |
+| Package | Original | Initial upgrade |
 | --- | --- | --- |
 | CommunityToolkit.Mvvm | 8.4.0 | 8.4.2 |
 | FlaUI.UIA3 | 5.0.0 | 5.0.0 |
@@ -38,8 +38,8 @@ versions on 2026-12-10.
 | xunit.runner.visualstudio | 2.8.2 | 4.0.2 |
 
 Stable packages align the host and logging libraries with .NET 11 and replace the preview
-dependency chain. The v2 test framework works with the updated VSTest adapter. A test-framework
-migration would need a separate reason and scope. No open decision gates are known.
+dependency chain. The initial upgrade used v2 with the updated VSTest adapter. The follow-up below
+records the migration to v3.
 
 ## Stages and verification
 
@@ -69,6 +69,26 @@ destinations. Confirm that both pairs reach **Completed** and every approved fil
 Use the endpoint recovery plan for the process-interruption scenarios and preserve the existing H:
 failure artifacts for comparison.
 
+## xUnit v3 follow-up
+
+Status: Completed on 2026-12-10.
+
+Visual Studio flagged `xunit` 2.9.3 after the version update. A NuGet deprecation scan confirmed
+that the v2 package and four of its transitive packages are deprecated. Replace `xunit` in all
+seven test projects with xUnit v3 4.0.4 and make the test projects executable as required by v3.
+Use the official `xunit.v3.mtp-off` package to retain VSTest on .NET 11 with the existing Visual
+Studio adapter 4.0.2 and Microsoft.NET.Test.Sdk 18.13.0. The default v3 package includes Microsoft
+Testing Platform and requires a different `dotnet test` runner on .NET 11.
+
+Restore and build in separate output. Run the standard test suite and compare its discovery and
+outcomes with the .NET 11 baseline of 1,013 passes and four opt-in skips. Check direct and transitive
+packages for deprecations, vulnerabilities, and newer direct versions. The live acceptance tests
+remain part of the separate recovery plan. Archive this plan again after verification.
+
+The CLI tests use the v3 serial-execution attribute. The desktop and performance test attributes
+pass source locations to xUnit v3 and still honor their opt-in settings. The test-scoped editor
+configuration keeps `xUnit1051` as a suggestion for adopting cancellation tokens in tests.
+
 ## Completion log
 
 - 2026-12-10: SDK, runtimes, project targets, direct package versions, and the active recovery plan
@@ -83,3 +103,7 @@ failure artifacts for comparison.
   direct and transitive dependencies.
 - 2026-12-10: Updated the build documentation and agent guidance and archived the upgrade plan.
   The endpoint recovery plan retains the pending live acceptance scenario.
+- 2026-12-10: The xUnit v3 build succeeded with zero warnings and errors. The test run matched
+  all 1,017 baseline cases by method and outcome, with 1,013 passes and four skips. The isolated
+  NuGet audit reported zero deprecated package versions, vulnerabilities, or direct updates.
+  The normal solution restore also reported zero deprecated package versions.

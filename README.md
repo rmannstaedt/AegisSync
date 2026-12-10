@@ -186,7 +186,7 @@ Build the solution:
 dotnet build AegisSync.slnx -nodeReuse:false
 ```
 
-Run tests:
+The solution's tests use xUnit v3 with the Visual Studio test adapter.
 
 ```powershell
 dotnet test AegisSync.slnx -nodeReuse:false

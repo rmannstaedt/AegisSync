@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace AegisSync.Infrastructure.Tests;
 
 public sealed class DeepVerificationPerformanceTests : IDisposable
@@ -57,7 +59,10 @@ public sealed class DeepVerificationPerformanceTests : IDisposable
 
     private sealed class PerformanceFactAttribute : FactAttribute
     {
-        public PerformanceFactAttribute()
+        public PerformanceFactAttribute(
+            [CallerFilePath] string? sourceFilePath = null,
+            [CallerLineNumber] int sourceLineNumber = -1)
+            : base(sourceFilePath, sourceLineNumber)
         {
             if (!string.Equals(
                 Environment.GetEnvironmentVariable("AEGISSYNC_RUN_PERF_TESTS"),

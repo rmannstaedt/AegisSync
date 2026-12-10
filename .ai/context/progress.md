@@ -13,7 +13,8 @@ UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 Current application version: **0.9 beta** (`0.9.0-beta` package metadata).
 
 The solution targets .NET 11. The NuGet upgrade restored stable dependencies and passed the
-standard automated suite. The live endpoint restart acceptance test remains pending.
+standard automated suite, which now uses xUnit v3 through VSTest. The live endpoint restart
+acceptance test remains pending.
 
 Implemented for the current product surface:
 
