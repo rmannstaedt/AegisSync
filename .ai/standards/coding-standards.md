@@ -35,13 +35,13 @@ to justify a deviation.
 
 ## Platform and Framework
 
-* Target .NET 10.
-* Use `net10.0` for non-Windows libraries and console projects where possible.
-* Use `net10.0-windows` for WPF/Windows-specific projects.
+* Target .NET 11.
+* Use `net11.0` for cross-platform libraries and console projects where possible.
+* Use `net11.0-windows` for WPF and Windows-specific projects.
 * Keep nullable enabled.
 * Treat nullable warnings as meaningful contract signals unless there is a clear reason not to.
 * Prefer current .NET APIs and project conventions.
-* If the .NET 10 SDK is unavailable, report that clearly. Do not retarget or downgrade the project merely to pass a
+* If the .NET 11 SDK is unavailable, report that clearly. Do not retarget or downgrade the project merely to pass a
   local build.
 * Do not add, remove, or upgrade production dependencies without explaining why they are needed and what alternatives
   were considered.

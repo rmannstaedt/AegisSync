@@ -167,21 +167,18 @@ helpers, and pairing-key generation.
 ### `AegisSync.Presentation`
 
 WPF/MVVM presentation layer: view models, commands, profile editing, folder-pair editing, plan
-review, progress/status, setup cleanup, and report-opening state. Targets `net10.0`; contains no
-WPF dependencies.
+review, progress/status, setup cleanup, and report-opening state. This project targets `net11.0`
+and is independent of WPF.
 
 ### `AegisSync.Presentation.Wpf`
 
 WPF executable and composition root. It wires dependencies and owns WPF application startup. Targets
-`net10.0-windows`.
+`net11.0-windows`.
 
 ## Build
 
-Target framework:
-
-```text
-.NET 10
-```
+Build with the .NET 11 SDK. To run framework-dependent binaries, use the .NET 11 Desktop Runtime
+for WPF and the ASP.NET Core Runtime for the service hosts.
 
 Build the solution:
 
@@ -195,8 +192,7 @@ Run tests:
 dotnet test AegisSync.slnx -nodeReuse:false
 ```
 
-Run CLI tests explicitly when CLI behavior changes, because the solution file keeps that project out
-of the normal solution test build:
+When working on CLI behavior, you can run its test project on its own:
 
 ```powershell
 dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false

@@ -6,7 +6,14 @@ The endpoint preparation pipeline plan is complete and archived:
 
 `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 
-There are currently no active implementation plans under `.ai/implementation-plans/active/`.
+The endpoint-autonomous restore/recovery plan is active:
+
+`.ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md`
+
+Live endpoint restart acceptance is pending. The .NET 11 and NuGet upgrade is complete and the
+standard automated suite passed. See the completed upgrade plan for verification:
+
+`.ai/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
 Current application version: **0.9 beta** (`0.9.0-beta` package metadata).
 

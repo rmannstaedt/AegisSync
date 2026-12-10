@@ -106,7 +106,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         }
     }
 
-    public string WpfExePath => ProjectExePath("src", "AegisSync.Presentation.Wpf", "net10.0-windows",
+    public string WpfExePath => ProjectExePath("src", "AegisSync.Presentation.Wpf", "net11.0-windows",
         "AegisSync.Presentation.Wpf.exe");
 
     private void StartEndpoint(string endpointId, string jobsRoot)
@@ -146,7 +146,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         _processes.Add(StartProcess(ServiceExePath, args, "orchestrator"));
     }
 
-    private string ServiceExePath => ProjectExePath("src", "AegisSync.Service", "net10.0",
+    private string ServiceExePath => ProjectExePath("src", "AegisSync.Service", "net11.0",
         "AegisSync.Service.exe");
 
     private static CapturedProcess StartProcess(string exePath, string arguments, string label)

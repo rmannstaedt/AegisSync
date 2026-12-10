@@ -119,6 +119,7 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.ai/implementation-plans/completed/">
+    <File Path=".ai/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md" />
     <File Path=".ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md" />
     <File Path=".ai/implementation-plans/completed/2026-05-31-plan-review-presentation-decomposition-plan.md" />
     <File Path=".ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md" />

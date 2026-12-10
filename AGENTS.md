@@ -91,7 +91,7 @@ If the relevant skill file does not exist, follow the repository docs and the us
 - Prefer inspectable artifacts: JSON, JSON Lines, Markdown, and HTML.
 - Use streaming file operations. Never load large file contents into memory.
 - Use cancellation tokens for long-running scan, hash, copy, verification, finalization, and service operations.
-- If `dotnet build` fails because the .NET 10 SDK is unavailable, report that clearly. Do not retarget or downgrade the project
+- If `dotnet build` fails because the .NET 11 SDK is unavailable, report that clearly. Do not retarget or downgrade the project
   merely to make a local build pass.
 
 ## Layer rules

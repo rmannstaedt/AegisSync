@@ -17,6 +17,8 @@ autonomously while the orchestrator observes and reconciles durable state.
 
 ## Build and test commands
 
+The CLI and service hosts target .NET 11. Use the .NET 11 SDK to build and test them.
+
 ```powershell
 dotnet build AegisSync.slnx -nodeReuse:false
 dotnet test AegisSync.slnx -nodeReuse:false

@@ -125,6 +125,8 @@ ViewModels and UI state. Service/CLI/WPF hosts wire the system.
 
 ## Build and tests
 
+Build and test the solution with the .NET 11 SDK.
+
 ```powershell
 dotnet build AegisSync.slnx -nodeReuse:false
 dotnet test AegisSync.slnx -nodeReuse:false
