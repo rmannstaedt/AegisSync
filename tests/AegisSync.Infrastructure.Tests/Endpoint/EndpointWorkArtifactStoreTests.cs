@@ -191,6 +191,28 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ItemState_CanReplaceJsonWhileReaderHasPreviousStateOpen()
+    {
+        var path = EndpointJobLayout.EndpointWorkItemStatePath(_dir.Root, "op-source", "act-0001");
+        var initial = ItemState("act-0001");
+        await _store.WriteItemStateAsync(initial, path);
+        await using var oldReader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+
+        await _store.WriteItemStateAsync(initial with
+        {
+            Status = EndpointWorkItemStatus.StagingPayload,
+            UpdatedAt = Now.AddSeconds(1)
+        }, path);
+
+        using var oldDocument = await System.Text.Json.JsonDocument.ParseAsync(oldReader);
+        Assert.Equal("Queued", oldDocument.RootElement.GetProperty("status").GetString());
+        var updated = await _store.TryReadItemStateAsync(path);
+        Assert.NotNull(updated);
+        Assert.Equal(EndpointWorkItemStatus.StagingPayload, updated.Status);
+        Assert.False(File.Exists(path + ".tmp"));
+    }
+
+    [Fact]
     public async Task SourceProof_RoundTripsWithRowLocalDirection()
     {
         var path = EndpointJobLayout.EndpointSourceProofPath(_dir.Root, "op-source", "act-0001");

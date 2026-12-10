@@ -60,6 +60,11 @@ Check for:
 * compiler, analyzer, nullable, security, or code-style warnings that indicate real correctness,
   contract, maintainability, or safety issues.
 
+## Comments and XML Documentation
+
+* Do added or changed types and public methods follow the [commenting guidance](coding-standards.md#comments-and-xml-documentation)?
+* Do affected comments and data-flow descriptions still match the implementation?
+
 ## Contract and API Checks
 
 Pay special attention to contracts.

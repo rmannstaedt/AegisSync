@@ -385,7 +385,11 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             await stream.FlushAsync(cancellationToken);
         }
 
-        File.Move(tempPath, path, overwrite: true);
+        // On Windows an open reader can block move-with-overwrite even when it shares deletes.
+        if (File.Exists(path))
+            File.Replace(tempPath, path, destinationBackupFileName: null);
+        else
+            File.Move(tempPath, path);
     }
 
     private static void EnsureSchema(JsonElement root, string artifactKind)

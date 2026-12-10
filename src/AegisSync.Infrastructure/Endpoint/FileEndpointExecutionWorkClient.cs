@@ -258,7 +258,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             ExpectedChecksum: null,
             ExpectedChecksumAlgorithm: "SHA-256",
             ExpectedSizeBytes: request.Items.Sum(item => item.ExpectedSizeBytes),
-            submittedAt);
+            submittedAt,
+            DestinationItems: request.Items);
 
         return new EndpointOperationSubmission(
             request.OperationId,
@@ -291,6 +292,14 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             var result = await _artifactStore.ReadResultAsync(failedPath, cancellationToken);
             if (!MatchesOperation(operation, result, out var message))
                 return InvalidArtifact(operation, result.CompletedAt, message);
+
+            if (result is { Status: EndpointOperationStatus.Failed, Items: null or { Count: 0 } }
+                && operation.DestinationItems is { } destinationItems)
+            {
+                var verifiedItems = await ReadVerifiedDestinationItemsAsync(root, operation, destinationItems, cancellationToken);
+                result = result with { Items = verifiedItems };
+            }
+
             return MapResult(operation, result);
         }
 
@@ -306,6 +315,59 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         }
 
         return Queued(operation);
+    }
+
+    private async Task<IReadOnlyList<EndpointWorkResultItem>> ReadVerifiedDestinationItemsAsync(
+        string root,
+        OperationRecord operation,
+        IReadOnlyList<EndpointDestinationVerifyFinalizeItem> destinationItems,
+        CancellationToken cancellationToken)
+    {
+        var verified = new List<EndpointWorkResultItem>();
+        foreach (var item in destinationItems)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var path = EndpointJobLayout.EndpointWorkItemStatePath(root, operation.OperationId.Value, item.ActionId);
+            EndpointWorkItemState? state;
+            try
+            {
+                state = await _artifactStore.TryReadItemStateAsync(path, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The batch failure still applies when an individual item record cannot be read.
+                continue;
+            }
+
+            if (state is not { Status: EndpointWorkItemStatus.Succeeded }
+                || state.OperationId != operation.OperationId
+                || state.EndpointId != operation.TargetEndpointId
+                || state.RunId != operation.RunId
+                || state.ActionId != item.ActionId
+                || state.RelativePath != item.RelativePath.Value
+                || !string.Equals(state.FinalDestinationPath, item.FinalDestinationPath, StringComparison.OrdinalIgnoreCase)
+                || state.FinalSizeBytes != item.ExpectedSizeBytes
+                || string.IsNullOrWhiteSpace(state.ExpectedChecksum)
+                || !string.Equals(state.ActualChecksum, state.ExpectedChecksum, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            verified.Add(new EndpointWorkResultItem
+            {
+                ActionId = state.ActionId,
+                RelativePath = state.RelativePath,
+                Status = EndpointOperationStatus.Succeeded,
+                StagedPayloadPath = state.StagedPayloadPath,
+                DestinationPath = state.FinalDestinationPath,
+                ExpectedChecksum = state.ExpectedChecksum,
+                ActualChecksum = state.ActualChecksum,
+                ChecksumAlgorithm = state.ChecksumAlgorithm,
+                FinalSizeBytes = state.FinalSizeBytes
+            });
+        }
+
+        return verified;
     }
 
     public async Task<EndpointExecutionStatusSnapshot> CancelExecutionAsync(
@@ -612,5 +674,6 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         string? ExpectedChecksum,
         string? ExpectedChecksumAlgorithm,
         long? ExpectedSizeBytes,
-        DateTimeOffset CreatedAt);
+        DateTimeOffset CreatedAt,
+        IReadOnlyList<EndpointDestinationVerifyFinalizeItem>? DestinationItems = null);
 }

@@ -12,7 +12,7 @@
 
 Status: Active
 Created: 2026-06-14
-Last updated: 2026-06-14
+Last updated: 2026-12-10
 Owner/context: Codex / Ruben, endpoint autonomous execution and restore/recovery
 Plan file: `.ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md`
 
@@ -1509,6 +1509,34 @@ Runner follow-up/update:
   - These changes make AegisSync-owned readers/writers cooperative. External tools that open artifacts with exclusive sharing can still block writers.
 - New open questions:
   - None.
+
+### Acceptance follow-up - Endpoint state publication and terminal batch failure
+
+Status: Implementation and automated verification completed on 2026-12-10. Live acceptance pending.
+
+- The H: acceptance run finalized 26 of 32 files. AEGIS left the fully written
+  `act-0017.endpoint-item-state.json.tmp` beside the older state file and recorded a terminal
+  access-denied failure while six files were staged. A local probe reproduced the same error
+  from move-with-overwrite while a cooperative reader held the target open. `File.Replace`
+  published the new contents while that same reader retained the old contents.
+- Adopt the existing job-store publication pattern in Infrastructure for endpoint JSON updates.
+  Use the verified destination item records when a terminal batch failure lacks a per-file
+  result list. Application must record the failure for unresolved actions, preserve already
+  verified outcomes, and keep genuine in-flight work running.
+- Add regressions for a concurrent state reader, preservation of verified item evidence from a
+  failed batch, and handling terminal failure separately from the existing running case.
+  Run the focused tests and solution verification with separate build output so the H: test
+  artifacts and the user's running acceptance stack can be preserved.
+- Keep the plan active for the required live acceptance retest. The source change leaves the
+  existing request, state, and result schemas and trust and verification checks in force.
+- Verification: all three regressions failed on the previous code and passed after the fix.
+  The isolated `dotnet build AegisSync.slnx` passed with existing NU1902 warnings for the
+  preview `System.Text.Json` dependency. The standard solution test run passed 1,013 tests.
+  Three desktop tests and one performance test were skipped by the standard configuration.
+- Live retest: start the rebuilt local stack and repeat the original two-pair control run with
+  clean test destinations on H:. Check that both pairs reach `Completed` and all approved files
+  reach `Done`, then perform the endpoint interruption scenarios above. Keep the failed run's
+  artifacts as evidence.
 
 ## Overall Verification Strategy
 

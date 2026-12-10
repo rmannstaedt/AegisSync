@@ -102,6 +102,62 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     }
 
     [Fact]
+    public async Task ExecuteAsync_FailedDestinationBatchWithoutItemsMarksOnlyUnfinishedActionsFailed()
+    {
+        var bytes = "payload"u8.ToArray();
+        var client = new RecordingEndpointExecutionWorkClient
+        {
+            DestinationBatchStatusSequenceFactory = request =>
+            {
+                var completed = request.Items[0];
+                var progress = new EndpointExecutionStatusSnapshot(
+                    request.OperationId,
+                    request.SourceEndpointId,
+                    request.DestinationEndpointId,
+                    request.RunId,
+                    request.OperationId.Value,
+                    EndpointExecutionStatus.DestinationVerifying,
+                    Now,
+                    Now,
+                    Items:
+                    [
+                        new EndpointExecutionItemStatus(
+                            completed.ActionId,
+                            completed.RelativePath,
+                            EndpointExecutionStatus.Succeeded,
+                            Now,
+                            ExpectedChecksum: completed.ExpectedChecksum,
+                            ActualChecksum: completed.ExpectedChecksum,
+                            FinalSizeBytes: completed.ExpectedSizeBytes)
+                    ]);
+                return
+                [
+                    progress,
+                    progress with
+                    {
+                        Status = EndpointExecutionStatus.Failed,
+                        UpdatedAt = Now.AddSeconds(1),
+                        Failure = new EndpointFailureClassification(
+                            EndpointFailureKind.EndpointReturnedError,
+                            "Access to the path is denied."),
+                        Items = null
+                    }
+                ];
+            }
+        };
+        var executor = BuildExecutor(client);
+        var job = JobWith(CopyAction("act-0001", "a.bin", bytes), CopyAction("act-0002", "b.bin", bytes));
+
+        await executor.ExecuteAsync(job, EndpointJobs, DispatchProof());
+
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog);
+        Assert.Equal(ActionState.Finalized, Assert.Single(states, state => state.ActionId == "act-0001").State);
+        var failed = Assert.Single(states, state => state.ActionId == "act-0002");
+        Assert.Equal(ActionState.Failed, failed.State);
+        Assert.Contains("Access to the path is denied.", failed.LastMessage);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_BatchProgressMarksOnlyCurrentEndpointItemActive()
     {
         var first = "first-file"u8.ToArray();

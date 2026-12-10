@@ -389,6 +389,65 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task GetExecutionStatusAsync_FailedBatchWithoutItemResultsRetainsVerifiedItemState()
+    {
+        var client = BuildClient();
+        var request = DestinationBatchRequest();
+        await client.SubmitDestinationVerifyFinalizeBatchAsync(request);
+        var completed = request.Items[0];
+        var waiting = request.Items[1];
+        var verifiedState = new EndpointWorkItemState
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.DestinationEndpointId,
+            RunId = request.RunId,
+            ActionId = completed.ActionId,
+            RelativePath = completed.RelativePath.Value,
+            SourceSide = completed.SourceSide,
+            DestinationSide = completed.DestinationSide,
+            Status = EndpointWorkItemStatus.Succeeded,
+            StagedPayloadPath = completed.StagedPayloadPath,
+            FinalDestinationPath = completed.FinalDestinationPath,
+            ExpectedChecksum = completed.ExpectedChecksum,
+            ActualChecksum = completed.ExpectedChecksum,
+            ChecksumAlgorithm = completed.ExpectedChecksumAlgorithm,
+            FinalSizeBytes = completed.ExpectedSizeBytes,
+            UpdatedAt = Now
+        };
+        await _store.WriteItemStateAsync(verifiedState,
+            EndpointJobLayout.EndpointWorkItemStatePath(AegisRoot, request.OperationId.Value, completed.ActionId));
+        await _store.WriteItemStateAsync(verifiedState with
+        {
+            ActionId = waiting.ActionId,
+            RelativePath = waiting.RelativePath.Value,
+            Status = EndpointWorkItemStatus.WaitingForSourceProof,
+            StagedPayloadPath = waiting.StagedPayloadPath,
+            FinalDestinationPath = waiting.FinalDestinationPath,
+            ActualChecksum = null,
+            FinalSizeBytes = null
+        }, EndpointJobLayout.EndpointWorkItemStatePath(AegisRoot, request.OperationId.Value, waiting.ActionId));
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.DestinationEndpointId,
+            Status = EndpointOperationStatus.Failed,
+            CompletedAt = Now.AddSeconds(1),
+            FailureKind = EndpointFailureKind.EndpointReturnedError,
+            Message = "Access to the path is denied."
+        }, EndpointJobLayout.FailedEndpointWorkFailurePath(AegisRoot, request.OperationId.Value));
+
+        var status = await client.GetExecutionStatusAsync(request.OperationId);
+
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.Equal("Access to the path is denied.", status.Failure?.Message);
+        var verifiedItem = Assert.Single(Assert.IsAssignableFrom<IReadOnlyList<EndpointExecutionItemStatus>>(status.Items));
+        Assert.Equal(completed.ActionId, verifiedItem.ActionId);
+        Assert.Equal(EndpointExecutionStatus.Succeeded, verifiedItem.Status);
+        Assert.Equal(completed.ExpectedChecksum, verifiedItem.ActualChecksum);
+    }
+
+    [Fact]
     public async Task CancelExecutionAsync_WritesInspectableCancellationRequestForKnownOperation()
     {
         var client = BuildClient();

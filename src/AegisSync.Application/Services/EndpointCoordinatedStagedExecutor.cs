@@ -242,22 +242,29 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 cancellationToken),
             cancellationToken);
 
-        if (destinationStatus?.Items is null)
+        if (destinationStatus is null)
             throw new EndpointWorkStillRunningException(
                 $"Endpoint destination operation '{destinationOperationId.Value}' is still running or not yet observable.");
 
-        var destinationByActionId = destinationStatus.Items.ToDictionary(item => item.ActionId, StringComparer.Ordinal);
+        var destinationByActionId = (destinationStatus.Items ?? []).ToDictionary(item => item.ActionId, StringComparer.Ordinal);
+        IReadOnlyDictionary<string, ActionCurrentState>? currentStates = null;
         foreach (var item in destinationItems)
         {
-            var action = actions.Single(action => action.ActionId == item.ActionId);
+            var action = actionsById[item.ActionId];
             if (!destinationByActionId.TryGetValue(item.ActionId, out var result))
             {
+                currentStates ??= (await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken))
+                    .ToDictionary(state => state.ActionId, StringComparer.Ordinal);
+                var current = currentStates[item.ActionId];
+                if (ActionStates.IsTerminal(current.State))
+                    continue;
+
                 await EmitAsync(
                     job,
                     action,
-                    destinationObservedActions.Contains(action.ActionId) ? ActionState.DestinationVerifying : ActionState.CopiedToStaging,
+                    current.State,
                     ActionState.Failed,
-                    "Destination endpoint did not return a result for this action.",
+                    destinationStatus.Failure?.Message ?? "Destination endpoint did not return a result for this action.",
                     FailureDetails(destinationStatus),
                     cancellationToken);
                 continue;
