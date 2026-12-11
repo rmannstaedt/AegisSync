@@ -42,7 +42,8 @@ public sealed class RunPreparationDirector
         RunPreparationRequestDto request,
         WizardWorkspaceOptions workspace,
         CancellationToken cancellationToken = default,
-        IProgress<RunPreparationSnapshotDto>? progress = null)
+        IProgress<RunPreparationSnapshotDto>? progress = null,
+        string? wizardTaskId = null)
     {
         var overall = Stopwatch.StartNew();
         var runId = CreateRunId();
@@ -117,7 +118,8 @@ public sealed class RunPreparationDirector
         void Submit(EndpointRunPreparationRequest endpointRequest)
         {
             LogEndpointRequestSubmitted(runId, endpointRequest, overall.ElapsedMilliseconds);
-            var task = RunPipelineOperationAsync(endpointRequest, snapshot, progress, pipelineToken);
+            var task = RunPipelineOperationAsync(
+                endpointRequest with { WizardTaskId = wizardTaskId }, snapshot, progress, pipelineToken);
             active.Add(task);
         }
 

@@ -646,7 +646,16 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             new FakeJsonReportWriter(),
             destinationSpaceScheduler ?? new DestinationSpaceScheduler(new FakeFileSystem()),
             new FakeClock(Now),
+            new TestDispatchGate(),
             performanceHistoryStore: performanceHistoryStore);
+
+    private sealed class TestDispatchGate : ISetupWorkGate, IAsyncDisposable
+    {
+        public Task<IAsyncDisposable> EnterAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IAsyncDisposable>(this);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
 
     private static SyncPlan Plan() => new()
     {

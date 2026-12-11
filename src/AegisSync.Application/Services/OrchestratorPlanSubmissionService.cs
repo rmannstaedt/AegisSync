@@ -4,6 +4,7 @@ public sealed class OrchestratorPlanSubmissionService
 {
     private readonly IJobStore _jobStore;
     private readonly ISyncPlanReader _planReader;
+    private readonly ISetupWorkGate _dispatchGate;
     private readonly IStagedPlanExecutor _executor;
     private readonly IClock _clock;
     private readonly PlanExecutionAdmission _admission;
@@ -19,12 +20,14 @@ public sealed class OrchestratorPlanSubmissionService
         IJsonReportWriter jsonReportWriter,
         DestinationSpaceScheduler destinationSpaceScheduler,
         IClock clock,
+        ISetupWorkGate dispatchGate,
         IPlanSafetyGuard? planSafetyGuard = null,
         IPerformanceHistoryStore? performanceHistoryStore = null,
         PerformanceObservationBuilder? performanceObservationBuilder = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
+        _dispatchGate = dispatchGate;
         _executor = executor;
         _clock = clock;
         _destinationSpaceScheduler = destinationSpaceScheduler;
@@ -93,16 +96,22 @@ public sealed class OrchestratorPlanSubmissionService
             PlanSafetyProofSatisfied: true,
             ProofId: $"submission-{request.RunId}");
 
-        JobHandle job;
+        JobHandle? job = null;
+        string? pathConflict;
         try
         {
-            job = await _jobStore.CreateJobAsync(
-                plan,
-                profileId: request.JobDefinitionName,
-                displayName: request.JobName,
-                cancellationToken,
-                folderPairId: request.FolderPairId,
-                dispatchProof: BuildExecutionDispatchProof(plan, dispatchPreconditions, request));
+            await using var lease = await _dispatchGate.EnterAsync(cancellationToken);
+            pathConflict = await FindActivePathConflictAsync(plan, cancellationToken);
+            if (pathConflict is null)
+            {
+                job = await _jobStore.CreateJobAsync(
+                    plan,
+                    profileId: request.JobDefinitionName,
+                    displayName: request.JobName,
+                    cancellationToken,
+                    folderPairId: request.FolderPairId,
+                    dispatchProof: BuildExecutionDispatchProof(plan, dispatchPreconditions, request));
+            }
         }
         catch (OperationCanceledException)
         {
@@ -114,6 +123,9 @@ public sealed class OrchestratorPlanSubmissionService
                 request.RunId,
                 $"Could not create submitted job artifact: {ex.Message}");
         }
+
+        if (job is null)
+            return await FailBeforeExecutionWithJobArtifactAsync(request, plan, pathConflict!, cancellationToken);
 
         await using var writer = await _jobStore.TryAcquireRunWriterAsync(job.RunId, cancellationToken);
         if (writer is null)
@@ -239,6 +251,29 @@ public sealed class OrchestratorPlanSubmissionService
         $"Run id: {runId}" + Environment.NewLine +
         $"Plan: {planPath}" + Environment.NewLine +
         $"Reason: {message}" + Environment.NewLine;
+
+    private async Task<string?> FindActivePathConflictAsync(SyncPlan plan, CancellationToken cancellationToken)
+    {
+        if (!plan.Actions.Any(IsRunnableCopyAction))
+            return null;
+
+        foreach (var active in await _jobStore.ListNonTerminalJobsAsync(cancellationToken))
+        {
+            if (active.Owner != JobOwner.Orchestrator || active.RunId == plan.RunIdCandidate)
+                continue;
+
+            var metadata = await _jobStore.ReadMetadataAsync(active.RunId, cancellationToken);
+            if (JobStatuses.IsTerminal(metadata.Status) ||
+                metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 })
+                continue;
+
+            var incumbent = await _jobStore.LoadJobAsync(active.RunId, cancellationToken);
+            if (PlanExecutionAdmission.CheckGroupPaths([plan, incumbent.Plan]) is { } conflict)
+                return $"Active run '{active.RunId}' has a conflicting path reservation. {conflict.Message}";
+        }
+
+        return null;
+    }
 
     private JobExecutionDispatchProof BuildExecutionDispatchProof(
         SyncPlan plan,

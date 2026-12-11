@@ -317,7 +317,8 @@ public enum EndpointWorkItemStatus
     Succeeded,
     Failed,
     Cancelled,
-    Rejected
+    Rejected,
+    WaitingForStorage
 }
 
 public static class EndpointWorkItemStatusRules
@@ -342,6 +343,8 @@ public sealed record EndpointWorkItemState
     public required EndpointSide DestinationSide { get; init; }
     public required EndpointWorkItemStatus Status { get; init; }
     public int AttemptCount { get; init; }
+    public int StorageRetryCount { get; init; }
+    public DateTimeOffset? RetryAfterUtc { get; init; }
     public EndpointFailureKind? LastFailureKind { get; init; }
     public string? LastFailureMessage { get; init; }
     public string? SourceProofPath { get; init; }
@@ -365,6 +368,8 @@ public sealed record EndpointWorkItemState
         EndpointWorkRequest.ValidateEnum(Status, nameof(Status));
         if (AttemptCount < 0)
             throw new ArgumentOutOfRangeException(nameof(AttemptCount), AttemptCount, "Attempt count cannot be negative.");
+        if (StorageRetryCount < 0 || (Status == EndpointWorkItemStatus.WaitingForStorage && RetryAfterUtc is null))
+            throw new InvalidDataException("A storage wait requires a valid retry schedule.");
         if (LastFailureKind is not null)
             EndpointWorkRequest.ValidateEnum(LastFailureKind.Value, nameof(LastFailureKind));
         ValidateOptionalText(LastFailureMessage, nameof(LastFailureMessage));

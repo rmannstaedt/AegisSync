@@ -191,6 +191,22 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task ItemState_RoundTripsDurableStorageRetry()
+    {
+        var path = EndpointJobLayout.EndpointWorkItemStatePath(_dir.Root, "op-source", "act-0001");
+        var waiting = ItemState("act-0001") with
+        {
+            Status = EndpointWorkItemStatus.WaitingForStorage,
+            StorageRetryCount = 2,
+            RetryAfterUtc = Now.AddSeconds(2),
+            LastFailureKind = EndpointFailureKind.EndpointUnavailable
+        };
+        await _store.WriteItemStateAsync(waiting, path);
+
+        Assert.Equal(waiting, await new JsonEndpointWorkArtifactStore().TryReadItemStateAsync(path));
+    }
+
+    [Fact]
     public async Task ItemState_CanReplaceJsonWhileReaderHasPreviousStateOpen()
     {
         var path = EndpointJobLayout.EndpointWorkItemStatePath(_dir.Root, "op-source", "act-0001");

@@ -15,6 +15,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
     private readonly IDeepVerificationReportStore _deepReportStore;
     private readonly ISubmitPlanReferenceReader _submitPlanReferences;
     private readonly RunPreparationDirector? _runPreparationDirector;
+    private readonly PreparationControlLedger? _preparationControl;
     private readonly object _gate = new();
     private readonly CancellationTokenSource _serviceStopping = new();
     private readonly Dictionary<string, RunningWizardTask> _running = new(StringComparer.OrdinalIgnoreCase);
@@ -32,7 +33,8 @@ public sealed class WizardTaskService : IWizardTaskActivity
         IDeepVerificationJsonReportWriter deepJsonWriter,
         IDeepVerificationReportStore deepReportStore,
         ISubmitPlanReferenceReader? submitPlanReferences = null,
-        RunPreparationDirector? runPreparationDirector = null)
+        RunPreparationDirector? runPreparationDirector = null,
+        PreparationControlLedger? preparationControl = null)
     {
         _engine = engine;
         _store = store;
@@ -46,6 +48,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
         _deepReportStore = deepReportStore;
         _submitPlanReferences = submitPlanReferences ?? EmptySubmitPlanReferenceReader.Instance;
         _runPreparationDirector = runPreparationDirector;
+        _preparationControl = preparationControl;
     }
 
     public WizardTaskDto StartPlan(PlanRequestDto request)
@@ -64,39 +67,41 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
     public WizardTaskDto StartRunPreparation(RunPreparationRequestDto request)
     {
-        var jobDefinitionName = NormalizeJobDefinitionName(request);
-        if (!string.IsNullOrWhiteSpace(jobDefinitionName) &&
-            FindActiveRunPreparationTask(jobDefinitionName) is { } activeTask)
+        lock (_gate)
         {
-            var status = ToJobPreparationStatus(activeTask.Status);
-            throw new WizardTaskStartBlockedException(
-                "job-not-ready",
-                status,
-                activeTask.TaskId,
-                $"Job '{jobDefinitionName}' is {status.ToLowerInvariant()} and cannot start yet.");
-        }
+            var jobDefinitionName = NormalizeJobDefinitionName(request);
+            if (!string.IsNullOrWhiteSpace(jobDefinitionName) &&
+                FindActiveRunPreparationTask(jobDefinitionName) is { } activeTask)
+            {
+                var status = ToJobPreparationStatus(activeTask.Status);
+                throw new WizardTaskStartBlockedException(
+                    "job-not-ready",
+                    status,
+                    activeTask.TaskId,
+                    $"Job '{jobDefinitionName}' is {status.ToLowerInvariant()} and cannot start yet.");
+            }
 
-        var task = NewTask(
-            "RunPreparation",
-            "Queued preparation.",
-            jobDefinitionName: jobDefinitionName);
-        StartBackgroundTask(task.TaskId, ct => RunRunPreparationAsync(task.TaskId, request, ct));
-        return task;
+            var task = NewTask("RunPreparation", "Queued preparation.", jobDefinitionName);
+            StartBackgroundTask(task.TaskId, ct => RunRunPreparationAsync(task.TaskId, request, ct));
+            return task;
+        }
     }
 
     public WizardTaskDto StartDeepVerification(DeepVerificationRequestDto request)
     {
-        var task = NewTask(
-            "DeepVerification",
-            "Queued deep verification.",
-            jobDefinitionName: request.ProfileName);
-        StartBackgroundTask(task.TaskId, ct => RunDeepVerificationAsync(task.TaskId, request, ct));
-        return task;
+        lock (_gate)
+        {
+            var task = NewTask("DeepVerification", "Queued deep verification.", request.ProfileName);
+            StartBackgroundTask(task.TaskId, ct => RunDeepVerificationAsync(task.TaskId, request, ct));
+            return task;
+        }
     }
 
-    public WizardTaskDto? Get(string taskId) => _store.Read(taskId);
+    public WizardTaskDto? Get(string taskId) =>
+        _store.Read(taskId) is { } task ? WithPreparationControlStatus(task) : null;
 
-    public IReadOnlyList<WizardTaskDto> List() => _store.List();
+    public IReadOnlyList<WizardTaskDto> List() =>
+        _store.List().Select(WithPreparationControlStatus).ToArray();
 
     public IReadOnlyList<string> ListActiveTaskIds()
     {
@@ -108,6 +113,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
             .Where(task => !IsTerminal(task.Status))
             .Select(task => task.TaskId)
             .Union(running, StringComparer.OrdinalIgnoreCase)
+            .Union(_preparationControl?.Pending().Select(task => task.TaskId) ?? [], StringComparer.OrdinalIgnoreCase)
             .ToArray();
     }
 
@@ -133,7 +139,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
             lock (_gate)
             {
-                if (_running.ContainsKey(task.TaskId))
+                if (_running.ContainsKey(task.TaskId) || _preparationControl?.IsCancelling(task.TaskId) == true)
                     continue;
                 _cleared.Add(task.TaskId);
             }
@@ -162,6 +168,8 @@ public sealed class WizardTaskService : IWizardTaskActivity
         List<RunningWizardTask> running;
         lock (_gate)
         {
+            foreach (var task in tasks.Where(task => !IsTerminal(task.Status) && TracksEndpointWork(task)))
+                _preparationControl!.RequestCancellation(task.TaskId);
             running = _running.Values.ToList();
             foreach (var taskId in _running.Keys)
                 _cleared.Add(taskId);
@@ -193,18 +201,57 @@ public sealed class WizardTaskService : IWizardTaskActivity
     {
         lock (_gate)
         {
+            var task = _store.Read(taskId);
+            if (task is null || IsTerminal(task.Status))
+                return task;
+
+            if (TracksEndpointWork(task))
+                _preparationControl!.RequestCancellation(taskId);
+            Save(Cancelling(task));
+
             if (_running.TryGetValue(taskId, out var running))
                 running.Cancel();
+
+            FinishPreparationCancellation(taskId);
+            return _store.Read(taskId);
         }
-
-        var task = _store.Read(taskId);
-        if (task is null)
-            return null;
-
-        if (task.Status is "Queued" or "Running")
-            Save(task with { Status = "Cancelling", Progress = task.Progress with { Stage = "Cancelling..." } });
-        return _store.Read(taskId);
     }
+
+    public void FinishPreparationCancellation(string taskId)
+    {
+        lock (_gate)
+        {
+            if (_running.ContainsKey(taskId) || _preparationControl?.IsSettled(taskId) != true)
+                return;
+
+            var task = _store.Read(taskId);
+            if (task is not null && !IsTerminal(task.Status))
+                Save(Cancelled(task));
+            _preparationControl.Complete(taskId);
+        }
+    }
+
+    private bool TracksEndpointWork(WizardTaskDto task) =>
+        _preparationControl is not null && task.Kind is "RunPreparation" or "DeepVerification";
+
+    private WizardTaskDto WithPreparationControlStatus(WizardTaskDto task) =>
+        !IsTerminal(task.Status) && _preparationControl?.IsCancelling(task.TaskId) == true
+            ? Cancelling(task)
+            : task;
+
+    private static WizardTaskDto Cancelling(WizardTaskDto task) => task with
+    {
+        Status = "Cancelling",
+        CompletedAt = null,
+        Progress = task.Progress with { Stage = "Cancelling..." }
+    };
+
+    private WizardTaskDto Cancelled(WizardTaskDto task) => task with
+    {
+        Status = "Cancelled",
+        CompletedAt = _clock.UtcNow,
+        Progress = task.Progress with { Stage = "Cancelled." }
+    };
 
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
@@ -244,7 +291,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
     }
 
     private WizardTaskDto? FindActiveRunPreparationTask(string jobDefinitionName) =>
-        _store.List()
+        List()
             .Where(task =>
                 string.Equals(task.Kind, "RunPreparation", StringComparison.OrdinalIgnoreCase) &&
                 !IsTerminal(task.Status) &&
@@ -296,6 +343,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
             if (current is null)
                 return;
 
+            running.Token.ThrowIfCancellationRequested();
             Save(current with
             {
                 Status = "Running",
@@ -304,35 +352,50 @@ public sealed class WizardTaskService : IWizardTaskActivity
             });
 
             var completed = await run(running.Token);
-            Save(completed with
+            lock (_gate)
             {
-                Status = "Succeeded",
-                CompletedAt = _clock.UtcNow
-            });
+                running.Token.ThrowIfCancellationRequested();
+                if (_preparationControl?.IsCancelling(taskId) == true)
+                    return;
+                Save(completed with { Status = "Succeeded", CompletedAt = _clock.UtcNow });
+                _preparationControl?.Complete(taskId);
+            }
         }
         catch (OperationCanceledException)
         {
-            var current = _store.Read(taskId);
-            if (current is not null)
+            lock (_gate)
             {
-                Save(current with
+                var current = _store.Read(taskId);
+                if (current is null || IsTerminal(current.Status))
+                    return;
+
+                if (TracksEndpointWork(current))
                 {
-                    Status = "Cancelled",
-                    CompletedAt = _clock.UtcNow,
-                    Progress = current.Progress with { Stage = "Cancelled." }
-                });
+                    _preparationControl!.RequestCancellation(taskId);
+                    Save(Cancelling(current));
+                }
+                else
+                {
+                    Save(Cancelled(current));
+                }
             }
         }
         catch (Exception ex)
         {
-            var current = _store.Read(taskId);
-            if (current is not null)
+            lock (_gate)
             {
-                Save(current with
+                var current = _store.Read(taskId);
+                if (current is null || IsTerminal(current.Status))
+                    return;
+
+                var cancellationWasRequested = _preparationControl?.IsCancelling(taskId) == true;
+                if (TracksEndpointWork(current))
+                    _preparationControl!.RequestCancellation(taskId);
+                var failed = current with { ErrorMessage = FormatTaskFailure(ex, current) };
+                Save(cancellationWasRequested ? Cancelling(failed) : failed with
                 {
                     Status = "Failed",
                     CompletedAt = _clock.UtcNow,
-                    ErrorMessage = FormatTaskFailure(ex, current),
                     Progress = current.Progress with { Stage = "Failed." }
                 });
             }
@@ -346,6 +409,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
                 {
                     _running.Remove(taskId);
                 }
+                FinishPreparationCancellation(taskId);
             }
 
             running.Dispose();
@@ -426,7 +490,8 @@ public sealed class WizardTaskService : IWizardTaskActivity
             request,
             _workspace,
             cancellationToken,
-            progress);
+            progress,
+            wizardTaskId: taskId);
         return RequireTask(taskId) with
         {
             Progress = BuildRunPreparationProgress(result.Snapshot),
@@ -658,9 +723,9 @@ public sealed class WizardTaskService : IWizardTaskActivity
         {
             if (_cleared.Contains(task.TaskId))
                 return;
-        }
 
-        _store.Save(task);
+            _store.Save(WithPreparationControlStatus(task));
+        }
     }
 
     private void CleanupScratchArtifacts(
@@ -752,7 +817,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
     {
         lock (_gate)
         {
-            if (_running.Count > 0)
+            if (_running.Count > 0 || _preparationControl?.Pending().Count > 0)
                 return false;
         }
 

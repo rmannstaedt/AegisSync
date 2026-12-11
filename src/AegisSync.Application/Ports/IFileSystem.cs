@@ -36,6 +36,9 @@ public interface IFileSystem
 
 public sealed record FileMetadataSnapshot(long SizeBytes, DateTimeOffset LastModifiedUtc);
 
+public sealed class FileStorageUnavailableException(IOException innerException)
+    : IOException(innerException.Message, innerException);
+
 public sealed record FileObjectIdentity(ulong Volume, ulong IdLow, ulong IdHigh);
 
 public sealed record CopyProgress(long BytesCopied, long? TotalBytes);

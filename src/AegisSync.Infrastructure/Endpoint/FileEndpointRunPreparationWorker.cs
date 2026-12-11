@@ -9,6 +9,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
     private readonly OrchestratorIdentity _orchestratorId;
     private readonly TimeSpan _pickupTimeout;
     private readonly TimeSpan _pollInterval;
+    private readonly PreparationControlLedger? _preparationControl;
 
     public FileEndpointRunPreparationWorker(
         EndpointJobRootMap endpointJobRoots,
@@ -17,7 +18,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         IClock clock,
         OrchestratorIdentity orchestratorId,
         TimeSpan? pickupTimeout = null,
-        TimeSpan? pollInterval = null)
+        TimeSpan? pollInterval = null,
+        PreparationControlLedger? preparationControl = null)
     {
         _endpointJobRoots = endpointJobRoots ?? throw new ArgumentNullException(nameof(endpointJobRoots));
         _artifactStore = artifactStore ?? throw new ArgumentNullException(nameof(artifactStore));
@@ -26,6 +28,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         _orchestratorId = orchestratorId ?? throw new ArgumentNullException(nameof(orchestratorId));
         _pickupTimeout = pickupTimeout ?? TimeSpan.FromMinutes(5);
         _pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
+        _preparationControl = preparationControl;
     }
 
     public async Task<EndpointPreparationResult> PrepareAsync(
@@ -66,6 +69,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 OrchestratorId = _orchestratorId,
                 EndpointId = request.EndpointId,
                 OperationKind = EndpointOperationKind.EnumerateAndHash,
+                RunId = request.WizardTaskId,
                 Side = request.Side,
                 FolderPairId = preparationRoot.FolderPairId,
                 RootPath = preparationRoot.RootPath,
@@ -75,6 +79,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 RequestedAt = startedAt
             };
 
+            if (request.WizardTaskId is { } taskId)
+                _preparationControl?.Register(taskId, work.EndpointId, work.OperationId, cancellationToken);
             await PublishAsync(root, work, cancellationToken);
             workItems.Add(new RootPreparationWork(preparationRoot, work, startedAt));
         }

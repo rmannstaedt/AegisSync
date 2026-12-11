@@ -301,12 +301,6 @@ static async Task<int> RunOrchestratorAsync(
         endpointWorkTrust,
         clock,
         OrchestratorIdentity.Parse(orchestratorId), endpointAvailability);
-    var endpointPreparationWorker = new FileEndpointRunPreparationWorker(
-        endpointJobRoots,
-        endpointWorkArtifactStore,
-        endpointWorkTrust,
-        clock,
-        OrchestratorIdentity.Parse(orchestratorId));
     IStagedPlanExecutor innerExecutor = new EndpointCoordinatedStagedExecutor(
         endpointWorkClient,
         clock,
@@ -322,9 +316,10 @@ static async Task<int> RunOrchestratorAsync(
         ? NoOpPerformanceHistoryStore.Instance
         : new JsonPerformanceHistoryStore(profilesFolder, clock);
     var performanceObservationBuilder = new PerformanceObservationBuilder();
+    var setupWorkGate = new FileSetupWorkGate(submitFolder);
     var processor = new OrchestratorPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
-        destinationSpaceScheduler, clock, planSafetyGuard, performanceHistoryStore, performanceObservationBuilder);
+        destinationSpaceScheduler, clock, setupWorkGate, planSafetyGuard, performanceHistoryStore, performanceObservationBuilder);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
         clock, endpointJobRoots, endpointAvailability);
@@ -356,6 +351,11 @@ static async Task<int> RunOrchestratorAsync(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "AegisSync",
             "DeepVerification"));
+    var wizardTaskStore = new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot);
+    var preparationControl = new PreparationControlLedger(wizardTaskStore, clock);
+    var endpointPreparationWorker = new FileEndpointRunPreparationWorker(
+        endpointJobRoots, endpointWorkArtifactStore, endpointWorkTrust, clock,
+        OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl);
     FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
         wizardWorkspace.ResolveScratchFolder(),
         SetupDataResetTargetKind.WizardScratch,
@@ -392,7 +392,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IClock>(clock);
     builder.Services.AddSingleton<IJobStore>(jobStore);
     builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
-    builder.Services.AddSingleton<ISetupWorkGate>(new FileSetupWorkGate(submitFolder));
+    builder.Services.AddSingleton<ISetupWorkGate>(setupWorkGate);
     builder.Services.AddSingleton<IJobAdmissionQueue>(submitQueue);
     builder.Services.AddSingleton<JobAdmissionService>();
     builder.Services.AddSingleton<OrchestratorStatusQueries>();
@@ -425,7 +425,8 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
     builder.Services.AddSingleton<EndpointDeepVerificationService>();
     builder.Services.AddSingleton<RunPreparationDirector>();
-    builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
+    builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);
+    builder.Services.AddSingleton(preparationControl);
     builder.Services.AddSingleton<WizardEngineService>();
     builder.Services.AddSingleton<WizardTaskService>();
     builder.Services.AddSingleton<IWizardTaskActivity>(sp => sp.GetRequiredService<WizardTaskService>());
@@ -439,6 +440,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<OrchestratorHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OrchestratorHostedService>());
     builder.Services.AddHostedService<WizardTaskHostedService>();
+    builder.Services.AddSingleton<IEndpointOperatorControlClient>(endpointWorkClient);
     builder.Services.AddHostedService<OrchestratorControlDelivery>();
     builder.Services.AddHostedService(_ => endpointMonitor);
 

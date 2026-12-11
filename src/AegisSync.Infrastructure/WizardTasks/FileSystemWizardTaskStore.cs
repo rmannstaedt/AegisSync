@@ -1,6 +1,6 @@
 namespace AegisSync.Infrastructure;
 
-public sealed class FileSystemWizardTaskStore : IWizardTaskStore
+public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationControlStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -82,6 +82,36 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
                 task.CreatedAt);
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             WriteTaskFile(path, JsonSerializer.Serialize(task, JsonOptions));
+        }
+    }
+
+    public IReadOnlyList<PreparationControlTask> ReadPreparationControls()
+    {
+        lock (_gate)
+        {
+            var path = Path.Combine(_tasksRoot, "preparation-controls.json");
+            try
+            {
+                var tasks = JsonSerializer.Deserialize<PreparationControlTask[]>(File.ReadAllText(path), JsonOptions)
+                    ?? throw new InvalidDataException("The preparation control ledger is empty.");
+                if (tasks.Any(task => !EndpointJobLayout.IsSafeSegment(task.TaskId) || task.Targets is null ||
+                    task.Targets.Any(target => !EndpointJobLayout.IsSafeSegment(target.EndpointId) ||
+                                               !EndpointJobLayout.IsSafeSegment(target.OperationId))))
+                    throw new InvalidDataException("The preparation control ledger has an invalid operation identity.");
+                return tasks;
+            }
+            catch (FileNotFoundException) { return []; }
+            catch (DirectoryNotFoundException) { return []; }
+        }
+    }
+
+    public void SavePreparationControls(IReadOnlyCollection<PreparationControlTask> tasks)
+    {
+        lock (_gate)
+        {
+            Directory.CreateDirectory(_tasksRoot);
+            WriteTaskFile(
+                Path.Combine(_tasksRoot, "preparation-controls.json"), JsonSerializer.Serialize(tasks, JsonOptions), durable: true);
         }
     }
 
@@ -172,7 +202,7 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
         return directory;
     }
 
-    private static void WriteTaskFile(string path, string json)
+    private static void WriteTaskFile(string path, string json, bool durable = false)
     {
         const int MaxAttempts = 5;
 
@@ -181,7 +211,18 @@ public sealed class FileSystemWizardTaskStore : IWizardTaskStore
             var temp = $"{path}.{Guid.NewGuid():N}.tmp";
             try
             {
-                File.WriteAllText(temp, json);
+                if (durable)
+                {
+                    using var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    using var writer = new StreamWriter(stream);
+                    writer.Write(json);
+                    writer.Flush();
+                    stream.Flush(flushToDisk: true);
+                }
+                else
+                {
+                    File.WriteAllText(temp, json);
+                }
                 File.Move(temp, path, overwrite: true);
                 return;
             }

@@ -106,6 +106,40 @@ public sealed class FileSystemWizardTaskStoreTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(taskDirectory, "*.tmp"));
     }
 
+    [Fact]
+    public void PreparationCancellation_RecoversOutstandingEndpointAfterTaskRecordsAreCleared()
+    {
+        const string taskId = "prepare-task";
+        var store = Store();
+        store.Save(Task(taskId, "Cancelling"));
+        var clock = new SystemClock();
+        var controls = new PreparationControlLedger(store, clock);
+        var source = new PreparationControlTarget("firebird", "prepare-source");
+        var destination = new PreparationControlTarget("aegis", "prepare-destination");
+        foreach (var target in new[] { source, destination })
+        {
+            controls.Register(
+                taskId, EndpointIdentity.Parse(target.EndpointId), EndpointOperationId.Parse(target.OperationId), default);
+        }
+        controls.RequestCancellation(taskId);
+        controls.Acknowledge(taskId, source);
+        Assert.Equal(1, store.DeleteAll());
+
+        var restarted = new PreparationControlLedger(Store(), clock);
+        var pending = Assert.Single(restarted.Pending());
+        Assert.Equal(taskId, pending.TaskId);
+        Assert.NotNull(pending.CancellationRequestedAt);
+        Assert.Equal(destination, Assert.Single(pending.Targets, target => !target.Acknowledged));
+        Assert.False(restarted.IsSettled(taskId));
+        Assert.Throws<OperationCanceledException>(() => restarted.Register(
+            taskId, EndpointIdentity.Parse("aegis"), EndpointOperationId.Parse("late-preparation"), default));
+
+        restarted.Acknowledge(taskId, destination);
+        Assert.True(new PreparationControlLedger(Store(), clock).IsSettled(taskId));
+        restarted.Complete(taskId);
+        Assert.Empty(new PreparationControlLedger(Store(), clock).Pending());
+    }
+
     private string TasksRoot => Path.Combine(_dir.Root, "Tasks");
 
     private FileSystemWizardTaskStore Store() => new(TasksRoot);

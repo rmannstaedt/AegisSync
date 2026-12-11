@@ -4,6 +4,9 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 {
     private const int BatchProgressResultWindowSize = 256;
     private const int MaxItemAttempts = 3;
+    private const int MaxStorageRetryExponent = 5;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, DateTimeOffset>
+        _sourceStorageRetryAt = new();
 
     private readonly IFileSystem _fs;
     private readonly IHashCalculator _hashCalculator;
@@ -157,10 +160,10 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 return existing;
 
             if (request.OperationKind is EndpointOperationKind.SourceTransferBatch or
-                EndpointOperationKind.DestinationVerifyFinalizeBatch)
+                EndpointOperationKind.DestinationVerifyFinalizeBatch or EndpointOperationKind.EnumerateAndHash)
             {
                 var control = await _operatorControl.ObserveAsync(endpointJobsFolder, request, cancellationToken);
-                if (control is not null && EndpointOperationControl.StopsWork(control))
+                if (control is not null && EndpointOperationControl.StopsWork(control, request))
                     return await SettleOperatorControlAsync(endpointJobsFolder, workingPath, request, control, cancellationToken);
 
                 watch = _operatorControl.WatchAsync(endpointJobsFolder, request, stopping =>
@@ -175,7 +178,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 EndpointOperationKind.FileStats =>
                     await ProcessFileStatsAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
                 EndpointOperationKind.EnumerateAndHash =>
-                    await ProcessEnumerateAndHashAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
+                    await ProcessEnumerateAndHashAsync(endpointJobsFolder, request, workingPath, pathPolicy, workToken),
                 EndpointOperationKind.SourceTransfer =>
                     await ProcessSourceTransferAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
                 EndpointOperationKind.SourceTransferBatch =>
@@ -228,12 +231,20 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         CancellationToken cancellationToken)
     {
         ProcessOutcome outcome;
-        if (control.ControlMode == JobControlMode.Cancel)
-        {
-            var existing = await TrySettlePublishedResultAsync(jobsRoot, workingPath, request, cancellationToken);
-            if (existing is not null)
-                return existing;
+        if (control.ControlMode == JobControlMode.Cancel &&
+            await TrySettlePublishedResultAsync(jobsRoot, workingPath, request, cancellationToken) is { } existing)
+            return existing;
 
+        if (control.ControlMode == JobControlMode.Cancel && request.OperationKind == EndpointOperationKind.EnumerateAndHash)
+        {
+            const string message = "Endpoint preparation cancellation acknowledged.";
+            await RecordResultAsync(jobsRoot, request.OperationId, request.EndpointId, EndpointOperationStatus.Cancelled,
+                message, failed: false, failureKind: null, cancellationToken);
+            MoveRequestToTerminalFolder(jobsRoot, workingPath, request.OperationId, failed: false);
+            outcome = new ProcessOutcome(EndpointOperationStatus.Cancelled, request.RunId, request.OperationId.Value, message);
+        }
+        else if (control.ControlMode == JobControlMode.Cancel)
+        {
             var rows = new List<EndpointWorkResultItem>(request.Items!.Count);
             foreach (var item in request.Items)
             {
@@ -626,6 +637,13 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 items,
                 pathPolicy,
                 cancellationToken);
+            if (result is null)
+            {
+                const string message = "Source transfer is waiting for storage.";
+                await WriteBatchProgressAsync(endpointJobsFolder, request, items, message, cancellationToken);
+                ReleaseRequestToIncoming(endpointJobsFolder, workingPath, request.OperationId);
+                return new ProcessOutcome(EndpointOperationStatus.Running, request.RunId, request.OperationId.Value, message);
+            }
             items.Add(result);
             timing.RecordOutcome(item.ExpectedSizeBytes ?? 0, result.Status == EndpointOperationStatus.Succeeded);
             await WriteBatchProgressAsync(
@@ -919,7 +937,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             cancellationToken);
     }
 
-    private async Task<EndpointWorkResultItem> ProcessSourceTransferItemWithStateAsync(
+    private async Task<EndpointWorkResultItem?> ProcessSourceTransferItemWithStateAsync(
         string endpointJobsFolder,
         EndpointWorkRequest request,
         EndpointWorkItem item,
@@ -945,7 +963,14 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             return ItemFromState(item, failedState);
         }
 
+        if (state?.RetryAfterUtc is { } retryAt && retryAt > _clock.UtcNow)
+        {
+            _sourceStorageRetryAt[request.OperationId] = retryAt;
+            return null;
+        }
+
         var attemptCount = state?.AttemptCount ?? 0;
+        var storageRetryCount = state?.StorageRetryCount ?? 0;
         while (true)
         {
             await WriteItemStateAsync(
@@ -955,15 +980,28 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 EndpointWorkItemStatus.StagingPayload,
                 attemptCount,
                 cancellationToken,
-                sourceProofPath: proofPath);
+                sourceProofPath: proofPath,
+                storageRetryCount: storageRetryCount);
 
-            var result = await ProcessSourceTransferItemAsync(
-                endpointJobsFolder,
-                request,
-                item,
-                completedBatchItems,
-                pathPolicy,
-                cancellationToken);
+            EndpointWorkResultItem result;
+            try
+            {
+                result = await ProcessSourceTransferItemAsync(
+                    endpointJobsFolder, request, item, completedBatchItems, pathPolicy, cancellationToken);
+            }
+            catch (FileStorageUnavailableException ex)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var exponent = Math.Min(storageRetryCount, MaxStorageRetryExponent);
+                var nextRetry = _clock.UtcNow.AddSeconds(1 << exponent);
+                await WriteItemStateAsync(
+                    endpointJobsFolder, request, item, EndpointWorkItemStatus.WaitingForStorage,
+                    attemptCount, cancellationToken, sourceProofPath: proofPath,
+                    result: FailedItem(item, ex.Message, EndpointFailureKind.EndpointUnavailable, null, null),
+                    storageRetryCount: exponent + 1, retryAfterUtc: nextRetry);
+                _sourceStorageRetryAt[request.OperationId] = nextRetry;
+                return null;
+            }
 
             if (result.Status == EndpointOperationStatus.Succeeded)
             {
@@ -1561,7 +1599,9 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         int attemptCount,
         CancellationToken cancellationToken,
         string? sourceProofPath = null,
-        EndpointWorkResultItem? result = null)
+        EndpointWorkResultItem? result = null,
+        int storageRetryCount = 0,
+        DateTimeOffset? retryAfterUtc = null)
     {
         var expectedChecksum = result?.ExpectedChecksum ?? item.ExpectedChecksum;
         var actualChecksum = result?.ActualChecksum;
@@ -1580,6 +1620,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             DestinationSide = item.DestinationSide!.Value,
             Status = status,
             AttemptCount = attemptCount,
+            StorageRetryCount = storageRetryCount,
+            RetryAfterUtc = retryAfterUtc,
             LastFailureKind = result?.Status is EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected
                 ? result.FailureKind
                 : null,
@@ -2131,6 +2173,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         bool failed)
     {
         _waitingRequests.TryRemove(operationId, out _);
+        _sourceStorageRetryAt.TryRemove(operationId, out _);
         _lastBatchProgress.TryRemove(operationId, out _);
         _timings.TryRemove(operationId, out _);
         if (!_fs.FileExists(requestPath))
@@ -2155,6 +2198,9 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             var control = await _operatorControl.ReadAsync(jobsRoot, operation, endpoint, cancellationToken);
             if (control?.ControlMode == JobControlMode.Pause && _artifacts.ResultExists(
                     EndpointJobLayout.CompletedEndpointWorkResultPath(jobsRoot, control.OperationId.Value)))
+                continue;
+            if (control?.ControlMode is not (JobControlMode.Pause or JobControlMode.Cancel) &&
+                _sourceStorageRetryAt.TryGetValue(operation, out var retryAt) && retryAt > _clock.UtcNow)
                 continue;
             if (path.EndsWith(".endpoint-work.json", StringComparison.Ordinal))
                 return path;

@@ -63,8 +63,10 @@ stage. Internally, preflight still runs first and compare must not start while b
 errors are present.
 
 If the user navigates Back while scan/build-plan work is still running, the UI should ask whether to
-stop preparation before returning to the previous step. Preparation cancellation stops the temporary
-scan/plan work only; it must not cancel or alter a submitted sync job.
+stop preparation before returning to the previous step. Preparation cancellation targets the temporary
+scans, hashes, and plan generation for that task. Preparation and deep verification remain
+**Cancelling** while endpoint work is still stopping or the Orchestrator is waiting for an
+unreachable endpoint. **Cancelled** means the task and its endpoint work have settled.
 
 When a run is started from a selected named job, Back from the first Prepare-run screen returns to
 the Jobs page. AegisSync does not support ad-hoc run preparation from loose left/right paths; named

@@ -1,6 +1,6 @@
 namespace AegisSync.Infrastructure;
 
-public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient
+public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient, IEndpointOperatorControlClient
 {
     private readonly EndpointJobRootMap _endpointJobRoots;
     private readonly JsonEndpointWorkArtifactStore _artifactStore;
@@ -308,17 +308,25 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 return ack.OperationId == ticket && ack.EndpointId == endpoint && ack.Status == EndpointOperationStatus.Succeeded;
             }
 
-            if (File.Exists(EndpointJobLayout.CompletedEndpointWorkResultPath(root, operation.Value)) ||
-                File.Exists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operation.Value)))
-                return true;
+            var terminal = await EndpointArtifactReader.ReadIfPresentAsync(
+                EndpointJobLayout.CompletedEndpointWorkResultPath(root, operation.Value),
+                _artifactStore.ReadResultAsync, cancellationToken)
+                ?? await EndpointArtifactReader.ReadIfPresentAsync(
+                    EndpointJobLayout.FailedEndpointWorkFailurePath(root, operation.Value),
+                    _artifactStore.ReadResultAsync, cancellationToken);
+            if (terminal is not null)
+                return terminal.OperationId == operation && terminal.EndpointId == endpoint &&
+                    terminal.Status is EndpointOperationStatus.Succeeded or EndpointOperationStatus.Failed or
+                        EndpointOperationStatus.Rejected or EndpointOperationStatus.Cancelled;
 
             var workName = EndpointJobLayout.EndpointWorkRequestFileName(operation.Value);
+            // Probe incoming first so a request being claimed is still observed in working.
+            if (intent.Mode == JobControlMode.Cancel && ControlEntryExists(Path.Combine(EndpointJobLayout.Incoming(root), workName)))
+                return false;
             if (ControlEntryExists(Path.Combine(EndpointJobLayout.Working(root), workName)))
                 return intent.Mode == JobControlMode.Resume;
 
-            // An unclaimed operation reads the already published control before any payload I/O.
-            if (intent.Mode == JobControlMode.Cancel && ControlEntryExists(Path.Combine(EndpointJobLayout.Incoming(root), workName)))
-                return false;
+            // If publication is still pending, a later claim must honor the durable control before starting.
             return (await _artifactStore.ReadRequestAsync(path, cancellationToken)).Authorization == expected.Authorization;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

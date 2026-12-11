@@ -1,7 +1,8 @@
 namespace AegisSync.Application;
 
 public sealed record JobControlIntent(
-    string RunId, long Revision, JobControlMode Mode, DateTimeOffset RequestedAt, bool Acknowledged)
+    string RunId, long Revision, JobControlMode Mode, DateTimeOffset RequestedAt, bool Acknowledged,
+    bool SourceAcknowledged = false, bool DestinationAcknowledged = false)
 {
     public string? Phase => Mode switch
     {
@@ -72,15 +73,28 @@ public sealed class DurableJobPauseController(IJobControlIntentStore store, IClo
             return _intents.Values.Where(intent => !intent.Acknowledged).ToArray();
     }
 
-    public void Acknowledge(JobControlIntent delivered)
+    public void Acknowledge(JobControlIntent delivered, EndpointSide? side = null)
     {
         lock (_gate)
         {
-            if (_intents.GetValueOrDefault(delivered.RunId) != delivered || delivered.Acknowledged)
+            if (!_intents.TryGetValue(delivered.RunId, out var current) || current.Acknowledged ||
+                current.Revision != delivered.Revision || current.Mode != delivered.Mode ||
+                current.RequestedAt != delivered.RequestedAt)
                 return;
+
+            var source = current.SourceAcknowledged || side is null or EndpointSide.Left;
+            var destination = current.DestinationAcknowledged || side is null or EndpointSide.Right;
+            if (source == current.SourceAcknowledged && destination == current.DestinationAcknowledged)
+                return;
+
             var next = new Dictionary<string, JobControlIntent>(_intents, StringComparer.Ordinal)
             {
-                [delivered.RunId] = delivered with { Acknowledged = true }
+                [delivered.RunId] = current with
+                {
+                    SourceAcknowledged = source,
+                    DestinationAcknowledged = destination,
+                    Acknowledged = source && destination
+                }
             };
             Commit(next);
         }
