@@ -1058,22 +1058,20 @@ public sealed class EndpointWorkServiceTests
     }
 
     [Fact]
-    public async Task ProcessOneAsync_EnumerateAndHashWritesActivityForEveryFile()
+    public async Task ProcessOneAsync_EnumerateAndHashCoalescesProgressAndBatchesActivityForEveryFile()
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(@"H:\Right");
         var artifacts = new FakeEndpointWorkArtifactStore();
         Queue(artifacts, fs, Sign(PreparationRequest("op-prep-activity")));
+        var paths = Enumerable.Range(0, 500).Select(index => $"file-{index}.txt").ToArray();
         var scan = new ScanService(
-            new FakeFileSystemReader([
-                new FileSystemEntry(RelativeFilePath.Parse("a.txt"), @"H:\Right\a.txt", 5, Now),
-                new FileSystemEntry(RelativeFilePath.Parse("b.txt"), @"H:\Right\b.txt", 7, Now),
-                new FileSystemEntry(RelativeFilePath.Parse("c.txt"), @"H:\Right\c.txt", 11, Now)
-            ]),
+            new FakeFileSystemReader(paths.Select(path =>
+                new FileSystemEntry(RelativeFilePath.Parse(path), Path.Combine(@"H:\Right", path), 5, Now)).ToArray()),
             new FakeHashCalculator("hash"),
             new FakeManifestWriter(),
             new FakeClock(Now));
-        var service = BuildService(fs, artifacts, scanService: scan);
+        var service = BuildService(fs, artifacts, scanService: scan, timeProvider: new FixedProgressTime());
 
         await service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
 
@@ -1082,10 +1080,12 @@ public sealed class EndpointWorkServiceTests
             "working",
             EndpointJobLayout.EndpointWorkActivityFileName("op-prep-activity"));
         var rows = artifacts.Activity[activityPath];
-        Assert.Equal(["a.txt", "b.txt", "c.txt"], rows
+        Assert.Equal(paths, rows
             .Where(row => row.State == "Checked")
             .Select(row => row.RelativePath)
             .ToArray());
+        Assert.InRange(artifacts.ProgressWriteCount, 1, 4);
+        Assert.InRange(artifacts.ActivityWriteCount, 1, 10);
     }
 
     [Fact]
@@ -1678,6 +1678,7 @@ public sealed class EndpointWorkServiceTests
         public Dictionary<string, int> ProofReads { get; } = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, EndpointDestinationCursor> _destinationCursors = new(StringComparer.OrdinalIgnoreCase);
         public int ProgressWriteCount { get; private set; }
+        public int ActivityWriteCount { get; private set; }
         public HashSet<string> ThrowOnRead { get; } = new(StringComparer.OrdinalIgnoreCase);
         public bool ThrowOnProgressWrite { get; init; }
         public TaskCompletionSource? ReadRequestDelayGate { get; init; }
@@ -1733,7 +1734,7 @@ public sealed class EndpointWorkServiceTests
         }
 
         public Task AppendActivityAsync(
-            EndpointWorkActivity activity,
+            IReadOnlyList<EndpointWorkActivity> activities,
             string path,
             CancellationToken cancellationToken = default)
         {
@@ -1745,24 +1746,11 @@ public sealed class EndpointWorkServiceTests
                     Activity[path] = rows;
                 }
 
-                rows.Add(activity);
+                ActivityWriteCount++;
+                rows.AddRange(activities);
             }
 
             return Task.CompletedTask;
-        }
-
-        public Task<IReadOnlyList<EndpointWorkActivity>> ReadActivityAsync(
-            string path,
-            long afterSequenceNumber,
-            CancellationToken cancellationToken = default)
-        {
-            lock (_gate)
-            {
-                return Task.FromResult<IReadOnlyList<EndpointWorkActivity>>(
-                    Activity.TryGetValue(path, out var rows)
-                        ? rows.Where(row => row.SequenceNumber > afterSequenceNumber).ToArray()
-                        : []);
-            }
         }
 
         public Task WriteResultAsync(EndpointWorkResult result, string path, CancellationToken cancellationToken = default)

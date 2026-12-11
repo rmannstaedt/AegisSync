@@ -1,6 +1,6 @@
 ---
 name: handoff-generation
-description: Prepare concise continuation context for a future Codex session after meaningful work, partial progress, blocked work, or before switching tasks. Use to update .agents/context/HANDOFF.md or the project-approved handoff location.
+description: Prepare concise continuation context for a future Codex session after meaningful work, partial progress, blocked work, or before switching tasks. Record project state, verification evidence, blockers, and the next step in the project handoff.
 ---
 
 # Handoff Generation
@@ -21,22 +21,25 @@ Use this skill:
 
 Do not create a handoff for tiny self-contained edits unless the user asks.
 
+## Optional Project Guidance
+
+This skill defines the workflow. When the [project companion](references/project-guidance.md) is available, check its
+Applicability section against the repository and use matching guidance as project context.
+
+## Handoff Location
+
+Use the path the user requests or the repository’s established handoff location, including any applicable project
+companion. Otherwise, update the existing handoff. For a new handoff with no convention, use `HANDOFF.md` alongside
+the project documentation, or at the repository root if there is no documentation directory.
+
 ## Read First
 
-Read the relevant subset of:
-
-- `README.md`;
-- `AGENTS.md`;
-- `.agents/project-profile.md`, if present;
-- `.agents/context/architecture.md`, `.agents/context/decisions.md`, `.agents/context/progress.md`, and existing `.agents/context/HANDOFF.md`, if present;
-- active implementation plans under `.agents/implementation-plans/active/` when related;
-- current git status and diff when available;
-- files changed or central to the current task;
-- verification logs or command output from the current session.
+Read the available project setup, relevant decisions and progress notes, and the active plan when work is staged. Check
+the files central to the task, current Git status and diff, and the verification evidence from this session.
 
 ## Handoff Contents
 
-Update `.agents/context/HANDOFF.md` or the project-approved handoff location with:
+Record the following in the selected handoff file.
 
 - current project state;
 - current goal and what prompted the work;

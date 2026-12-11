@@ -23,8 +23,12 @@ public sealed class DurableJobControlTests : IDisposable
         Assert.Equal("Resuming", restarted.CurrentIntent("queued-first")?.Phase);
         restarted.Acknowledge(Assert.IsType<JobControlIntent>(restarted.CurrentIntent("queued-first")));
         Assert.Null(restarted.CurrentIntent("queued-first")?.Phase);
-        restarted.RequestCancel("queued-second");
-        restarted.Resume("queued-second");
+        var cancelling = Assert.Single(restarted.ApplyGroup(["queued-second"], JobControlMode.Cancel));
+        var superseded = Assert.Single(restarted.ApplyGroup(["queued-second"], JobControlMode.Resume));
+        Assert.Equal(cancelling, superseded);
+        Assert.Equal(JobControlMode.Cancel, superseded.Mode);
+        Assert.Equal(2, superseded.Revision);
+        Assert.False(superseded.Acknowledged);
 
         var reopened = new DurableJobPauseController(storage, new SystemClock());
         Assert.Equal(2, reopened.CurrentIntent("queued-first")?.Revision);

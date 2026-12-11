@@ -12,8 +12,9 @@ public interface IJobPauseController
     JobControlIntent? CurrentIntent(string runId) => null;
     string? ControlPhase(string runId) => CurrentIntent(runId)?.Phase;
 
-    void ApplyGroup(IReadOnlyList<string> runIds, JobControlMode mode)
+    IReadOnlyList<JobControlEffect> ApplyGroup(IReadOnlyList<string> runIds, JobControlMode mode)
     {
+        var effects = new List<JobControlEffect>(runIds.Count);
         foreach (var runId in runIds)
         {
             switch (mode)
@@ -21,8 +22,16 @@ public interface IJobPauseController
                 case JobControlMode.Pause: Pause(runId); break;
                 case JobControlMode.Resume: Resume(runId); break;
                 case JobControlMode.Cancel: RequestCancel(runId); break;
+                default: throw new ArgumentOutOfRangeException(nameof(mode));
             }
+            if (CurrentIntent(runId) is { } intent)
+                effects.Add(new(runId, intent.Mode, intent.Revision, intent.Acknowledged));
+            else
+                effects.Add(new(runId,
+                    IsCancelRequested(runId) ? JobControlMode.Cancel : IsPaused(runId) ? JobControlMode.Pause : null,
+                    Revision: null, Acknowledged: true));
         }
+        return effects;
     }
 
     // Returns immediately if not paused; otherwise awaits until Resume or cancellation.
@@ -50,7 +59,7 @@ public sealed class InMemoryJobPauseController : IJobPauseController
         lock (_lock)
         {
             var s = Get(runId);
-            if (s.Paused) return;
+            if (s.Paused || s.CancelRequested) return;
             s.Paused = true;
             s.PauseGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         }

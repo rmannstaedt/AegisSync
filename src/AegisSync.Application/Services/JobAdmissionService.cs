@@ -82,6 +82,8 @@ public sealed class JobAdmissionService(
                 new(JobProgressCheckpoint.MeasureBacklog(plan),
                     PerformanceHistoryKeyBuilder.TryBuild(plan, item.JobDefinitionName, item.FolderPairId))));
         }
+        if (PlanExecutionAdmission.CheckGroupPaths(plans) is { } pathConflict)
+            throw new JobAdmissionException(pathConflict.Code, pathConflict.Message);
         CheckSpace(plans);
 
         if (previous is not null && !previous.Group.Children.SequenceEqual(children))

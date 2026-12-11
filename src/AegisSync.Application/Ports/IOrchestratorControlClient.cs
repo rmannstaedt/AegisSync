@@ -68,8 +68,8 @@ public interface IOrchestratorControlClient
     // Profile management.
     Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default);
     Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default);
-    Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default);
-    Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default);
+    Task<SaveProfileResultDto> SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default);
+    Task DeleteProfileAsync(string name, string? expectedRevision, CancellationToken cancellationToken = default);
 }
 
 public sealed record OrchestratorHealth(
@@ -239,7 +239,11 @@ public sealed record SubmitGroupResultDto(
     string GroupFolder,
     IReadOnlyList<SubmitResultDto> Children);
 
-public sealed record JobControlResult(string RunId, string Outcome, bool Paused, bool CancelRequested);
+public sealed record JobControlResult(
+    string RunId, string Outcome, bool Paused, bool CancelRequested,
+    IReadOnlyList<JobControlEffect>? EffectiveControls = null);
+
+public sealed record JobControlEffect(string RunId, JobControlMode? Mode, long? Revision, bool Acknowledged);
 
 public sealed record ClearAllDataPreviewDto(IReadOnlyList<ClearDataPathPreviewDto> Paths, string Revision)
 {
@@ -417,14 +421,16 @@ public sealed record ProfileSummaryDto(
     string Path,
     string Id,
     string DisplayName,
-    int FolderPairCount);
+    int FolderPairCount,
+    string? Revision = null);
 
 public sealed record ProfileDto(
     string SchemaVersion,
     string Id,
     string Name,
     IReadOnlyList<FolderPairDto> FolderPairs,
-    IReadOnlyList<EndpointDefinitionDto> Endpoints);
+    IReadOnlyList<EndpointDefinitionDto> Endpoints,
+    string? Revision = null);
 
 public sealed record FolderPairDto(
     string Id,
@@ -442,4 +448,6 @@ public sealed record FolderPairDto(
 
 public sealed record EndpointDefinitionDto(string Id, string MachineName);
 
-public sealed record SaveProfileRequestDto(string Name, ProfileDto Profile);
+public sealed record SaveProfileRequestDto(string Name, ProfileDto Profile, string? ExpectedRevision = null);
+
+public sealed record SaveProfileResultDto(string Name, string Path, string Revision);

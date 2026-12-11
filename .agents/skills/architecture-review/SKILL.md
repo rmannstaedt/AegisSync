@@ -48,25 +48,16 @@ Use this skill:
 
 Do not use this skill for every small edit. For small local changes, use normal verification or `code-review`.
 
-## Project Companion References
+## Optional Project Guidance
 
-If `references/project-guidance.md` exists, read it when its Applicability section matches the current repository or task. Treat it as project-specific routing that augments this skill. Do not apply project-specific companion guidance to unrelated repositories.
+This skill defines the review procedure. When the [project companion](references/project-guidance.md) is available, check
+its Applicability section against the repository being reviewed and use matching guidance as project context.
 
-## Read First
+## Review Inputs
 
-Read only the relevant subset of:
-
-- `AGENTS.md`;
-- `README.md`;
-- `.agents/project-profile.md`, if present;
-- `references/project-guidance.md`, if present and applicable;
-- relevant project docs under `docs/`;
-- relevant architecture, decisions, progress, and handoff context under `.agents/context/`, if present;
-- relevant project standards under `.agents/standards/`, if present;
-- relevant source and test files;
-- current git status and diff when available.
-
-Do not read every document mechanically. Read what is relevant to the architecture question and state any important scope limits.
+Inspect the source code, project references, runtime wiring, and tests relevant to the architecture question. Consult
+available project documentation, design decisions, engineering standards, and Git changes for evidence of the intended
+boundaries and behavior. State any important limits of the available evidence or review scope.
 
 ## Review Scope
 
@@ -210,6 +201,7 @@ When the system has multiple processes, services, workers, machines, endpoints, 
 - runtime roles are clearly named and documented;
 - each role has a clear responsibility;
 - communication direction is intentional;
+- independently deployed roles have explicit supported version combinations and reject incompatible versions safely.
 - trust boundaries are explicit;
 - authorization, allowlists, capability boundaries, and path boundaries are enforced where required;
 - remote execution boundaries are respected;
@@ -226,6 +218,7 @@ For file-sensitive, content-sensitive, security-sensitive, remote-execution, bac
 For staged, durable, long-running, destructive, or safety-sensitive workflows, check whether:
 
 - workflow stages are explicit;
+- each changed durable artifact has a producer, consumers, and an owner for publication, recovery, and cleanup.
 - planning, validation, execution, verification, finalization, cleanup, and reporting remain distinct where they need to be;
 - no component can skip required safety stages;
 - success cannot be reported without sufficient proof;
@@ -248,7 +241,8 @@ Check whether:
 - classes or services have accumulated multiple architectural responsibilities;
 - constructor dependencies suggest mixed ownership across layers;
 - broad abstractions hide important architectural guarantees;
-- inheritance or base classes obscure ownership or lifecycle;
+- composition gives a shared capability or independently varying policy a clear owner across separate workflows.
+- inheritance gives a stable family a clear owner for common behavior and lifecycle, and every subtype honors the base contract.
 - shared helpers erase domain meaning;
 - adapters, repositories, services, jobs, workers, handlers, and ViewModels remain cohesive;
 - dependency inversion protects policy from details;
@@ -259,6 +253,7 @@ Also check for false decomposition:
 
 - many small classes that are not independently meaningful;
 - several classes with nearly identical responsibilities, names, inputs, outputs, or lifecycle;
+- separate implementations of one responsibility whose differences are limited to configuration.
 - responsibilities fragmented in a way that makes the workflow harder to understand;
 - interfaces created only for ceremony or mocking;
 - miniature services that always change together and cannot be understood independently;
@@ -295,7 +290,10 @@ Use these severities:
 - **Medium** - maintainability concern, unclear ownership, responsibility accumulation, weak abstraction, testability problem, or drift that should be planned before it becomes costly.
 - **Low** - minor naming, organization, documentation, or clarity issue that does not currently threaten correctness or change safety.
 
-Do not inflate severity. If something is acceptable but worth monitoring, mark it Medium or Low.
+Base severity on the evidenced impact and likelihood. For a finding based on a rule, cite its source and identify it
+as a safety or correctness invariant, an accepted project decision, an engineering default, or advisory guidance.
+Explain the concrete consequence of departing from a default, such as unclear ownership, brittle tests, or higher
+change cost. Present purely advisory preferences as optional suggestions.
 
 ## Review Rules
 

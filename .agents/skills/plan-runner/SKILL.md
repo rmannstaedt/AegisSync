@@ -1,6 +1,6 @@
 ---
 name: plan-runner
-description: Execute or resume an existing implementation plan under .agents/implementation-plans/active. Gather all known user decisions before implementation, then complete and verify the requested stages in order and keep the plan current.
+description: Execute or resume an existing staged implementation plan. Gather all known user decisions before implementation, then complete and verify the requested stages in order and keep the plan current.
 ---
 
 # Plan Runner
@@ -15,16 +15,21 @@ Execute one coherent stage at a time. Review and verify each stage, update the p
 
 Treat a plan's review stop as a checkpoint for the runner to inspect the work, run the required checks, and record the results. This applies to labels such as `Review stop: Yes` and `Automatic continuation: No at the review stop`. Once the review is complete, continue if the next stage is ready. Generic sign-off fields and informational reviews require no user action. A specific wait requested by the user or a concrete prerequisite named in the plan still applies.
 
+## Optional Project Guidance
+
+This skill defines the workflow. When the [project companion](references/project-guidance.md) is available, check its
+Applicability section against the repository and use matching guidance as project context.
+
 ## Select, validate, and resume the plan
 
-Use the plan named by the user or identified by the current work. Otherwise inspect `.agents/implementation-plans/active/` and select the only applicable plan. When multiple plans are genuinely plausible, list their names and ask which one to run. Run multiple plans only with explicit user authorization and clear ordering. If no suitable plan exists, explain why and identify `implementation-plan` or `refactor-planning` as appropriate.
+Use the plan named by the user or identified by the current work. Otherwise use the repository’s active-plan location,
+including any applicable project companion. In a repository with no convention, check `implementation-plans/active/` and
+look for plans marked active elsewhere in the working tree. Select the only applicable plan. When multiple plans are genuinely
+plausible, list their names and ask which one to run. Run multiple plans only with explicit user authorization and clear
+ordering. If no suitable plan exists, explain why and identify `implementation-plan` or `refactor-planning` as appropriate.
 
-Read the plan and the relevant project materials:
-
-- `AGENTS.md`, `README.md`, and `.agents/project-profile.md` when present.
-- [Project guidance](references/project-guidance.md) when its Applicability section matches. Use it for repository-specific context and bookkeeping.
-- Relevant context and standards under `.agents/`, formal docs under `docs/`, and files listed by the plan.
-- Relevant source, tests, current git status, and diff.
+Read the plan, the files it names, and the relevant code and tests. Consult available project documentation, engineering
+standards, decisions, verification records, and Git changes to establish the current state.
 
 Use the repository's available guidance when an optional reference is missing. Confirm the plan is active, its goal and non-goals are clear, its stages and verification criteria are usable, and its assumptions fit the current code. Resolve moved files or other routine drift using current evidence. Preserve unrelated work and reconcile compatible changes in shared files. If an unresolved conflict, unsafe assumption, or materially stale plan prevents reliable execution, record the exact problem and resolve it within scope or route the affected work to replanning.
 
@@ -78,7 +83,8 @@ Use **User action required** when a step genuinely needs the user. State the exa
 After each stage, update the persistent plan with:
 
 - Dated status, implementation summary, and affected files.
-- Tests added or updated, exact verification commands or scenarios, and their results.
+- Tests added or updated, exact verification commands or scenarios, and observed results. Record the environment, test data,
+  or evidence location when they matter to the result.
 - Deviations, risks, assumptions, decisions, open questions, and the next stage or dependency.
 - Any changes to the final user test instructions.
 
@@ -86,13 +92,20 @@ Record a check as passed only when it ran successfully. Record failed, skipped, 
 
 ## Close the plan and preserve acceptance
 
-Keep the plan's **Final User Test Instructions** section current as behavior becomes clear. Before closure, check it against the implementation and update any changed commands, setup, artifact names, expected outcomes, and cleanup. Include prerequisites, exact actions, success and applicable failure outcomes, evidence locations, and cleanup. If there is no meaningful manual scenario, identify the automated commands that demonstrate the result and explain what the user should inspect.
+Keep the plan's **Final User Test Instructions** section current as behavior becomes clear. Before closure, check it against the implementation and update any changed commands, setup, artifact names, expected outcomes, and cleanup. Include prerequisites, the working directory when relevant, exact actions, success and applicable failure outcomes, evidence locations, and cleanup. If there is no meaningful manual scenario, identify the automated commands that demonstrate the result and explain what the user should inspect.
 
 Implementation completion and release acceptance are separate. Record required final user testing as pending after implementation and its verification gates are complete. An artifact whose essential lifecycle behavior can only be checked manually is an unverified candidate until that check passes. Honor explicit release conditions and prerequisites for later stages.
 
-When the entire plan is complete, move it from `.agents/implementation-plans/active/` to `.agents/implementation-plans/completed/`. Move replaced plans to `.agents/implementation-plans/superseded/` when that disposition is clear. If the requested work covers part of a plan that still has stages remaining, record the next stage and keep the plan active. Update existing solution entries, manifests, or indexes as applicable. Verify that the old path is gone, the new path exists, existing bookkeeping points to the new location, and git status shows the intended move.
+When the entire plan is complete, follow the repository’s closure convention. In an `active/`, `completed/`, and
+`superseded/` layout, move completed plans to `completed/` and clearly replaced plans to `superseded/`. For a standalone
+plan with no filing convention, record its terminal status in place. If stages remain outside the requested scope, record the
+next stage and keep the plan active. When a plan moves, update matching solution entries, manifests, or indexes. Verify the
+old and new paths, the updated entries, and the intended change in Git when available.
 
-Report the completed result and the verification actually performed. Include **How To Test The Completed Plan** with the acceptance steps and the sentence `Post-completion user test: mandatory.`
+Report the completed result and the verification actually performed. Under **How To Test The Completed Plan**, link to
+**Final User Test Instructions** at the plan’s final path. Summarize the working directory when relevant, exact action or
+command, expected result, and evidence location. Report the plan’s actual acceptance status, including any required manual
+check that is pending. When automated checks cover acceptance, identify what the user can inspect.
 
 ## Examples
 

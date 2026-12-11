@@ -2,6 +2,7 @@ namespace AegisSync.Application;
 
 public sealed class WizardTaskService : IWizardTaskActivity
 {
+    private const int DeepVerificationActivityLimit = 256;
     private readonly WizardEngineService _engine;
     private readonly IWizardTaskStore _store;
     private readonly WizardWorkspaceOptions _workspace;
@@ -463,7 +464,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
         {
             lock (progressGate)
             {
-                endpointProgress[DeepVerificationProgressKey(p)] = p;
+                endpointProgress[DeepVerificationProgressKey(p)] = p with { Activities = null };
                 var current = _store.Read(taskId);
                 if (current is null)
                     return;
@@ -543,6 +544,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
             return task;
 
         var activity = (task.Activity ?? []).ToList();
+        var nextIndex = activity.Count == 0 ? 0 : activity.Max(row => row.Index) + 1;
         foreach (var item in progress.Activities)
         {
             var existingIndex = activity.FindIndex(existing =>
@@ -560,7 +562,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
             }
 
             var row = new WizardTaskActivityDto(
-                existing?.Index ?? activity.Count,
+                existing?.Index ?? nextIndex++,
                 item.Timestamp,
                 item.RelativePath,
                 displayState,
@@ -568,9 +570,10 @@ public sealed class WizardTaskService : IWizardTaskActivity
                 item.Side.ToString(),
                 FormatDeepVerificationSides(completedSides));
             if (existingIndex >= 0)
-                activity[existingIndex] = row;
-            else
-                activity.Add(row);
+                activity.RemoveAt(existingIndex);
+            activity.Add(row);
+            if (activity.Count > DeepVerificationActivityLimit)
+                activity.RemoveAt(0);
         }
 
         return task with { Activity = activity };
@@ -604,6 +607,9 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
     private static int VisibleDeepVerificationFilesProcessed(WizardTaskDto task, int fallback)
     {
+        if (task.Activity is { Count: >= DeepVerificationActivityLimit })
+            return fallback;
+
         var checkedRows = task.Activity?.Count(item =>
             string.Equals(item.State, "Checked", StringComparison.OrdinalIgnoreCase) ||
             string.Equals(item.State, "Failed", StringComparison.OrdinalIgnoreCase)) ?? 0;
@@ -919,6 +925,8 @@ public sealed class WizardTaskService : IWizardTaskActivity
                     entry.Message ?? DeepVerificationIssueMessage(entry),
                     entry.LeftSizeBytes,
                     entry.RightSizeBytes));
+                if (issues.Count == DeepVerificationActivityLimit)
+                    return issues;
             }
         }
 

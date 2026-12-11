@@ -31,6 +31,22 @@ internal sealed class RetainedRunObserver(
         try
         {
             var rows = new List<RetainedRunRows>(children.Count);
+            RetainedRunSnapshot result;
+            // Terminal state is published after the final journal events. Read that state
+            // before deciding that a short event page represents the end of the run.
+            if (isGroup)
+            {
+                var group = await client.GetJobGroupAsync(runId, ct, includeExecutionProgress: true);
+                result = new(rows, group?.ExecutionProgress, group?.Status,
+                    group?.Children.Count(child => child.Status == JobStatus.Failed) ?? 0, 0, group?.ControlPhase);
+            }
+            else
+            {
+                var status = await client.GetJobAsync(runId, ct);
+                result = new(rows, status?.ExecutionProgress, status?.Status,
+                    status?.Failed ?? 0, status?.VerificationFailed ?? 0, status?.ControlPhase);
+            }
+
             foreach (var child in children)
             {
                 try
@@ -46,20 +62,6 @@ internal sealed class RetainedRunObserver(
                 {
                     // A queued group child can materialize on a later refresh.
                 }
-            }
-
-            RetainedRunSnapshot result;
-            if (isGroup)
-            {
-                var group = await client.GetJobGroupAsync(runId, ct, includeExecutionProgress: true);
-                result = new(rows, group?.ExecutionProgress, group?.Status,
-                    group?.Children.Count(child => child.Status == JobStatus.Failed) ?? 0, 0, group?.ControlPhase);
-            }
-            else
-            {
-                var status = await client.GetJobAsync(runId, ct);
-                result = new(rows, status?.ExecutionProgress, status?.Status,
-                    status?.Failed ?? 0, status?.VerificationFailed ?? 0, status?.ControlPhase);
             }
 
             ct.ThrowIfCancellationRequested();

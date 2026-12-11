@@ -2,15 +2,12 @@
 
 ## Applicability
 
-Apply this file only when the current repository is AegisSync, such as when `AegisSync.slnx`, `docs/AegisSync-Design.md`, or AegisSync-specific AGENTS guidance is present.
-
-If the repository is not AegisSync, ignore this file and use the generic refactor-planning workflow.
+Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
 ## Read Routing
 
 For AegisSync refactor planning, consider:
 
-- `AGENTS.md`
 - `README.md`
 - `docs/PROJECT-GUIDE.md`
 - relevant architecture, design, requirements, business-rule, safety-rule, quality-rule, UI, CLI, and implementation-plan documents under `docs/`
@@ -25,6 +22,7 @@ For AegisSync refactor planning, consider:
 
 ## Plan Location And Bookkeeping
 
-Use `.agents/implementation-plans/template.md` when creating persistent AegisSync implementation plans.
+Create or update active refactor plans under `.agents/implementation-plans/active/` using
+`.agents/implementation-plans/template.md`. The sibling `completed/` and `superseded/` folders are the archive locations.
 
 When creating or moving implementation plans in AegisSync, update `AegisSync.slnx` so Visual Studio shows the plan in the proper `.agents/implementation-plans/active/`, `completed/`, or `superseded/` solution folder. Verify the matching `<File Path="...">` entry and use `git status --short --untracked-files=all` to confirm the plan path is intentional.

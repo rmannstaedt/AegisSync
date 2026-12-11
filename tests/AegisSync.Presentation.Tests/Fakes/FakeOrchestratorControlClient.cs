@@ -653,21 +653,24 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return ProfilesByName.TryGetValue(name, out var p) ? p : null;
     }
 
-    public Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
+    public Task<SaveProfileResultDto> SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
     {
         SaveProfileCalls.Add(request);
-        ProfilesByName[request.Name] = request.Profile;
+        var path = $@"C:\profiles\{request.Name}.profile.json";
+        var revision = Guid.NewGuid().ToString("N");
+        ProfilesByName[request.Name] = request.Profile with { Revision = revision };
         Profiles.RemoveAll(p => string.Equals(p.Name, request.Name, StringComparison.Ordinal));
         Profiles.Add(new ProfileSummaryDto(
             request.Name,
-            $@"C:\profiles\{request.Name}.profile.json",
+            path,
             request.Profile.Id,
             request.Profile.Name,
-            request.Profile.FolderPairs.Count));
-        return Task.CompletedTask;
+            request.Profile.FolderPairs.Count,
+            revision));
+        return Task.FromResult(new SaveProfileResultDto(request.Name, path, revision));
     }
 
-    public Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default)
+    public Task DeleteProfileAsync(string name, string? expectedRevision, CancellationToken cancellationToken = default)
     {
         DeleteProfileCalls.Add(name);
         ProfilesByName.Remove(name);

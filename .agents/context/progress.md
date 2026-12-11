@@ -38,6 +38,11 @@ Implemented for the current product surface:
 
 ## Recent implementation progress
 
+- The eight architecture review fixes are complete. The [follow-up plan](../implementation-plans/completed/2026-12-11-architecture-review-follow-up.md)
+  records group conflict protection, endpoint transition and activity changes, revision-checked job
+  editing, durable command replies, bounded UI activity, and the sole Orchestrator batch copy path.
+  The .NET 11 build, the 1,110-test integrated run, and the isolated preparation smoke test passed.
+
 - The architecture hardening and adaptive progress plan is complete and archived under
   `.agents/implementation-plans/completed/2026-12-11-architecture-hardening-and-adaptive-progress.md`.
   Integrated verification passed all 1,104 tests, including the opt-in WPF and performance

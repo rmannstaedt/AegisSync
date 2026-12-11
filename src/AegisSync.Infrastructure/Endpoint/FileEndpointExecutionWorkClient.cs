@@ -457,18 +457,18 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         if (_availability?.CanAccess(root) == false)
             throw new IOException($"Endpoint '{operation.TargetEndpointId}' is unavailable.");
         var completedPath = EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value);
-        if (File.Exists(completedPath))
+        if (await EndpointArtifactReader.ReadIfPresentAsync(
+                completedPath, _artifactStore.ReadResultAsync, cancellationToken) is { } completed)
         {
-            var result = await _artifactStore.ReadResultAsync(completedPath, cancellationToken);
-            if (!MatchesOperation(operation, result, out var message))
-                return InvalidArtifact(operation, result.CompletedAt, message);
-            return MapResult(operation, CheckDestinationResults(operation, result));
+            if (!MatchesOperation(operation, completed, out var message))
+                return InvalidArtifact(operation, completed.CompletedAt, message);
+            return MapResult(operation, CheckDestinationResults(operation, completed));
         }
 
         var failedPath = EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value);
-        if (File.Exists(failedPath))
+        if (await EndpointArtifactReader.ReadIfPresentAsync(
+                failedPath, _artifactStore.ReadResultAsync, cancellationToken) is { } result)
         {
-            var result = await _artifactStore.ReadResultAsync(failedPath, cancellationToken);
             if (!MatchesOperation(operation, result, out var message))
                 return InvalidArtifact(operation, result.CompletedAt, message);
 
@@ -485,9 +485,9 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         var progressPath = Path.Combine(
             EndpointJobLayout.Working(root),
             EndpointJobLayout.EndpointWorkProgressFileName(operationId.Value));
-        if (File.Exists(progressPath))
+        if (await EndpointArtifactReader.ReadIfPresentAsync(
+                progressPath, _artifactStore.ReadProgressAsync, cancellationToken) is { } progress)
         {
-            var progress = await _artifactStore.ReadProgressAsync(progressPath, cancellationToken);
             if (!MatchesOperation(operation, progress, out var message))
                 return InvalidArtifact(operation, progress.UpdatedAt, message);
             return MapProgress(operation, progress);

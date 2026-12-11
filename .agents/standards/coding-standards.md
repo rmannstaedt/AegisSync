@@ -50,7 +50,6 @@ to justify a deviation.
 
 * Prefer classes, methods, and modules with one clear reason to change.
 * Prefer cohesive design over both god-classes and excessive micro-class fragmentation.
-* Prefer composition over inheritance unless inheritance expresses a real and stable “is-a” relationship.
 * Keep interfaces narrow, meaningful, and use-case focused.
 * Add abstractions only when they clarify ownership, isolate dependencies, protect a policy/detail boundary, create a
   meaningful substitution point, or remove real duplication.
@@ -63,6 +62,23 @@ to justify a deviation.
 * Keep orchestration, validation, persistence, transformation, reporting, UI mechanics, and side effects separated
   when mixing them would obscure ownership or make testing fragile.
 * Keep code easy to read, reason about, and change correctly.
+
+## Composition and Inheritance
+
+Give shared behavior a clear owner. Choose the simplest design that makes responsibilities, control flow, and the next likely
+change easy to understand.
+
+* **Use composition for shared capabilities or independently varying policies.** A focused collaborator can own one operation
+  while its callers keep control of their own workflow and state. A scanner and a verification worker can both call the same
+  file hasher.
+* **Use inheritance for a stable “is-a” family with a meaningful shared implementation.** Each derived type must honor the base
+  contract, including its guarantees about outcomes, failures, and lifecycle. A base class can make the design clearer when
+  it owns a common workflow or invariant and exposes explicit points for specialization.
+* **Use one implementation when only inputs or configuration vary.** Pass the differences as data and keep the shared behavior
+  in one place.
+
+Trace a representative call and a likely change to a shared rule. Check who owns state and resource lifetimes, where the
+rule is implemented, and how much wiring or override logic a reader must follow. Preserve the existing layer boundaries.
 
 ## Dependency Injection and Service Lifetimes
 

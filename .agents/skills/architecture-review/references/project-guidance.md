@@ -2,7 +2,8 @@
 
 ## Applicability
 
-Apply this file only when the current repository is AegisSync, such as when `AegisSync.slnx`, `docs/AegisSync-Design.md`, or AegisSync-specific AGENTS guidance is present.
+Apply this companion when the repository being reviewed has `AegisSync.slnx` at its root or contains
+`docs/AegisSync-Design.md`.
 
 If the repository is not AegisSync, ignore this file and use the generic architecture-review workflow.
 
@@ -11,7 +12,6 @@ If the repository is not AegisSync, ignore this file and use the generic archite
 For broad architecture work, consider:
 
 - `README.md`
-- `AGENTS.md`
 - `docs/PROJECT-GUIDE.md`
 - `docs/AegisSync-Design.md`
 - `docs/AegisSync-Requirements.md`
@@ -25,7 +25,8 @@ For broad architecture work, consider:
 - `docs/AegisSync-CliReference.md` when CLI behavior is involved
 - `.agents/context/architecture.md`, `.agents/context/decisions.md`, `.agents/context/progress.md`, and `.agents/context/HANDOFF.md` when present
 - `.agents/standards/architecture-principles.md`
-- `.agents/standards/coding-standards.md`
+- `.agents/standards/coding-standards.md`, including the
+  [composition and inheritance guideline](../../../standards/coding-standards.md#composition-and-inheritance) when reviewing shared behavior or overlapping classes
 - `.agents/standards/persistence-and-artifacts.md`
 - `.agents/standards/service-and-job-design.md`
 - `.agents/standards/ui-design-standards.md` and `.agents/standards/ui-mechanics.md` when UI is involved

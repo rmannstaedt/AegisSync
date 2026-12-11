@@ -2,7 +2,8 @@
 
 ## Applicability
 
-Apply this file only when the current repository is AegisSync, such as when `AegisSync.slnx`, `docs/AegisSync-Design.md`, or AegisSync-specific AGENTS guidance is present.
+Apply this companion when the repository being reviewed has `AegisSync.slnx` at its root or contains
+`docs/AegisSync-Design.md`.
 
 If the repository is not AegisSync, ignore this file and use the generic code-review workflow.
 
@@ -10,10 +11,10 @@ If the repository is not AegisSync, ignore this file and use the generic code-re
 
 For code reviews, start with:
 
-- `AGENTS.md`
 - `README.md`
 - relevant project docs under `docs/`
-- `.agents/standards/coding-standards.md`
+- `.agents/standards/coding-standards.md`, including the
+  [composition and inheritance guideline](../../../standards/coding-standards.md#composition-and-inheritance) when reviewing shared behavior or overlapping classes
 - `.agents/standards/architecture-principles.md` when ownership or boundaries matter
 - `.agents/standards/persistence-and-artifacts.md` when durable files, JSON/JSONL, reports, manifests, or artifacts are involved
 - `.agents/standards/service-and-job-design.md` when services, workers, queues, schedulers, jobs, endpoints, retry, resume, shutdown, staging, or progress are involved

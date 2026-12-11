@@ -2,17 +2,14 @@
 
 ## Applicability
 
-Apply this file only when the current repository is AegisSync, such as when `AegisSync.slnx`, `docs/AegisSync-Design.md`, or AegisSync-specific AGENTS guidance is present.
-
-If the repository is not AegisSync, ignore this file and use the generic plan-runner workflow.
+Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
 ## Read Routing
 
 When running AegisSync plans, consider:
 
-- `AGENTS.md`
 - `README.md`
-- the selected plan under `.agents/implementation-plans/active/`
+- the selected plan
 - `.agents/context/architecture.md`, `.agents/context/decisions.md`, `.agents/context/progress.md`, and `.agents/context/HANDOFF.md` when present
 - `.agents/standards/architecture-principles.md`
 - `.agents/standards/coding-standards.md`
@@ -22,7 +19,10 @@ When running AegisSync plans, consider:
 - `docs/AegisSync-SafetyRequirements.md` and `docs/AegisSync-SystemArchitecture.md` when trust, authorization, endpoint communication, restricted paths, or runtime boundaries are involved
 - relevant formal docs listed by the plan
 
-## Plan Moves
+## Plan Location and Moves
+
+Find active plans under `.agents/implementation-plans/active/`. File completed plans under
+`.agents/implementation-plans/completed/` and replaced plans under `.agents/implementation-plans/superseded/`.
 
 When moving an AegisSync plan between `active/`, `completed/`, and `superseded/`, update `AegisSync.slnx` so the matching `<File Path="...">` entry appears under the proper Visual Studio solution folder.
 

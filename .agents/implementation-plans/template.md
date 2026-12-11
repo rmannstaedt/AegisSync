@@ -52,18 +52,20 @@ What the structure should look like after the plan is complete.
 How the user can test the fully implemented result after the plan is complete.
 
 Keep these instructions concrete and update them before closing or archiving the plan.
-The runner must surface this section in the final response under **How To Test The Completed Plan**.
+The runner links to this section at the plan’s final path and summarizes the applicable checks under
+**How To Test The Completed Plan**.
 
 Include:
 
-- Prerequisites/setup:
-- User actions or CLI commands:
+- Prerequisites and setup
+- Working directory when a command depends on it
+- Exact user actions or CLI commands
 - Expected successful result:
 - Expected safety/failure result, if relevant:
 - Artifacts, reports, logs, or UI state to inspect:
 - Cleanup/reset steps:
-- Post-completion user test: Mandatory. This is not a runner-blocking gate because the runner has
-  no remaining implementation work after plan completion.
+- Required post-completion user tests and acceptance status, when applicable. Track these as release
+  acceptance after implementation and its verification gates are complete.
 
 If no meaningful manual test exists, state that directly and list the automated verification
 commands that prove the completed result.
@@ -269,9 +271,8 @@ Builds, tests, focused test filters, static analysis, analyzer/nullable/compiler
 
 Do not claim verification passed unless it was actually run.
 
-Automated verification must be paired with the final user test instructions above before the plan is
-closed. The final user-facing runner report must tell the user how to test the completed result and
-state that the post-completion user test is mandatory.
+Before closure, reconcile automated verification with the final user test instructions above. The
+completion report gives the actual acceptance status, including any required checks still pending.
 
 ## Follow-on Reviews and Documentation
 

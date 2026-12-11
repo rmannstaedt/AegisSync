@@ -116,6 +116,8 @@ accepted worker timing generation and sequence. A replaced or truncated cursor s
 replay from zero. The Orchestrator can rebuild progress from its journal and current worker
 snapshots. Final verification, outcomes, and report revisions use durable evidence.
 Review shows `Run succeeded.` when its next status refresh observes a successful terminal run.
+It reads the action journal after observing terminal status and keeps polling while another event
+page is available. The final row events remain available in the journal and the final reports.
 
 The orchestrator must not mark an action successful without durable endpoint proof. Destination
 finalization success requires endpoint evidence that checksum verification and finalization
@@ -141,7 +143,8 @@ the pause.
 
 The UI shows **Pausing**, **Resuming**, or **Cancelling** while the corresponding request is
 pending. Cancellation settles the endpoint operations before the Orchestrator writes final reports
-and publishes the cancelled run state. The latest control revision survives restart. Start both
+and publishes the cancelled run state. A later Pause or Resume receives the effective Cancel intent
+and its revision. The latest control revision survives restart. Start both
 roles and the Orchestrator from the same build because the signing format covers the new controls.
 
 ## 6. Failed submissions

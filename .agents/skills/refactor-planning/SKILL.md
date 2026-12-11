@@ -9,7 +9,7 @@ Use this skill before making structural changes, moving responsibilities, splitt
 
 This skill is for diagnosis and planning. It should not edit source code unless the user explicitly asks for implementation after the plan.
 
-For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, UI behavior changes, database/persistence changes, or work likely to continue across sessions, create or update a persistent implementation plan under `.agents/implementation-plans/active/`.
+For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, UI behavior changes, database/persistence changes, or work likely to continue across sessions, create or update a persistent implementation plan.
 
 ## Goal
 
@@ -51,7 +51,7 @@ In planning mode:
 - do not run broad automated rewrites;
 - produce a clear plan the user can approve, reject, split, or execute later.
 
-Creating or updating a plan file under `.agents/implementation-plans/active/` is allowed when a persistent plan is warranted. That file is a planning artifact, not source code and not authoritative architecture documentation.
+Creating or updating a persistent plan file is part of planning. Keep the plan focused on execution and verification guidance.
 
 Only enter implementation mode if the user explicitly asks for the plan to be implemented.
 
@@ -59,7 +59,7 @@ Only enter implementation mode if the user explicitly asks for the plan to be im
 
 Move toward automation without skipping safety gates.
 
-When refactoring is justified and the work is non-trivial, cross-layer, safety-sensitive, multi-stage, or likely to continue across sessions, automatically create or update a persistent implementation plan under `.agents/implementation-plans/active/`. Do not ask for a separate confirmation merely to create the plan file unless the requested planning scope is ambiguous or creating the file would overwrite unrelated existing work.
+When refactoring is justified and the work is non-trivial, cross-layer, safety-sensitive, multi-stage, or likely to continue across sessions, automatically create or update a persistent implementation plan. Ask only when unresolved ambiguity affects the planning scope or creating the plan would overwrite unrelated work.
 
 The persistent implementation plan is the main automation artifact produced by this skill. It should be executable by Codex in later runs without relying on chat memory. Each stage should be suitable for one focused implementation run and include verification and stop criteria.
 
@@ -71,28 +71,16 @@ Include follow-on actions when warranted:
 - `ui-review` when user-facing UI behavior, accessibility, command state, progress, layout, or WPF/MVVM behavior may change;
 - additional verification stages when build success alone is not enough.
 
-## Project Companion References
+## Optional Project Guidance
 
-If `references/project-guidance.md` exists, read it when its Applicability section matches the current repository or task. Treat it as project-specific routing that augments this skill. Do not apply project-specific companion guidance to unrelated repositories.
+This skill defines the workflow. When the [project companion](references/project-guidance.md) is available, check its
+Applicability section against the repository and use matching guidance as project context.
 
 ## Read First
 
-Read the relevant subset of:
-
-- `AGENTS.md`;
-- `README.md`;
-- `.agents/project-profile.md`, if present;
-- `references/project-guidance.md`, if present and applicable;
-- relevant architecture, design, requirements, business-rule, safety-rule, quality-rule, UI, CLI, and implementation-plan documents under `docs/`;
-- relevant numbered rule catalogs under `docs/`;
-- relevant project context under `.agents/context/`, if present;
-- relevant project standards under `.agents/standards/`, if present;
-- the plan's verification strategy when tests or verification are involved;
-- relevant source and test files;
-- current git status and diff when available;
-- existing active implementation plans under `.agents/implementation-plans/active/` when work may overlap.
-
-If a referenced `.agents/` file does not exist, do not block. Use the repository docs and existing project-equivalent standards. Do not read every document mechanically; read what is relevant to the refactor question and state scope limits.
+Inspect the affected code, callers, tests, and Git changes. Use available architecture, requirements, numbered rules,
+standards, and decision records to establish ownership and behavior constraints. Read related active plans and their
+verification strategies when work may overlap. State important limits of the available evidence or planning scope.
 
 ## First Question: Is Refactoring Justified?
 
@@ -214,7 +202,9 @@ If required behavior is unclear, ask or mark uncertainty before planning risky c
 
 ## Persistent Implementation Plans
 
-For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, or work likely to continue across sessions, create or update a plan under `.agents/implementation-plans/active/`.
+Use the plan path the user requests or the repository’s established plan location, including any applicable project
+companion. For a new plan in a repository with no convention, use `implementation-plans/active/` at the repository root.
+In that layout, `completed/` and `superseded/` are siblings of `active/`.
 
 Use a dated, descriptive filename such as `YYYY-MM-DD-short-topic.md`.
 
@@ -240,9 +230,11 @@ Persistent plans must include:
 
 Use the project-approved implementation-plan template when available.
 
-Before continuing work from an existing implementation plan, verify that its assumptions still match current code, tests, documentation, and git status. If the plan is stale, update it before using it or recommend moving it to `.agents/implementation-plans/superseded/`.
+Before using an existing implementation plan, verify its assumptions against current code, tests, documentation, and Git
+status. Update a stale plan that still applies. For a replaced plan, recommend the repository’s superseded-plan location.
 
-When work is completed, recommend moving the plan to `.agents/implementation-plans/completed/`. If the plan is abandoned or replaced, recommend moving it to `.agents/implementation-plans/superseded/`.
+At closure, recommend filing the plan in the repository’s completed or superseded location as appropriate. For a standalone
+plan with no filing convention, recommend recording the terminal status in the plan.
 
 Do not treat implementation plans as authoritative architecture. They are execution guidance.
 
@@ -256,7 +248,11 @@ When creating or moving implementation plans, update repository bookkeeping if t
 
 ## Verification Planning
 
-For each meaningful step, identify verification:
+For each meaningful step, choose the lowest test level that can observe the behavior at risk. Use characterization tests
+where the existing behavior is uncertain. Exercise real provider, service, or UI boundaries when those boundaries determine
+the outcome. When relevant, record the fixtures, environment, expected behavior, and evidence to capture.
+
+Consider the following checks.
 
 - existing tests that should remain green;
 - characterization tests needed before structural change;
@@ -271,17 +267,8 @@ Do not claim a refactor is safe only because it compiles. For safety, security, 
 
 ## Documentation Impact
 
-Identify documentation that may need refresh after implementation:
-
-- `README.md`;
-- `AGENTS.md`;
-- `.agents/project-profile.md`, if present;
-- formal docs under `docs/`;
-- `.agents/context/architecture.md`;
-- `.agents/context/decisions.md`;
-- `.agents/context/progress.md`;
-- `.agents/context/HANDOFF.md`;
-- relevant `.agents/standards/*` if project rules changed.
+Identify the affected setup or command guides, architecture and requirements documents, decision records, progress and
+handoff notes, and engineering standards. Name the documents that will need a refresh after implementation.
 
 Do not update docs during planning unless explicitly asked, except for the persistent plan produced by this skill.
 

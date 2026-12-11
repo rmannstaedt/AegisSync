@@ -392,12 +392,13 @@ public partial class JobsListViewModel : ObservableObject
 
         var key = SelectedDefinition.Key;
         var displayName = SelectedDefinition.Name;
+        var revision = SelectedDefinition.ToProfileSummary().Revision;
         ErrorMessage = null;
         StatusMessage = null;
 
         try
         {
-            await _client.DeleteProfileAsync(key, ct);
+            await _client.DeleteProfileAsync(key, revision, ct);
             StatusMessage = $"Deleted job '{displayName}'.";
             await RefreshAsync(ct);
         }

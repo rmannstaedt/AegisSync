@@ -62,6 +62,10 @@
     <File Path=".agents/skills/handoff-generation/SKILL.md" />
   </Folder>
 
+  <Folder Name="/Project Guidance/.agents/skills/handoff-generation/references/">
+    <File Path=".agents/skills/handoff-generation/references/project-guidance.md" />
+  </Folder>
+
   <Folder Name="/Project Guidance/.agents/skills/implementation-plan/">
     <File Path=".agents/skills/implementation-plan/SKILL.md" />
   </Folder>
@@ -118,6 +122,7 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.agents/implementation-plans/completed/">
+    <File Path=".agents/implementation-plans/completed/2026-12-11-architecture-review-follow-up.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-11-architecture-hardening-and-adaptive-progress.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-11-beta-evaluation-license.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md" />

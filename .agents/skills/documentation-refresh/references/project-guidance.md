@@ -2,9 +2,7 @@
 
 ## Applicability
 
-Apply this file only when the current repository is AegisSync, such as when `AegisSync.slnx`, `docs/AegisSync-Design.md`, or AegisSync-specific AGENTS guidance is present.
-
-If the repository is not AegisSync, ignore this file and use the generic documentation-refresh workflow.
+Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
 ## Authoritative Documents
 
@@ -13,7 +11,6 @@ AegisSync uses `docs/` as the baseline source of truth. `.agents/` provides agen
 For documentation refresh work, consider:
 
 - `README.md`
-- `AGENTS.md`
 - `docs/PROJECT-GUIDE.md`
 - `docs/AegisSync-Design.md`
 - `docs/AegisSync-Requirements.md`

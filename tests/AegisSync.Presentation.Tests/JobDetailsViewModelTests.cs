@@ -120,6 +120,36 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_RetainsRecentActivityAndCanShowAnEvictedFileAgain()
+    {
+        var client = new FakeOrchestratorControlClient();
+        const string runId = "run-1";
+        client.JobStatuses[runId] = Status(JobStatus.Running);
+        client.EventsByRun[runId] = Enumerable.Range(0, 512).Select(index => new ActionEventDto(
+            index, $"action-{index}", Now, ActionState.Approved, ActionState.CopyingToStaging,
+            "Copying", $"file-{index}.bin")).ToList();
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync(runId);
+        for (var page = 0; page < 3; page++)
+            await vm.RefreshAsync();
+
+        Assert.Equal(512, vm.LastEventIndex);
+        Assert.Equal(256, vm.Events.Count);
+        Assert.Equal(256, vm.LiveFileEvents.Count);
+        Assert.Equal("file-256.bin", vm.LiveFileEvents[0].DisplayPath);
+
+        client.EventsByRun[runId].Add(new(512, "action-0", Now, ActionState.CopyingToStaging,
+            ActionState.Finalized, "Done", "file-0.bin"));
+        await vm.RefreshAsync();
+
+        Assert.Equal(513, vm.LastEventIndex);
+        Assert.Equal(256, vm.Events.Count);
+        Assert.Equal(256, vm.LiveFileEvents.Count);
+        Assert.Equal("file-0.bin", vm.LiveFileEvents[^1].DisplayPath);
+        Assert.Equal(ActionState.Finalized, vm.LiveFileEvents[^1].ToState);
+    }
+
+    [Fact]
     public async Task Refresh_UpdatesLiveFileRowsByFileAndMovesLatestToTail()
     {
         var client = new FakeOrchestratorControlClient();

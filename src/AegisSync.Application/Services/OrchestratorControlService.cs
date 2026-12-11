@@ -13,14 +13,7 @@ public sealed class OrchestratorControlService(IJobStore jobs, IJobGroupStore gr
         if (JobStatuses.IsTerminal(metadata.Status))
             throw new JobControlTerminalException(metadata.Status);
 
-        switch (mode)
-        {
-            case JobControlMode.Pause: control.Pause(runId); break;
-            case JobControlMode.Resume: control.Resume(runId); break;
-            case JobControlMode.Cancel: control.RequestCancel(runId); break;
-            default: throw new ArgumentOutOfRangeException(nameof(mode));
-        }
-        return new(runId, Outcome(mode, [runId]), control.IsPaused(runId), control.IsCancelRequested(runId));
+        return Apply(runId, [runId], mode, group: false);
     }
 
     public async Task<JobControlResult> RequestGroupAsync(string groupId, JobControlMode mode, CancellationToken ct)
@@ -44,16 +37,22 @@ public sealed class OrchestratorControlService(IJobStore jobs, IJobGroupStore gr
         if (targets.Count == 0)
             throw new JobControlTerminalException();
 
-        control.ApplyGroup(targets, mode);
-        return new(groupId, "group-" + Outcome(mode, targets),
-            targets.All(control.IsPaused), targets.Any(control.IsCancelRequested));
+        return Apply(groupId, targets, mode, group: true);
     }
 
-    private string Outcome(JobControlMode mode, IReadOnlyList<string> targets) => mode switch
+    private JobControlResult Apply(string id, IReadOnlyList<string> targets, JobControlMode mode, bool group)
     {
-        JobControlMode.Cancel => "cancel-requested",
-        JobControlMode.Pause => targets.Any(runId => control.ControlPhase(runId) == "Pausing") ? "pause-requested" : "paused",
-        JobControlMode.Resume => targets.Any(runId => control.ControlPhase(runId) == "Resuming") ? "resume-requested" : "resumed",
-        _ => throw new ArgumentOutOfRangeException(nameof(mode))
-    };
+        var effects = control.ApplyGroup(targets, mode);
+        var cancelled = effects.Count(effect => effect.Mode == JobControlMode.Cancel);
+        var outcome = cancelled > 0
+            ? cancelled == effects.Count ? "cancel-requested" : "control-partially-applied"
+            : mode switch
+            {
+                JobControlMode.Pause => effects.Any(effect => !effect.Acknowledged) ? "pause-requested" : "paused",
+                JobControlMode.Resume => effects.Any(effect => !effect.Acknowledged) ? "resume-requested" : "resumed",
+                _ => throw new ArgumentOutOfRangeException(nameof(mode))
+            };
+        return new(id, group ? "group-" + outcome : outcome,
+            effects.All(effect => effect.Mode == JobControlMode.Pause), cancelled > 0, effects);
+    }
 }

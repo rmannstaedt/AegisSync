@@ -72,6 +72,61 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
     }
 
     [Fact]
+    public async Task PrepareAsync_RetriesUnreadableProgressAndMissingMarkerUntilResultArrives()
+    {
+        var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
+        var worker = BuildWorker(endpointRoot,
+            new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"),
+            pollInterval: TimeSpan.FromMilliseconds(5));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        const string operation = "prep-run-aegis-right-0001";
+        var working = EndpointJobLayout.Working(endpointRoot);
+        var marker = Path.Combine(working, EndpointJobLayout.EndpointWorkRequestFileName(operation));
+        var progressPath = Path.Combine(working, EndpointJobLayout.EndpointWorkProgressFileName(operation));
+        await _store.WriteProgressAsync(new EndpointWorkProgress
+        {
+            OperationId = EndpointOperationId.Parse(operation),
+            EndpointId = EndpointIdentity.Parse("aegis"),
+            Status = EndpointOperationStatus.Running,
+            SequenceNumber = 1,
+            UpdatedAt = Now
+        }, progressPath, timeout.Token);
+        Task<EndpointPreparationResult> preparing;
+        EndpointWorkRequest request;
+        using (File.Open(progressPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            preparing = worker.PrepareAsync(Request(), cancellationToken: timeout.Token);
+            var incoming = await WaitForIncomingRequestAsync(endpointRoot, operation);
+            request = await _store.ReadRequestAsync(incoming, timeout.Token);
+            File.Move(incoming, marker);
+            await Task.Delay(TimeSpan.FromMilliseconds(100), timeout.Token);
+            Assert.False(preparing.IsCompleted);
+        }
+
+        File.Delete(progressPath);
+        File.Delete(marker);
+        await Task.Delay(TimeSpan.FromMilliseconds(50), timeout.Token);
+        Assert.False(preparing.IsCompleted);
+
+        var manifest = EndpointJobLayout.CompletedEndpointWorkManifestPath(endpointRoot, request.OperationId.Value);
+        Directory.CreateDirectory(Path.GetDirectoryName(manifest)!);
+        await File.WriteAllTextAsync(manifest, "{}", timeout.Token);
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.EndpointId,
+            Status = EndpointOperationStatus.Succeeded,
+            CompletedAt = Now.AddSeconds(1),
+            ManifestPath = manifest,
+            FileCount = 1,
+            ErrorCount = 0,
+            TotalBytes = 12
+        }, EndpointJobLayout.CompletedEndpointWorkResultPath(endpointRoot, request.OperationId.Value), timeout.Token);
+
+        Assert.Equal(EndpointOperationStatus.Succeeded, (await preparing).Status);
+    }
+
+    [Fact]
     public async Task PrepareAsync_RejectsTerminalResultForDifferentOperation()
     {
         var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
@@ -230,10 +285,13 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
             var activityPath = Path.Combine(
                 EndpointJobLayout.Working(endpointRoot),
                 EndpointJobLayout.EndpointWorkActivityFileName(request.OperationId.Value));
-            await _store.AppendActivityAsync(Activity(request, 1, "a.txt", "Hashing"), activityPath);
-            await _store.AppendActivityAsync(Activity(request, 2, "a.txt", "Checked"), activityPath);
-            await _store.AppendActivityAsync(Activity(request, 3, "b.txt", "Hashing"), activityPath);
-            await _store.AppendActivityAsync(Activity(request, 4, "b.txt", "Checked"), activityPath);
+            await _store.AppendActivityAsync(
+            [
+                Activity(request, 1, "a.txt", "Hashing"),
+                Activity(request, 2, "a.txt", "Checked"),
+                Activity(request, 3, "b.txt", "Hashing"),
+                Activity(request, 4, "b.txt", "Checked")
+            ], activityPath);
             await WriteEndpointResultAsync(endpointRoot, request, fileCount: 2, totalBytes: 12);
         });
 

@@ -32,20 +32,20 @@ public sealed class PathAllowlist : IPathAllowlist
         var normalized = Normalize(absolutePath);
         foreach (var root in _roots)
         {
-            if (string.Equals(normalized, root, StringComparison.OrdinalIgnoreCase))
+            if (Contains(root, normalized))
                 return true;
-            if (normalized.StartsWith(root, StringComparison.OrdinalIgnoreCase) &&
-                normalized.Length > root.Length &&
-                (normalized[root.Length] == Path.DirectorySeparatorChar ||
-                 normalized[root.Length] == Path.AltDirectorySeparatorChar))
-            {
-                return true;
-            }
         }
         return false;
     }
 
-    private static string Normalize(string path)
+    internal static bool Contains(string normalizedRoot, string normalizedPath) =>
+        string.Equals(normalizedPath, normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+        (normalizedPath.Length > normalizedRoot.Length &&
+         normalizedPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase) &&
+         (normalizedPath[normalizedRoot.Length] == Path.DirectorySeparatorChar ||
+          normalizedPath[normalizedRoot.Length] == Path.AltDirectorySeparatorChar));
+
+    internal static string Normalize(string path)
     {
         var full = Path.GetFullPath(path);
         return full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
