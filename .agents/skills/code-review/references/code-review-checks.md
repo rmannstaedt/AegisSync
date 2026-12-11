@@ -63,6 +63,17 @@ Check for:
 - overly broad NuGet dependencies for a small task;
 - public XML documentation and comments that misstate the implementation, describe stale data flow, or depart from repository commenting standards.
 
+## Dependency and Build-Tool Changes
+
+Apply when packages, package sources, build tooling, or target frameworks change.
+
+- Check the reason for the change and whether an existing project dependency or platform API serves the purpose.
+- For production dependencies, review license terms, maintenance status, available security advisories, resolved transitive
+  dependencies, and the platform, runtime, and deployment impact.
+- Keep test-only dependencies scoped to test projects.
+- Check restore, build, and focused verification in the intended configurations. Record unresolved compatibility or advisory
+  evidence that affects the finding.
+
 ## Timing, Ordering, Scheduling, and Machine-Speed Checks
 
 Apply whenever correctness, completion, stability, retries, UI realization, external readiness, or tests depend on elapsed time or scheduled work.
@@ -223,9 +234,11 @@ Check whether:
 - ViewModels do not accumulate unrelated backend, persistence, orchestration, or infrastructure responsibilities;
 - repositories remain persistence-focused;
 - services remain cohesive and do not become broad `Manager` or `Helper` objects;
-- inheritance represents a real stable "is-a" relationship;
-- composition would be safer, clearer, or more flexible than inheritance;
-- base classes do not hide important control flow, state, or lifecycle assumptions;
+- composition gives a shared capability a clear owner while its callers retain control of their own workflow and state.
+- inheritance expresses a stable “is-a” relationship, each subtype honors the base contract, and the base clearly owns the
+  shared behavior or invariants.
+- callers can trace control flow, state, and lifecycle through the chosen design, including any override points.
+- a single implementation handles variations limited to data or configuration for the same responsibility.
 - shared helpers preserve domain meaning and avoid combining unrelated use cases;
 - boolean flags, optional parameters, or mode arguments are causing one method to perform several jobs;
 - public methods require hidden call order;
@@ -248,6 +261,11 @@ Check whether:
 - work can be reported verified, committed, finalized, published, imported, exported, or complete before required proof occurred;
 - source-changed-during-read, partial-write, interrupted-write, stale-cache, or incomplete payload cases can produce false success;
 - staged payloads, ready markers, manifests, plans, reports, or result artifacts can become inconsistent or visible before required data is durable;
+- each changed durable artifact has a named producer and consumers, a clear role as authority or derived state, and a defined
+  point at which readers can rely on it.
+- cleanup preserves the artifacts and evidence that verification, recovery, and reporting still require.
+- for independently deployed readers and writers, tests cover the supported version combinations and safe rejection of
+  incompatible versions.
 - paths, URIs, resource identifiers, allowlists, symlinks, junctions, reparse points, casing, and relative paths are handled safely;
 - large or unbounded payloads are streamed or batched;
 - destructive behaviors are guarded by explicit approval and correct scope display;

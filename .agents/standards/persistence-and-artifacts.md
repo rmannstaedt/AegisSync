@@ -25,6 +25,12 @@ reports, staging metadata, baseline state, or format changes.
 - Reports: Markdown or HTML plus machine-readable JSON where useful.
 - Two-way baseline state: JSON or JSON Lines, with versioning.
 
+## Artifact ownership and lifecycle
+
+For each new or changed durable artifact, record its producer, consumers, and whether it is authoritative or derived.
+Define when readers may use it, who owns cleanup, and what verification, recovery, or reporting depends on keeping it.
+For example, distinguish a replaceable progress snapshot from the durable source proof or result that recovery needs to retain.
+
 ## Artifact traceability
 
 Artifacts should preserve enough information to connect:
@@ -52,6 +58,8 @@ If a durable format changes:
 - consider a schema/version field;
 - document the change;
 - consider migration only when real durable history must be preserved;
+- for independently deployed components, record supported producer and consumer versions or the coordinated upgrade
+  requirement. Verify supported combinations and safe rejection of incompatible ones.
 - do not silently discard artifacts that the current product still needs for recovery or audit.
 
 ## Cleanup

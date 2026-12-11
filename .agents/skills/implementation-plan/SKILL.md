@@ -24,26 +24,15 @@ Use this skill when:
 
 Do not create a persistent plan for a small one-file bug fix, trivial documentation edit, harmless rename, or pure formatting change unless the user asks.
 
-## Project Companion References
+## Optional Project Guidance
 
-If `references/project-guidance.md` exists, read it when its Applicability section matches the current repository or task. Treat it as project-specific routing that augments this skill. Do not apply project-specific companion guidance to unrelated repositories.
+This skill defines the workflow. When the [project companion](references/project-guidance.md) is available, check its
+Applicability section against the repository and use matching guidance as project context.
 
 ## Read First
 
-Read the relevant subset of:
-
-- `AGENTS.md`;
-- `README.md`, if present;
-- `.agents/project-profile.md`, if present;
-- `references/project-guidance.md`, if present and applicable;
-- relevant docs under `docs/`;
-- `.agents/context/*`, if present;
-- relevant `.agents/standards/*`;
-- existing active implementation plans under `.agents/implementation-plans/active/` to avoid overlap;
-- relevant source and test files;
-- current git status/diff when available.
-
-Do not read everything mechanically. Read enough to define a safe plan.
+Inspect the relevant code, tests, and current Git changes. Use available requirements, architecture documents, recorded
+decisions, and engineering standards to establish the plan’s constraints. Check related active plans for overlap.
 
 ## Planning Principles
 
@@ -64,21 +53,14 @@ Prefer small stages with clear rollback points. Do not mix unrelated cleanup int
 
 ## Plan Location And Template
 
-Create or update a plan under:
+Use the plan path the user requests or the repository’s established plan location, including any applicable project
+companion. For a new plan in a repository with no convention, use `implementation-plans/active/` at the repository root.
+In that layout, `completed/` and `superseded/` are siblings of `active/`.
 
-```text
-.agents/implementation-plans/active/
-```
+Use a dated, descriptive filename such as `YYYY-MM-DD-short-topic.md`. Use an existing project template when available.
+Otherwise, use the plan contents and stage requirements below.
 
-Use a dated, descriptive filename:
-
-```text
-YYYY-MM-DD-short-topic.md
-```
-
-Use the project-approved implementation-plan template when present. Common locations include an implementation-plan template under the plan directory or a shared templates directory.
-
-If an active plan already covers the same work, update it instead of creating a competing plan. If a prior plan is obsolete, recommend moving it to `.agents/implementation-plans/superseded/`.
+Update an active plan that already covers the same work. For an obsolete plan, recommend the repository’s superseded-plan location.
 
 ## Plan Contents
 
@@ -104,6 +86,11 @@ A persistent plan should include:
 - decision points/open questions;
 - final user test instructions;
 - completion log.
+
+When changing a durable artifact or protocol, name its producer and consumers, identify the authoritative state, and define
+when readers can use it and when cleanup is safe for recovery and reporting. For independently deployed components, record
+the supported version combinations and how incompatible versions are handled. Scope migration to the project’s supported
+retained data and deployment requirements.
 
 ## Stage Requirements
 
@@ -146,7 +133,11 @@ Do not silently choose a default for safety-sensitive, security-sensitive, publi
 
 ## Verification Strategy
 
-Plan the narrowest useful verification for each stage.
+For each stage, choose the lowest test level that can reproduce the affected failure mode and prove the expected behavior.
+Use unit or ViewModel tests for isolated rules and state transitions. Exercise the real boundary when behavior depends on a
+filesystem, IPC channel, network connection, or service restart. Use UI automation or manual checks when the relevant
+behavior requires actual interaction. Where setup matters, record the environment, test inputs, expected outcome, and where
+to capture evidence.
 
 Consider:
 
@@ -182,12 +173,12 @@ Every persistent implementation plan must include **Final User Test Instructions
 They should include:
 
 - prerequisites and setup;
-- exact user actions or CLI commands;
+- working directory when relevant, and exact user actions or CLI commands.
 - expected successful result;
 - expected failure/safety result when relevant;
 - where to inspect artifacts, reports, logs, database state, or UI state;
-- cleanup/reset instructions;
-- `Post-completion user test: mandatory.`
+- cleanup and reset instructions.
+- required manual acceptance steps and their status when the plan calls for them.
 
 If no meaningful manual test exists, say so and explain what automated verification proves and what the user should inspect.
 

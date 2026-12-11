@@ -52,9 +52,10 @@ Use this skill:
 
 Do not use this skill for trivial documentation-only edits, harmless renames, or pure formatting unless the user explicitly asks.
 
-## Project Companion References
+## Optional Project Guidance
 
-If `references/project-guidance.md` exists, read it when its Applicability section matches the current repository or task. Treat it as project-specific routing that augments this skill. Do not apply project-specific companion guidance to unrelated repositories.
+This skill defines the review procedure. When the [project companion](references/project-guidance.md) is available, check
+its Applicability section against the repository being reviewed and use matching guidance as project context.
 
 ## Review Mode vs Fix Mode
 
@@ -77,23 +78,10 @@ In fix mode:
 - preserve current behavior except where the finding is itself incorrect behavior;
 - run or recommend relevant verification after changes.
 
-## Read First
+## Review Inputs
 
-Read the relevant subset of:
-
-- `AGENTS.md`;
-- `README.md`;
-- `.agents/project-profile.md`, if present;
-- `references/project-guidance.md`, if present and applicable;
-- relevant project docs under `docs/`;
-- this skill's `references/code-review-checks.md`;
-- relevant project standards under `.agents/standards/`, if present;
-- relevant source and test files;
-- current git diff/status when available.
-
-Also read `references/code-review-checks.md` in this skill for a comprehensive checklist. Use it as a prompt, not as a mandatory output section.
-
-Do not read every document mechanically. Read what is relevant to the review scope and explain important scope limits.
+Inspect the relevant code, contracts, tests, and Git changes. Use available project documentation and engineering standards
+to establish expected behavior and local conventions. State important limits of the available evidence or review scope.
 
 ## Review Scope
 
@@ -168,7 +156,7 @@ Do not inflate minor style issues above correctness or safety.
 
 ## General Code Review Checks
 
-Read `references/code-review-checks.md`. Apply only the sections relevant to the project, changed code, and review scope.
+Apply the sections of the [bundled review checklist](references/code-review-checks.md) that match the project and review scope.
 
 ## Severity Levels
 
@@ -179,7 +167,10 @@ Classify findings as:
 - **Medium** - plausible edge-case failure, maintainability issue, incomplete verification, unclear contract, SOLID/coding-standard concern, performance risk for realistic workloads, or missing tests that should be addressed soon.
 - **Low** - minor clarity, naming, style, or small cleanup issue worth fixing only if nearby.
 
-Do not inflate severity. Do not report purely subjective style preferences as findings.
+Base severity on the evidenced impact and likelihood. For a finding based on a rule, cite its source and identify it
+as a safety or correctness invariant, an accepted project decision, an engineering default, or advisory guidance.
+Explain the concrete consequence of departing from a default, such as unclear ownership, brittle tests, or higher
+change cost. Present purely advisory preferences as optional suggestions.
 
 ## Review Rules
 

@@ -38,22 +38,16 @@ Use this skill when changes touch:
 
 Do not use this skill for purely backend changes unless they affect user-visible behavior.
 
-## Project Companion References
+## Optional Project Guidance
 
-If `references/project-guidance.md` exists, read it when its Applicability section matches the current repository or task. Treat it as project-specific routing that augments this skill. Do not apply project-specific companion guidance to unrelated repositories.
+This skill defines the workflow. When the [project companion](references/project-guidance.md) is available, check its
+Applicability section against the repository and use matching guidance as project context.
 
 ## Read First
 
-Read the relevant subset of:
-
-- `AGENTS.md`;
-- `README.md`;
-- `.agents/project-profile.md`, if present;
-- `references/project-guidance.md`, if present and applicable;
-- relevant UI docs under `docs/`;
-- relevant project standards under `.agents/standards/`, if present;
-- relevant Views, ViewModels, commands, services, display models, resources, converters, styles, tests, and docs;
-- current git diff/status when available.
+Use available UI requirements, design references, accessibility standards, and engineering conventions to establish the
+expected behavior. Inspect the affected screens, commands, state, services, resources, and tests, along with relevant Git
+changes. Identify the UI framework from the project or source before applying framework-specific checks.
 
 ## Core Checks
 
@@ -122,6 +116,9 @@ Review whether UI behavior is tested at the right level:
 - UI automation for critical workflows where stable enough;
 - visual/screenshot/manual checks for layout, blank waiting states, clipping, overflow, focus, keyboard operation, high contrast, localization/text expansion, and accessibility risk;
 - cancellation, repeated runs, refresh, selection changes, and interrupted work.
+
+For UI automation failures, record the active window and visible state, and retain a screenshot and relevant process logs
+when practical and safe to share.
 
 For state leakage or unintended edits, test the lifecycle that can produce the stale state, not only a freshly opened target record. At minimum, cover: edit record A, save it, open record B, verify untouched fields, close/discard without saving, reopen record B, and verify again. Add other record transitions that exercise shared controls or item sources. Confirm both visible values and the persisted model, and confirm that a programmatic selection/current-item change does not create user intent.
 

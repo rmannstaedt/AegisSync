@@ -32,27 +32,16 @@ Use this skill:
 
 Do not use this skill for every tiny edit. For very small local changes, a short progress or handoff note may be enough.
 
-## Project Companion References
+## Optional Project Guidance
 
-If `references/project-guidance.md` exists, read it when its Applicability section matches the current repository or task. Treat it as project-specific routing that augments this skill. Do not apply project-specific companion guidance to unrelated repositories.
+This skill defines the workflow. When the [project companion](references/project-guidance.md) is available, check its
+Applicability section against the repository and use matching guidance as project context.
 
 ## Inputs To Inspect
 
-Read the relevant subset of:
-
-- `README.md`;
-- `AGENTS.md`;
-- `.agents/project-profile.md`, if present;
-- `references/project-guidance.md`, if present and applicable;
-- authoritative project docs under `docs/`, especially design, requirements, implementation-plan, architecture, business-rule, safety-rule, quality-rule, UI, CLI, and numbered-rule documents;
-- `.agents/context/*`, if present;
-- `.agents/standards/*` when standards routing or rule text is affected;
-- `.agents/prompts/*` or recurring prompt guidance when onboarding guidance may be affected;
-- `.agents/implementation-plans/active/*`, `.agents/implementation-plans/completed/*`, and `.agents/implementation-plans/superseded/*` when related plans exist;
-- relevant source files;
-- relevant test files;
-- relevant project files;
-- current git status and diff when available.
+Read the relevant project documentation, including setup guides, design and requirements documents, standards, rule catalogs,
+and decision records. Consult onboarding, progress, handoff, or implementation plans when the work touches them. Compare
+the claims against the implementation, tests, build configuration, and current Git changes.
 
 Pay special attention to documentation that describes:
 
@@ -70,29 +59,20 @@ Pay special attention to documentation that describes:
 - UI state, command availability, validation, progress, accessibility, and control-surface behavior;
 - database schema, migrations, concurrency, transactions, and data access rules.
 
-When implementation plans exist under `.agents/implementation-plans/`, check whether active plans are still current when refreshing documentation after related work.
-
-Do not convert implementation plans into permanent architecture documentation automatically. Instead:
-
-- move completed plans to `completed/` when the work is done;
-- move obsolete plans to `superseded/`;
-- update formal docs only with durable decisions, implemented behavior, changed rules, or current project state;
-- leave temporary execution history in implementation-plan or context files.
+Check related active plans before refreshing project status. Follow the repository’s plan lifecycle for completed or superseded
+work. Keep temporary execution history in plan or context files and put durable decisions, implemented behavior, changed rules,
+and current project state in the appropriate project documentation.
 
 ## Documentation Roles
 
-Keep documentation responsibilities separated:
+Follow the repository’s documented roles and existing layout.
 
-- Root `README.md` is the human-facing repository entry point.
-- Root `AGENTS.md` is the agent entry point and navigation hub.
-- `docs/` contains formal project documentation when the repository uses it.
-- `.agents/project-profile.md`, when present, declares project-specific applicability, build/test commands, target frameworks, and stack choices.
-- `.agents/context/` contains current agent-oriented project state, architecture memory, decisions, progress, and handoff context.
-- `.agents/standards/` contains reusable and project standards.
-- `.agents/implementation-plans/` contains temporary or durable execution plans, not authoritative architecture by itself.
-- `.agents/skills/` contains Codex skills.
-
-Do not mix these responsibilities unnecessarily.
+- Setup guides and READMEs describe project use and navigation.
+- Design and requirements documents describe the system and its expected behavior.
+- Engineering standards define conventions and rules.
+- Project context records current decisions, progress, and handoffs.
+- Implementation plans track staged execution and its verification.
+- Skill folders contain their own reusable procedures and bundled references.
 
 ## Implementation Correlation
 
@@ -119,8 +99,8 @@ When code behavior differs from documentation, prefer truthfulness over aspirati
 7. Update only affected documents and context files.
 8. Preserve stable rule IDs unless the rule itself changes.
 9. If a rule changes meaning, update references and explain the change.
-10. Keep root files concise; move detailed guidance into `docs/`, `.agents/context/`, or `.agents/standards/` as appropriate.
-11. Keep `.agents/context/*` current enough for future sessions.
+10. Keep entry points concise and put detailed guidance in its established documentation, context, or standards location.
+11. Keep continuation notes current enough for future sessions.
 12. Check cross-references, filenames, terminology, command names, paths, and duplicated statements.
 13. Do not invent requirements, implementation progress, safety guarantees, or design decisions unsupported by codebase or project context.
 
@@ -142,7 +122,7 @@ Hyphenated documentation filenames are preferred where the repository already us
 
 Check that:
 
-- `AGENTS.md`, `README.md`, `.agents/project-profile.md` when present, `docs/`, `.agents/context/`, implementation plans, and standards do not contradict each other;
+- setup instructions, project documentation, context, implementation plans, and standards agree on current facts and rules.
 - formal docs and agent context agree on current project state;
 - safety, service or endpoint, staging, finalization, and verification claims match actual implementation;
 - implementation plans distinguish completed work from planned work;
@@ -178,11 +158,11 @@ If an implementation gap is discovered against a numbered rule, document it clea
 
 ## Handoff, Decisions, and Progress
 
-When updating `.agents/context/HANDOFF.md`, include current project state, active goals, important architecture/safety context, files/modules in focus, unresolved issues, recommended next actions, and warnings future sessions should know.
+In handoff notes, record the current goal, state, files in focus, relevant constraints, unresolved issues, and next actions.
 
-When updating `.agents/context/decisions.md`, record durable decisions only. Include the decision, rationale, tradeoffs, alternatives when relevant, and implications for future development.
+In decision records, capture durable choices, rationale, relevant alternatives and tradeoffs, and their implications.
 
-When updating `.agents/context/progress.md`, include recent work completed, current status, important discoveries, documentation/implementation mismatches found, blockers/open questions, recommended next steps, and files/modules in focus. Keep it current; do not turn it into a historical dump.
+In progress notes, capture recent completed work, current state, evidence or documentation gaps, blockers, and next actions.
 
 ## Code Comments and XML Docs
 

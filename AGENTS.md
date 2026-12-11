@@ -78,8 +78,6 @@ Use the matching skill entry point:
 - `.agents/skills/refactor-planning/SKILL.md` — evaluate and plan a refactor before editing.
 - `.agents/skills/ui-review/SKILL.md` — review user-facing behavior, layout, accessibility, and MVVM boundaries.
 
-For AegisSync handoffs, consult `docs/PROJECT-GUIDE.md` for current setup and update `.agents/context/HANDOFF.md`.
-
 If the relevant skill file does not exist, follow the repository docs and the user's request directly.
 
 ## Guardrails
@@ -90,7 +88,7 @@ If the relevant skill file does not exist, follow the repository docs and the us
 - Prefer simple, small classes with one clear reason to change.
 - Keep responsibilities explicit; do not let convenience blur layer boundaries.
 - Add abstractions only when they clarify ownership, isolate dependencies, or remove real duplication.
-- Prefer composition over inheritance.
+- Follow the [composition and inheritance guideline](.agents/standards/coding-standards.md#composition-and-inheritance).
 - Keep comments selective and useful; explain non-obvious intent, framework pitfalls, safety invariants, and boundaries.
 - Prefer inspectable artifacts: JSON, JSON Lines, Markdown, and HTML.
 - Use streaming file operations. Never load large file contents into memory.
@@ -179,16 +177,9 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
 
 ## Implementation Plans
 
-Persistent implementation plans live under `.agents/implementation-plans/`.
-
-Before continuing staged implementation work, inspect `.agents/implementation-plans/active/`.
-
-Use the `plan-runner` skill to execute active plans stage by stage.
-
-Do not run multiple active plans without user approval.
-
-Resolve open questions using recorded decisions and current evidence. Ask the user for any remaining material
-decisions together before implementing the plan, following the plan-runner skill.
+Follow [AegisSync’s plan locations](.agents/skills/plan-runner/references/project-guidance.md#plan-location-and-moves)
+when working with persistent plans. Use the [plan-runner skill](.agents/skills/plan-runner/SKILL.md) to select, execute,
+and verify staged work, including its decision preflight.
 
 ## Service and job safety checklist
 

@@ -62,6 +62,10 @@
     <File Path=".agents/skills/handoff-generation/SKILL.md" />
   </Folder>
 
+  <Folder Name="/Project Guidance/.agents/skills/handoff-generation/references/">
+    <File Path=".agents/skills/handoff-generation/references/project-guidance.md" />
+  </Folder>
+
   <Folder Name="/Project Guidance/.agents/skills/implementation-plan/">
     <File Path=".agents/skills/implementation-plan/SKILL.md" />
   </Folder>

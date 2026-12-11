@@ -2,9 +2,7 @@
 
 ## Applicability
 
-Apply this file only when the current repository is AegisSync, such as when `AegisSync.slnx`, `docs/AegisSync-Design.md`, or AegisSync-specific AGENTS guidance is present.
-
-If the repository is not AegisSync, ignore this file and use the generic implementation-plan workflow.
+Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
 ## Plan Location And Template
 
@@ -21,7 +19,6 @@ Use:
 
 For AegisSync plans, include relevant docs and standards explicitly in the plan:
 
-- `AGENTS.md`
 - `README.md`
 - `docs/PROJECT-GUIDE.md`
 - relevant `docs/AegisSync-*.md` files

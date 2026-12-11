@@ -2,15 +2,12 @@
 
 ## Applicability
 
-Apply this file only when the current repository is AegisSync, such as when `AegisSync.slnx`, `docs/AegisSync-UIBehaviour.md`, or AegisSync-specific AGENTS guidance is present.
-
-If the repository is not AegisSync, ignore this file and use the generic ui-review workflow.
+Apply this companion when the repository has `AegisSync.slnx` at its root or contains `docs/AegisSync-Design.md`.
 
 ## Read Routing
 
 For AegisSync UI review, consider:
 
-- `AGENTS.md`
 - `README.md`
 - `docs/PROJECT-GUIDE.md`
 - `docs/AegisSync-UIBehaviour.md`
