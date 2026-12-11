@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <AssemblyName>AegisSync.Service.Endpoint</AssemblyName>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
   </PropertyGroup>
@@ -9,13 +9,15 @@
   <!--
     Visual Studio full-stack launch convenience only.
     This project links the shared AegisSync.Service host sources so the .slnLaunch profile can start
-    a second service process with the endpoint launch profile while the main service project runs
-    the master profile. It is not a separate production endpoint architecture.
+    a local endpoint-pair host while the main service project runs the orchestrator profile. It is
+    not a separate production endpoint architecture.
   -->
   <ItemGroup>
     <Compile Include="..\AegisSync.Service\GlobalUsings.cs" Link="GlobalUsings.cs" />
     <Compile Include="..\AegisSync.Service\Program.cs" Link="Program.cs" />
+    <Compile Include="..\AegisSync.Service\Configuration\*.cs" Link="Configuration\%(Filename)%(Extension)" />
     <Compile Include="..\AegisSync.Service\Http\*.cs" Link="Http\%(Filename)%(Extension)" />
+    <Compile Include="..\AegisSync.Service\Logging\*.cs" Link="Logging\%(Filename)%(Extension)" />
     <Compile Include="..\AegisSync.Service\Roles\*.cs" Link="Roles\%(Filename)%(Extension)" />
   </ItemGroup>
 
@@ -25,7 +27,6 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Hosting" Version="11.0.0-preview.4.26230.115" />
-    <PackageReference Include="System.CommandLine" Version="3.0.0-preview.4.26230.115" />
+    <PackageReference Include="System.CommandLine" Version="3.0.1" />
   </ItemGroup>
 </Project>

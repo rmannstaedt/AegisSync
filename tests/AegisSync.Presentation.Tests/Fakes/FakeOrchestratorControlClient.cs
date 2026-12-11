@@ -1,0 +1,658 @@
+using System.Net;
+
+namespace AegisSync.Presentation.Tests;
+
+public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
+{
+    public OrchestratorHealth Health { get; set; } = new(
+        Status: "ok",
+        Role: "orchestrator",
+        Version: "0.91 beta",
+        TopologyRole: "orchestrator",
+        OrchestratorId: "orchestrator",
+        EndpointId: "endpoint",
+        KeyId: "default",
+        EndpointJobRoots: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["firebird"] = @"C:\Tmp\AegisSync\FirebirdEndpointJobs",
+            ["aegis"] = @"C:\Tmp\AegisSync\AegisEndpointJobs"
+        });
+    public bool ThrowOnHealth { get; set; }
+
+    public List<JobSummaryDto> Jobs { get; } = [];
+    public List<JobGroupSummaryDto> JobGroups { get; } = [];
+    public List<(string GroupId, bool IncludeExecutionProgress)> JobGroupRequests { get; } = [];
+    public Dictionary<string, JobStatusDto> JobStatuses { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, JobRunDefinitionDto> JobDefinitions { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, JobReviewPlansDto> ReviewPlans { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, List<ActionEventDto>> EventsByRun { get; } = new(StringComparer.Ordinal);
+    public bool ThrowOnAnyEventRequest { get; set; }
+    public HashSet<string> EventRunsThatThrow { get; } = new(StringComparer.Ordinal);
+    public List<(string RunId, int Since)> EventRequests { get; } = [];
+    public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, TaskCompletionSource> JobStatusDelayGates { get; } = new(StringComparer.Ordinal);
+    public Dictionary<string, TaskCompletionSource> JobStatusRequestedSignals { get; } = new(StringComparer.Ordinal);
+    public List<string> CancelledJobStatusRequests { get; } = [];
+
+    public List<SubmitDto> Submissions { get; } = [];
+    public List<SubmitGroupDto> GroupSubmissions { get; } = [];
+    public List<string> CancelCalls { get; } = [];
+    public List<string> PauseCalls { get; } = [];
+    public List<string> ResumeCalls { get; } = [];
+    public List<string> CancelGroupCalls { get; } = [];
+    public List<string> PauseGroupCalls { get; } = [];
+    public List<string> ResumeGroupCalls { get; } = [];
+    public RuntimeConfigurationDto Configuration { get; set; } = new();
+    public int GetConfigurationCalls { get; private set; }
+    public List<RuntimeConfigurationDto> UpdateConfigurationCalls { get; } = [];
+    public int PreviewClearAllDataCalls { get; private set; }
+    public int ClearAllDataCalls { get; private set; }
+    public List<IReadOnlyList<string>> PreviewClearAllDataTargetKindCalls { get; } = [];
+    public List<IReadOnlyList<string>> ClearAllDataTargetKindCalls { get; } = [];
+    public ClearAllDataPreviewDto ClearAllDataPreview { get; set; } = new(
+    [
+        new ClearDataPathPreviewDto(
+            "Jobs",
+            @"C:\jobs",
+            "JobsRoot",
+            "OwnedRootContents",
+            "WouldDelete",
+            WasPresent: true,
+            [new ClearDataPreviewEntryDto(@"C:\jobs\run-1", "Directory")])
+    ]);
+    public ClearAllDataResultDto? ClearAllDataResult { get; set; }
+    public TaskCompletionSource? ListJobsDelayGate { get; set; }
+    public TaskCompletionSource? ListJobsRequestedSignal { get; set; }
+
+    public Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default)
+    {
+        if (ThrowOnHealth) throw new HttpRequestException("unreachable");
+        return Task.FromResult(Health);
+    }
+
+    public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default)
+    {
+        ListJobsRequestedSignal?.TrySetResult();
+        if (ListJobsDelayGate is not null)
+            await ListJobsDelayGate.Task.WaitAsync(cancellationToken);
+
+        return Jobs.ToList();
+    }
+
+    public async Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        if (JobStatusRequestedSignals.TryGetValue(runId, out var requested))
+            requested.TrySetResult();
+        if (JobStatusDelayGates.TryGetValue(runId, out var gate))
+        {
+            try
+            {
+                await gate.Task.WaitAsync(cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                CancelledJobStatusRequests.Add(runId);
+                throw;
+            }
+        }
+
+        return JobStatuses.TryGetValue(runId, out var s) ? s : null;
+    }
+
+    public Task<JobRunDefinitionDto?> GetJobDefinitionAsync(string runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(JobDefinitions.TryGetValue(runId, out var definition) ? definition : null);
+
+    public Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<JobGroupSummaryDto>>(JobGroups.ToList());
+
+    public Task<JobGroupSummaryDto?> GetJobGroupAsync(
+        string groupId,
+        CancellationToken cancellationToken = default,
+        bool includeExecutionProgress = false)
+    {
+        JobGroupRequests.Add((groupId, includeExecutionProgress));
+        return Task.FromResult(JobGroups.FirstOrDefault(g => string.Equals(g.GroupId, groupId, StringComparison.Ordinal)));
+    }
+
+    public Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(ReviewPlans.TryGetValue(runId, out var plans) ? plans : null);
+
+    public Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
+        string runId, int since = 0, CancellationToken cancellationToken = default)
+    {
+        EventRequests.Add((runId, since));
+        if (ThrowOnAnyEventRequest || EventRunsThatThrow.Contains(runId))
+            throw new HttpRequestException(
+                "Response status code does not indicate success: 404 (Not Found).",
+                null,
+                HttpStatusCode.NotFound);
+
+        if (!EventsByRun.TryGetValue(runId, out var list))
+            return Task.FromResult<IReadOnlyList<ActionEventDto>>([]);
+        return Task.FromResult<IReadOnlyList<ActionEventDto>>(list.Skip(since).ToList());
+    }
+
+    public Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult(ReportsByRun.TryGetValue(runId, out var r) ? r : null);
+
+    public Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
+    {
+        Submissions.Add(request);
+        var runId = Guid.NewGuid().ToString("N");
+        return Task.FromResult(new SubmitResultDto(runId, $"submit/{runId}.submit.json"));
+    }
+
+    public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
+    {
+        GroupSubmissions.Add(request);
+        var groupId = $"group-{Guid.NewGuid():N}";
+        var children = request.Plans.Select(_ =>
+        {
+            var runId = Guid.NewGuid().ToString("N");
+            return new SubmitResultDto(runId, $"submit/{runId}.submit.json");
+        }).ToArray();
+        return Task.FromResult(new SubmitGroupResultDto(groupId, $"groups/{groupId}", children));
+    }
+
+    public Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        CancelCalls.Add(runId);
+        return Task.FromResult(new JobControlResult(runId, "cancelling", false, true));
+    }
+
+    public Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        PauseCalls.Add(runId);
+        return Task.FromResult(new JobControlResult(runId, "paused", true, false));
+    }
+
+    public Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        ResumeCalls.Add(runId);
+        return Task.FromResult(new JobControlResult(runId, "resumed", false, false));
+    }
+
+    public Task<JobControlResult> CancelGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        CancelGroupCalls.Add(groupId);
+        return Task.FromResult(new JobControlResult(groupId, "group-cancel-requested", false, true));
+    }
+
+    public Task<JobControlResult> PauseGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        PauseGroupCalls.Add(groupId);
+        return Task.FromResult(new JobControlResult(groupId, "group-paused", true, false));
+    }
+
+    public Task<JobControlResult> ResumeGroupAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        ResumeGroupCalls.Add(groupId);
+        return Task.FromResult(new JobControlResult(groupId, "group-resumed", false, false));
+    }
+
+    public Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default)
+    {
+        GetConfigurationCalls++;
+        return Task.FromResult(Configuration);
+    }
+
+    public Task<RuntimeConfigurationDto> UpdateConfigurationAsync(
+        RuntimeConfigurationDto configuration,
+        CancellationToken cancellationToken = default)
+    {
+        UpdateConfigurationCalls.Add(configuration);
+        Configuration = configuration.Validate();
+        Health = Health with { Configuration = Configuration };
+        return Task.FromResult(Configuration);
+    }
+
+    public Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default)
+    {
+        PreviewClearAllDataCalls++;
+        return Task.FromResult(ClearAllDataPreview);
+    }
+
+    public Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default)
+    {
+        PreviewClearAllDataCalls++;
+        PreviewClearAllDataTargetKindCalls.Add(targetKinds.ToArray());
+        return Task.FromResult(FilterPreview(targetKinds));
+    }
+
+    public Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
+    {
+        ClearAllDataCalls++;
+        Jobs.Clear();
+        JobGroups.Clear();
+        JobStatuses.Clear();
+        JobDefinitions.Clear();
+        ReviewPlans.Clear();
+        EventsByRun.Clear();
+        ReportsByRun.Clear();
+        Profiles.Clear();
+        ProfilesByName.Clear();
+        WizardTasks.Clear();
+        PlansByPath.Clear();
+        return Task.FromResult(ClearAllDataResult ?? new ClearAllDataResultDto(
+        [
+            new ClearDataPathResultDto("Jobs", @"C:\jobs", WasPresent: true, DeletedEntries: 1)
+        ]));
+    }
+
+    public Task<ClearAllDataResultDto> ClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default)
+    {
+        ClearAllDataCalls++;
+        ClearAllDataTargetKindCalls.Add(targetKinds.ToArray());
+        return Task.FromResult(ClearAllDataResult ?? new ClearAllDataResultDto(
+            FilterPreview(targetKinds).Paths
+                .Select(p => new ClearDataPathResultDto(p.Name, p.Path, p.WasPresent, p.Entries.Count))
+                .ToArray()));
+    }
+
+    private ClearAllDataPreviewDto FilterPreview(IReadOnlyList<string> targetKinds)
+    {
+        var selected = targetKinds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (selected.Count == 0)
+            return ClearAllDataPreview;
+
+        return new ClearAllDataPreviewDto(
+            ClearAllDataPreview.Paths
+                .Where(p => selected.Contains(p.Kind))
+                .ToArray());
+    }
+
+    // ── Phase 8.1 ────────────────────────────────────────────────────────────
+
+    public List<PlanRequestDto> PlanCalls { get; } = [];
+    public Func<PlanRequestDto, PlanResultDto>? PlanResultFactory { get; set; }
+    public Dictionary<string, PlanResultDto> PlansByPath { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<PreflightRequestDto> PreflightCalls { get; } = [];
+    public Func<PreflightRequestDto, PreflightResultDto>? PreflightResultFactory { get; set; }
+    public List<RunPreparationRequestDto> RunPreparationCalls { get; } = [];
+    public Func<RunPreparationRequestDto, RunPreparationResultDto>? RunPreparationResultFactory { get; set; }
+    public List<DestinationSpaceCheckRequestDto> DestinationSpaceCheckCalls { get; } = [];
+    public Func<DestinationSpaceCheckRequestDto, PreflightResultDto>? DestinationSpaceCheckResultFactory { get; set; }
+    public List<DeepVerificationRequestDto> DeepVerificationCalls { get; } = [];
+    public Func<DeepVerificationRequestDto, DeepVerificationResultDto>? DeepVerificationResultFactory { get; set; }
+    public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
+    public List<WizardTaskDto> WizardTasks { get; } = [];
+    public List<string> WizardTaskCancelCalls { get; } = [];
+    public Func<RunPreparationRequestDto, Task<WizardTaskDto>>? StartRunPreparationTaskFactory { get; set; }
+    public TaskCompletionSource? RunPreparationTaskStartedSignal { get; set; }
+    public bool CancelWizardTaskLeavesTaskCancelling { get; set; }
+    public int ClearWizardTaskCalls { get; private set; }
+    public int ClearCompletedWizardTaskCalls { get; private set; }
+    public TaskCompletionSource? ClearWizardTasksDelayGate { get; set; }
+    public TaskCompletionSource? ClearWizardTasksRequestedSignal { get; set; }
+    public TaskCompletionSource? ClearCompletedWizardTasksDelayGate { get; set; }
+    public Func<string, CancellationToken, Task<WizardTaskDto?>>? GetWizardTaskFactory { get; set; }
+    public TaskCompletionSource? ClearCompletedWizardTasksRequestedSignal { get; set; }
+
+    public List<ProfileSummaryDto> Profiles { get; } = [];
+    public Dictionary<string, ProfileDto> ProfilesByName { get; } = new(StringComparer.Ordinal);
+    public List<SaveProfileRequestDto> SaveProfileCalls { get; } = [];
+    public List<string> DeleteProfileCalls { get; } = [];
+    public TaskCompletionSource? ListProfilesDelayGate { get; set; }
+    public TaskCompletionSource? ListProfilesRequestedSignal { get; set; }
+    public TaskCompletionSource? GetProfileDelayGate { get; set; }
+    public TaskCompletionSource? GetProfileRequestedSignal { get; set; }
+
+    public Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        PlanCalls.Add(request);
+        var defaultResult = new PlanResultDto(
+            PlanPath: $"scratch/{Guid.NewGuid():N}.plan.json",
+            LeftRoot: "L", RightRoot: "R",
+            SyncMode: request.SyncMode, CompareMode: request.CompareMode,
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 0, Actions: []);
+        var result = PlanResultFactory?.Invoke(request) ?? defaultResult;
+        PlansByPath[result.PlanPath] = result;
+        return Task.FromResult(result);
+    }
+
+    public Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
+    {
+        PreflightCalls.Add(request);
+        return Task.FromResult(PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
+    }
+
+    public Task<RunPreparationResultDto> PrepareRunAsync(
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        RunPreparationCalls.Add(request);
+        if (RunPreparationResultFactory is not null)
+            return Task.FromResult(RunPreparationResultFactory(request));
+
+        var issues = new List<PreflightIssueDto>();
+        var plans = new List<PlanResultDto>();
+        var pairResults = new List<RunPreparationPairResultDto>();
+        foreach (var pair in request.FolderPairs.Where(p => p.IsEnabled))
+        {
+            var preflightRequest = new PreflightRequestDto(
+                ProfilePath: request.JobDefinitionName,
+                PlanPath: null,
+                FolderPairId: pair.Id);
+            PreflightCalls.Add(preflightRequest);
+            issues.AddRange((PreflightResultFactory?.Invoke(preflightRequest) ?? new PreflightResultDto([])).Issues);
+        }
+
+        if (!issues.Any(issue => string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase)))
+        {
+            foreach (var pair in request.FolderPairs.Where(p => p.IsEnabled))
+            {
+                var planRequest = new PlanRequestDto(
+                    $"{pair.Id}.left.manifest.jsonl",
+                    $"{pair.Id}.right.manifest.jsonl",
+                    pair.SyncMode,
+                    pair.CompareMode);
+                PlanCalls.Add(planRequest);
+                var plan = PlanResultFactory?.Invoke(planRequest) ?? new PlanResultDto(
+                    $"scratch/{Guid.NewGuid():N}.plan.json",
+                    pair.LeftPath,
+                    pair.RightPath,
+                    pair.SyncMode,
+                    pair.CompareMode,
+                    TotalActions: 0,
+                    CopyNew: 0,
+                    CopyOverwrite: 0,
+                    Verify: 0,
+                    Report: 0,
+                    TotalCopyBytes: 0,
+                    Actions: []);
+                PlansByPath[plan.PlanPath] = plan;
+                plans.Add(plan);
+                pairResults.Add(new RunPreparationPairResultDto(
+                    pair.Id,
+                    pair.DisplayName,
+                    pair.LeftPath,
+                    pair.RightPath,
+                    "Planned",
+                    plan));
+            }
+        }
+
+        var snapshot = new RunPreparationSnapshotDto(
+            RunId: $"prep-{Guid.NewGuid():N}",
+            Status: issues.Any(issue => string.Equals(issue.Severity, "Error", StringComparison.OrdinalIgnoreCase))
+                ? "PreflightBlocked"
+                : "Succeeded",
+            TotalPairs: request.FolderPairs.Count(pair => pair.IsEnabled),
+            PlansPrepared: plans.Count,
+            FilesHashed: 0,
+            BytesHashed: plans.Sum(plan => plan.TotalCopyBytes),
+            Endpoints:
+            [
+                new RunPreparationEndpointSnapshotDto(
+                    "firebird",
+                    "Left",
+                    "Succeeded",
+                    request.FolderPairs.Count(pair => pair.IsEnabled),
+                    request.FolderPairs.Count(pair => pair.IsEnabled),
+                    0,
+                    0,
+                    0),
+                new RunPreparationEndpointSnapshotDto(
+                    "aegis",
+                    "Right",
+                    "Succeeded",
+                    request.FolderPairs.Count(pair => pair.IsEnabled),
+                    request.FolderPairs.Count(pair => pair.IsEnabled),
+                    0,
+                    0,
+                    0)
+            ]);
+
+        return Task.FromResult(new RunPreparationResultDto(
+            plans,
+            new PreflightResultDto(issues),
+            snapshot,
+            pairResults));
+    }
+
+    public Task<PreflightResultDto> CheckDestinationSpaceAsync(
+        DestinationSpaceCheckRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        DestinationSpaceCheckCalls.Add(request);
+        return Task.FromResult(DestinationSpaceCheckResultFactory?.Invoke(request) ?? new PreflightResultDto([]));
+    }
+
+    public Task<PlanResultDto> SavePlanApprovalsAsync(
+        PlanApprovalRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        PlanApprovalCalls.Add(request);
+        if (PlansByPath.TryGetValue(request.PlanPath, out var original))
+        {
+            var approvals = request.Actions.ToDictionary(a => a.ActionId, a => a.Approval, StringComparer.Ordinal);
+            var updated = original with
+            {
+                Actions = original.Actions
+                    .Select(action => approvals.TryGetValue(action.ActionId, out var approval)
+                        ? action with { Approval = approval }
+                        : action)
+                    .ToArray()
+            };
+            PlansByPath[request.PlanPath] = updated;
+            return Task.FromResult(updated);
+        }
+
+        var actions = request.Actions.Select(a => new PlanActionDto(
+            a.ActionId,
+            a.ActionId + ".bin",
+            "CopyNew",
+            "MissingRight",
+            1,
+            a.Approval)).ToArray();
+        return Task.FromResult(new PlanResultDto(
+            request.PlanPath,
+            "L",
+            "R",
+            "OneWayLeftToRight",
+            "Checksum",
+            actions.Length,
+            actions.Length,
+            0,
+            0,
+            0,
+            actions.Length,
+            actions));
+    }
+
+    public Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        PlanCalls.Add(request);
+        var result = PlanResultFactory?.Invoke(request) ?? new PlanResultDto(
+            PlanPath: $"scratch/{Guid.NewGuid():N}.plan.json",
+            LeftRoot: "L", RightRoot: "R",
+            SyncMode: request.SyncMode, CompareMode: request.CompareMode,
+            TotalActions: 0, CopyNew: 0, CopyOverwrite: 0, Verify: 0, Report: 0,
+            TotalCopyBytes: 0, Actions: []);
+        PlansByPath[result.PlanPath] = result;
+        var task = CompletedTask("Plan", planResult: result);
+        WizardTasks.Insert(0, task);
+        return Task.FromResult(task);
+    }
+
+    public Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
+    {
+        PreflightCalls.Add(request);
+        var result = PreflightResultFactory?.Invoke(request) ?? new PreflightResultDto([]);
+        var task = CompletedTask("Preflight", preflightResult: result);
+        WizardTasks.Insert(0, task);
+        return Task.FromResult(task);
+    }
+
+    public async Task<WizardTaskDto> StartRunPreparationTaskAsync(
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        if (StartRunPreparationTaskFactory is not null)
+        {
+            RunPreparationCalls.Add(request);
+            var startedTask = await StartRunPreparationTaskFactory(request);
+            WizardTasks.Insert(0, startedTask);
+            RunPreparationTaskStartedSignal?.TrySetResult();
+            return startedTask;
+        }
+
+        var result = await PrepareRunAsync(request, cancellationToken);
+        var task = CompletedTask("RunPreparation", runPreparationResult: result) with
+        {
+            PreflightResult = result.Preflight,
+            PreparationSnapshot = result.Snapshot
+        };
+        WizardTasks.Insert(0, task);
+        return task;
+    }
+
+    public Task<WizardTaskDto> StartDeepVerificationTaskAsync(
+        DeepVerificationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        DeepVerificationCalls.Add(request);
+        var result = DeepVerificationResultFactory?.Invoke(request) ?? new DeepVerificationResultDto(
+            RunId: $"wiz-{Guid.NewGuid():N}",
+            OutputFolder: @"C:\verify",
+            MarkdownReportPath: @"C:\verify\deep-verification.md",
+            JsonReportPath: @"C:\verify\deep-verification.json",
+            PairCount: 1,
+            TotalEntries: 0,
+            Matched: 0,
+            Mismatched: 0,
+            OnlyInLeft: 0,
+            OnlyInRight: 0,
+            Unstable: 0,
+            Errors: 0,
+            Problems: 0);
+        var task = CompletedTask("DeepVerification", deepVerificationResult: result) with
+        {
+            JobDefinitionName = request.ProfileName
+        };
+        WizardTasks.Insert(0, task);
+        return Task.FromResult(task);
+    }
+
+    public Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
+        GetWizardTaskFactory is not null
+            ? GetWizardTaskFactory(taskId, cancellationToken)
+            : Task.FromResult(WizardTasks.FirstOrDefault(t => t.TaskId == taskId));
+
+    public Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<WizardTaskDto>>(WizardTasks.ToList());
+
+    public Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        WizardTaskCancelCalls.Add(taskId);
+        var existing = WizardTasks.FirstOrDefault(t => t.TaskId == taskId);
+        var existingIsActive = existing?.Status is "Queued" or "Running" or "Cancelling";
+        var status = CancelWizardTaskLeavesTaskCancelling && existingIsActive
+            ? "Cancelling"
+            : "Cancelled";
+        var cancelled = (existing ?? new WizardTaskDto(
+            taskId, "Unknown", "Cancelled", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow,
+            new WizardTaskProgressDto("Cancelled.", 0, 0, 0, null),
+            null, null, null, null)) with
+        {
+            Status = status,
+            CompletedAt = status == "Cancelled" ? DateTimeOffset.UtcNow : null,
+            Progress = (existing?.Progress ?? new WizardTaskProgressDto(null, 0, 0, 0, null)) with
+            {
+                Stage = status == "Cancelled" ? "Cancelled." : "Cancelling..."
+            }
+        };
+        WizardTasks.RemoveAll(t => t.TaskId == taskId);
+        WizardTasks.Insert(0, cancelled);
+        return Task.FromResult(cancelled);
+    }
+
+    public async Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        ClearCompletedWizardTasksRequestedSignal?.TrySetResult();
+        if (ClearCompletedWizardTasksDelayGate is not null)
+            await ClearCompletedWizardTasksDelayGate.Task.WaitAsync(cancellationToken);
+
+        ClearCompletedWizardTaskCalls++;
+        var deleted = WizardTasks.RemoveAll(t => t.Status is "Succeeded" or "Failed" or "Cancelled");
+        return deleted;
+    }
+
+    public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        ClearWizardTasksRequestedSignal?.TrySetResult();
+        if (ClearWizardTasksDelayGate is not null)
+            await ClearWizardTasksDelayGate.Task.WaitAsync(cancellationToken);
+
+        ClearWizardTaskCalls++;
+        var deleted = WizardTasks.Count;
+        WizardTasks.Clear();
+        return deleted;
+    }
+
+    private static WizardTaskDto CompletedTask(
+        string kind,
+        PlanResultDto? planResult = null,
+        PreflightResultDto? preflightResult = null,
+        DeepVerificationResultDto? deepVerificationResult = null,
+        RunPreparationResultDto? runPreparationResult = null) =>
+        new(
+            TaskId: $"wiz-{Guid.NewGuid():N}",
+            Kind: kind,
+            Status: "Succeeded",
+            CreatedAt: DateTimeOffset.UtcNow,
+            StartedAt: DateTimeOffset.UtcNow,
+            CompletedAt: DateTimeOffset.UtcNow,
+            Progress: new WizardTaskProgressDto($"{kind} complete.", 0, 0, 0, null),
+            PlanResult: planResult,
+            PreflightResult: preflightResult,
+            ErrorMessage: null,
+            DeepVerificationResult: deepVerificationResult,
+            RunPreparationResult: runPreparationResult,
+            PreparationSnapshot: runPreparationResult?.Snapshot);
+
+    public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        ListProfilesRequestedSignal?.TrySetResult();
+        if (ListProfilesDelayGate is not null)
+            await ListProfilesDelayGate.Task.WaitAsync(cancellationToken);
+
+        return Profiles.ToList();
+    }
+
+    public async Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        GetProfileRequestedSignal?.TrySetResult();
+        if (GetProfileDelayGate is not null)
+            await GetProfileDelayGate.Task.WaitAsync(cancellationToken);
+
+        return ProfilesByName.TryGetValue(name, out var p) ? p : null;
+    }
+
+    public Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
+    {
+        SaveProfileCalls.Add(request);
+        ProfilesByName[request.Name] = request.Profile;
+        Profiles.RemoveAll(p => string.Equals(p.Name, request.Name, StringComparison.Ordinal));
+        Profiles.Add(new ProfileSummaryDto(
+            request.Name,
+            $@"C:\profiles\{request.Name}.profile.json",
+            request.Profile.Id,
+            request.Profile.Name,
+            request.Profile.FolderPairs.Count));
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        DeleteProfileCalls.Add(name);
+        ProfilesByName.Remove(name);
+        Profiles.RemoveAll(p => string.Equals(p.Name, name, StringComparison.Ordinal));
+        return Task.CompletedTask;
+    }
+}

@@ -5,4 +5,5 @@ public sealed record ScanRequest(
     string OutputPath,
     string FolderPairId = "",
     string RunId = "",
-    bool ComputeHash = false);
+    bool ComputeHash = false,
+    IReadOnlyList<string>? HashRelativePaths = null);

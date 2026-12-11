@@ -6,7 +6,8 @@ public interface IJobStore
         SyncPlan plan,
         string? profileId = null,
         string? displayName = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? folderPairId = null);
 
     Task<JobHandle> LoadJobAsync(
         string runId,
@@ -14,14 +15,25 @@ public interface IJobStore
 
     Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default);
 
-    // Phase 7/8: only jobs whose Status is not terminal. Used by master-host startup recovery.
+    // Only jobs whose Status is not terminal. Used by orchestrator startup recovery.
     Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
 
-    // Phase 7/8: persist a lifecycle transition. Updates
-    // LastUpdatedAt as a side effect.
+    // Persist a lifecycle transition. Updates LastUpdatedAt as a side effect.
     Task UpdateStatusAsync(
         JobHandle job,
         JobStatus status,
+        CancellationToken cancellationToken = default);
+
+    Task UpdateStatusAsync(
+        JobHandle job,
+        JobStatus status,
+        JobActionFailureSummary failureSummary,
+        CancellationToken cancellationToken = default) =>
+        UpdateStatusAsync(job, status, cancellationToken);
+
+    Task UpdateExecutionDispatchProofAsync(
+        JobHandle job,
+        JobExecutionDispatchProof proof,
         CancellationToken cancellationToken = default);
 
     Task WriteCurrentStateAsync(
@@ -45,4 +57,23 @@ public sealed class JobHandle
     public required IActionEventLog EventLog { get; init; }
 }
 
-public sealed record JobSummary(string RunId, DateTimeOffset CreatedAt, string JobFolder, JobStatus Status);
+public sealed record JobSummary(
+    string RunId,
+    DateTimeOffset CreatedAt,
+    string JobFolder,
+    JobStatus Status,
+    DateTimeOffset? LastUpdatedAt = null,
+    string? DisplayName = null,
+    string? JobDefinitionName = null,
+    int FailedActions = 0,
+    int VerificationFailedActions = 0);
+
+public sealed record JobActionFailureSummary(
+    int FailedActions,
+    int VerificationFailedActions)
+{
+    public static JobActionFailureSummary None { get; } = new(0, 0);
+
+    public static JobActionFailureSummary From(RunReportSummary summary) =>
+        new(summary.Failed, summary.VerificationFailed);
+}

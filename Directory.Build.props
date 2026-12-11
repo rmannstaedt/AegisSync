@@ -3,17 +3,21 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
-    <Version>0.7.0-beta</Version>
-    <AssemblyVersion>0.7.0.0</AssemblyVersion>
-    <FileVersion>0.7.0.0</FileVersion>
-    <InformationalVersion>0.7 beta</InformationalVersion>
+    <Version>0.91.0-beta</Version>
+    <AssemblyVersion>0.91.0.0</AssemblyVersion>
+    <FileVersion>0.91.0.0</FileVersion>
+    <InformationalVersion>0.91 beta</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Authors>Ruben Mannstaedt</Authors>
     <Company>visualtech.dk</Company>
     <Product>AegisSync</Product>
     <Copyright>(C) 2026 Ruben Mannstaedt</Copyright>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
   </PropertyGroup>
   <ItemGroup>
+    <None Include="$(MSBuildThisFileDirectory)LICENSE" Link="LICENSE"
+          CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"
+          Pack="true" PackagePath="" />
     <AssemblyMetadata Include="Author" Value="Ruben Mannstaedt" />
     <AssemblyMetadata Include="CompanyWebsite" Value="visualtech.dk" />
   </ItemGroup>

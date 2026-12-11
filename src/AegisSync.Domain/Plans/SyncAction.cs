@@ -22,6 +22,8 @@ public sealed record SyncAction
     // Destination snapshot captured at plan time for overwrite precondition checks.
     public long? ExpectedDestinationSizeBytes { get; init; }
     public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
+    public string? ExpectedDestinationChecksum { get; init; }
+    public string? ExpectedDestinationChecksumAlgorithm { get; init; }
 
     // Optional review-facing explanation for safety classifications that need more
     // context than the compact Reason enum can carry.

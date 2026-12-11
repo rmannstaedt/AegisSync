@@ -1,56 +1,48 @@
 namespace AegisSync.Application;
 
-// Conventions for the endpoint jobs folder protocol. All paths are computed; no I/O.
+// Conventions for the endpoint-work folder protocol. All paths are computed; no I/O.
 public static class EndpointJobLayout
 {
     public const string IncomingDir = "incoming";
     public const string WorkingDir = "working";
     public const string CompletedDir = "completed";
     public const string FailedDir = "failed";
-    // Phase 7: terminal endpoint state for unsafe restart residue (SR-STAGE-008).
-    public const string AbandonedDir = "abandoned";
 
     public static string Incoming(string jobsRoot) => Path.Combine(jobsRoot, IncomingDir);
     public static string Working(string jobsRoot) => Path.Combine(jobsRoot, WorkingDir);
-    public static string Completed(string jobsRoot, string runId, string actionId) =>
-        Path.Combine(jobsRoot, CompletedDir, EnsureSafeSegment(runId), EnsureSafeSegment(actionId));
-    public static string Failed(string jobsRoot, string runId, string actionId) =>
-        Path.Combine(jobsRoot, FailedDir, EnsureSafeSegment(runId), EnsureSafeSegment(actionId));
-    public static string Abandoned(string jobsRoot, string runId, string actionId) =>
-        Path.Combine(jobsRoot, AbandonedDir, EnsureSafeSegment(runId), EnsureSafeSegment(actionId));
 
-    public static string MarkerFileName(string runId, string actionId) =>
-        $"{EnsureSafeSegment(runId)}.{EnsureSafeSegment(actionId)}.ready.json";
+    public static string EndpointWorkRequestFileName(string operationId) =>
+        $"{EnsureSafeSegment(operationId)}.endpoint-work.json";
 
-    // Phase 7: per-claim endpoint event log. Lives next to the marker; moves with it.
-    public static string ClaimEventLogFileName(string runId, string actionId) =>
-        $"{EnsureSafeSegment(runId)}.{EnsureSafeSegment(actionId)}.endpoint-events.jsonl";
+    public static string EndpointWorkRequestTempFileName(string operationId) =>
+        EndpointWorkRequestFileName(operationId) + ".tmp";
 
-    // Parses (runId, actionId) out of either filename form, returning null on mismatch.
-    public static (string RunId, string ActionId)? TryParseClaimIds(string fileName)
-    {
-        string? stem = null;
-        if (fileName.EndsWith(".ready.json", StringComparison.Ordinal))
-            stem = fileName[..^".ready.json".Length];
-        else if (fileName.EndsWith(".endpoint-events.jsonl", StringComparison.Ordinal))
-            stem = fileName[..^".endpoint-events.jsonl".Length];
-        if (stem is null) return null;
-        var dot = stem.LastIndexOf('.');
-        if (dot <= 0 || dot >= stem.Length - 1) return null;
-        return (stem[..dot], stem[(dot + 1)..]);
-    }
+    public static string EndpointWorkProgressFileName(string operationId) =>
+        $"{EnsureSafeSegment(operationId)}.endpoint-progress.json";
 
-    public static string CompletedResultPath(string jobsRoot, string runId, string actionId) =>
-        Path.Combine(Completed(jobsRoot, runId, actionId), "result.json");
+    public static string EndpointWorkActivityFileName(string operationId) =>
+        $"{EnsureSafeSegment(operationId)}.endpoint-activity.jsonl";
 
-    public static string FailedFailurePath(string jobsRoot, string runId, string actionId) =>
-        Path.Combine(Failed(jobsRoot, runId, actionId), "failure.json");
+    public static string EndpointWorkItemStateFileName(string operationId, string actionId) =>
+        $"{EnsureSafeSegment(operationId)}.{EnsureSafeSegment(actionId)}.endpoint-item-state.json";
 
-    public static string FailedPayloadPath(string jobsRoot, string runId, string actionId) =>
-        Path.Combine(Failed(jobsRoot, runId, actionId), "payload.aegissync-failed");
+    public static string EndpointSourceProofFileName(string operationId, string actionId) =>
+        $"{EnsureSafeSegment(operationId)}.{EnsureSafeSegment(actionId)}.endpoint-source-proof.json";
 
-    public static string AbandonedRecordPath(string jobsRoot, string runId, string actionId) =>
-        Path.Combine(Abandoned(jobsRoot, runId, actionId), "abandoned.json");
+    public static string EndpointWorkItemStatePath(string jobsRoot, string operationId, string actionId) =>
+        Path.Combine(Working(jobsRoot), EndpointWorkItemStateFileName(operationId, actionId));
+
+    public static string EndpointSourceProofPath(string jobsRoot, string operationId, string actionId) =>
+        Path.Combine(Working(jobsRoot), EndpointSourceProofFileName(operationId, actionId));
+
+    public static string CompletedEndpointWorkResultPath(string jobsRoot, string operationId) =>
+        Path.Combine(jobsRoot, CompletedDir, EnsureSafeSegment(operationId), "result.json");
+
+    public static string CompletedEndpointWorkManifestPath(string jobsRoot, string operationId) =>
+        Path.Combine(jobsRoot, CompletedDir, EnsureSafeSegment(operationId), "manifest.jsonl");
+
+    public static string FailedEndpointWorkFailurePath(string jobsRoot, string operationId) =>
+        Path.Combine(jobsRoot, FailedDir, EnsureSafeSegment(operationId), "failure.json");
 
     public static bool IsSafeSegment(string value)
     {

@@ -9,6 +9,16 @@ public sealed class FileSystemDeepVerificationReportStore : IDeepVerificationRep
         CancellationToken cancellationToken = default)
     {
         var fullOutputFolder = Path.GetFullPath(outputFolder);
+        var root = Path.GetDirectoryName(fullOutputFolder);
+        if (!string.IsNullOrWhiteSpace(root))
+        {
+            FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+                root,
+                SetupDataResetTargetKind.DeepVerificationReports,
+                "Deep verification report root.",
+                DateTimeOffset.UtcNow);
+        }
+
         Directory.CreateDirectory(fullOutputFolder);
 
         var markdownPath = Path.Combine(fullOutputFolder, "deep-verification.md");

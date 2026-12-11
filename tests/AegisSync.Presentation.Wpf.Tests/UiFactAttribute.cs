@@ -1,8 +1,13 @@
+using System.Runtime.CompilerServices;
+
 namespace AegisSync.Presentation.Wpf.Tests;
 
 public sealed class UiFactAttribute : FactAttribute
 {
-    public UiFactAttribute()
+    public UiFactAttribute(
+        [CallerFilePath] string? sourceFilePath = null,
+        [CallerLineNumber] int sourceLineNumber = -1)
+        : base(sourceFilePath, sourceLineNumber)
     {
         if (!OperatingSystem.IsWindows())
         {

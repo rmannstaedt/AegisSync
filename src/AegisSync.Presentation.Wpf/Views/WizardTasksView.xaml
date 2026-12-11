@@ -9,7 +9,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,8">
-            <TextBlock Text="Wizard tasks" FontSize="22" FontWeight="Bold" />
+            <TextBlock Text="Preparation tasks" FontSize="22" FontWeight="Bold" />
             <Button AutomationProperties.AutomationId="WizardTasks.Refresh"
                     Content="Refresh" Margin="20,0,8,0" Command="{Binding RefreshCommand}" />
             <Button AutomationProperties.AutomationId="WizardTasks.Cancel"

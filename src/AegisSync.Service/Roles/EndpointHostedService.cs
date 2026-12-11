@@ -3,34 +3,32 @@ namespace AegisSync.Service.Roles;
 public sealed class EndpointServiceOptions
 {
     public required string JobsFolder { get; init; }
+    public required string EndpointId { get; init; }
     public required string[] AllowlistRoots { get; init; }
 }
 
 /// <summary>
-/// Endpoint-role hosted service.  Runs <see cref="EndpointRunner"/> until the host
-/// stops, processing ready markers as they arrive.
+/// Endpoint-role hosted service. Runs durable endpoint-work requests until the host stops.
 /// </summary>
 public sealed class EndpointHostedService : BackgroundService
 {
     private readonly EndpointServiceOptions _options;
-    private readonly EndpointRunner _runner;
-    private readonly EndpointRecoveryService _recoveryService;
+    private readonly EndpointWorkRunner _workRunner;
+    private readonly EndpointWorkRecoveryService _workRecoveryService;
 
     public EndpointHostedService(
         EndpointServiceOptions options,
-        EndpointRunner runner,
-        EndpointRecoveryService recoveryService)
+        EndpointWorkRunner workRunner,
+        EndpointWorkRecoveryService workRecoveryService)
     {
         _options = options;
-        _runner = runner;
-        _recoveryService = recoveryService;
-
-        _runner.OnProcessed += outcome =>
+        _workRunner = workRunner;
+        _workRecoveryService = workRecoveryService;
+        _workRunner.OnProcessed += outcome =>
         {
             Console.WriteLine(
                 $"[{DateTimeOffset.Now:HH:mm:ss}] " +
-                $"run={outcome.RunId ?? "?"} " +
-                $"action={outcome.ActionId ?? "?"} " +
+                $"endpointWork={outcome.ActionId ?? "?"} " +
                 $"status={outcome.Status}" +
                 $"{(string.IsNullOrEmpty(outcome.Message) ? "" : $" — {outcome.Message}")}");
         };
@@ -41,27 +39,31 @@ public sealed class EndpointHostedService : BackgroundService
         IPathAllowlist pathPolicy = _options.AllowlistRoots.Length == 0
             ? UnrestrictedEndpointPathPolicy.Instance
             : new PathAllowlist(_options.AllowlistRoots);
+        var endpointId = EndpointIdentity.Parse(_options.EndpointId);
 
         Console.WriteLine("Endpoint service started.");
+        Console.WriteLine($"Endpoint id: {_options.EndpointId}");
         Console.WriteLine($"Jobs folder: {_options.JobsFolder}");
         Console.WriteLine(pathPolicy.RestrictedModeEnabled
             ? $"Restricted roots: {string.Join(" | ", pathPolicy.AllowedRoots)}"
             : "Restricted roots: (off)");
 
-        // Phase 7: classify any artifacts in incoming/ + working/ left behind by a prior run
-        // before the watcher starts draining new markers.
         Console.WriteLine("[endpoint] Running startup recovery ...");
         try
         {
-            var report = await _recoveryService.RecoverAsync(_options.JobsFolder, pathPolicy, stoppingToken);
-            if (report.Items.Count == 0)
+            var workReport = await _workRecoveryService.RecoverAsync(_options.JobsFolder, endpointId, stoppingToken);
+            if (workReport.Items.Count == 0)
             {
-                Console.WriteLine("[endpoint] Recovery: no abandoned items.");
+                Console.WriteLine("[endpoint] Endpoint-work recovery: no claimed requests.");
             }
             else
             {
-                foreach (var item in report.Items)
-                    Console.WriteLine($"[endpoint] Abandoned run={item.RunId} action={item.ActionId} reason={item.Reason}");
+                foreach (var item in workReport.Items)
+                {
+                    Console.WriteLine(
+                        $"[endpoint] Recovered endpointWork={item.OperationId} outcome={item.Outcome}" +
+                        $"{(string.IsNullOrWhiteSpace(item.Message) ? "" : $" — {item.Message}")}");
+                }
             }
         }
         catch (OperationCanceledException) { throw; }
@@ -70,11 +72,11 @@ public sealed class EndpointHostedService : BackgroundService
             Console.Error.WriteLine($"[endpoint] Recovery failed: {ex.Message}");
         }
 
-        Console.WriteLine("Waiting for markers ... (Ctrl+C to stop)");
+        Console.WriteLine("Waiting for endpoint work ... (Ctrl+C to stop)");
 
         try
         {
-            await _runner.RunAsync(_options.JobsFolder, pathPolicy, stoppingToken);
+            await _workRunner.RunAsync(_options.JobsFolder, endpointId, pathPolicy, stoppingToken);
         }
         catch (OperationCanceledException)
         {

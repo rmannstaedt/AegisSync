@@ -5,7 +5,7 @@ public sealed class ProfilesViewModelTests
     [Fact]
     public async Task CopySelectedForNewJob_CreatesCopyAndLoadsEditor()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var original = new ProfileDto(
             "1",
             "profile-1",
@@ -35,23 +35,24 @@ public sealed class ProfilesViewModelTests
     }
 
     [Fact]
-    public async Task StartDeepVerification_QueuesSelectedProfileTask()
+    public async Task RunWithDeepVerify_RaisesSelectedProfileWithoutQueuingDeepVerificationTask()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.Profiles.Add(new ProfileSummaryDto("nightly", @"C:\profiles\nightly.profile.json", "profile-1", "Nightly", 1));
         var editor = new ProfileEditorViewModel(client);
         var tasks = new WizardTasksViewModel(client);
         var vm = new ProfilesViewModel(client, editor, tasks);
+        ProfileSummaryDto? requested = null;
+        vm.RunWithDeepVerifyRequested += (_, profile) => requested = profile;
 
         await vm.RefreshAsync();
         vm.SelectedProfile = vm.Profiles.Single();
 
-        await vm.StartDeepVerificationAsync();
+        vm.RunWithDeepVerify();
 
-        var request = Assert.Single(client.DeepVerificationCalls);
-        Assert.Equal("nightly", request.ProfileName);
-        Assert.Contains("Deep verification queued", vm.StatusMessage);
-        Assert.Single(tasks.Tasks);
-        Assert.Equal("DeepVerification", tasks.Tasks[0].Kind);
+        Assert.Equal("nightly", requested?.Name);
+        Assert.Empty(client.DeepVerificationCalls);
+        Assert.Empty(tasks.Tasks);
+        Assert.Contains("checksum compare", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
     }
 }

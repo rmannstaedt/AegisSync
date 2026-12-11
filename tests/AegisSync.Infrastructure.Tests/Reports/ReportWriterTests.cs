@@ -10,6 +10,13 @@ public class ReportWriterTests
         CompareMode = CompareMode.Checksum,
         LeftRoot = @"C:\Left",
         RightRoot = @"C:\Right",
+        Topology = new RunReportTopology
+        {
+            CoordinatorRole = "Orchestrator",
+            ExecutionModel = "EndpointCoordinated",
+            SourceEndpointIds = ["firebird"],
+            DestinationEndpointIds = ["aegis"]
+        },
         Summary = new RunReportSummary
         {
             Planned = 3, Finalized = 2, Reported = 1, Skipped = 0,
@@ -23,7 +30,7 @@ public class ReportWriterTests
                 Timestamp = new DateTimeOffset(2025, 6, 1, 12, 5, 0, TimeSpan.Zero),
                 RelativePath = "a.txt",
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft,
+                Reason = ActionReason.MissingRight,
                 FinalState = ActionState.Finalized,
                 Message = "Endpoint finalized.",
                 ExpectedChecksum = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
@@ -40,6 +47,10 @@ public class ReportWriterTests
         Assert.Contains("`r1`", md);
         Assert.Contains("Planned: 3", md);
         Assert.Contains("Finalized: 2", md);
+        Assert.Contains("Coordinator", md);
+        Assert.Contains("EndpointCoordinated", md);
+        Assert.Contains("`firebird`", md);
+        Assert.Contains("`aegis`", md);
         Assert.Contains("| Time | File | State | Message | Expected hash | Actual hash | Action |", md);
         Assert.Contains("`a.txt`", md);
         Assert.Contains("Done", md);
@@ -52,10 +63,13 @@ public class ReportWriterTests
     public void Json_IncludesSchemaVersionAndSummary()
     {
         var json = new JsonReportWriter().Render(SampleReport());
-        Assert.Contains("\"schemaVersion\": \"5\"", json);
+        Assert.Contains("\"schemaVersion\": \"7\"", json);
+        Assert.Contains("\"coordinatorRole\": \"Orchestrator\"", json);
+        Assert.Contains("\"executionModel\": \"EndpointCoordinated\"", json);
+        Assert.Contains("\"firebird\"", json);
+        Assert.Contains("\"aegis\"", json);
         Assert.Contains("\"planned\": 3", json);
         Assert.Contains("\"finalized\": 2", json);
-        Assert.Contains("\"abandoned\": 0", json);
         Assert.Contains("\"approval\": \"Process\"", json);
         Assert.Contains("\"timestamp\": \"2025-06-01T12:05:00+00:00\"", json);
         Assert.Contains("\"act-0001\"", json);
@@ -71,42 +85,88 @@ public class ReportWriterTests
     }
 
     [Fact]
-    public void Markdown_AbandonedSection_GroupsByReason()
+    public void Markdown_IncludesPerformanceSummaryWhenMeasurementsExist()
     {
-        var report = SampleReport() with
+        var md = new MarkdownReportWriter().Render(SampleReport() with
         {
-            Summary = new RunReportSummary
+            Performance = SamplePerformanceSummary()
+        });
+
+        Assert.Contains("## Performance Summary", md);
+        Assert.Contains("Total elapsed: 00:01:30", md);
+        Assert.Contains("Copy bytes: 512.0 MiB", md);
+        Assert.Contains("Verified bytes: 512.0 MiB", md);
+        Assert.Contains("Average copy throughput: 64.0 MiB/s", md);
+        Assert.Contains("Average endpoint verification throughput: 128.0 MiB/s", md);
+        Assert.Contains("Files completed: 8", md);
+        Assert.Contains("Average action overhead: 0.20 s/file", md);
+    }
+
+    [Fact]
+    public void Markdown_PerformanceSummaryOmitsHistoricalComparisonWhenNoReliableHistoryExists()
+    {
+        var md = new MarkdownReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary() with
             {
-                Planned = 2, Finalized = 0, Reported = 0, Skipped = 0,
-                Failed = 2, VerificationFailed = 0, Abandoned = 2
-            },
-            Actions =
-            [
-                new ActionReportEntry
+                HistoricalComparison = null
+            }
+        });
+
+        Assert.Contains("## Performance Summary", md);
+        Assert.DoesNotContain("Historical comparison", md);
+    }
+
+    [Fact]
+    public void Markdown_PerformanceSummaryFormatsOverheadDeltasAsHigherOrLower()
+    {
+        var md = new MarkdownReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary() with
+            {
+                HistoricalComparison = new RunReportPerformanceHistoricalComparison
                 {
-                    ActionId = "act-0001",
-                    RelativePath = "a.txt",
-                    Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
-                    FinalState = ActionState.Failed,
-                    AbandonReason = AegisSync.Domain.AbandonReason.EndpointRestartedWithClaimedMarker
-                },
-                new ActionReportEntry
-                {
-                    ActionId = "act-0002",
-                    RelativePath = "b.txt",
-                    Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
-                    FinalState = ActionState.Failed,
-                    AbandonReason = AegisSync.Domain.AbandonReason.MarkerReferencesMissingPayload
+                    PriorSampleCount = 4,
+                    CopyThroughputDeltaPercent = -8,
+                    ActionOverheadDeltaPercent = 25,
+                    FinalizationOverheadDeltaPercent = -10
                 }
-            ]
-        };
-        var md = new MarkdownReportWriter().Render(report);
-        Assert.Contains("## Abandoned", md);
-        Assert.Contains("EndpointRestartedWithClaimedMarker", md);
-        Assert.Contains("MarkerReferencesMissingPayload", md);
-        Assert.Contains("Abandoned: 2", md);
+            }
+        });
+
+        Assert.Contains("copy 8% slower", md);
+        Assert.Contains("action overhead 25% higher", md);
+        Assert.Contains("finalization overhead 10% lower", md);
+    }
+
+    [Fact]
+    public void Markdown_PerformanceSummaryIncludesAnomalyNote()
+    {
+        var md = new MarkdownReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary() with
+            {
+                IsAnomalous = true
+            }
+        });
+
+        Assert.Contains("Performance note: This run was significantly different from historical performance for this folder pair.", md);
+    }
+
+    [Fact]
+    public void Json_IncludesPerformanceSummaryAdditively()
+    {
+        var json = new JsonReportWriter().Render(SampleReport() with
+        {
+            Performance = SamplePerformanceSummary()
+        });
+
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var performance = doc.RootElement.GetProperty("performanceSummary");
+        Assert.Equal(90, performance.GetProperty("totalElapsedSeconds").GetDouble());
+        Assert.Equal(512L * 1024L * 1024L, performance.GetProperty("copyBytes").GetInt64());
+        Assert.Equal(8, performance.GetProperty("filesCompleted").GetInt32());
+        Assert.Equal(4, performance.GetProperty("historicalComparison").GetProperty("priorSampleCount").GetInt32());
     }
 
     [Fact]
@@ -130,6 +190,23 @@ public class ReportWriterTests
         Assert.Equal(1, doc.RootElement.GetProperty("summary").GetProperty("problems").GetInt32());
         Assert.Contains("\"status\": \"Mismatched\"", json);
     }
+
+    private static RunReportPerformanceSummary SamplePerformanceSummary() => new()
+    {
+        TotalElapsedSeconds = 90,
+        CopyBytes = 512L * 1024L * 1024L,
+        VerifiedBytes = 512L * 1024L * 1024L,
+        FilesCompleted = 8,
+        AverageCopyThroughputBytesPerSecond = 64L * 1024L * 1024L,
+        AverageEndpointVerificationThroughputBytesPerSecond = 128L * 1024L * 1024L,
+        AverageActionOverheadSeconds = 0.2,
+        HistoricalComparison = new RunReportPerformanceHistoricalComparison
+        {
+            PriorSampleCount = 4,
+            CopyThroughputDeltaPercent = -8,
+            VerifyThroughputDeltaPercent = 5
+        }
+    };
 
     private static DeepVerificationReport SampleDeepVerificationReport() => new()
     {

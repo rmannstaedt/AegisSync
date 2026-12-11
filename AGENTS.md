@@ -50,16 +50,19 @@ If `.ai/` exists, read the relevant files there too. Especially consider:
 If referenced `.ai/` files do not exist, do not block. Use the repository docs as the source of truth.
 
 If the task touches WPF profile editing, folder-pair editing, plan-review grids, filtering, action approval/skipping, progress display,
-report viewing, or UI state, also read:
+report viewing, editor bindings, or UI state or transition, also read:
 
+- `.ai/standards/ui-design-standards.md`, if it exists
 - `.ai/standards/ui-mechanics.md`, if it exists
-- the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`, and `docs/AegisSync-UIBehaviour.md`
+- the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`,
+  `docs/AegisSync-UIBehaviour.md`, and `docs/AegisSync-UIConcept.md`
 
-If the task touches services, jobs, endpoint communication, staging, ready markers, verification, finalization, failed payloads,
+If the task touches services, jobs, endpoint communication, staging, endpoint-work artifacts, verification, finalization, failed payloads,
 endpoint trust, optional restricted-path policy, suspicious-batch guards, or resumability, also read:
 
 - `.ai/standards/service-and-job-design.md`, if it exists
 - `docs/AegisSync-SystemArchitecture.md`
+- `docs/AegisSync-ResumeRecoveryDesign.md`
 - the service/job sections of `docs/AegisSync-Design.md` and `docs/AegisSync-SafetyRequirements.md`
 
 ## Skills
@@ -70,7 +73,7 @@ Use skill files in `.ai/skills/` when the task matches and the files exist:
 - `.ai/skills/code-review.md` — review changed code for bugs, regressions, safety issues, and verification gaps.
 - `.ai/skills/documentation-refresh.md` — update docs and context files.
 - `.ai/skills/handoff-generation.md` — prepare continuation context for a later session.
-- `.ai/skills/implementation-plan-runner.md` — execute a persistent implementation plan stage by stage.
+- `.ai/skills/plan-runner.md` — execute a persistent implementation plan stage by stage.
 - `.ai/skills/refactor-planning.md` — evaluate and plan a refactor before editing.
 
 If the relevant skill file does not exist, follow the repository docs and the user's request directly.
@@ -78,7 +81,7 @@ If the relevant skill file does not exist, follow the repository docs and the us
 ## Guardrails
 
 - Preserve Clean/Layered Architecture, MVVM for WPF, and SOLID design principles as hard requirements.
-- Preserve the topology: UI control surface, FIREBIRD master service, endpoint service on AEGIS.
+- Preserve the topology: UI control surface, Orchestrator, Endpoint firebird/FIREBIRD, and Endpoint aegis/AEGIS.
 - Preserve existing user-visible behavior unless explicitly asked to change it.
 - Prefer simple, small classes with one clear reason to change.
 - Keep responsibilities explicit; do not let convenience blur layer boundaries.
@@ -88,7 +91,7 @@ If the relevant skill file does not exist, follow the repository docs and the us
 - Prefer inspectable artifacts: JSON, JSON Lines, Markdown, and HTML.
 - Use streaming file operations. Never load large file contents into memory.
 - Use cancellation tokens for long-running scan, hash, copy, verification, finalization, and service operations.
-- If `dotnet build` fails because the .NET 10 SDK is unavailable, report that clearly. Do not retarget or downgrade the project
+- If `dotnet build` fails because the .NET 11 SDK is unavailable, report that clearly. Do not retarget or downgrade the project
   merely to make a local build pass.
 
 ## Layer rules
@@ -115,15 +118,15 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Do not put sync-policy decisions in Infrastructure.
 - Do not put transfer, hashing, verification, finalization, persistence, or sync-decision logic in `MainWindow.xaml.cs`.
 - Keep WPF code-behind limited to WPF-only view mechanics.
-- Keep endpoint services narrowly scoped. They verify trusted-master authorization, optionally enforce restricted-path policy,
-  verify/finalize staged payloads, and write results; they do not decide sync policy independently.
+- Keep endpoint services narrowly scoped. They verify trusted-orchestrator endpoint-work authorization, optionally enforce restricted-path policy,
+  verify/finalize staged payloads or source proofs, and write results; they do not decide sync policy independently.
 
 ## Critical runtime invariants
 
 - The UI controls and observes jobs; it does not perform long-running transfers.
-- The FIREBIRD master service owns approved job execution and durable job state.
-- The AEGIS endpoint service verifies staged payloads locally and finalizes them into destination paths.
-- Endpoint jobs must be authorized by the configured trusted-master/pairing mechanism. Optional restricted-path policy may further
+- The Orchestrator service owns approved job execution, endpoint coordination, and durable job state.
+- Endpoint services verify endpoint-local work locally and finalize approved destination payloads into destination paths.
+- Endpoint work must be authorized by the configured trusted-orchestrator/pairing mechanism. Optional restricted-path policy may further
   constrain local roots when enabled.
 - The endpoint service must not support arbitrary remote command execution.
 - Sync plans are first-class artifacts and must be generated/reviewed before execution.
@@ -131,8 +134,8 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Copy completion alone is not proof of success; checksum verification is required for proof.
 - Default verification is checksum verification of modified/new files.
 - Fast compare means file size plus modified timestamp; do not add filesize-only compare.
-- A staged payload without a ready marker is not trusted.
-- A ready marker must not be written until the payload copy is complete and closed.
+- Endpoint services must not process unsigned or untrusted endpoint-work requests.
+- Destination endpoint-work finalization must not begin until the staged payload copy is complete and closed.
 - Receiver-side finalization must not occur unless destination-local hash verification succeeds.
 - Staging for large payloads should be on the same volume as the final destination.
 - Do not rely solely on `.part` suffixes because real files may use `.part` extensions.
@@ -151,7 +154,7 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
   or similar restrictions, ask for the needed access when there is a valid project reason rather than silently skipping, weakening,
   or working around the task. The project owner will usually grant reasonable access requests.
 - Before adding or moving code, identify which layer owns the responsibility.
-- Before editing service/job logic, identify whether the responsibility belongs to the master service, endpoint service,
+- Before editing service/job logic, identify whether the responsibility belongs to the orchestrator service, endpoint service,
   Application workflow, or Infrastructure implementation.
 - After changing code, check for design drift: dependency direction, class responsibility, MVVM boundaries, service boundaries,
   and sync-policy ownership.
@@ -176,7 +179,7 @@ Persistent implementation plans live under `.ai/implementation-plans/`.
 
 Before continuing staged implementation work, inspect `.ai/implementation-plans/active/`.
 
-Use the `implementation-plan-runner` skill to execute active plans stage by stage.
+Use the `plan-runner` skill to execute active plans stage by stage.
 
 Do not run multiple active plans without user approval.
 
@@ -184,16 +187,15 @@ Open questions in implementation plans are decision gates. Ask the user before i
 
 ## Service and job safety checklist
 
-Before accepting changes that touch transfer, staging, endpoint jobs, verification, finalization, or resume behavior, check:
+Before accepting changes that touch transfer, staging, endpoint work, verification, finalization, or resume behavior, check:
 
-- Are ready markers written only after payload copy completion?
 - Can the endpoint accidentally process an incomplete payload?
-- Is endpoint work authorized by the trusted-master/pairing mechanism before local endpoint operations?
+- Is endpoint work authorized by the trusted-orchestrator/pairing mechanism before local endpoint operations?
 - If optional restricted-path mode is enabled, are paths checked against that policy before local endpoint operations?
 - Are suspicious mass-change plans blocked or escalated before execution?
 - Is finalization blocked when checksum verification fails?
 - Are failed payloads moved or recorded in a structured failed area?
-- Are failed master submissions moved or recorded as failed job artifacts / failed-submissions
+- Are failed orchestrator submissions moved or recorded as failed job artifacts / failed-submissions
   records instead of remaining active `.processing.json` claims?
 - Can a service restart recover current job/action state?
 - Are completed/failed result artifacts durable and inspectable?

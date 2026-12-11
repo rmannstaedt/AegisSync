@@ -1,7 +1,9 @@
-# AegisSync UI Mechanics Standards
+# UI Mechanics Standards
 
-Use this file for WPF/MVVM changes involving profile editing, folder-pair editing, plan review, filtering, action approval/skipping,
-progress display, report viewing, or UI state.
+Use this file for WPF/MVVM changes involving profile editing, folder-pair editing, plan review, filtering, action
+approval/skipping, progress display, report viewing, or UI state.
+
+Also check `.ai/standards/ui-design-standards.md`.
 
 ## UI role
 
@@ -37,10 +39,23 @@ verification, endpoint finalization, durable job execution, or resume logic.
 ## Execution and progress behaviour
 
 - Execution starts only from an approved plan.
-- Execution is submitted to the master service.
+- Execution is submitted to the orchestrator service.
 - UI remains responsive during long-running work.
 - Status distinguishes copy, verification, finalization, skip, fail, pending, mismatch, cancellation, and completion.
 - Copy success and verification success are distinct.
+- The focused run shell treats the main window title-bar close button as navigation back to Jobs
+  during Prepare, Plan review, and retained submitted-run views. Do not use this as a
+  backend cancellation mechanism; running jobs remain service-owned.
+- For normal sync runs, Review plan is the primary inspection surface before, during, and after
+  execution. It should keep planned action and execution state separate. Technical artifact access
+  such as artifact folders, report folders/files, and retained preparation tasks belongs behind a
+  secondary menu.
+- Review plan keeps the planned `Action` stable. The `State` column shows the review reason before
+  submission and execution state during/after execution.
+- Long active copy/verify states may show an inline State-cell progress bar. Use text only for
+  operations expected to finish in less than five seconds. For longer operations, sample from the
+  first second, expand the row only while the progress bar is visible, and shrink the row when the
+  operation leaves that active progress state.
 
 ## Warnings
 

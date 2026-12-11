@@ -65,12 +65,38 @@ stop preparation before returning to the previous step. Preparation cancellation
 scan/plan work only; it must not cancel or alter a submitted sync job.
 
 When a run is started from a selected named job, Back from the first Prepare-run screen returns to
-the Jobs page. The older ad-hoc folder-pair entry form is not part of the normal run flow; named job
-creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
+the Jobs page. AegisSync does not support ad-hoc run preparation from loose left/right paths; named
+job creation and folder-pair editing belong in the `Add job` / edit-job-definition experience.
 
-When preparation produces proposed actions, the UI should pause on the Prepare-run screen with the
-combined review ready, then let the user explicitly advance to Plan review. This keeps preflight,
-scan, and plan-generation results readable instead of flashing directly into the action grid.
+When the focused named-job run shell is showing Stage 1/Prepare, Stage 2/Plan review, submitted
+live Plan review, or a retained submitted-run view, closing the main window with the title-bar close button
+should behave as "return to Jobs" rather than closing the application. This close-as-navigation
+rule applies only to the focused run shell. Closing from the Jobs page still exits the UI normally,
+and the older folder-pair entry step is not intercepted.
+
+When preparation produces proposed actions, the UI may automatically reveal the combined Plan
+review instead of requiring a separate "Review plan" click. Preflight, scan, and plan-generation
+results must remain readable on Plan review through a compact preparation summary with expandable
+details, so the user still sees the safety context before choosing whether to run.
+
+For checksum one-way preparation, the UI may run a metadata-only empty-destination capacity check
+before expensive hash compare. This early check may block only when destination scanning proves
+there are no existing destination files to count as overwrite/delete space savings; otherwise the
+full compare/plan stage must run before a space decision is made.
+
+Preparation progress should use truthful terms for the work being performed. Fast compare metadata
+enumeration should be shown as metadata scanning/scanned, not as file content being read. Checksum
+compare content work should be shown as content hashing/hashed. If both kinds of work are active,
+the UI should keep one preparation ETA and avoid making progress appear to move backwards by mixing
+metadata-represented bytes with content-hashed bytes. The single preparation ETA should represent
+the slowest active preparation lane that the service exposes; while active work exists but no
+reliable rate is available, the UI may show an estimating message.
+
+When preparation fails for one or more folder pairs but other pairs produce review plans, the UI
+must tell the user which pairs were skipped before `Run` can be used. This may appear in the
+preparation summary and Plan review warning area after automatic Plan review reveal. Skipped failed
+pairs must not contribute plan actions or submitted job actions. The user decides whether to run
+the successful pairs.
 
 ### UI-PREFLIGHT-001 — Preflight problems are separated by severity
 
@@ -102,6 +128,10 @@ execution, or troubleshooting.
 
 When the combined prepared run produces zero proposed actions, the UI should state that no changes
 were found during preparation and may skip the action-review screen.
+
+If preparation produced only zero-action plans plus skipped-pair warnings, the UI may still allow
+Plan review so the user can inspect the skipped-pair warning, but it must not enable `Run` when
+there are no included actions to submit.
 
 ### UI-PLAN-002 — Plan summaries are visible
 
@@ -148,15 +178,26 @@ into a larger resizable window while preserving the same selection and plan-revi
 expand/collapse mouse targets should include the icon and nearby leading whitespace, not only the
 exact glyph pixels.
 
+### UI-PLAN-009 — Folder ownership is explicit
+
+Plan review must not rely on indentation alone to show which folder owns a file. Grouped and tree
+views should keep the owning folder path visible through folder rows, current folder headers,
+details text, or explanatory hover text. Missing files and folders should be shown explicitly as
+`<not present>`.
+
+AegisSync should avoid tri-state checkbox folder trees for the primary review surface. They are too
+easy to misread in a safety-critical plan review. If future inclusion/exclusion controls are added,
+they should use explicit per-action choices and clear explanation.
+
 ## Execution control behaviour
 
 ### UI-EXEC-001 — Execution starts only from an approved plan
 
 The UI must not start execution without an approved plan.
 
-### UI-EXEC-002 — Execution is submitted to the master service
+### UI-EXEC-002 — Execution is submitted to the orchestrator service
 
-The UI submits approved jobs to the FIREBIRD master service rather than executing them directly.
+The UI submits approved jobs to the orchestrator service rather than executing them directly.
 
 ### UI-EXEC-003 — Long-running commands do not block UI
 
@@ -184,7 +225,9 @@ fresh prepare/plan-review sequence so file-system changes on either side are rec
 the user can run anything.
 
 After a job is submitted, its retained preparation task records may still be inspected from a
-job-specific command in the Jobs details pane.
+job-specific command in the Jobs details pane. These records are operational preparation details,
+not the normal user path, and should be placed behind an advanced/technical menu rather than shown
+as a primary command when no task details exist.
 
 ### UI-EXEC-006 — Job details follow the current selection
 
@@ -195,12 +238,16 @@ when the data returns. Fast selection changes must not display stale details fro
 
 The Jobs details pane should provide a clear "Run again" action for a selected prior run or job
 group. Running again uses the previous run's named job definition to start the prepare/plan-review/
-submission flow; it does not reuse the old execution run ID or expose the old ad-hoc folder-pair
-entry form.
+submission flow; it does not reuse the old execution run ID or expose a loose folder-pair entry
+form.
 
 The Jobs page should also provide a clear `Run` action for the selected named job. This starts the
 preflight/compare/plan-review/submission flow for a fresh run; it must not bypass mandatory review
 or submit directly without an approved plan.
+
+The Jobs page may also provide `Run with deep verify`. This starts the same mandatory
+preflight/compare/plan-review flow, but overrides every enabled folder pair's compare mode to
+checksum for that preparation only. The saved job definition is not changed by this override.
 
 ## Progress and status behaviour
 
@@ -217,7 +264,7 @@ whether a job is moving.
 
 ### UI-STATUS-003 — Endpoint status is visible
 
-The UI should display relevant master service and endpoint service availability/status.
+The UI should display relevant orchestrator service and endpoint service availability/status.
 
 ### UI-STATUS-004 — Copy success and verification success are distinct
 
@@ -229,16 +276,49 @@ Failures, mismatches, skipped actions, and unstable files should remain availabl
 
 ### UI-STATUS-006 — Live throughput and ETA are displayed, not owned
 
-When the master exposes live progress, the UI should display copy/verification bytes, current
-throughput, last-minute average throughput, and cautious ETA from the master/Application progress
+When the orchestrator exposes live progress, the UI should display copy/verification bytes, current
+throughput, last-minute average throughput, and cautious ETA from the orchestrator/Application progress
 snapshot. The UI must not parse event-log message text or inspect files to reconstruct transfer,
-verification, or ETA policy.
+verification, or ETA policy. Overall copy-plan progress should remain checksum-proof-oriented:
+copied bytes and verified bytes may both contribute, but copied bytes alone must not make the run
+look complete while verification work remains.
 
-### UI-STATUS-007 — Run details follow the selected run unless detached
+Historical performance may seed ETA text before a run has enough live evidence, but the UI should
+make that source clear and replace it with current/rolling live-rate wording as soon as the
+Application snapshot provides live rates. Historical estimates are diagnostic/estimation aids only;
+they must not affect approval, verification, or safety decisions.
 
-The embedded Run details pane should follow the currently selected job/run. A detached Run details
-window should remain pinned to the run snapshot it was created for, so users can compare multiple
-runs without later selection changes rewriting older detached windows.
+### UI-STATUS-007 — Reviewed plans show execution state
+
+The retained review plan should be the primary normal-run inspection surface. It should show the
+planned action separately from current execution state so users can still see what was supposed to
+happen after a row is done, failed, skipped, or still pending.
+
+The Jobs page should provide `Review plan` for a selected normal run when retained plan artifacts
+are available. Review plan opens the live or retained execution state on top of the selected plan
+so the user can inspect which files and folders were selected, why, and what happened to each row.
+
+When Review plan is showing a submitted or retained run with live execution progress, it should
+show a compact overall progress strip near the filter controls. The strip should summarize whole-run
+progress, copy/verify byte totals, current and last-minute throughput when available, and cautious
+ETA from the orchestrator/Application snapshot. It should not replace the row state column; it gives
+the user one stable answer for overall job progress while the rows explain individual action state.
+
+On the review plan grid, the `Action` column shows the planned action and must remain stable before,
+during, and after execution. The `State` column shows the plan reason before submission, then shows
+per-action execution state while a retained plan is running or after it has completed.
+
+For active copy and verify operations, the State cell may show an inline progress bar. Short
+operations should show only text such as `Copying` or `Verifying`. If the operation is estimated to
+last more than five seconds, the State cell should add a progress bar using the same cautious
+throughput/projection model as the rest of the UI, with sampling allowed from the first second. A
+row should expand only while its progress bar is visible and shrink back to normal once the active
+operation leaves the progress state.
+
+Technical artifact commands such as opening job artifact folders, opening report files/folders, and
+opening retained preparation task details should be grouped behind a secondary `More` menu. They
+are useful for diagnostics and audit, but should not compete with the primary run control and
+inspection commands.
 
 ## Warning behaviour
 
@@ -266,9 +346,58 @@ Files that changed during scan/hash/transfer must be shown as unstable or invali
 
 When a plan triggers the ransomware propagation guard, the UI must show the concrete reason and
 affected counts before the user can change, cancel, or run the plan. A wizard-reviewed plan whose
-final `Run` command is pressed may carry that operator decision to the master as the human escalation
+final `Run` command is pressed may carry that operator decision to the orchestrator as the human escalation
 for the guard; direct/manual submissions remain blocked unless they have an explicit safety approval
 and must surface the concrete guard findings.
+
+Suspicious-batch thresholds are orchestrator runtime configuration, not hidden UI constants. The WPF
+`Configuration` surface should edit those values through the orchestrator control channel, and plan-review
+warnings should use the same values that the orchestrator will use when deciding whether to block a
+submission.
+
+## Configuration behaviour
+
+The gear is the first control on the status bar. `About AegisSync` is the last item in the gear menu.
+Its `View license` link opens the complete beta evaluation terms inside the dialog for offline access.
+
+### UI-CONFIG-001 — Runtime safety configuration is explicit
+
+The gear menu should expose `Configuration` for operator-editable safety policy. It should show and
+save suspicious-plan thresholds and the destination free-space buffer through the orchestrator service,
+not through a separate UI-only settings file. Save failures and validation problems must be visible
+to the user. Each suspicious-plan guard field must explain its default and that `0 = disabled` for
+that guard; the destination free-space buffer must explain that `0` removes only the extra buffer
+and does not disable destination-space proof.
+
+## Setup cleanup behaviour
+
+### UI-SETUP-001 — Clear setup is explicit and previewed
+
+The `Clear setup` surface must preview the exact AegisSync setup-data files and folders that will
+be removed before clearing anything. The UI should show both reset-area summaries and the complete
+file/folder list.
+
+### UI-SETUP-002 — Selected areas control listed files
+
+Checking a reset area selects that area's listed files/folders for clearing. Unchecking the area
+deselects them. `Clear selected` clears only checked reset areas; `Clear all` clears all reset
+areas shown by the preview.
+
+### UI-SETUP-003 — Application effect is explained
+
+Each reset area should explain what it contains and what removing it does to the application. The
+text should distinguish saved job definitions, run history, scratch preparation artifacts, submit
+queue records, endpoint result artifacts, and deep-verification reports.
+
+### UI-SETUP-004 — Cleanup is conservative
+
+The UI must not imply that source or destination folders will be removed. Active wizard tasks should
+block cleanup of affected setup data. After a successful clear, the preview should refresh
+automatically so the dialog does not show stale or blank state.
+
+When a marked owned root is listed, the preview should make the root folder deletion visible like
+any other folder entry. Invalid markers or unrecognized leftover files keep the root folder in
+place; a valid marker remains when the root is kept so a later cleanup can still prove ownership.
 
 ## Report behaviour
 

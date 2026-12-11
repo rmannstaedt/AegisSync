@@ -23,6 +23,40 @@ public class ScanServiceTests
     private static FileSystemEntry MakeEntry(string relative, long size, DateTimeOffset mtime) =>
         new(RelativeFilePath.Parse(relative), @"C:\left\" + relative.Replace('/', '\\'), size, mtime);
 
+    private sealed class CaptureProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
+
+    private sealed class BlockingFirstEnumerationReader(
+        IReadOnlyList<FileSystemEntry> entries,
+        TaskCompletionSource firstEnumerationStarted,
+        TaskCompletionSource firstEnumerationCanFinish) : IFileSystemReader
+    {
+        private int _enumerationCount;
+
+        public async IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
+            string rootPath,
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            var enumeration = Interlocked.Increment(ref _enumerationCount);
+            foreach (var entry in entries)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return entry;
+                if (enumeration == 1)
+                {
+                    firstEnumerationStarted.TrySetResult();
+                    await firstEnumerationCanFinish.Task.WaitAsync(cancellationToken);
+                }
+                else
+                {
+                    await Task.Yield();
+                }
+            }
+        }
+    }
+
     [Fact]
     public async Task ScanAsync_WritesHeaderWithCorrectFields()
     {
@@ -139,6 +173,27 @@ public class ScanServiceTests
     }
 
     [Fact]
+    public async Task EstimateWorkAsync_CountsMetadataWithoutHashingOrWritingManifest()
+    {
+        var entries = new[]
+        {
+            MakeEntry("a.txt", 10, FixedTime),
+            MakeEntry("b/c.txt", 20, FixedTime),
+            new FileSystemEntry(RelativeFilePath.Parse("blocked"), "", 0, default, "access denied")
+        };
+        var (service, writer, hasher) = Build(entries);
+
+        var result = await service.EstimateWorkAsync(@"C:\left");
+
+        Assert.Equal(2, result.FileCount);
+        Assert.Equal(1, result.ErrorCount);
+        Assert.Equal(30, result.TotalBytes);
+        Assert.Empty(hasher.RequestedPaths);
+        Assert.Null(writer.WrittenHeader);
+        Assert.Empty(writer.WrittenEntries);
+    }
+
+    [Fact]
     public async Task ScanAsync_WithComputeHash_WritesChecksumAndAlgorithm()
     {
         var entries = new[] { MakeEntry("a.txt", 1, FixedTime) };
@@ -151,6 +206,88 @@ public class ScanServiceTests
         Assert.Equal("abcdef", entry.Checksum);
         Assert.Equal("FAKE", entry.ChecksumAlgorithm);
         Assert.Equal(FileStatus.Ok, entry.Status);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WithHashRelativePaths_HashesOnlySelectedFiles()
+    {
+        var entries = new[]
+        {
+            MakeEntry("a.txt", 1, FixedTime),
+            MakeEntry("b.txt", 1, FixedTime)
+        };
+        var hasher = new FakeHashCalculator(path => new HashOutcome("FAKE", Path.GetFileName(path), FileStatus.Ok));
+        var (service, writer, _) = Build(entries, hasher);
+
+        await service.ScanAsync(new ScanRequest(
+            @"C:\left",
+            "manifest.jsonl",
+            HashRelativePaths: ["b.txt"]));
+
+        Assert.Equal([@"C:\left\b.txt"], hasher.RequestedPaths);
+        Assert.Null(writer.WrittenEntries[0].Checksum);
+        Assert.Equal("b.txt", writer.WrittenEntries[1].Checksum);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WithComputeHash_ReportsCurrentFileHashProgress()
+    {
+        var entries = new[] { MakeEntry("large.bin", 1024, FixedTime) };
+        var hasher = new FakeHashCalculator(_ => new HashOutcome("FAKE", "abcdef", FileStatus.Ok))
+        {
+            OnCompute = (_, progress) => progress?.Report(new HashProgress(512, 1024))
+        };
+        var (service, _, _) = Build(entries, hasher);
+        var reports = new List<ScanProgress>();
+
+        await service.ScanAsync(
+            new ScanRequest(@"C:\left", "manifest.jsonl", ComputeHash: true),
+            progress: new CaptureProgress<ScanProgress>(reports.Add));
+
+        Assert.Contains(reports, p =>
+            p.CurrentPath == "large.bin" &&
+            p.BytesProcessed == 512 &&
+            p.CurrentItemBytesProcessed == 512 &&
+            p.CurrentItemTotalBytes == 1024);
+        Assert.Contains(reports, p =>
+            p.TotalBytesExpected == 1024 &&
+            p.TotalFilesExpected == 1);
+        Assert.Contains(reports, p =>
+            p.CurrentPath == "large.bin" &&
+            p.FilesProcessed == 1 &&
+            p.BytesProcessed == 1024 &&
+            p.CurrentItemBytesProcessed == 0 &&
+            p.CurrentItemTotalBytes is null);
+    }
+
+    [Fact]
+    public async Task ScanAsync_WithComputeHash_StartsHashingBeforeEstimateCompletes()
+    {
+        var estimateCanFinish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var estimateStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hashingStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = new BlockingFirstEnumerationReader(
+            [
+                MakeEntry("large.bin", 1024, FixedTime),
+                MakeEntry("small.bin", 1, FixedTime)
+            ],
+            estimateStarted,
+            estimateCanFinish);
+        var hasher = new FakeHashCalculator(_ => new HashOutcome("FAKE", "abcdef", FileStatus.Ok))
+        {
+            OnCompute = (_, _) => hashingStarted.TrySetResult()
+        };
+        var service = new ScanService(reader, hasher, new FakeManifestWriter(), new FakeClock(FixedTime));
+
+        var scan = service.ScanAsync(
+            new ScanRequest(@"C:\left", "manifest.jsonl", ComputeHash: true),
+            progress: new CaptureProgress<ScanProgress>(_ => { }));
+
+        await estimateStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await hashingStarted.Task.WaitAsync(TimeSpan.FromMilliseconds(250));
+
+        estimateCanFinish.SetResult();
+        await scan;
     }
 
     [Fact]

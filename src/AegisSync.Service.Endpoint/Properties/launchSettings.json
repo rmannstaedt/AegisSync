@@ -1,9 +1,17 @@
 {
   "profiles": {
-    "AegisSync.Endpoint": {
+    "AegisSync.Endpoint.LocalPair": {
       "commandName": "Project",
       "launchBrowser": false,
-      "commandLineArgs": "--role endpoint --console --jobs C:\\Tmp\\AegisSync\\EndpointJobs --pairing-key local-dev-pairing-key --master-id local-master --endpoint-id local-endpoint --key-id local-dev",
+      "commandLineArgs": "--role endpoint --console --endpoint-job-root firebird=C:\\Tmp\\AegisSync\\FirebirdEndpointJobs --endpoint-job-root aegis=C:\\Tmp\\AegisSync\\AegisEndpointJobs --pairing-key local-dev-pairing-key --orchestrator-id local-orchestrator --key-id local-dev",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    },
+    "AegisSync.Endpoint.Firebird": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "commandLineArgs": "--role endpoint --console --jobs C:\\Tmp\\AegisSync\\FirebirdEndpointJobs --pairing-key local-dev-pairing-key --orchestrator-id local-orchestrator --endpoint-id firebird --key-id local-dev",
       "environmentVariables": {
         "ASPNETCORE_ENVIRONMENT": "Development"
       }

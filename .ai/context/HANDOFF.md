@@ -1,154 +1,152 @@
 # AegisSync Handoff
 
-## Purpose
+## Current Objective
 
-Use this file to continue work in a later AI-assisted session. Keep it current when substantial
-design, implementation, documentation, or safety context changes occur.
+The endpoint preparation pipeline plan is complete and archived:
 
-## Project Summary
+`.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
 
-AegisSync is a Windows-based verified file synchronization system for controlled synchronization
-between local and networked machines. Its initial target is FIREBIRD-to-AEGIS synchronization of
-large multi-terabyte file sets with endpoint-local verification.
+The endpoint-autonomous restore/recovery plan is active:
 
-Core workflow:
+`.ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md`
 
-```text
-preflight -> compare -> plan review -> sync execution -> endpoint verification -> report
-```
+Live endpoint restart acceptance is pending. The .NET 11 and NuGet upgrade is complete and the
+standard automated suite passed. See the completed upgrade plan for verification:
 
-Runtime topology:
+`.ai/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
-```text
-FIREBIRD
-  AegisSync UI
-  AegisSync Service - master role
+Current application version: **0.91 beta** (`0.91.0-beta` package metadata).
 
-AEGIS
-  AegisSync Service - endpoint role
-```
+The current handoff focus is post-implementation stabilization: keep documentation and agent
+context aligned with the completed preparation pipeline, endpoint-owned execution batches,
+selective checksum preparation, retained Review plan execution state, and recent shutdown
+cancellation handling.
 
-## Restart Handoff — 2026-05-31
+## Architecture State
 
-Treat the current worktree and repository docs as the source of truth. At the start of the
-documentation refresh, `git status --short` was clean.
+- UI controls and observes through the orchestrator HTTP surface.
+- Orchestrator owns policy, safety gates, durable jobs, endpoint routing, preparation
+  coordination, recovery, reconciliation, progress aggregation, setup cleanup, and reports.
+- Endpoint services own endpoint-local filesystem work and write endpoint-work progress/result
+  artifacts.
+- Endpoint-work requests are signed by the trusted orchestrator and validated by endpoint id before
+  local I/O.
+- Optional restricted-path policy remains endpoint-local and fail-closed.
+- Destination finalization requires destination-local checksum verification and destination
+  precondition recheck.
+- Run preparation is folder-pair/root granular. Endpoints schedule scan/hash work through
+  endpoint-owned volume lanes. Metadata enumeration uses a distinct priority lane and does not wait
+  behind content hashing for the same endpoint-local volume.
+- Fast preparation is metadata-only.
+- Checksum preparation and `Run with deep verify` hash same-size counterpart files where hash can
+  affect the plan. Missing counterparts and size-different counterparts are known mismatches and
+  skip preparation hashing.
+- Approved sync execution is submitted as endpoint-owned action batches, normally by folder pair.
+  Endpoints own local ordering/resource scheduling; the orchestrator observes progress and
+  reconciles terminal evidence.
+- Copied payloads require source-side proof and destination-local staged-payload verification.
+  Source-side proof is produced exactly once: execution reuses an approved preparation checksum
+  when available, otherwise the source endpoint hashes while staging.
+- Normal sync execution stays on the retained Review plan surface. The planned `Action` column
+  remains stable; the `State` column shows plan reasons before submission and execution state after
+  submission.
 
-Current implementation state:
+## Recent Completed Work
 
-- Implemented through Phase 9.1 for the current product surface.
-- The WPF visible shell is now centered on the Jobs hub; the old left navigation rail is no longer
-  the primary UI model.
-- Jobs load quickly with an initial loading state, then populate run/details/task context in staged
-  background refreshes.
-- Run details show live per-file rows, copy/verify bytes, current and last-minute throughput,
-  cautious sequential ETA, and paused ETA markers.
-- Run details can be detached into windows pinned to the selected run snapshot.
-- Deep verification is master-service owned, available from CLI and WPF, and writes Markdown/JSON
-  reports.
-- Reports include clear summaries plus per-action detail including expected/actual hashes. Cancelled
-  jobs can still produce reports for actions that reached durable states.
+- Public service roles are `orchestrator` and `endpoint`.
+- WPF uses `--orchestrator-url`.
+- Orchestrator service configuration uses endpoint root maps.
+- Endpoint role runs endpoint-work processing and recovery only.
+- Setup cleanup and reports describe endpoint-work artifacts.
+- The Configuration gear starts the status bar. `About AegisSync` is the last gear-menu item.
+- Endpoint preparation pipeline stages 1-6 were implemented and archived.
+- Preparation progress distinguishes metadata scanning from content hashing and warns about skipped
+  failed folder pairs before Plan review.
+- `Run with deep verify` now prepares a normal reviewed plan with checksum compare temporarily
+  applied to every enabled folder pair.
+- Endpoint-coordinated execution now uses endpoint-owned batches and item-level progress/result
+  reporting.
+- The retained Review plan is the primary normal-run inspection surface, with stable planned
+  actions and live/retained execution state.
+- Review plan State cells can show progress bars for long copy/verify operations and shrink back
+  when the active progress state ends.
+- Orchestrator event polling cancellation during UI shutdown/client disconnect no longer surfaces
+  as a developer exception.
 
-Recent safety/code-review hardening now in the tree:
+## Important Files
 
-- Staged execution proves the reviewed plan checksum before copy/finalization and fails the job on
-  source drift or plan checksum mismatch.
-- Invalid plan action `approval` values and invalid profile enum values fail closed.
-- `JobStatus.Failed` is a first-class terminal state for automatic safety/action failures.
-- Case-only path conflicts become ignored `Report` actions with `ActionReason.NameConflict`.
-- Preflight checks destination volume free space through the nearest existing parent/root when the
-  configured destination folder does not exist.
-- Failed file-based submissions become normal failed job artifacts when safe/readable, or
-  `failed-submissions/<timestamp-safe-id>/failure.json` records when unsafe/unreadable.
-- `FileSystemReader` streams scan/deep-verification enumeration and no longer materializes each
-  directory level before yielding entries.
-- CLI `execute` updates `job.json` to `Running` and then to the terminal outcome.
-
-## Current Recommended Next Step
-
-Check for active implementation plans in the `.ai/implementation-plans/active/` folder. If none exist or they are not relevant,
-the next product slice is still Phase 9.2:
-
-1. Implement hard destination-space preflight safety with per-volume peak-space accounting.
-2. Preserve a minimum 1 MB free-space buffer after every simulated step.
-3. Allow only explicit approved deletes or shrinking overwrites to release space.
-4. Keep the model in Application/master-service code, not WPF.
-
-After Phase 9.2, implement Phase 9.3 bounded concurrent staged execution so the master can copy
-later files while the endpoint verifies/finalizes earlier files. The current executor is still
-sequential, and ETA should remain sequential until that execution model changes.
-
-## Must-Read Files For Code Work
-
-- `README.md`
 - `AGENTS.md`
+- `README.md`
 - `docs/PROJECT-GUIDE.md`
 - `docs/AegisSync-Design.md`
 - `docs/AegisSync-Requirements.md`
-- `docs/AegisSync-ImplementationPlan.md`
 - `docs/AegisSync-SystemArchitecture.md`
-- `docs/AegisSync-CliReference.md`
-- numbered rule catalogs under `docs/`
+- `docs/AegisSync-BusinessRules.md`
+- `docs/AegisSync-UIBehaviour.md`
 - `.ai/context/architecture.md`
 - `.ai/context/decisions.md`
 - `.ai/context/progress.md`
-- relevant `.ai/standards/*`
+- `.ai/standards/service-and-job-design.md`
+- `.ai/standards/ui-mechanics.md`
+- `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`
+- `src/AegisSync.Application/Services/EndpointCoordinatedStagedExecutor.cs`
+- `src/AegisSync.Application/Services/EndpointWorkService.cs`
+- `src/AegisSync.Domain/Endpoint/EndpointWorkProtocol.cs`
+- `src/AegisSync.Infrastructure/Endpoint/FileEndpointExecutionWorkClient.cs`
+- `src/AegisSync.Infrastructure/Endpoint/JsonEndpointWorkArtifactStore.cs`
+- `src/AegisSync.Presentation/ViewModels/JobsViewModel.cs`
+- `src/AegisSync.Presentation/ViewModels/WizardStepViewModels.cs`
+- `src/AegisSync.Presentation.Wpf/Views/JobsView.xaml`
+- `src/AegisSync.Presentation.Wpf/Views/NewJobView.xaml`
+- `src/AegisSync.Service/Http/OrchestratorHttpEndpoints.cs`
+- `tests/AegisSync.Application.Tests/Services/EndpointCoordinatedStagedExecutorTests.cs`
+- `tests/AegisSync.Infrastructure.Tests/Endpoint/FileEndpointExecutionWorkClientTests.cs`
+- `tests/AegisSync.Infrastructure.Tests/Endpoint/EndpointWorkArtifactStoreTests.cs`
+- `tests/AegisSync.Presentation.Wpf.Tests/PlanReviewStateProgressRowTests.cs`
+- `tests/AegisSync.Service.Tests/OrchestratorHttpCancellationTests.cs`
 
-For Phase 9.2, start with:
+## Verification Already Performed
 
-- `src/AegisSync.Application/Services/PreflightService.cs`
-- `src/AegisSync.Application/Services/StagedTransferExecutor.cs`
-- `src/AegisSync.Application/Services/ResumableStagedExecutor.cs`
-- `src/AegisSync.Application/Services/MasterPlanSubmissionService.cs`
-- `src/AegisSync.Domain` plan/action/job models
-- existing Application and Service tests around preflight, staged execution, submit, and job status
+Recent verification before this documentation-only handoff included:
 
-For Phase 9.3, also inspect:
+- Application test project passing.
+- Infrastructure test project passing with the known skipped test.
+- Opt-in WPF tests passing.
+- Focused service cancellation test passing.
+- Service tests passing when excluding known output-location characterization failures.
+- Solution build passing with a temporary output directory.
 
-- `docs/AegisSync-Performance-Evaluation-Design.md`
-- `src/AegisSync.Application/Services/JobExecutionProgressCalculator.cs`
-- `src/AegisSync.Application/Services/JobPauseController.cs`
-- `src/AegisSync.Service/Http/MasterHttpEndpoints.cs`
-- `src/AegisSync.Presentation/ViewModels/JobDetailsViewModel.cs`
+Documentation-only refresh after those source changes used consistency searches and `git diff --check`;
+no build was required for the documentation edits themselves.
 
-## Critical Invariants
+## Known Risks / Gaps
 
-- Copy completion alone is not proof of success.
-- Sync plans are generated and reviewed before execution.
-- UI controls and observes; services execute long-running work.
-- Durable wizard preparation work is master-owned, filesystem-path safe, cancellable, and drained
-  on master-service shutdown.
-- Modified/new files are checksum-verified by default.
-- Staged execution must prove the reviewed plan checksum before trusting copied bytes.
-- Endpoint services verify staged payloads locally before finalization.
-- Ready markers are written only after payload copy is complete and closed.
-- Endpoint work is authorized by trusted-pair ready-marker signatures in the service-host topology.
-- Optional restricted-path mode may constrain endpoint roots when enabled.
-- Destructive operations are valid only when explicitly planned and accepted.
-- Suspicious mass overwrite/delete/extension-change plans must be blocked or escalated before
-  execution.
-- Invalid safety-affecting artifacts fail closed.
-- Failed submit claims do not stay in the active queue indefinitely.
-- Endpoint services do not execute arbitrary remote commands.
-- Two-way sync requires baseline state.
+- The Jobs page still contains a summary/details pane for selected runs. The old separate Run
+  details inspection path should not be reintroduced as the primary workflow; Review plan is the
+  normal-run inspection surface.
+- Full service tests using a temporary output directory can fail characterization tests that expect
+  repository-relative files next to normal build output. Treat this as a test-harness/output-location
+  caveat unless reproduced in normal output.
+- Delete/quarantine/rename action phases remain future work.
+- Two-way sync with baseline state remains future work.
+- Windows service installation/operator documentation remains future work.
+- Restart running app/service processes after code changes before judging UI behavior; several
+  issues during testing were stale-binary observations.
 
-## Verification Status
+## Recommended Next Steps
 
-No build or test run is required for documentation-only changes. For the recent code hardening, the
-relevant source and tests exist in the tree; run focused tests plus a full solution test before the
-next implementation commit:
+1. Continue user testing around retained Review plan execution state and endpoint batch progress.
+2. Decide whether to rename or visually de-emphasize the Jobs summary/details pane to avoid
+   confusion with the removed separate Run details workflow.
+3. Run a focused code review before committing the accumulated implementation work.
+4. When ready, run the standard build/test set and prepare a commit or PR.
 
-```powershell
-dotnet build AegisSync.slnx -nodeReuse:false
-dotnet test AegisSync.slnx -nodeReuse:false
-```
+## Pitfalls
 
-## Session Completion Checklist
-
-When ending a session, update this file if any of these changed:
-
-- architecture decisions;
-- implementation progress;
-- test status;
-- known risks;
-- next recommended task;
-- documentation filenames or structure.
+- Do not reintroduce compatibility aliases or transitional artifact assumptions.
+- Do not make WPF perform endpoint-local filesystem work.
+- Do not let endpoints decide sync policy.
+- Do not mark endpoint success without durable endpoint item/proof/result evidence.
+- Do not call metadata enumeration `Read` in user-facing Step 1 wording.
+- Do not rehash copied source files during execution when an approved preparation checksum already
+  exists for the copied source payload.

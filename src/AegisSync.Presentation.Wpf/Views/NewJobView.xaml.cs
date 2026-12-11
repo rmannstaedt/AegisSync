@@ -1,3 +1,4 @@
+using System.Media;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -12,6 +13,7 @@ public partial class NewJobView : UserControl
 {
     private readonly DispatcherTimer _runProgressTimer;
     private JobDetailsViewModel? _subscribedRunDetails;
+    private NewJobWizardViewModel? _subscribedWizard;
     private bool _isRefreshingRunProgress;
 
     public NewJobView()
@@ -24,10 +26,10 @@ public partial class NewJobView : UserControl
             new MouseButtonEventHandler(OnPlanReviewRootPreviewMouseDown),
             true);
 
-        DataContextChanged += (_, _) => SubscribeToRunDetails();
+        DataContextChanged += (_, _) => SubscribeToWizard();
         Loaded += async (_, _) =>
         {
-            SubscribeToRunDetails();
+            SubscribeToWizard();
             _runProgressTimer.Start();
             if (DataContext is NewJobWizardViewModel vm)
                 await vm.RefreshProfilesAsync();
@@ -35,6 +37,7 @@ public partial class NewJobView : UserControl
         Unloaded += (_, _) =>
         {
             _runProgressTimer.Stop();
+            SubscribeToWizard(null);
             SubscribeToRunDetails(null);
         };
     }
@@ -42,7 +45,8 @@ public partial class NewJobView : UserControl
     private async void OnRunProgressTimerTick(object? sender, EventArgs e)
     {
         if (_isRefreshingRunProgress ||
-            DataContext is not NewJobWizardViewModel { CurrentStep: WizardStep.Submit, RunDetails.HasRunId: true } vm)
+            DataContext is not NewJobWizardViewModel vm ||
+            (vm.CurrentStep != WizardStep.Submit && !vm.CanRefreshReviewedRunExecution))
         {
             return;
         }
@@ -50,11 +54,14 @@ public partial class NewJobView : UserControl
         _isRefreshingRunProgress = true;
         try
         {
-            await vm.RunDetails.RefreshAsync();
+            if (vm.CanRefreshReviewedRunExecution)
+                await vm.RefreshReviewedRunExecutionAsync();
+            else if (vm.RunDetails.HasRunId)
+                await vm.RunDetails.RefreshAsync();
         }
         catch
         {
-            // Refresh errors are exposed through RunDetails.ErrorMessage.
+            // Refresh errors are exposed through the relevant view model on the next explicit refresh.
         }
         finally
         {
@@ -68,24 +75,70 @@ public partial class NewJobView : UserControl
         SubscribeToRunDetails(runDetails);
     }
 
+    private void SubscribeToWizard() =>
+        SubscribeToWizard(DataContext as NewJobWizardViewModel);
+
+    private void SubscribeToWizard(NewJobWizardViewModel? wizard)
+    {
+        if (ReferenceEquals(_subscribedWizard, wizard))
+        {
+            SubscribeToRunDetails(wizard?.RunDetails);
+            return;
+        }
+
+        if (_subscribedWizard is not null)
+            _subscribedWizard.PreparationCompleted -= OnPreparationCompleted;
+
+        _subscribedWizard = wizard;
+
+        if (_subscribedWizard is not null)
+            _subscribedWizard.PreparationCompleted += OnPreparationCompleted;
+
+        SubscribeToRunDetails(_subscribedWizard?.RunDetails);
+    }
+
     private void SubscribeToRunDetails(JobDetailsViewModel? runDetails)
     {
         if (ReferenceEquals(_subscribedRunDetails, runDetails))
             return;
 
         if (_subscribedRunDetails is not null)
+        {
             _subscribedRunDetails.LiveFileEventsChanged -= OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached -= OnLiveRunTerminalStatusReached;
+        }
 
         _subscribedRunDetails = runDetails;
 
         if (_subscribedRunDetails is not null)
+        {
             _subscribedRunDetails.LiveFileEventsChanged += OnLiveFileEventsChanged;
+            _subscribedRunDetails.LiveRunTerminalStatusReached += OnLiveRunTerminalStatusReached;
+        }
+    }
+
+    private void OnPreparationCompleted(object? sender, EventArgs e)
+    {
+        if (sender is NewJobWizardViewModel { PlayCompletionSounds: true })
+            PlayCompletionSound();
+    }
+
+    private void OnLiveRunTerminalStatusReached(object? sender, EventArgs e)
+    {
+        if (sender is JobDetailsViewModel { PlayCompletionSounds: true })
+            PlayCompletionSound();
+    }
+
+    private static void PlayCompletionSound()
+    {
+        try { SystemSounds.Asterisk.Play(); }
+        catch { }
     }
 
     private void OnLiveFileEventsChanged(object? sender, EventArgs e)
     {
         if (DataContext is not NewJobWizardViewModel { CurrentStep: WizardStep.Submit } ||
-            sender is not JobDetailsViewModel { LiveFileEvents.Count: > 0 } details)
+            sender is not JobDetailsViewModel { IsDeepVerification: false, LiveFileEvents.Count: > 0 } details)
         {
             return;
         }
@@ -94,28 +147,6 @@ public partial class NewJobView : UserControl
         Dispatcher.BeginInvoke(
             () => RunProgressEventsGrid.ScrollIntoView(last),
             DispatcherPriority.Background);
-    }
-
-    private async void OnBackClick(object sender, RoutedEventArgs e)
-    {
-        if (DataContext is not NewJobWizardViewModel vm)
-            return;
-
-        if (vm.ShouldConfirmBackFromRunningPreparation)
-        {
-            var result = MessageBox.Show(
-                Window.GetWindow(this),
-                "AegisSync is still preparing this run. Stop preparation and go back?",
-                "Stop preparation?",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question,
-                MessageBoxResult.No);
-
-            if (result != MessageBoxResult.Yes)
-                return;
-        }
-
-        await vm.BackFromUserAsync();
     }
 
     private void OnPlanReviewGridLoaded(object sender, RoutedEventArgs e)
@@ -153,14 +184,24 @@ public partial class NewJobView : UserControl
         }
 
         if (e.OriginalSource is not DependencyObject source ||
-            FindVisualAncestor<ToggleButton>(source) is not ToggleButton
+            !IsVisualDescendantOf(source, PlanReviewGrid))
+        {
+            return;
+        }
+
+        if (FindVisualAncestor<ToggleButton>(source) is not ToggleButton
             {
                 DataContext: SyncPlanRowViewModel clickedRow,
                 Tag: string approval
-            } ||
-            clickedRow.Action is null ||
-            !IsVisualDescendantOf(source, PlanReviewGrid))
+            })
         {
+            if (FindVisualAncestor<DataGridRow>(source) is { DataContext: SyncPlanRowViewModel row } &&
+                ReferenceEquals(vm.PlanReviewStep.SelectedReviewRow, row) &&
+                !vm.PlanReviewStep.IsDetailsPaneVisible)
+            {
+                vm.PlanReviewStep.ShowDetailsPane();
+            }
+
             return;
         }
 
@@ -176,8 +217,7 @@ public partial class NewJobView : UserControl
     private void OnPlanReviewDecisionClick(object sender, RoutedEventArgs e)
     {
         if (DataContext is not NewJobWizardViewModel vm ||
-            sender is not FrameworkElement { DataContext: SyncPlanRowViewModel clickedRow, Tag: string approval } ||
-            clickedRow.Action is null)
+            sender is not FrameworkElement { DataContext: SyncPlanRowViewModel clickedRow, Tag: string approval })
         {
             return;
         }
@@ -205,7 +245,6 @@ public partial class NewJobView : UserControl
                 .Where(cell => cell.IsSelected)
                 .Select(cell => cell.DataContext)
                 .OfType<SyncPlanRowViewModel>())
-            .Where(row => row.Action is not null)
             .Distinct()
             .ToArray();
 

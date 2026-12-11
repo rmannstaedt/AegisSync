@@ -2,8 +2,10 @@ namespace AegisSync.Infrastructure;
 
 public sealed class JsonlActionEventLog : IActionEventLog
 {
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> WriteLocks =
+        new(StringComparer.OrdinalIgnoreCase);
+
     private readonly string _path;
-    private readonly SemaphoreSlim _writeLock = new(1, 1);
 
     public JsonlActionEventLog(string path) => _path = path;
 
@@ -19,11 +21,12 @@ public sealed class JsonlActionEventLog : IActionEventLog
             details = ev.Details
         });
 
-        await _writeLock.WaitAsync(cancellationToken);
+        var writeLock = WriteLocks.GetOrAdd(Path.GetFullPath(_path), _ => new SemaphoreSlim(1, 1));
+        await writeLock.WaitAsync(cancellationToken);
         try
         {
             await using var stream = new FileStream(
-                _path, FileMode.Append, FileAccess.Write, FileShare.Read,
+                _path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete,
                 bufferSize: 4096, useAsync: true);
             await using var writer = new StreamWriter(stream, Encodings.Utf8NoBom, leaveOpen: false);
             await writer.WriteLineAsync(json.AsMemory(), cancellationToken);
@@ -31,7 +34,7 @@ public sealed class JsonlActionEventLog : IActionEventLog
         }
         finally
         {
-            _writeLock.Release();
+            writeLock.Release();
         }
     }
 
@@ -76,18 +79,18 @@ public sealed class JsonlActionEventLog : IActionEventLog
             {
                 ActionId = root.GetProperty("actionId").GetString()!,
                 Timestamp = root.GetProperty("timestamp").GetDateTimeOffset(),
-                FromState = Enum.Parse<ActionState>(root.GetProperty("fromState").GetString()!, ignoreCase: true),
-                ToState = Enum.Parse<ActionState>(root.GetProperty("toState").GetString()!, ignoreCase: true),
+                FromState = StrictEnumParser.Parse<ActionState>(root.GetProperty("fromState").GetString(), "fromState"),
+                ToState = StrictEnumParser.Parse<ActionState>(root.GetProperty("toState").GetString(), "toState"),
                 Message = root.TryGetProperty("message", out var m) && m.ValueKind != JsonValueKind.Null
                     ? m.GetString() : null,
                 Details = root.TryGetProperty("details", out var d) && d.ValueKind == JsonValueKind.Object
                     ? ReadDetails(d) : null
             };
         }
-        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException)
+        catch (Exception ex) when (ex is JsonException or KeyNotFoundException or InvalidOperationException or FormatException or ArgumentException or InvalidDataException)
         {
             throw new InvalidDataException(
-                $"Malformed action event log line {lineNumber} in '{_path}'.", ex);
+                $"Malformed action event log line {lineNumber} in '{_path}': {ex.Message}", ex);
         }
     }
 

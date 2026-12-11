@@ -1,7 +1,7 @@
 # AegisSync Persistence and Artifact Standards
 
-Use this file for changes involving profiles, manifests, plans, job state, endpoint results, reports, staging metadata,
-baseline state, or format changes.
+Use this file for changes involving profiles, manifests, plans, job state, endpoint-work results,
+reports, staging metadata, baseline state, or format changes.
 
 ## General principles
 
@@ -18,9 +18,10 @@ baseline state, or format changes.
 - Sync plans: JSON.
 - Job metadata/current state: JSON.
 - Action event log: JSON Lines.
-- Endpoint jobs/results: JSON or JSON Lines depending on cardinality.
-- Failed master submissions: preserve the claimed `.processing.json` plus `failure.json` under a
-  durable `failed-submissions/` folder when no safe failed job artifact can be created.
+- Endpoint-work requests, progress, item state, source proof, results, and failures: JSON.
+- Endpoint-work activity: JSON Lines.
+- Failed orchestrator submissions: preserve the claimed `.processing.json` plus `failure.json` under
+  a durable `failed-submissions/` folder when no safe failed job artifact can be created.
 - Reports: Markdown or HTML plus machine-readable JSON where useful.
 - Two-way baseline state: JSON or JSON Lines, with versioning.
 
@@ -30,12 +31,16 @@ Artifacts should preserve enough information to connect:
 
 - profile;
 - folder pair;
+- endpoint id;
+- operation id;
 - run ID;
 - job ID;
 - action ID;
 - relative path;
 - planned action;
 - execution state;
+- endpoint item retry state;
+- source proof metadata;
 - verification result;
 - failure/submission reason when execution could not start;
 - final report.
@@ -46,10 +51,10 @@ If a durable format changes:
 
 - consider a schema/version field;
 - document the change;
-- consider migration or backward compatibility;
-- do not silently discard older artifacts.
+- consider migration only when real durable history must be preserved;
+- do not silently discard artifacts that the current product still needs for recovery or audit.
 
 ## Cleanup
 
-Cleanup of job, staging, failed, abandoned, and report artifacts must be conservative and reportable.
-Never treat these artifacts as disposable build output.
+Cleanup of job, staging, failed, endpoint-work, source proof, item state, and report artifacts must
+be conservative and reportable. Never treat these artifacts as disposable build output.

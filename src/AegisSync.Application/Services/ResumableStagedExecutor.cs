@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-// Phase 7 wrapper around an inner IStagedPlanExecutor. On entry:
+// Resume wrapper around an inner IStagedPlanExecutor. On entry:
 //   1. Replays the event log via CurrentStateReplay to derive per-action current state.
 //   2. Skips actions whose state is terminal (Finalized / Failed / Skipped /
 //      DestinationVerificationFailed). No new events are emitted for them.
@@ -12,7 +12,7 @@ namespace AegisSync.Application;
 // The inner executor is invoked with a JobHandle whose Plan.Actions has been filtered to the
 // remaining set. The event log is shared, so events emitted by the inner executor accumulate
 // onto the same durable log.
-public sealed class ResumableStagedExecutor : IStagedPlanExecutor
+public sealed class ResumableStagedExecutor : IEndpointPreconditionedStagedPlanExecutor
 {
     private readonly IStagedPlanExecutor _inner;
     private readonly IClock _clock;
@@ -26,7 +26,37 @@ public sealed class ResumableStagedExecutor : IStagedPlanExecutor
     public async Task ExecuteAsync(
         JobHandle job,
         string endpointJobsFolder,
+        CancellationToken cancellationToken = default) =>
+        await ExecuteCoreAsync(
+            job,
+            endpointJobsFolder,
+            (filteredJob, folder, ct) => _inner.ExecuteAsync(filteredJob, folder, ct),
+            cancellationToken);
+
+    public async Task ExecuteAsync(
+        JobHandle job,
+        string endpointJobsFolder,
+        EndpointExecutionDispatchPreconditions dispatchPreconditions,
         CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(dispatchPreconditions);
+        dispatchPreconditions.Validate();
+
+        await ExecuteCoreAsync(
+            job,
+            endpointJobsFolder,
+            (filteredJob, folder, ct) =>
+                _inner is IEndpointPreconditionedStagedPlanExecutor preconditioned
+                    ? preconditioned.ExecuteAsync(filteredJob, folder, dispatchPreconditions, ct)
+                    : _inner.ExecuteAsync(filteredJob, folder, ct),
+            cancellationToken);
+    }
+
+    private async Task ExecuteCoreAsync(
+        JobHandle job,
+        string endpointJobsFolder,
+        Func<JobHandle, string, CancellationToken, Task> executeInnerAsync,
+        CancellationToken cancellationToken)
     {
         var currentStates = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         var stateByActionId = currentStates.ToDictionary(s => s.ActionId);
@@ -67,7 +97,7 @@ public sealed class ResumableStagedExecutor : IStagedPlanExecutor
 
         if (pending.Count == job.Plan.Actions.Count)
         {
-            await _inner.ExecuteAsync(job, endpointJobsFolder, cancellationToken);
+            await executeInnerAsync(job, endpointJobsFolder, cancellationToken);
             return;
         }
 
@@ -80,6 +110,6 @@ public sealed class ResumableStagedExecutor : IStagedPlanExecutor
             EventLog = job.EventLog
         };
 
-        await _inner.ExecuteAsync(filteredJob, endpointJobsFolder, cancellationToken);
+        await executeInnerAsync(filteredJob, endpointJobsFolder, cancellationToken);
     }
 }

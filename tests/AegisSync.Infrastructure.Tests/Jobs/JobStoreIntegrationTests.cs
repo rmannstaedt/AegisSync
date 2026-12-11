@@ -21,7 +21,7 @@ public sealed class JobStoreIntegrationTests : IDisposable
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("a.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft
+                Reason = ActionReason.MissingRight
             }
         ]
     };
@@ -44,13 +44,116 @@ public sealed class JobStoreIntegrationTests : IDisposable
     public async Task LoadJob_ReadsBackPlanAndMetadata()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
-        var created = await store.CreateJobAsync(MakePlan("smoke-2"), profileId: "p1", displayName: "Photos");
+        var created = await store.CreateJobAsync(
+            MakePlan("smoke-2"),
+            profileId: "p1",
+            displayName: "Photos",
+            folderPairId: "pair-photos");
 
         var loaded = await store.LoadJobAsync("smoke-2");
         Assert.Equal("smoke-2", loaded.RunId);
         Assert.Equal("p1", loaded.Metadata.ProfileId);
         Assert.Equal("Photos", loaded.Metadata.DisplayName);
+        Assert.Equal("pair-photos", loaded.Metadata.FolderPairId);
         Assert.Equal(created.Plan.Actions.Count, loaded.Plan.Actions.Count);
+    }
+
+    [Fact]
+    public async Task ListJobs_ReturnsMetadataReadFromJobJson()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("summary-metadata"), profileId: "p1", displayName: "Photos");
+
+        var summaries = await store.ListJobsAsync();
+
+        var summary = Assert.Single(summaries);
+        Assert.Equal(created.RunId, summary.RunId);
+        Assert.Equal(created.Metadata.LastUpdatedAt, summary.LastUpdatedAt);
+        Assert.Equal("Photos", summary.DisplayName);
+        Assert.Equal("p1", summary.JobDefinitionName);
+    }
+
+    [Fact]
+    public async Task ListJobs_ReturnsPersistedFailureSummary()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("summary-failures"), profileId: "p1", displayName: "Photos");
+
+        await store.UpdateStatusAsync(created, JobStatus.Completed, new JobActionFailureSummary(2, 1));
+
+        var summaries = await store.ListJobsAsync();
+
+        var summary = Assert.Single(summaries);
+        Assert.Equal(2, summary.FailedActions);
+        Assert.Equal(1, summary.VerificationFailedActions);
+
+        var loaded = await store.LoadJobAsync("summary-failures");
+        Assert.Equal(2, loaded.Metadata.FailedActions);
+        Assert.Equal(1, loaded.Metadata.VerificationFailedActions);
+    }
+
+    [Fact]
+    public async Task LoadJob_NumericStatus_Throws()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("numeric-status"));
+        var jobJsonPath = Path.Combine(created.JobFolder, "job.json");
+        var json = await File.ReadAllTextAsync(jobJsonPath);
+        await File.WriteAllTextAsync(jobJsonPath, json.Replace("\"status\": \"Created\"", "\"status\": \"999\""));
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadJobAsync("numeric-status"));
+        Assert.Contains("status", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("missing-schema", null, "schemaVersion")]
+    [InlineData("old-schema", "1", "schemaVersion")]
+    public async Task LoadJob_MissingOrUnsupportedSchema_Throws(
+        string runId,
+        string? schemaVersion,
+        string expectedMessage)
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan(runId));
+        var jobJsonPath = Path.Combine(created.JobFolder, "job.json");
+        var json = await File.ReadAllTextAsync(jobJsonPath);
+        json = schemaVersion is null
+            ? json.Replace("  \"schemaVersion\": \"2\",\r\n", "").Replace("  \"schemaVersion\": \"2\",\n", "")
+            : json.Replace("\"schemaVersion\": \"2\"", $"\"schemaVersion\": \"{schemaVersion}\"");
+        await File.WriteAllTextAsync(jobJsonPath, json);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadJobAsync(runId));
+        Assert.Contains(expectedMessage, ex.Message);
+    }
+
+    [Fact]
+    public async Task LoadJob_MissingStatus_Throws()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var created = await store.CreateJobAsync(MakePlan("missing-status"));
+        var jobJsonPath = Path.Combine(created.JobFolder, "job.json");
+        var json = await File.ReadAllTextAsync(jobJsonPath);
+        json = json.Replace("  \"status\": \"Created\",\r\n", "").Replace("  \"status\": \"Created\",\n", "");
+        await File.WriteAllTextAsync(jobJsonPath, json);
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => store.LoadJobAsync("missing-status"));
+        Assert.Contains("status", ex.Message);
+    }
+
+    [Fact]
+    public async Task ListNonTerminalJobs_IgnoresUnsupportedSchema()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var valid = await store.CreateJobAsync(MakePlan("valid-list-job"));
+        var invalid = await store.CreateJobAsync(MakePlan("invalid-list-job"));
+        var jobJsonPath = Path.Combine(invalid.JobFolder, "job.json");
+        var json = await File.ReadAllTextAsync(jobJsonPath);
+        await File.WriteAllTextAsync(jobJsonPath, json.Replace("\"schemaVersion\": \"2\"", "\"schemaVersion\": \"1\""));
+
+        var summaries = await store.ListNonTerminalJobsAsync();
+
+        Assert.Contains(summaries, summary => summary.RunId == valid.RunId);
+        Assert.DoesNotContain(summaries, summary => summary.RunId == invalid.RunId);
     }
 
     [Fact]
@@ -118,6 +221,43 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task EventLog_Append_AllowsConcurrentAppendHandle()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-concurrent-append"));
+        var eventLogPath = Path.Combine(job.JobFolder, "action-events.jsonl");
+
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0001",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopyingToStaging,
+            Message = "first"
+        });
+
+        await using var appendHandle = new FileStream(
+            eventLogPath,
+            FileMode.Append,
+            FileAccess.Write,
+            FileShare.ReadWrite | FileShare.Delete);
+
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0002",
+            Timestamp = new DateTimeOffset(2025, 1, 1, 0, 0, 1, TimeSpan.Zero),
+            FromState = ActionState.Approved,
+            ToState = ActionState.CopiedToStaging,
+            Message = "second"
+        });
+
+        var events = new List<ActionEvent>();
+        await foreach (var e in job.EventLog.ReadAllAsync()) events.Add(e);
+
+        Assert.Equal(["first", "second"], events.Select(e => e.Message));
+    }
+
+    [Fact]
     public async Task EventLog_ReadAll_ReportsMalformedMiddleLine()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
@@ -153,6 +293,28 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task EventLog_ReadAll_NumericState_Throws()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-numeric-log"));
+        var eventLogPath = Path.Combine(job.JobFolder, "action-events.jsonl");
+        await File.WriteAllTextAsync(
+            eventLogPath,
+            """
+            {"schemaVersion":"1","actionId":"act-0001","timestamp":"2025-01-01T00:00:00+00:00","fromState":"Approved","toState":"999","message":"bad"}
+            """ + "\n");
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(async () =>
+        {
+            await foreach (var _ in job.EventLog.ReadAllAsync())
+            {
+            }
+        });
+        Assert.Contains("line 1", ex.Message);
+        Assert.Contains("toState", ex.Message);
+    }
+
+    [Fact]
     public async Task WriteCurrentState_WritesValidJson()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());
@@ -168,6 +330,89 @@ public sealed class JobStoreIntegrationTests : IDisposable
         var json = await File.ReadAllTextAsync(path);
         Assert.Contains("\"act-0001\"", json);
         Assert.Contains("\"Finalized\"", json);
+    }
+
+    [Fact]
+    public async Task WriteCurrentState_CanReplaceJsonWhileReaderHasFileOpen()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-live-current-state"));
+        var path = Path.Combine(job.JobFolder, "current-state.json");
+
+        await store.WriteCurrentStateAsync(job,
+        [
+            new ActionCurrentState { ActionId = "act-0001", State = ActionState.CopyingToStaging }
+        ]);
+
+        await using var reader = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+
+        await store.WriteCurrentStateAsync(job,
+        [
+            new ActionCurrentState { ActionId = "act-0001", State = ActionState.Finalized }
+        ]);
+
+        var json = await File.ReadAllTextAsync(path);
+        Assert.Contains("\"Finalized\"", json);
+    }
+
+    [Fact]
+    public async Task UpdateStatus_CanReplaceJobJsonWhileStatusReaderHasFileOpen()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-live-metadata"));
+        var jobJsonPath = Path.Combine(job.JobFolder, "job.json");
+
+        await using var reader = new FileStream(
+            jobJsonPath,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096,
+            useAsync: true);
+
+        await store.UpdateStatusAsync(job, JobStatus.Running);
+
+        var loaded = await store.LoadJobAsync("smoke-live-metadata");
+        Assert.Equal(JobStatus.Running, loaded.Metadata.Status);
+    }
+
+    [Fact]
+    public async Task UpdateExecutionDispatchProof_PersistsProofAndStatusUpdatesPreserveIt()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("smoke-dispatch-proof"));
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = "proof-smoke-dispatch",
+            CreatedAt = new DateTimeOffset(2026, 6, 4, 12, 0, 0, TimeSpan.Zero),
+            DestinationSpaceProofSatisfied = true,
+            PlanSafetyProofSatisfied = true,
+            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+            EndpointOperationIds =
+            [
+                "smoke-dispatch-proof-copy-batch-source",
+                "smoke-dispatch-proof-copy-batch-destination"
+            ]
+        };
+
+        await store.UpdateExecutionDispatchProofAsync(job, proof);
+        await store.UpdateStatusAsync(job, JobStatus.Running);
+
+        var loaded = await store.LoadJobAsync("smoke-dispatch-proof");
+        Assert.Equal(JobStatus.Running, loaded.Metadata.Status);
+        Assert.NotNull(loaded.Metadata.ExecutionDispatchProof);
+        Assert.Equal(proof.ProofId, loaded.Metadata.ExecutionDispatchProof.ProofId);
+        Assert.Equal(proof.CreatedAt, loaded.Metadata.ExecutionDispatchProof.CreatedAt);
+        Assert.Equal(proof.DestinationSpaceProofSatisfied, loaded.Metadata.ExecutionDispatchProof.DestinationSpaceProofSatisfied);
+        Assert.Equal(proof.PlanSafetyProofSatisfied, loaded.Metadata.ExecutionDispatchProof.PlanSafetyProofSatisfied);
+        Assert.Equal(proof.ExecutorKind, loaded.Metadata.ExecutionDispatchProof.ExecutorKind);
+        Assert.Equal(proof.EndpointOperationIds, loaded.Metadata.ExecutionDispatchProof.EndpointOperationIds);
     }
 
     [Fact]

@@ -2,18 +2,18 @@ namespace AegisSync.Infrastructure;
 
 /// <summary>
 /// File-based submit protocol: the CLI drops a *.submit.json in the submit folder;
-/// the master service picks it up and executes the plan.  (Phase 6)
+/// the orchestrator service picks it up and executes the plan.
 /// </summary>
 public sealed record SubmitRequest
 {
     public string SchemaVersion { get; init; } = "1";
     public required string RunId { get; init; }
     public required string PlanPath { get; init; }
-    public string EndpointJobsFolder { get; init; } = "";
     public DateTimeOffset SubmittedAt { get; init; }
     public bool SafetyOverrideApproved { get; init; }
     public string? JobDefinitionName { get; init; }
     public string? JobName { get; init; }
+    public string? FolderPairId { get; init; }
 }
 
 public static class SubmitProtocol
@@ -43,6 +43,11 @@ public static class SubmitProtocol
         CancellationToken cancellationToken = default)
     {
         EndpointJobLayout.EnsureSafeSegment(request.RunId);
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            submitFolder,
+            SetupDataResetTargetKind.SubmitQueue,
+            "Orchestrator submit queue.",
+            DateTimeOffset.UtcNow);
         Directory.CreateDirectory(submitFolder);
         var finalPath = Path.Combine(submitFolder, SubmitFileName(request.RunId));
         var processingPath = Path.Combine(submitFolder, $"{request.RunId}.processing.json");
@@ -97,8 +102,6 @@ public static class SubmitProtocol
             {
                 RunId = runId,
                 PlanPath = planPath,
-                EndpointJobsFolder = root.TryGetProperty("endpointJobsFolder", out var ejf) && ejf.ValueKind == JsonValueKind.String
-                    ? ejf.GetString() ?? "" : "",
                 SubmittedAt = root.TryGetProperty("submittedAt", out var sat) && sat.ValueKind != JsonValueKind.Null
                     ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue,
                 SafetyOverrideApproved = root.TryGetProperty("safetyOverrideApproved", out var soa) &&
@@ -106,7 +109,9 @@ public static class SubmitProtocol
                 JobDefinitionName = root.TryGetProperty("jobDefinitionName", out var jdn) && jdn.ValueKind == JsonValueKind.String
                     ? jdn.GetString() : null,
                 JobName = root.TryGetProperty("jobName", out var jn) && jn.ValueKind == JsonValueKind.String
-                    ? jn.GetString() : null
+                    ? jn.GetString() : null,
+                FolderPairId = root.TryGetProperty("folderPairId", out var fpid) && fpid.ValueKind == JsonValueKind.String
+                    ? fpid.GetString() : null
             };
         }
         catch (OperationCanceledException)
@@ -122,7 +127,7 @@ public static class SubmitProtocol
 
 public sealed record ClaimedSubmitRequest(SubmitRequest Request, string ProcessingPath);
 
-public sealed class FileSubmitQueue
+public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
 {
     private const string FailedSubmissionsDir = "failed-submissions";
 
@@ -130,8 +135,25 @@ public sealed class FileSubmitQueue
 
     public FileSubmitQueue(string submitFolder) => _submitFolder = submitFolder;
 
+    public IReadOnlySet<string> ListReferencedPlanPaths()
+    {
+        var planPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (!Directory.Exists(_submitFolder))
+            return planPaths;
+
+        foreach (var path in EnumerateSubmitReferenceFiles())
+            AddReferencedPlanPath(path, planPaths);
+
+        return planPaths;
+    }
+
     public IReadOnlyList<string> ListPendingSubmitFiles()
     {
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            _submitFolder,
+            SetupDataResetTargetKind.SubmitQueue,
+            "Orchestrator submit queue.",
+            DateTimeOffset.UtcNow);
         Directory.CreateDirectory(_submitFolder);
         return Directory
             .EnumerateFiles(_submitFolder, "*.submit.json")
@@ -139,7 +161,7 @@ public sealed class FileSubmitQueue
             .ToArray();
     }
 
-    // Phase 7: *.processing.json files left in the submit folder by a crashed master.
+    // Handles *.processing.json files left in the submit folder by a crashed orchestrator.
     // Recovery compares each file with the JobStore: completed jobs can drop the claim,
     // non-terminal jobs keep it for inspection, and claims without a job are requeued.
     public IReadOnlyList<string> ListOrphanedProcessingFiles()
@@ -269,6 +291,43 @@ public sealed class FileSubmitQueue
         await JsonSerializer.SerializeAsync(stream, failure, SubmitProtocol.WriteOptions, cancellationToken);
 
         return failureDir;
+    }
+
+    private IEnumerable<string> EnumerateSubmitReferenceFiles()
+    {
+        foreach (var path in Directory.EnumerateFiles(_submitFolder, "*.submit.json"))
+            yield return path;
+        foreach (var path in Directory.EnumerateFiles(_submitFolder, "*.processing.json"))
+            yield return path;
+
+        var failedRoot = Path.Combine(_submitFolder, FailedSubmissionsDir);
+        if (!Directory.Exists(failedRoot))
+            yield break;
+
+        foreach (var path in Directory.EnumerateFiles(failedRoot, "failure.json", SearchOption.AllDirectories))
+            yield return path;
+    }
+
+    private static void AddReferencedPlanPath(string jsonPath, ISet<string> planPaths)
+    {
+        try
+        {
+            using var stream = File.OpenRead(jsonPath);
+            using var document = JsonDocument.Parse(stream);
+            if (!document.RootElement.TryGetProperty("planPath", out var planPathElement) ||
+                planPathElement.ValueKind != JsonValueKind.String)
+            {
+                return;
+            }
+
+            var planPath = planPathElement.GetString();
+            if (!string.IsNullOrWhiteSpace(planPath))
+                planPaths.Add(Path.GetFullPath(planPath));
+        }
+        catch
+        {
+            // Best effort reference discovery; unreadable claims are handled by submit recovery.
+        }
     }
 
     private static string CreateUniqueFailureDirectory(string failedRoot, string? preferredId)

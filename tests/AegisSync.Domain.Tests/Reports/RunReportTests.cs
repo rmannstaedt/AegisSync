@@ -19,8 +19,10 @@ public class RunReportTests
                 Failed = 0, VerificationFailed = 0, Reported = 0
             }
         };
-        // Reports v4 (Phase 8.5): adds per-action plan approval.
-        Assert.Equal("5", report.SchemaVersion);
+        // Reports v7: adds additive performance summary metadata.
+        Assert.Equal("7", report.SchemaVersion);
+        Assert.Null(report.Topology);
+        Assert.Null(report.Performance);
         Assert.Empty(report.Actions);
     }
 }

@@ -1,22 +1,22 @@
 namespace AegisSync.Presentation;
 
 // Backs the always-visible service status banner (UI-STATUS-003).
-// Polls IMasterControlClient.GetHealthAsync. For Phase 8 we only check master reachability;
+// Polls IOrchestratorControlClient.GetHealthAsync. Currently only checks orchestrator reachability;
 // endpoint reachability is reported via job activity (we don't yet have an HTTP endpoint role).
 public partial class ServiceStatusViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
 
     [ObservableProperty]
-    private MasterConnectionState _masterState = MasterConnectionState.Unknown;
+    private OrchestratorConnectionState _orchestratorState = OrchestratorConnectionState.Unknown;
 
     [ObservableProperty]
-    private string? _masterMessage;
+    private string? _orchestratorMessage;
 
     [ObservableProperty]
     private DateTimeOffset? _lastSuccessAt;
 
-    public ServiceStatusViewModel(IMasterControlClient client) => _client = client;
+    public ServiceStatusViewModel(IOrchestratorControlClient client) => _client = client;
 
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
@@ -24,13 +24,20 @@ public partial class ServiceStatusViewModel : ObservableObject
         try
         {
             var health = await _client.GetHealthAsync(ct);
-            MasterState = string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase)
-                ? MasterConnectionState.Ok
-                : MasterConnectionState.Degraded;
-            var trust = health.ReadyMarkerSigningEnabled
-                ? $"pairing {health.MasterId}->{health.EndpointId} key {health.KeyId}"
-                : "pairing not configured";
-            MasterMessage = $"{health.Role} v{health.Version} · {trust}";
+            OrchestratorState = string.Equals(health.RecoveryStatus, "recovering", StringComparison.OrdinalIgnoreCase)
+                ? OrchestratorConnectionState.Recovering
+                : string.Equals(health.RecoveryStatus, "failed", StringComparison.OrdinalIgnoreCase)
+                    ? OrchestratorConnectionState.Degraded
+                    : string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase)
+                    ? OrchestratorConnectionState.Ok
+                    : OrchestratorConnectionState.Degraded;
+            var endpoints = health.EndpointJobRoots is { Count: > 0 }
+                ? $"endpoints {string.Join(", ", health.EndpointJobRoots.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))}"
+                : "endpoints not reported";
+            var recovery = string.IsNullOrWhiteSpace(health.RecoveryMessage)
+                ? null
+                : $" · {health.RecoveryMessage}";
+            OrchestratorMessage = $"{health.Role} v{health.Version} · {health.OrchestratorId ?? "orchestrator"}{recovery} · {endpoints}";
             LastSuccessAt = DateTimeOffset.UtcNow;
         }
         catch (OperationCanceledException)
@@ -39,16 +46,17 @@ public partial class ServiceStatusViewModel : ObservableObject
         }
         catch (Exception ex)
         {
-            MasterState = MasterConnectionState.Disconnected;
-            MasterMessage = ex.Message;
+            OrchestratorState = OrchestratorConnectionState.Disconnected;
+            OrchestratorMessage = ex.Message;
         }
     }
 }
 
-public enum MasterConnectionState
+public enum OrchestratorConnectionState
 {
     Unknown,
     Ok,
+    Recovering,
     Degraded,
     Disconnected
 }

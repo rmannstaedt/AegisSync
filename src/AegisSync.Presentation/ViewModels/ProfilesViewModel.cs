@@ -1,11 +1,10 @@
 namespace AegisSync.Presentation;
 
-// Phase 8 first cut: lists profile files via the master service's /profiles endpoint.
-// Phase 8.1 adds an editor (`ProfileEditorViewModel`) for create / edit / save.
+// Lists profile files via the orchestrator service's /profiles endpoint.
+// ProfileEditorViewModel handles create / edit / save.
 public partial class ProfilesViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
-    private readonly WizardTasksViewModel? _wizardTasks;
+    private readonly IOrchestratorControlClient _client;
 
     public ObservableCollection<ProfileSummaryDto> Profiles { get; } = [];
 
@@ -24,14 +23,15 @@ public partial class ProfilesViewModel : ObservableObject
     public ProfileEditorViewModel Editor { get; }
 
     public ProfilesViewModel(
-        IMasterControlClient client,
+        IOrchestratorControlClient client,
         ProfileEditorViewModel editor,
         WizardTasksViewModel? wizardTasks = null)
     {
         _client = client;
         Editor = editor;
-        _wizardTasks = wizardTasks;
     }
+
+    public event EventHandler<ProfileSummaryDto>? RunWithDeepVerifyRequested;
 
     [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
@@ -94,28 +94,13 @@ public partial class ProfilesViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedProfile))]
-    public async Task StartDeepVerificationAsync(CancellationToken ct = default)
+    public void RunWithDeepVerify()
     {
         if (SelectedProfile is null) return;
 
         ErrorMessage = null;
-        StatusMessage = "Starting deep verification...";
-        try
-        {
-            var task = await _client.StartDeepVerificationTaskAsync(
-                new DeepVerificationRequestDto(SelectedProfile.Name),
-                ct);
-            StatusMessage = $"Deep verification queued: {task.TaskId}";
-
-            if (_wizardTasks is not null)
-                await _wizardTasks.RefreshAsync(ct);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            StatusMessage = null;
-            ErrorMessage = ex.Message;
-        }
+        StatusMessage = $"Preparing '{SelectedProfile.DisplayName}' with checksum compare for every folder pair...";
+        RunWithDeepVerifyRequested?.Invoke(this, SelectedProfile);
     }
 
     public bool HasSelectedProfile => SelectedProfile is not null;
@@ -124,7 +109,7 @@ public partial class ProfilesViewModel : ObservableObject
     {
         LoadSelectedIntoEditorCommand.NotifyCanExecuteChanged();
         CopySelectedForNewJobCommand.NotifyCanExecuteChanged();
-        StartDeepVerificationCommand.NotifyCanExecuteChanged();
+        RunWithDeepVerifyCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasSelectedProfile));
     }
 

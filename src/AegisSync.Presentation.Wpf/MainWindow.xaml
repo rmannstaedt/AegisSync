@@ -28,44 +28,49 @@
             </Border.Style>
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <StackPanel Grid.Column="0" Orientation="Horizontal">
-                    <TextBlock Foreground="White" FontWeight="Bold" Text="Master: " />
-                    <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
-                               Foreground="White" Text="{Binding ServiceStatus.MasterState}" Margin="0,0,12,0" />
-                    <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
-                               Foreground="LightGray" Text="{Binding ServiceStatus.MasterMessage}" />
-                    <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
-                            Margin="20,0,0,0" Content="Refresh status"
-                            Padding="10,3" Command="{Binding RefreshStatusCommand}" />
-                </StackPanel>
-
                 <Button x:Name="SettingsMenuButton"
-                        Grid.Column="1"
+                        Grid.Column="0"
                         AutomationProperties.AutomationId="Shell.Settings"
+                        AutomationProperties.Name="Settings menu"
                         Width="28"
                         Height="24"
+                        Margin="0,0,12,0"
                         Padding="0"
                         ToolTip="Settings"
                         Click="SettingsMenuButton_Click">
                     <TextBlock FontFamily="Segoe MDL2 Assets" FontSize="14" Text="&#xE713;" />
                     <Button.ContextMenu>
                         <ContextMenu>
-                            <MenuItem Header="About AegisSync"
-                                      AutomationProperties.AutomationId="Shell.About"
-                                      Click="AboutAegisSync_Click" />
+                            <MenuItem Header="Configuration"
+                                      AutomationProperties.AutomationId="Shell.Configuration"
+                                      Click="Configuration_Click" />
                             <MenuItem Header="Runtime details"
                                       AutomationProperties.AutomationId="Shell.RuntimeDetails"
                                       Click="RuntimeDetails_Click" />
-                            <MenuItem Header="Setup"
+                            <MenuItem Header="Clear setup"
                                       AutomationProperties.AutomationId="Shell.Setup"
                                       Click="Setup_Click" />
+                            <MenuItem Header="About AegisSync"
+                                      AutomationProperties.AutomationId="Shell.About"
+                                      Click="AboutAegisSync_Click" />
                         </ContextMenu>
                     </Button.ContextMenu>
                 </Button>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <TextBlock Foreground="White" FontWeight="Bold" Text="Orchestrator: " />
+                    <TextBlock AutomationProperties.AutomationId="ServiceStatus.State"
+                               Foreground="White" Text="{Binding ServiceStatus.OrchestratorState}" Margin="0,0,12,0" />
+                    <TextBlock AutomationProperties.AutomationId="ServiceStatus.Message"
+                               Foreground="LightGray" Text="{Binding ServiceStatus.OrchestratorMessage}" />
+                    <Button AutomationProperties.AutomationId="ServiceStatus.Refresh"
+                            Margin="20,0,0,0" Content="Refresh status"
+                            Padding="10,3" Command="{Binding RefreshStatusCommand}" />
+                </StackPanel>
             </Grid>
         </Border>
 

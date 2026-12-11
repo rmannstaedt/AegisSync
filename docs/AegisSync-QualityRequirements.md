@@ -58,9 +58,11 @@ AegisSync shall avoid reading all destination file contents over the network for
 
 Fast compare should rely on metadata and avoid unnecessary content reads.
 
-### QR-PERF-002 — Deep verification is allowed to be slow
+### QR-PERF-002 — Run with deep verify is allowed to be slow
 
-Deep verification is intentionally slower and should be explicit to the user.
+Run with deep verify is intentionally slower because it uses checksum compare for every enabled
+folder pair in the current preparation. The UI should label it explicitly and route the user to the
+normal review plan before execution.
 
 ## Maintainability
 
@@ -92,7 +94,7 @@ Core sync logic shall be testable without the WPF UI.
 
 ### QR-TEST-002 — Filesystem behaviour uses temporary-directory integration tests
 
-Filesystem scanning, hashing, staging, ready markers, finalization, and failure handling should be covered with temporary-directory integration tests where practical.
+Filesystem scanning, hashing, staging, endpoint-work artifacts, finalization, and failure handling should be covered with temporary-directory integration tests where practical.
 
 ### QR-TEST-003 — Safety rules receive test coverage
 
@@ -118,7 +120,7 @@ Progress should distinguish planned, approved, pending, copying, awaiting verifi
 
 ### QR-UX-004 — ETA is cautious and execution-model aware
 
-Throughput and ETA should be produced by Application/master-service code, not reconstructed in the
+Throughput and ETA should be produced by Application/orchestrator code, not reconstructed in the
 UI. ETA should separate copy and verification work, include enough action overhead to avoid
 obvious optimism for many-small-file jobs, mark low confidence when samples are thin, and reflect
 the actual execution model: sequential while execution is sequential, pipelined only after

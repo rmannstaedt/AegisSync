@@ -2,28 +2,34 @@ namespace AegisSync.Application;
 
 // Runs profile validation plus filesystem-level checks (path existence, writable directories, free space).
 //
-// When a plan is supplied, free-space checks compare available space on each enabled pair's
-// right volume against the sum of ExpectedSizeBytes for CopyNew/CopyOverwrite actions
-// rooted under that pair. Without a plan, a conservative 1 GiB floor is used.
+// When a plan is supplied, destination-space checks prove the approved space-affecting actions
+// preserve a hard post-step free-space buffer on the destination volume. Without a plan, low
+// free space is advisory because the user can still deselect actions during plan review.
 public sealed class PreflightService
 {
     // 1 GiB = 1024^3 bytes (binary-prefix interpretation).
     private const long DefaultLowFreeSpaceThresholdBytes = 1024L * 1024 * 1024;
 
     private readonly IFileSystem _fileSystem;
+    private readonly DestinationSpaceScheduler _destinationSpaceScheduler;
 
-    public PreflightService(IFileSystem fileSystem) => _fileSystem = fileSystem;
+    public PreflightService(
+        IFileSystem fileSystem,
+        DestinationSpaceScheduler? destinationSpaceScheduler = null)
+    {
+        _fileSystem = fileSystem;
+        _destinationSpaceScheduler = destinationSpaceScheduler ?? new DestinationSpaceScheduler(fileSystem);
+    }
 
     public IReadOnlyList<PreflightCheckResult> Run(
         SyncProfile profile,
         string jobRootPath,
         SyncPlan? plan = null,
-        string? endpointJobsFolder = null)
+        EndpointJobRootMap? endpointJobRoots = null,
+        DestinationCapacityEstimate? destinationCapacityEstimate = null)
     {
         var results = new List<PreflightCheckResult>();
         results.AddRange(ProfileValidator.Validate(profile));
-
-        var requiredByPair = ComputeRequiredBytesByPair(profile, plan);
 
         foreach (var pair in profile.FolderPairs.Where(p => p.IsEnabled))
         {
@@ -48,84 +54,163 @@ public sealed class PreflightService
                     Subject: pair.RightPath));
             }
 
-            var free = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
-            if (free is not { } available) continue;
-
-            var planSized = requiredByPair.TryGetValue(pair.Id, out var required);
-            if (!planSized) required = DefaultLowFreeSpaceThresholdBytes;
-
-            if (available < required)
+            if (plan is not null &&
+                PathsEqual(pair.RightPath, plan.RightRoot) &&
+                DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
             {
-                results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Error, "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
-                    planSized
-                        ? $"Destination volume has {FormatBytes(available)} free; this plan needs {FormatBytes(required)}."
-                        : $"Destination volume has {FormatBytes(available)} free; the recommended floor is {FormatBytes(required)}.",
-                    Subject: pair.RightPath));
+                results.AddRange(RunDestinationSpaceSchedule(pair, plan));
             }
-            else if (!planSized && available < DefaultLowFreeSpaceThresholdBytes * 2)
+            else if (destinationCapacityEstimate is not null)
             {
-                // No plan supplied; raise a Warning when free space is near the floor.
-                results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
-                    $"Destination volume has {FormatBytes(available)} free.",
-                    Subject: pair.RightPath));
+                results.AddRange(RunDestinationCapacityEstimate(pair, destinationCapacityEstimate));
             }
-        }
+            else
+            {
+                var free = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
+                if (free is not { } available) continue;
 
-        if (!_fileSystem.DirectoryExists(jobRootPath))
-        {
-            results.Add(new PreflightCheckResult(
-                PreflightSeverity.Info, "PREFLIGHT_JOB_ROOT_WILL_BE_CREATED",
-                "Job root will be created on first execute.",
-                Subject: jobRootPath));
+                if (available < DefaultLowFreeSpaceThresholdBytes)
+                {
+                    results.Add(new PreflightCheckResult(
+                        PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
+                        $"Destination volume has {FormatBytes(available)} free, below the recommended floor of {FormatBytes(DefaultLowFreeSpaceThresholdBytes)}. You can continue to plan review and deselect actions; the final Run step will still block if the approved actions do not fit.",
+                        Subject: pair.RightPath));
+                }
+                else if (available < DefaultLowFreeSpaceThresholdBytes * 2)
+                {
+                    // No plan supplied; raise a Warning when free space is near the floor.
+                    results.Add(new PreflightCheckResult(
+                        PreflightSeverity.Warning, "PREFLIGHT_LOW_FREE_SPACE",
+                        $"Destination volume has {FormatBytes(available)} free.",
+                        Subject: pair.RightPath));
+                }
+            }
         }
 
         if (profile.Endpoints.Count > 0)
         {
-            if (string.IsNullOrWhiteSpace(endpointJobsFolder))
+            var roots = endpointJobRoots ?? EndpointJobRootMap.Empty;
+            if (roots.IsEmpty)
             {
                 results.Add(new PreflightCheckResult(
                     PreflightSeverity.Error, "PREFLIGHT_ENDPOINT_JOBS_NOT_CONFIGURED",
-                    "Profile declares endpoint(s), but no endpoint jobs folder is configured."));
-            }
-            else if (!_fileSystem.DirectoryExists(endpointJobsFolder))
-            {
-                results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Error, "PREFLIGHT_ENDPOINT_JOBS_MISSING",
-                    "Endpoint jobs folder is not reachable.",
-                    Subject: endpointJobsFolder));
+                    "Profile declares endpoint(s), but no endpoint job roots are configured."));
             }
             else
             {
-                results.Add(new PreflightCheckResult(
-                    PreflightSeverity.Info, "PREFLIGHT_ENDPOINT_JOBS_REACHABLE",
-                    "Endpoint jobs folder is reachable.",
-                    Subject: endpointJobsFolder));
+                foreach (var endpoint in profile.Endpoints)
+                {
+                    if (!roots.RootsByEndpointId.TryGetValue(endpoint.Id, out var root) ||
+                        string.IsNullOrWhiteSpace(root))
+                    {
+                        results.Add(new PreflightCheckResult(
+                            PreflightSeverity.Error,
+                            "PREFLIGHT_ENDPOINT_JOBS_NOT_CONFIGURED",
+                            $"No endpoint job root is configured for endpoint '{endpoint.Id}'.",
+                            Subject: endpoint.Id));
+                    }
+                    else if (!_fileSystem.DirectoryExists(root))
+                    {
+                        results.Add(new PreflightCheckResult(
+                            PreflightSeverity.Error,
+                            "PREFLIGHT_ENDPOINT_JOBS_MISSING",
+                            $"Endpoint job root for endpoint '{endpoint.Id}' is not reachable.",
+                            Subject: root));
+                    }
+                    else
+                    {
+                        results.Add(new PreflightCheckResult(
+                            PreflightSeverity.Info,
+                            "PREFLIGHT_ENDPOINT_JOBS_REACHABLE",
+                            $"Endpoint job root for endpoint '{endpoint.Id}' is reachable.",
+                            Subject: root));
+                    }
+                }
             }
         }
 
         return results;
     }
 
-    private static Dictionary<string, long> ComputeRequiredBytesByPair(SyncProfile profile, SyncPlan? plan)
+    private IReadOnlyList<PreflightCheckResult> RunDestinationSpaceSchedule(
+        FolderPair pair,
+        SyncPlan plan) =>
+        RunDestinationSpaceSchedule([plan], pair.RightPath);
+
+    public IReadOnlyList<PreflightCheckResult> RunDestinationSpaceSchedule(
+        IReadOnlyList<SyncPlan> plans,
+        string? subject = null)
     {
-        var byPair = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
-        if (plan is null) return byPair;
+        var schedule = _destinationSpaceScheduler.Schedule(plans);
+        var results = new List<PreflightCheckResult>();
 
-        var planBytes = plan.Actions
-            .Where(a => a.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite)
-            .Sum(a => a.ExpectedSizeBytes ?? 0L);
-        if (planBytes <= 0) return byPair;
-
-        foreach (var pair in profile.FolderPairs.Where(p => p.IsEnabled))
+        if (!schedule.IsSafe)
         {
-            if (PathsEqual(pair.RightPath, plan.RightRoot))
-                byPair[pair.Id] = planBytes;
+            foreach (var finding in schedule.Findings)
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Error,
+                    PreflightCodeFor(finding),
+                    finding.Message,
+                    Subject: string.IsNullOrWhiteSpace(subject) ? finding.VolumeKey : subject));
+            }
         }
 
-        return byPair;
+        if (schedule.IsSafe && schedule.RequiresReordering)
+        {
+            results.Add(new PreflightCheckResult(
+                PreflightSeverity.Error,
+                "PREFLIGHT_DESTINATION_SPACE_REORDER_REQUIRED",
+                DestinationSpaceScheduler.FormatBlockReason(schedule),
+                Subject: subject));
+        }
+
+        return results;
     }
+
+    private IReadOnlyList<PreflightCheckResult> RunDestinationCapacityEstimate(
+        FolderPair pair,
+        DestinationCapacityEstimate estimate)
+    {
+        var results = new List<PreflightCheckResult>();
+        var available = _fileSystem.GetAvailableFreeSpace(ResolveFreeSpaceProbePath(pair.RightPath));
+        if (available is null)
+        {
+            results.Add(new PreflightCheckResult(
+                PreflightSeverity.Error,
+                "PREFLIGHT_DESTINATION_SPACE_UNKNOWN",
+                "Available destination free space could not be read.",
+                Subject: pair.RightPath));
+            return results;
+        }
+
+        var requiredBytes = Math.Max(estimate.RequiredBytes, 0L);
+        var requiredWithBuffer = SaturatingAdd(
+            requiredBytes,
+            DestinationSpaceScheduler.DefaultMinimumFreeBytes);
+        if (available >= requiredWithBuffer)
+            return results;
+
+        var reason = string.IsNullOrWhiteSpace(estimate.Reason)
+            ? "the estimated copy set"
+            : estimate.Reason.Trim();
+        results.Add(new PreflightCheckResult(
+            PreflightSeverity.Error,
+            "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
+            $"Destination volume has {FormatBytes(available.Value)} free, but {reason} requires " +
+            $"{FormatBytes(requiredBytes)} plus a {FormatBytes(DestinationSpaceScheduler.DefaultMinimumFreeBytes)} buffer.",
+            Subject: pair.RightPath));
+        return results;
+    }
+
+    private static string PreflightCodeFor(DestinationSpaceScheduleFinding finding) =>
+        finding.Code switch
+        {
+            "DESTINATION_SPACE_INSUFFICIENT" => "PREFLIGHT_INSUFFICIENT_FREE_SPACE",
+            "DESTINATION_SPACE_UNAVAILABLE" => "PREFLIGHT_DESTINATION_SPACE_UNKNOWN",
+            "DESTINATION_SPACE_SIZE_UNKNOWN" => "PREFLIGHT_DESTINATION_SPACE_SIZE_UNKNOWN",
+            _ => "PREFLIGHT_DESTINATION_SPACE_UNPROVED"
+        };
 
     private static bool PathsEqual(string? a, string? b)
     {
@@ -163,17 +248,26 @@ public sealed class PreflightService
         return string.IsNullOrWhiteSpace(root) ? full : root;
     }
 
-    // Binary-prefix formatting: GiB / MiB / KiB depending on magnitude.
-    // 1 KiB = 1024 B, 1 MiB = 1024 KiB, 1 GiB = 1024 MiB.
+    // File-manager style formatting with binary-valued units.
+    // 1 KB = 1024 B, 1 MB = 1024 KB, 1 GB = 1024 MB.
     public static string FormatBytes(long bytes)
     {
-        const long KiB = 1024;
-        const long MiB = 1024 * KiB;
-        const long GiB = 1024 * MiB;
+        const long KB = 1024;
+        const long MB = 1024 * KB;
+        const long GB = 1024 * MB;
         var inv = System.Globalization.CultureInfo.InvariantCulture;
-        if (bytes >= GiB) return string.Format(inv, "{0:0.##} GiB", bytes / (double)GiB);
-        if (bytes >= MiB) return string.Format(inv, "{0:0.##} MiB", bytes / (double)MiB);
-        if (bytes >= KiB) return string.Format(inv, "{0:0.##} KiB", bytes / (double)KiB);
+        if (bytes < 0)
+            return "-" + FormatBytes(bytes == long.MinValue ? long.MaxValue : -bytes);
+        if (bytes >= GB) return string.Format(inv, "{0:0.##} GB", bytes / (double)GB);
+        if (bytes >= MB) return string.Format(inv, "{0:0.##} MB", bytes / (double)MB);
+        if (bytes >= KB) return string.Format(inv, "{0:0.##} KB", bytes / (double)KB);
         return $"{bytes} B";
     }
+
+    private static long SaturatingAdd(long left, long right) =>
+        left > long.MaxValue - right ? long.MaxValue : left + right;
 }
+
+public sealed record DestinationCapacityEstimate(
+    long RequiredBytes,
+    string? Reason = null);

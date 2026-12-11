@@ -22,6 +22,9 @@ public static class CurrentStateReplay
 
         await foreach (var ev in eventLog.ReadAllAsync(cancellationToken))
         {
+            if (IsLegacyStillRunningFailureArtifact(ev))
+                continue;
+
             if (byId.TryGetValue(ev.ActionId, out var current))
             {
                 byId[ev.ActionId] = current with
@@ -35,4 +38,21 @@ public static class CurrentStateReplay
 
         return [.. byId.Values];
     }
+
+    private static bool IsLegacyStillRunningFailureArtifact(ActionEvent ev)
+    {
+        if (ev.ToState != ActionState.Failed)
+            return false;
+
+        if (ContainsStillRunningMessage(ev.Message))
+            return true;
+
+        return ev.Details is not null &&
+               ev.Details.TryGetValue("error", out var error) &&
+               ContainsStillRunningMessage(error);
+    }
+
+    private static bool ContainsStillRunningMessage(string? value) =>
+        !string.IsNullOrWhiteSpace(value) &&
+        value.Contains("still running or not yet observable", StringComparison.OrdinalIgnoreCase);
 }

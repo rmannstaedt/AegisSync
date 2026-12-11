@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using System.Windows;
 using AegisSync.Presentation;
 
@@ -8,6 +10,43 @@ public partial class SetupWindow : Window
     public SetupWindow()
     {
         InitializeComponent();
+        Loaded += SetupWindow_Loaded;
+    }
+
+    private async void SetupWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not SettingsViewModel vm)
+            return;
+
+        await vm.RefreshClearAllPreviewAsync();
+        SynchronizeSelectedPreviewEntries();
+    }
+
+    private void ClearTargetSelection_Changed(object sender, RoutedEventArgs e)
+    {
+        Dispatcher.BeginInvoke(new Action(SynchronizeSelectedPreviewEntries));
+    }
+
+    private void SynchronizeSelectedPreviewEntries()
+    {
+        if (DataContext is not SettingsViewModel vm)
+            return;
+
+        var selectedKinds = vm.SelectedClearAllPreviewTargetKinds.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        SetupPreviewEntriesGrid.SelectedItems.Clear();
+        object? firstSelected = null;
+
+        foreach (var entry in vm.ClearAllPreviewEntries)
+        {
+            if (selectedKinds.Contains(entry.TargetKind))
+            {
+                SetupPreviewEntriesGrid.SelectedItems.Add(entry);
+                firstSelected ??= entry;
+            }
+        }
+
+        if (firstSelected is not null)
+            SetupPreviewEntriesGrid.ScrollIntoView(firstSelected);
     }
 
     private async void ClearAll_Click(object sender, RoutedEventArgs e)
@@ -15,10 +54,17 @@ public partial class SetupWindow : Window
         if (DataContext is not SettingsViewModel vm)
             return;
 
+        await vm.RefreshClearAllPreviewAsync();
+        SynchronizeSelectedPreviewEntries();
+        if (vm.ErrorMessage is not null)
+            return;
+
+        var itemCount = vm.ClearAllPreviewEntryCount;
+        var itemText = itemCount == 1 ? "1 listed file/folder" : $"{itemCount:N0} listed files/folders";
         var confirmed = MessageBox.Show(
             this,
-            "Clear all AegisSync jobs, profiles, and run data? This does not delete your source or destination folders.",
-            "Clear all data",
+            $"Clear all AegisSync setup data and remove {itemText}?\n\nReview the list in this window before confirming. This does not delete your source or destination folders.",
+            "Clear setup",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
             MessageBoxResult.No);
@@ -27,5 +73,44 @@ public partial class SetupWindow : Window
             return;
 
         await vm.ClearAllAsync();
+    }
+
+    private async void ClearSelected_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not SettingsViewModel vm)
+            return;
+
+        var targetKinds = vm.SelectedClearAllPreviewTargetKinds;
+        if (targetKinds.Count == 0)
+        {
+            MessageBox.Show(
+                this,
+                "Select one or more reset areas in the Clear column before clearing selected setup data.",
+                "Clear setup",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        await vm.RefreshSelectedClearPreviewAsync(targetKinds);
+        SynchronizeSelectedPreviewEntries();
+        if (vm.ErrorMessage is not null)
+            return;
+
+        var itemCount = vm.ClearAllPreviewEntryCount;
+        var itemText = itemCount == 1 ? "1 listed file/folder" : $"{itemCount:N0} listed files/folders";
+        var areaText = string.Join(", ", vm.ClearAllPreviewTargets.Select(t => t.Name));
+        var confirmed = MessageBox.Show(
+            this,
+            $"Clear selected setup areas ({areaText}) and remove {itemText}?\n\nReview the list in this window before confirming. This does not delete your source or destination folders.",
+            "Clear setup",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning,
+            MessageBoxResult.No);
+
+        if (confirmed != MessageBoxResult.Yes)
+            return;
+
+        await vm.ClearSelectedAsync(targetKinds);
     }
 }

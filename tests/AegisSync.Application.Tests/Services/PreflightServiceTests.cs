@@ -70,7 +70,7 @@ public class PreflightServiceTests
     }
 
     [Fact]
-    public void Run_JobRootMissing_EmitsInfo()
+    public void Run_JobRootMissing_DoesNotEmitInfo()
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(@"C:\Left");
@@ -84,8 +84,7 @@ public class PreflightServiceTests
         });
 
         var results = new PreflightService(fs).Run(profile, @"C:\NoSuchJobs");
-        Assert.Contains(results, r => r.Code == "PREFLIGHT_JOB_ROOT_WILL_BE_CREATED"
-            && r.Severity == PreflightSeverity.Info);
+        Assert.DoesNotContain(results, r => r.Code == "PREFLIGHT_JOB_ROOT_WILL_BE_CREATED");
     }
 
     [Fact]
@@ -108,7 +107,7 @@ public class PreflightServiceTests
     }
 
     [Fact]
-    public void Run_ProfileWithEndpoints_RequiresReachableEndpointJobsFolder()
+    public void Run_ProfileWithEndpoints_RequiresReachableEndpointJobRoots()
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(@"C:\Left");
@@ -137,7 +136,14 @@ public class PreflightServiceTests
             && r.Severity == PreflightSeverity.Error);
 
         fs.AddDirectory(@"C:\EndpointJobs");
-        var reachable = new PreflightService(fs).Run(profile, @"C:\Jobs", endpointJobsFolder: @"C:\EndpointJobs");
+        var reachable = new PreflightService(fs).Run(
+            profile,
+            @"C:\Jobs",
+            endpointJobRoots: EndpointJobRootMap.FromDictionary(
+                new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["aegis"] = @"C:\EndpointJobs"
+                }));
         Assert.Contains(reachable, r => r.Code == "PREFLIGHT_ENDPOINT_JOBS_REACHABLE"
             && r.Severity == PreflightSeverity.Info);
     }

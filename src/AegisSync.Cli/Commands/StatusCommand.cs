@@ -6,7 +6,7 @@ public static class StatusCommand
     {
         var jobsRootOption = new Option<string?>("--jobs-root", [])
         {
-            Description = $"Master job root. Defaults to {FileSystemJobStore.DefaultRoot}."
+            Description = $"Orchestrator job root. Defaults to {FileSystemJobStore.DefaultRoot}."
         };
         var jobOption = new Option<string?>("--job", [])
         {
@@ -18,7 +18,7 @@ public static class StatusCommand
             DefaultValueFactory = _ => "text"
         };
 
-        var cmd = new Command("status", "Print a Phase 6 master job status snapshot.");
+        var cmd = new Command("status", "Print an orchestrator job status snapshot.");
         cmd.Add(jobsRootOption);
         cmd.Add(jobOption);
         cmd.Add(formatOption);

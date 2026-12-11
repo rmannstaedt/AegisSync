@@ -28,7 +28,6 @@
                 <DataGridTextColumn Header="Outcome"    Binding="{Binding Outcome}"    Width="180" />
                 <DataGridTextColumn Header="Finalized"  Binding="{Binding Finalized}"  Width="100" />
                 <DataGridTextColumn Header="Failed"     Binding="{Binding Failed}"     Width="100" />
-                <DataGridTextColumn Header="Abandoned"  Binding="{Binding Abandoned}"  Width="100" />
             </DataGrid.Columns>
         </DataGrid>
     </Grid>

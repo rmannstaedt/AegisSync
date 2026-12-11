@@ -19,6 +19,29 @@ public sealed class ScanService
         _clock = clock;
     }
 
+    public async Task<ScanSummary> EstimateWorkAsync(
+        string rootPath,
+        CancellationToken cancellationToken = default)
+    {
+        var fileCount = 0;
+        var errorCount = 0;
+        var totalBytes = 0L;
+
+        await foreach (var entry in _reader.EnumerateAsync(rootPath, cancellationToken))
+        {
+            if (entry.IsError)
+            {
+                errorCount++;
+                continue;
+            }
+
+            fileCount++;
+            totalBytes += entry.SizeBytes;
+        }
+
+        return new ScanSummary(fileCount, errorCount, totalBytes);
+    }
+
     public async Task<ScanSummary> ScanAsync(
         ScanRequest request,
         CancellationToken cancellationToken = default,
@@ -39,6 +62,25 @@ public sealed class ScanService
         var fileCount = 0;
         var errorCount = 0;
         var totalBytes = 0L;
+        var progressState = new ScanProgressState(progress);
+        Task<ScanSummary>? estimateTask = null;
+        var hashRelativePaths = request.HashRelativePaths is null
+            ? null
+            : new HashSet<string>(request.HashRelativePaths, StringComparer.OrdinalIgnoreCase);
+        var hasSelectiveHash = hashRelativePaths is { Count: > 0 };
+        if ((request.ComputeHash || hasSelectiveHash) && progress is not null)
+        {
+            estimateTask = EstimateWorkAsync(request.RootPath, cancellationToken);
+            _ = estimateTask.ContinueWith(
+                task =>
+                {
+                    if (task.Status == TaskStatus.RanToCompletion)
+                        progressState.ReportEstimate(task.Result.FileCount, task.Result.TotalBytes);
+                },
+                CancellationToken.None,
+                TaskContinuationOptions.ExecuteSynchronously,
+                TaskScheduler.Default);
+        }
 
         await using var session = _writer.Open(request.OutputPath);
         await session.WriteHeaderAsync(header, cancellationToken);
@@ -53,7 +95,11 @@ public sealed class ScanService
                     Error = entry.Error!
                 }, cancellationToken);
                 errorCount++;
-                progress?.Report(new ScanProgress(fileCount, errorCount, totalBytes, entry.RelativePath.Value));
+                progressState.ReportActual(
+                    fileCount,
+                    errorCount,
+                    totalBytes,
+                    entry.RelativePath.Value);
                 continue;
             }
 
@@ -61,11 +107,28 @@ public sealed class ScanService
             string? algorithm = null;
             var status = FileStatus.Ok;
 
-            if (request.ComputeHash)
+            if (request.ComputeHash || hashRelativePaths?.Contains(entry.RelativePath.Value) == true)
             {
                 try
                 {
-                    var outcome = await _hashCalculator.ComputeAsync(entry.AbsolutePath, cancellationToken);
+                    var hashProgress = progress is null
+                        ? null
+                        : new ActionProgress<HashProgress>(p =>
+                        {
+                            var currentBytes = Math.Min(entry.SizeBytes, Math.Max(0, p.BytesHashed));
+                            progressState.ReportActual(
+                                fileCount,
+                                errorCount,
+                                totalBytes + currentBytes,
+                                entry.RelativePath.Value,
+                                currentBytes,
+                                p.TotalBytes ?? entry.SizeBytes);
+                        });
+
+                    var outcome = await _hashCalculator.ComputeAsync(
+                        entry.AbsolutePath,
+                        cancellationToken,
+                        hashProgress);
                     hash = outcome.Hash;
                     algorithm = outcome.AlgorithmName;
                     status = outcome.Status;
@@ -83,7 +146,11 @@ public sealed class ScanService
                     }, cancellationToken);
                     errorCount++;
                     totalBytes += entry.SizeBytes;
-                    progress?.Report(new ScanProgress(fileCount, errorCount, totalBytes, entry.RelativePath.Value));
+                    progressState.ReportActual(
+                        fileCount,
+                        errorCount,
+                        totalBytes,
+                        entry.RelativePath.Value);
                     continue;
                 }
             }
@@ -99,7 +166,11 @@ public sealed class ScanService
             }, cancellationToken);
             fileCount++;
             totalBytes += entry.SizeBytes;
-            progress?.Report(new ScanProgress(fileCount, errorCount, totalBytes, entry.RelativePath.Value));
+            progressState.ReportActual(
+                fileCount,
+                errorCount,
+                totalBytes,
+                entry.RelativePath.Value);
         }
 
         await session.WriteFooterAsync(new ManifestFooter
@@ -108,7 +179,112 @@ public sealed class ScanService
             TotalErrors = errorCount,
             CompletedAt = _clock.UtcNow
         }, cancellationToken);
+        if (estimateTask is not null)
+        {
+            var estimate = await estimateTask;
+            progressState.ReportEstimate(estimate.FileCount, estimate.TotalBytes);
+        }
+
+        progressState.ReportEstimate(fileCount, totalBytes);
 
         return new ScanSummary(fileCount, errorCount, totalBytes);
+    }
+
+    public async Task<ScanSummary> WriteEmptyManifestAsync(
+        ScanRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var runId = string.IsNullOrWhiteSpace(request.RunId)
+            ? Guid.NewGuid().ToString("N")
+            : request.RunId;
+
+        await using var session = _writer.Open(request.OutputPath);
+        await session.WriteHeaderAsync(new ManifestHeader
+        {
+            RunId = runId,
+            FolderPairId = request.FolderPairId,
+            RootPath = request.RootPath,
+            ScannedAt = _clock.UtcNow
+        }, cancellationToken);
+        await session.WriteFooterAsync(new ManifestFooter
+        {
+            TotalFiles = 0,
+            TotalErrors = 0,
+            CompletedAt = _clock.UtcNow
+        }, cancellationToken);
+
+        return new ScanSummary(FileCount: 0, ErrorCount: 0, TotalBytes: 0);
+    }
+
+    private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
+    {
+        public void Report(T value) => onReport(value);
+    }
+
+    private sealed class ScanProgressState(IProgress<ScanProgress>? progress)
+    {
+        private readonly object _gate = new();
+        private int _filesProcessed;
+        private int _errorCount;
+        private long _bytesProcessed;
+        private string? _currentPath;
+        private long _currentItemBytesProcessed;
+        private long? _currentItemTotalBytes;
+        private long? _totalBytesExpected;
+        private int? _totalFilesExpected;
+
+        public void ReportActual(
+            int filesProcessed,
+            int errorCount,
+            long bytesProcessed,
+            string? currentPath,
+            long currentItemBytesProcessed = 0,
+            long? currentItemTotalBytes = null)
+        {
+            if (progress is null)
+                return;
+
+            ScanProgress snapshot;
+            lock (_gate)
+            {
+                _filesProcessed = filesProcessed;
+                _errorCount = errorCount;
+                _bytesProcessed = bytesProcessed;
+                _currentPath = currentPath;
+                _currentItemBytesProcessed = currentItemBytesProcessed;
+                _currentItemTotalBytes = currentItemTotalBytes;
+                snapshot = BuildSnapshot();
+            }
+
+            progress.Report(snapshot);
+        }
+
+        public void ReportEstimate(int totalFilesExpected, long totalBytesExpected)
+        {
+            if (progress is null)
+                return;
+
+            ScanProgress snapshot;
+            lock (_gate)
+            {
+                _totalFilesExpected = totalFilesExpected;
+                _totalBytesExpected = totalBytesExpected;
+                snapshot = BuildSnapshot();
+            }
+
+            progress.Report(snapshot);
+        }
+
+        private ScanProgress BuildSnapshot() =>
+            new(
+                _filesProcessed,
+                _errorCount,
+                _bytesProcessed,
+                _currentPath,
+                _currentItemBytesProcessed,
+                _currentItemTotalBytes,
+                _totalBytesExpected,
+                _totalFilesExpected,
+                "Scanning...");
     }
 }

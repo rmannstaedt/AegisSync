@@ -43,23 +43,30 @@ public sealed class ChecksumComparer
         if (l.Status == FileStatus.Unstable || r.Status == FileStatus.Unstable)
             return DiffKind.Unstable;
 
-        // Checksum compare requires both checksums to be present. Missing checksum
-        // means the manifest was not produced with --hash; that is a usage error.
-        if (string.IsNullOrEmpty(l.Checksum) || string.IsNullOrEmpty(r.Checksum))
-        {
-            throw new InvalidOperationException(
-                $"Checksum compare requires both sides to have checksums; '{path.Value}' is missing one. " +
-                $"Re-scan with --hash.");
-        }
-
-        var sameChecksum = string.Equals(l.Checksum, r.Checksum, StringComparison.OrdinalIgnoreCase);
         var sameSize = l.SizeBytes == r.SizeBytes;
+        var sameModified = l.LastModifiedUtc == r.LastModifiedUtc;
+        var sameChecksum = !string.IsNullOrEmpty(l.Checksum) &&
+            !string.IsNullOrEmpty(r.Checksum) &&
+            string.Equals(l.Checksum, r.Checksum, StringComparison.OrdinalIgnoreCase);
 
         if (sameChecksum && !sameSize)
         {
             throw new InvalidOperationException(
                 $"Safety error: '{path.Value}' has identical checksums but different sizes " +
                 $"(left={l.SizeBytes}, right={r.SizeBytes}). Possible collision, manifest corruption, or tampering.");
+        }
+
+        if (!sameSize || !sameModified)
+            return DiffKind.Different;
+
+        // Checksum compare only needs both checksums once metadata says the two
+        // candidates are otherwise equivalent. Missing checksum here means the
+        // selective endpoint hash pass did not provide required evidence.
+        if (string.IsNullOrEmpty(l.Checksum) || string.IsNullOrEmpty(r.Checksum))
+        {
+            throw new InvalidOperationException(
+                $"Checksum compare requires both sides to have checksums; '{path.Value}' is missing one. " +
+                $"Re-scan with --hash.");
         }
 
         if (sameChecksum && sameSize)

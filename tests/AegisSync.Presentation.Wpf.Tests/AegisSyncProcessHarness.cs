@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.Sockets;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using AegisSync.Domain;
 using AegisSync.Infrastructure;
@@ -19,30 +20,35 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         Left = _temp.PathFor("Left");
         Right = _temp.PathFor("Right");
         Submit = _temp.PathFor("Submit");
-        EndpointJobs = _temp.PathFor("EndpointJobs");
-        MasterJobs = _temp.PathFor("MasterJobs");
+        FirebirdEndpointJobs = _temp.PathFor("FirebirdEndpointJobs");
+        AegisEndpointJobs = _temp.PathFor("AegisEndpointJobs");
+        OrchestratorJobs = _temp.PathFor("OrchestratorJobs");
+        DestinationStagingRoot = _temp.PathFor("DestinationStaging");
         Profiles = _temp.PathFor("Profiles");
         Port = GetFreeTcpPort();
-        MasterUrl = $"http://127.0.0.1:{Port}";
+        OrchestratorUrl = $"http://127.0.0.1:{Port}";
     }
 
     public string Left { get; }
     public string Right { get; }
     public string Submit { get; }
-    public string EndpointJobs { get; }
-    public string MasterJobs { get; }
+    public string FirebirdEndpointJobs { get; }
+    public string AegisEndpointJobs { get; }
+    public string OrchestratorJobs { get; }
+    public string DestinationStagingRoot { get; }
     public string Profiles { get; }
     public int Port { get; }
-    public string MasterUrl { get; }
+    public string OrchestratorUrl { get; }
 
     public static async Task<AegisSyncProcessHarness> StartAsync(CancellationToken cancellationToken = default)
     {
         var harness = new AegisSyncProcessHarness();
         try
         {
-            harness.StartEndpoint();
-            harness.StartMaster();
-            await harness.WaitForMasterAsync(cancellationToken);
+            harness.StartEndpoint("firebird", harness.FirebirdEndpointJobs);
+            harness.StartEndpoint("aegis", harness.AegisEndpointJobs);
+            harness.StartOrchestrator();
+            await harness.WaitForOrchestratorAsync(cancellationToken);
             return harness;
         }
         catch
@@ -71,7 +77,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
 
     public async Task WaitForJobAsync(string runId, JobStatus status, CancellationToken cancellationToken = default)
     {
-        var jobJson = Path.Combine(MasterJobs, runId, "job.json");
+        var jobJson = Path.Combine(OrchestratorJobs, runId, "job.json");
         try
         {
             await WaitUntilAsync(async () =>
@@ -100,44 +106,47 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         }
     }
 
-    public string WpfExePath => ProjectExePath("src", "AegisSync.Presentation.Wpf", "net10.0-windows",
+    public string WpfExePath => ProjectExePath("src", "AegisSync.Presentation.Wpf", "net11.0-windows",
         "AegisSync.Presentation.Wpf.exe");
 
-    private void StartEndpoint()
+    private void StartEndpoint(string endpointId, string jobsRoot)
     {
         var args = string.Join(' ',
         [
             "--role endpoint",
             "--console",
-            "--jobs", Quote(EndpointJobs),
+            "--jobs", Quote(jobsRoot),
             "--pairing-key", "ui-test-pairing-key",
-            "--master-id", "ui-test-master",
-            "--endpoint-id", "ui-test-endpoint",
-            "--key-id", "ui-test"
+            "--orchestrator-id", "ui-test-orchestrator",
+            "--endpoint-id", endpointId,
+            "--key-id", "ui-test",
+            "--destination-staging-root", Quote(DestinationStagingRoot)
         ]);
-        _processes.Add(StartProcess(ServiceExePath, args, "endpoint"));
+        _processes.Add(StartProcess(ServiceExePath, args, endpointId));
     }
 
-    private void StartMaster()
+    private void StartOrchestrator()
     {
         var args = string.Join(' ',
         [
-            "--role master",
+            "--role orchestrator",
             "--console",
             "--submit-folder", Quote(Submit),
-            "--endpoint-jobs", Quote(EndpointJobs),
-            "--jobs-root", Quote(MasterJobs),
+            "--endpoint-job-root", "firebird=" + Quote(FirebirdEndpointJobs),
+            "--endpoint-job-root", "aegis=" + Quote(AegisEndpointJobs),
+            "--jobs-root", Quote(OrchestratorJobs),
             "--profiles-folder", Quote(Profiles),
             "--http-port", Port.ToString(),
             "--pairing-key", "ui-test-pairing-key",
-            "--master-id", "ui-test-master",
-            "--endpoint-id", "ui-test-endpoint",
-            "--key-id", "ui-test"
+            "--orchestrator-id", "ui-test-orchestrator",
+            "--endpoint-id", "aegis",
+            "--key-id", "ui-test",
+            "--destination-staging-root", Quote(DestinationStagingRoot)
         ]);
-        _processes.Add(StartProcess(ServiceExePath, args, "master"));
+        _processes.Add(StartProcess(ServiceExePath, args, "orchestrator"));
     }
 
-    private string ServiceExePath => ProjectExePath("src", "AegisSync.Service", "net10.0",
+    private string ServiceExePath => ProjectExePath("src", "AegisSync.Service", "net11.0",
         "AegisSync.Service.exe");
 
     private static CapturedProcess StartProcess(string exePath, string arguments, string label)
@@ -162,9 +171,9 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         return captured;
     }
 
-    private async Task WaitForMasterAsync(CancellationToken cancellationToken)
+    private async Task WaitForOrchestratorAsync(CancellationToken cancellationToken)
     {
-        using var http = new HttpClient { BaseAddress = new Uri(MasterUrl) };
+        using var http = new HttpClient { BaseAddress = new Uri(OrchestratorUrl) };
         try
         {
             await WaitUntilAsync(async () =>
@@ -185,7 +194,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         catch (TimeoutException ex)
         {
             throw new TimeoutException(
-                "Master service did not become healthy within 15 seconds." +
+                "Orchestrator service did not become healthy within 15 seconds." +
                 Environment.NewLine +
                 BuildDiagnosticSnapshot(),
                 ex);
@@ -216,30 +225,44 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         string topFolder,
         string projectName,
         string targetFramework,
-        string exeName)
+        string exeName,
+        bool preferOutputDirectory = true)
     {
+        var outputPath = Path.Combine(AppContext.BaseDirectory, exeName);
+        if (preferOutputDirectory && IsRunnableAppHost(outputPath))
+            return outputPath;
+
         var root = RepositoryRoot();
         var configuration = Assembly.GetExecutingAssembly()
             .GetCustomAttribute<AssemblyConfigurationAttribute>()?.Configuration ?? "Debug";
         return Path.Combine(root, topFolder, projectName, "bin", configuration, targetFramework, exeName);
     }
 
-    private string BuildDiagnosticSnapshot(string? jobJsonPath = null)
+    private static bool IsRunnableAppHost(string exePath)
+    {
+        if (!File.Exists(exePath))
+            return false;
+
+        if (!string.Equals(Path.GetExtension(exePath), ".exe", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        var managedAssemblyPath = Path.ChangeExtension(exePath, ".dll");
+        return File.Exists(managedAssemblyPath);
+    }
+
+    public string BuildDiagnosticSnapshot(string? jobJsonPath = null)
     {
         var builder = new StringBuilder();
 
         if (!string.IsNullOrWhiteSpace(jobJsonPath))
         {
-            builder.AppendLine("Job metadata:");
-            try
+            AppendFileSnapshot(builder, "Job metadata", jobJsonPath);
+
+            var jobFolder = Path.GetDirectoryName(jobJsonPath);
+            if (!string.IsNullOrWhiteSpace(jobFolder))
             {
-                builder.AppendLine(File.Exists(jobJsonPath)
-                    ? File.ReadAllText(jobJsonPath)
-                    : $"Missing: {jobJsonPath}");
-            }
-            catch (Exception ex)
-            {
-                builder.AppendLine($"Could not read {jobJsonPath}: {ex.Message}");
+                AppendFileSnapshot(builder, "Current state", Path.Combine(jobFolder, "current-state.json"));
+                AppendFileSnapshot(builder, "Action events", Path.Combine(jobFolder, "action-events.jsonl"));
             }
         }
 
@@ -252,14 +275,38 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         return builder.ToString();
     }
 
-    private static string RepositoryRoot()
+    private static void AppendFileSnapshot(StringBuilder builder, string title, string path)
     {
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        while (current is not null)
+        builder.AppendLine($"{title}:");
+        try
         {
-            if (File.Exists(Path.Combine(current.FullName, "AegisSync.slnx")))
-                return current.FullName;
-            current = current.Parent;
+            builder.AppendLine(File.Exists(path)
+                ? File.ReadAllText(path)
+                : $"Missing: {path}");
+        }
+        catch (Exception ex)
+        {
+            builder.AppendLine($"Could not read {path}: {ex.Message}");
+        }
+    }
+
+    private static string RepositoryRoot([CallerFilePath] string callerFilePath = "")
+    {
+        var starts = new[]
+        {
+            Directory.GetCurrentDirectory(),
+            AppContext.BaseDirectory,
+            Path.GetDirectoryName(callerFilePath) ?? ""
+        };
+        foreach (var start in starts.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            for (var current = new DirectoryInfo(start);
+                 current is not null;
+                 current = current.Parent)
+            {
+                if (File.Exists(Path.Combine(current.FullName, "AegisSync.slnx")))
+                    return current.FullName;
+            }
         }
 
         throw new DirectoryNotFoundException("Could not locate AegisSync.slnx from test output path.");

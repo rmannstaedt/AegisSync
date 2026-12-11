@@ -1,14 +1,31 @@
 namespace AegisSync.Presentation;
 
+public sealed class DeepVerificationDetailsRequestedEventArgs : EventArgs
+{
+    public DeepVerificationDetailsRequestedEventArgs(string taskId, string? displayName)
+    {
+        TaskId = taskId;
+        DisplayName = displayName;
+    }
+
+    public string TaskId { get; }
+    public string? DisplayName { get; }
+}
+
 // Jobs page. The primary row is the named job definition; execution runs are
 // shown as history for the selected definition.
 public partial class JobsListViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly IFileOpener? _fileOpener;
+    private readonly Action<string>? _diagnosticsLog;
     private int _selectionLoadVersion;
     private int _selectionChangeVersion;
     private CancellationTokenSource? _selectionLoadCts;
+    private int _inlineEditorLoadVersion;
+    private CancellationTokenSource? _inlineEditorLoadCts;
+    private string? _inlineEditorDefinitionKey;
+    private bool _isRefreshingAfterTerminalDetails;
     private bool _isRefreshingRows;
     private bool _hasCompletedInitialRefresh;
     private PendingRunSelection? _pendingRunSelection;
@@ -16,6 +33,7 @@ public partial class JobsListViewModel : ObservableObject
     public JobDetailsViewModel? Details { get; }
     public WizardTasksViewModel? WizardTasks { get; }
     public ProfileEditorViewModel? DefinitionEditor { get; }
+    public ProfileEditorViewModel InlineDefinitionEditor { get; }
     public ObservableCollection<JobDefinitionRowViewModel> JobDefinitions { get; } = [];
 
     [ObservableProperty]
@@ -36,71 +54,94 @@ public partial class JobsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _statusMessage;
 
+    [ObservableProperty]
+    private string? _currentJobActionErrorMessage;
+
+    [ObservableProperty]
+    private bool _playCompletionSounds = true;
+
     public event EventHandler<ProfileSummaryDto>? RunRequested;
+    public event EventHandler<ProfileSummaryDto>? RunWithDeepVerifyRequested;
+    public event EventHandler<string>? ReviewPlanRequested;
+    public event EventHandler<DeepVerificationDetailsRequestedEventArgs>? DeepVerificationDetailsRequested;
 
     public JobsListViewModel(
-        IMasterControlClient client,
+        IOrchestratorControlClient client,
         JobDetailsViewModel? details = null,
         WizardTasksViewModel? wizardTasks = null,
         ProfileEditorViewModel? definitionEditor = null,
-        IFileOpener? fileOpener = null)
+        IFolderPicker? folderPicker = null,
+        IFileOpener? fileOpener = null,
+        Action<string>? diagnosticsLog = null)
     {
         _client = client;
         _fileOpener = fileOpener;
+        _diagnosticsLog = diagnosticsLog;
         Details = details;
         WizardTasks = wizardTasks;
         DefinitionEditor = definitionEditor;
+        InlineDefinitionEditor = new ProfileEditorViewModel(client, folderPicker);
+        InlineDefinitionEditor.PropertyChanged += OnInlineDefinitionEditorPropertyChanged;
+        if (Details is not null)
+        {
+            Details.BeforeUserActionAsync = SaveInlineDefinitionEditsIfNeededAsync;
+            Details.PlayCompletionSounds = PlayCompletionSounds;
+            Details.ReviewPlanRequested += OnDetailsReviewPlanRequested;
+            Details.LiveRunTerminalStatusReached += OnDetailsLiveRunTerminalStatusReached;
+        }
     }
 
-    [RelayCommand]
     public async Task RefreshAsync(CancellationToken ct = default)
     {
+        var refreshElapsed = System.Diagnostics.Stopwatch.StartNew();
         var isInitialLoad = !_hasCompletedInitialRefresh;
         if (isInitialLoad)
             IsLoading = true;
         ErrorMessage = null;
         try
         {
-            var selectedDefinitionKey = SelectedDefinition?.Key;
-            var selectedRunId = SelectedRun?.RunId;
-            var selectedRunIsGroup = SelectedRun?.IsGroup;
-            var selectionVersion = _selectionChangeVersion;
+            var refreshStartedSelectedDefinitionKey = SelectedDefinition?.Key;
+            var refreshStartedSelectedRunId = SelectedRun?.RunId;
+            var refreshStartedSelectedRunIsGroup = SelectedRun?.IsGroup;
+            var refreshStartedSelectionVersion = _selectionChangeVersion;
 
             var profiles = await _client.ListProfilesAsync(ct);
-            var selectionChangedDuringRefresh = selectionVersion != _selectionChangeVersion;
-            var pendingRunSelection = _pendingRunSelection;
-            var desiredDefinitionKey = pendingRunSelection?.JobDefinitionName ??
-                (selectionChangedDuringRefresh
-                ? SelectedDefinition?.Key
-                : selectedDefinitionKey);
-            var desiredRunId = pendingRunSelection?.RunId ??
-                (selectionChangedDuringRefresh
-                ? SelectedRun?.RunId
-                : selectedRunId);
-            var desiredRunIsGroup = pendingRunSelection?.IsGroup ??
-                (selectionChangedDuringRefresh
-                ? SelectedRun?.IsGroup
-                : selectedRunIsGroup);
+            TraceRefreshPhase($"profiles={profiles.Count}", refreshElapsed);
 
             if (isInitialLoad)
             {
-                ApplyRefreshSnapshot(
-                    profiles,
-                    profileDetails: new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase),
-                    runs: [],
-                    desiredDefinitionKey,
-                    desiredRunId,
-                    desiredRunIsGroup,
-                    allowDefaultRunSelection: false);
+                var selection = ResolveRefreshSelection(
+                    refreshStartedSelectionVersion,
+                    refreshStartedSelectedDefinitionKey,
+                    refreshStartedSelectedRunId,
+                    refreshStartedSelectedRunIsGroup);
+            ApplyRefreshSnapshot(
+                profiles,
+                profileDetails: new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase),
+                runs: [],
+                preparationStatuses: new Dictionary<string, NamedJobStatus>(StringComparer.OrdinalIgnoreCase),
+                selection.DefinitionKey,
+                selection.RunId,
+                selection.RunIsGroup,
+                allowDefaultRunSelection: false);
                 IsLoading = false;
             }
 
-            IsRunsLoading = profiles.Count > 0;
+            IsRunsLoading = isInitialLoad && profiles.Count > 0;
 
-            var profileDetails = await LoadProfileDetailsAsync(profiles, ct);
-            var jobs = await _client.ListJobsAsync(ct);
-            var groups = await _client.ListJobGroupsAsync(ct);
-            var wizardTasks = await _client.ListWizardTasksAsync(ct);
+            var profileDetailsTask = LoadProfileDetailsAsync(profiles, ct);
+            var jobsTask = _client.ListJobsAsync(ct);
+            var groupsTask = _client.ListJobGroupsAsync(ct);
+            var wizardTasksTask = _client.ListWizardTasksAsync(ct);
+            await Task.WhenAll(profileDetailsTask, jobsTask, groupsTask, wizardTasksTask);
+            var profileDetails = await profileDetailsTask;
+            var jobs = await jobsTask;
+            var groups = await groupsTask;
+            var wizardTasks = await wizardTasksTask;
+            TraceRefreshPhase(
+                $"details={profileDetails.Count}, jobs={jobs.Count}, groups={groups.Count}, wizardTasks={wizardTasks.Count}",
+                refreshElapsed);
+            WizardTasks?.ReplaceTasks(wizardTasks);
             var groupedRunIds = groups
                 .SelectMany(g => g.Children.Select(c => c.RunId))
                 .ToHashSet(StringComparer.Ordinal);
@@ -108,35 +149,26 @@ public partial class JobsListViewModel : ObservableObject
                 jobs,
                 groups,
                 groupedRunIds,
-                statusHints: new Dictionary<string, JobStatusDto>(StringComparer.Ordinal),
                 wizardTasks);
+            var preparationStatuses = BuildPreparationStatusMap(wizardTasks);
 
+            var fullSelection = ResolveRefreshSelection(
+                refreshStartedSelectionVersion,
+                refreshStartedSelectedDefinitionKey,
+                refreshStartedSelectedRunId,
+                refreshStartedSelectedRunIsGroup);
             ApplyRefreshSnapshot(
                 profiles,
                 profileDetails,
                 runs,
-                desiredDefinitionKey,
-                desiredRunId,
-                desiredRunIsGroup,
+                preparationStatuses,
+                fullSelection.DefinitionKey,
+                fullSelection.RunId,
+                fullSelection.RunIsGroup,
                 allowDefaultRunSelection: true);
             IsRunsLoading = false;
 
             EnsureSelectedRunDetailsLoaded();
-
-            var statusHints = await LoadRunStatusHintsAsync(jobs, groups, ct);
-            if (statusHints.Count > 0)
-            {
-                runs = BuildRunRows(jobs, groups, groupedRunIds, statusHints, wizardTasks);
-                ApplyRefreshSnapshot(
-                    profiles,
-                    profileDetails,
-                    runs,
-                    SelectedDefinition?.Key,
-                    SelectedRun?.RunId,
-                    SelectedRun?.IsGroup,
-                    allowDefaultRunSelection: true);
-                EnsureSelectedRunDetailsLoaded();
-            }
         }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
@@ -148,23 +180,40 @@ public partial class JobsListViewModel : ObservableObject
             _hasCompletedInitialRefresh = true;
             IsLoading = false;
             IsRunsLoading = false;
+            TraceRefreshPhase("complete", refreshElapsed);
         }
     }
 
     [RelayCommand(CanExecute = nameof(CanRun))]
-    public void Run()
+    public async Task RunAsync(CancellationToken ct = default)
     {
         if (SelectedDefinition is null)
+            return;
+
+        if (!SelectedDefinition.IsReadyToRun)
+        {
+            CurrentJobActionErrorMessage = $"Job '{SelectedDefinition.Name}' is {SelectedDefinition.StatusText.ToLowerInvariant()} and cannot start yet.";
+            return;
+        }
+
+        if (!await SaveInlineDefinitionEditsIfNeededAsync(ct))
             return;
 
         RunRequested?.Invoke(this, SelectedDefinition.ToProfileSummary());
     }
 
-    public bool CanRun => SelectedDefinition is not null;
+    public bool CanRun => SelectedDefinition?.IsReadyToRun == true;
     public bool CanEditDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanCopyDefinition => SelectedDefinition is not null && DefinitionEditor is not null;
     public bool CanDeleteDefinition => SelectedDefinition is not null;
-    public bool CanDeepVerify => SelectedDefinition is not null;
+    public bool CanRunWithDeepVerify => SelectedDefinition?.IsReadyToRun == true;
+    public bool CanOpenSelectedRun => SelectedRun is not null;
+    public bool CanEditInlineDefinition => !InlineDefinitionEditor.IsBusy &&
+        !string.IsNullOrWhiteSpace(InlineDefinitionEditor.ProfileName);
+    public bool CanRemoveInlineFolderPair => CanEditInlineDefinition && InlineDefinitionEditor.SelectedPair is not null;
+    public bool CanSaveInlineDefinition => CanEditInlineDefinition && InlineDefinitionEditor.CanSaveChanges;
+    public bool CanReloadInlineDefinition => SelectedDefinition is not null && !InlineDefinitionEditor.IsBusy;
+    public bool HasUnsavedInlineDefinitionChanges => InlineDefinitionEditor.IsDirty;
 
     public void TrackSubmittedRun(SubmittedRunEventArgs run)
     {
@@ -174,6 +223,7 @@ public partial class JobsListViewModel : ObservableObject
             run.JobDefinitionName,
             run.DisplayName);
         ErrorMessage = null;
+        CurrentJobActionErrorMessage = null;
         StatusMessage = run.IsGroup
             ? $"Run group started for '{run.DisplayName ?? run.RunId}'. Waiting for live status..."
             : $"Run started for '{run.DisplayName ?? run.RunId}'. Waiting for live status...";
@@ -219,6 +269,121 @@ public partial class JobsListViewModel : ObservableObject
         return await DefinitionEditor.LoadCopyAsync(SelectedDefinition.Key, ct);
     }
 
+    [RelayCommand(CanExecute = nameof(CanEditInlineDefinition))]
+    public void AddInlineFolderPair()
+    {
+        InlineDefinitionEditor.AddPair();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanRemoveInlineFolderPair))]
+    public void RemoveInlineFolderPair()
+    {
+        InlineDefinitionEditor.RemoveSelectedPair();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanSaveInlineDefinition))]
+    public async Task SaveInlineDefinitionAsync(CancellationToken ct = default)
+    {
+        if (!await SaveInlineDefinitionEditsAsync(ct))
+            return;
+
+        var savedName = InlineDefinitionEditor.ProfileName;
+        await RefreshAsync(ct);
+
+        if (!string.IsNullOrWhiteSpace(savedName))
+        {
+            SelectedDefinition = JobDefinitions.FirstOrDefault(
+                d => string.Equals(d.Key, savedName, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public async Task<bool> SaveInlineDefinitionEditsAsync(CancellationToken ct = default)
+    {
+        if (!CanSaveInlineDefinition)
+        {
+            SetIncompleteInlineDefinitionError();
+            return false;
+        }
+
+        ErrorMessage = null;
+        CurrentJobActionErrorMessage = null;
+        await InlineDefinitionEditor.SaveAsync(ct);
+        if (!string.IsNullOrWhiteSpace(InlineDefinitionEditor.ErrorMessage))
+        {
+            ErrorMessage = InlineDefinitionEditor.ErrorMessage;
+            CurrentJobActionErrorMessage = InlineDefinitionEditor.ErrorMessage;
+            return false;
+        }
+
+        StatusMessage = InlineDefinitionEditor.StatusMessage;
+        CurrentJobActionErrorMessage = null;
+        _inlineEditorDefinitionKey = InlineDefinitionEditor.ProfileName;
+        NotifyInlineDefinitionCommandState();
+        return true;
+    }
+
+    public async Task<bool> SaveInlineDefinitionEditsIfNeededAsync(CancellationToken ct = default)
+    {
+        if (!InlineDefinitionEditor.IsDirty)
+            return true;
+
+        if (!CanSaveInlineDefinition)
+        {
+            SetIncompleteInlineDefinitionError();
+            return false;
+        }
+
+        return await SaveInlineDefinitionEditsAsync(ct);
+    }
+
+    private void SetIncompleteInlineDefinitionError()
+    {
+        StatusMessage = null;
+        ErrorMessage = null;
+        CurrentJobActionErrorMessage = "Complete the folder-pair edits before continuing, or use Reload to discard them.";
+    }
+
+    [RelayCommand(CanExecute = nameof(CanOpenSelectedRun))]
+    public void OpenSelectedRun()
+    {
+        if (SelectedRun is not { } selected)
+            return;
+
+        if (selected.IsDeepVerification)
+        {
+            RequestDeepVerificationDetails(selected.RunId, DisplayNameForRunDetails(selected));
+            return;
+        }
+
+        ReviewPlanRequested?.Invoke(this, selected.RunId);
+    }
+
+    public void AbandonInlineDefinitionChanges()
+    {
+        InlineDefinitionEditor.IsDirty = false;
+        CurrentJobActionErrorMessage = null;
+        NotifyInlineDefinitionCommandState();
+    }
+
+    [RelayCommand(CanExecute = nameof(CanReloadInlineDefinition))]
+    public async Task ReloadInlineDefinitionAsync(CancellationToken ct = default)
+    {
+        if (SelectedDefinition is null)
+            return;
+
+        CurrentJobActionErrorMessage = null;
+        _inlineEditorLoadCts?.Cancel();
+        await LoadInlineDefinitionAsync(
+            SelectedDefinition.Key,
+            ++_inlineEditorLoadVersion,
+            ct,
+            "Reloaded folder pairs from saved job definition.");
+        if (!string.IsNullOrWhiteSpace(InlineDefinitionEditor.ErrorMessage))
+            ErrorMessage = InlineDefinitionEditor.ErrorMessage;
+        else
+            StatusMessage = InlineDefinitionEditor.StatusMessage;
+    }
+
     [RelayCommand(CanExecute = nameof(CanDeleteDefinition))]
     public async Task DeleteSelectedDefinitionAsync(CancellationToken ct = default)
     {
@@ -244,38 +409,25 @@ public partial class JobsListViewModel : ObservableObject
         }
     }
 
-    [RelayCommand(CanExecute = nameof(CanDeepVerify))]
-    public async Task StartDeepVerificationAsync(CancellationToken ct = default)
+    [RelayCommand(CanExecute = nameof(CanRunWithDeepVerify))]
+    public async Task RunWithDeepVerifyAsync(CancellationToken ct = default)
     {
         if (SelectedDefinition is null)
             return;
 
-        var definitionKey = SelectedDefinition.Key;
-        var displayName = SelectedDefinition.Name;
-        ErrorMessage = null;
-        StatusMessage = "Starting deep verification...";
-        try
+        if (!SelectedDefinition.IsReadyToRun)
         {
-            var task = await _client.StartDeepVerificationTaskAsync(
-                new DeepVerificationRequestDto(definitionKey),
-                ct);
-            StatusMessage = $"Deep verification queued: {task.TaskId}";
-            _pendingRunSelection = new PendingRunSelection(
-                task.TaskId,
-                IsGroup: false,
-                definitionKey,
-                displayName);
+            CurrentJobActionErrorMessage = $"Job '{SelectedDefinition.Name}' is {SelectedDefinition.StatusText.ToLowerInvariant()} and cannot start yet.";
+            return;
+        }
 
-            if (WizardTasks is not null)
-                await WizardTasks.RefreshAsync(ct);
-            await RefreshAsync(ct);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            StatusMessage = null;
-            ErrorMessage = ex.Message;
-        }
+        if (!await SaveInlineDefinitionEditsIfNeededAsync(ct))
+            return;
+
+        ErrorMessage = null;
+        CurrentJobActionErrorMessage = null;
+        StatusMessage = $"Preparing '{SelectedDefinition.Name}' with checksum compare for every folder pair...";
+        RunWithDeepVerifyRequested?.Invoke(this, SelectedDefinition.ToProfileSummary());
     }
 
     partial void OnSelectedDefinitionChanged(JobDefinitionRowViewModel? value)
@@ -285,22 +437,29 @@ public partial class JobsListViewModel : ObservableObject
 
         RunCommand.NotifyCanExecuteChanged();
         DeleteSelectedDefinitionCommand.NotifyCanExecuteChanged();
-        StartDeepVerificationCommand.NotifyCanExecuteChanged();
+        RunWithDeepVerifyCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRun));
         OnPropertyChanged(nameof(CanEditDefinition));
         OnPropertyChanged(nameof(CanCopyDefinition));
         OnPropertyChanged(nameof(CanDeleteDefinition));
-        OnPropertyChanged(nameof(CanDeepVerify));
+        OnPropertyChanged(nameof(CanRunWithDeepVerify));
+        OnPropertyChanged(nameof(CanOpenSelectedRun));
+        OpenSelectedRunCommand.NotifyCanExecuteChanged();
+        NotifyInlineDefinitionCommandState();
 
         if (_isRefreshingRows)
             return;
 
         SelectedRun = value?.Runs.FirstOrDefault();
+        BeginInlineDefinitionLoad(value);
     }
     partial void OnSelectedRunChanged(JobRunRowViewModel? value)
     {
         if (!_isRefreshingRows)
             _selectionChangeVersion++;
+
+        OnPropertyChanged(nameof(CanOpenSelectedRun));
+        OpenSelectedRunCommand.NotifyCanExecuteChanged();
 
         if (_isRefreshingRows)
             return;
@@ -311,31 +470,51 @@ public partial class JobsListViewModel : ObservableObject
         if (value is null)
         {
             Details.Clear();
+            CurrentJobActionErrorMessage = null;
             return;
         }
 
         BeginSelectedRunLoad(value);
     }
 
-    public async Task<JobDetailsViewModel?> CreateDetachedDetailsAsync(CancellationToken ct = default)
+    private void OnDetailsReviewPlanRequested(object? sender, string runId) =>
+        ReviewPlanRequested?.Invoke(this, runId);
+
+    private async void OnDetailsLiveRunTerminalStatusReached(object? sender, EventArgs e)
     {
-        if (SelectedRun is not { } selected)
-            return null;
+        if (_isRefreshingAfterTerminalDetails ||
+            sender is not JobDetailsViewModel details ||
+            !ReferenceEquals(details, Details) ||
+            SelectedRun is not { } selected ||
+            selected.IsDeepVerification ||
+            details.IsDeepVerification ||
+            details.IsGroup != selected.IsGroup ||
+            !string.Equals(details.RunId, selected.RunId, StringComparison.Ordinal))
+        {
+            return;
+        }
 
-        var details = new JobDetailsViewModel(_client, _fileOpener);
-        var selectedDisplayName = DisplayNameForRunDetails(selected);
+        _isRefreshingAfterTerminalDetails = true;
+        try
+        {
+            await RefreshAsync();
+        }
+        catch (OperationCanceledException) { }
+        finally
+        {
+            _isRefreshingAfterTerminalDetails = false;
+        }
+    }
 
-        if (selected.IsDeepVerification)
-            await details.LoadDeepVerificationAsync(selected.RunId, selectedDisplayName, ct);
-        else if (selected.IsGroup)
-            await details.LoadGroupAsync(selected.RunId, ct);
-        else
-            await details.LoadAsync(selected.RunId, ct);
+    private void RequestDeepVerificationDetails(string taskId, string? displayName) =>
+        DeepVerificationDetailsRequested?.Invoke(
+            this,
+            new DeepVerificationDetailsRequestedEventArgs(taskId, displayName));
 
-        if (!string.IsNullOrWhiteSpace(selected.JobFolder))
-            details.JobFolder = selected.JobFolder;
-
-        return details;
+    partial void OnPlayCompletionSoundsChanged(bool value)
+    {
+        if (Details is not null)
+            Details.PlayCompletionSounds = value;
     }
 
     private void EnsureSelectedRunDetailsLoaded()
@@ -354,6 +533,130 @@ public partial class JobsListViewModel : ObservableObject
         {
             BeginSelectedRunLoad(SelectedRun);
         }
+    }
+
+    private void BeginInlineDefinitionLoad(JobDefinitionRowViewModel? definition)
+    {
+        _inlineEditorLoadCts?.Cancel();
+
+        if (definition is null)
+        {
+            _inlineEditorDefinitionKey = null;
+            InlineDefinitionEditor.Clear();
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        if (InlineDefinitionEditor.IsDirty &&
+            !string.Equals(_inlineEditorDefinitionKey, definition.Key, StringComparison.OrdinalIgnoreCase))
+        {
+            StatusMessage = $"Save or reload folder-pair edits for '{InlineDefinitionEditor.ProfileDisplayName}' before editing another job.";
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        var version = ++_inlineEditorLoadVersion;
+        var cts = new CancellationTokenSource();
+        _inlineEditorLoadCts = cts;
+        _ = LoadInlineDefinitionAsync(definition.Key, version, cts.Token);
+    }
+
+    private async Task LoadInlineDefinitionAsync(
+        string definitionKey,
+        int version,
+        CancellationToken ct,
+        string? loadedStatusMessage = null)
+    {
+        InlineDefinitionEditor.IsBusy = true;
+        InlineDefinitionEditor.ErrorMessage = null;
+
+        try
+        {
+            var profile = await _client.GetProfileAsync(definitionKey, ct);
+            if (version != _inlineEditorLoadVersion || ct.IsCancellationRequested)
+                return;
+
+            if (profile is null)
+            {
+                _inlineEditorDefinitionKey = null;
+                InlineDefinitionEditor.Clear();
+                InlineDefinitionEditor.ErrorMessage = $"Job definition '{definitionKey}' not found.";
+                return;
+            }
+
+            _inlineEditorDefinitionKey = definitionKey;
+            InlineDefinitionEditor.LoadProfile(definitionKey, profile, loadedStatusMessage);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex)
+        {
+            if (version == _inlineEditorLoadVersion)
+                InlineDefinitionEditor.ErrorMessage = ex.Message;
+        }
+        finally
+        {
+            if (version == _inlineEditorLoadVersion)
+                InlineDefinitionEditor.IsBusy = false;
+            NotifyInlineDefinitionCommandState();
+        }
+    }
+
+    private void SyncInlineDefinitionEditorFromSnapshot(IReadOnlyDictionary<string, ProfileDto> profileDetails)
+    {
+        if (SelectedDefinition is null)
+        {
+            if (!InlineDefinitionEditor.IsDirty && !InlineDefinitionEditor.IsBusy)
+            {
+                _inlineEditorDefinitionKey = null;
+                InlineDefinitionEditor.Clear();
+                CurrentJobActionErrorMessage = null;
+            }
+
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        if (InlineDefinitionEditor.IsDirty || InlineDefinitionEditor.IsBusy)
+        {
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        if (!profileDetails.TryGetValue(SelectedDefinition.Key, out var profile))
+        {
+            NotifyInlineDefinitionCommandState();
+            return;
+        }
+
+        _inlineEditorDefinitionKey = SelectedDefinition.Key;
+        InlineDefinitionEditor.LoadProfile(SelectedDefinition.Key, profile);
+        NotifyInlineDefinitionCommandState();
+    }
+
+    private void OnInlineDefinitionEditorPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        NotifyInlineDefinitionCommandState();
+        if (e.PropertyName == nameof(ProfileEditorViewModel.IsDirty))
+        {
+            OnPropertyChanged(nameof(HasUnsavedInlineDefinitionChanges));
+            if (!InlineDefinitionEditor.IsDirty)
+                CurrentJobActionErrorMessage = null;
+        }
+
+        if (InlineDefinitionEditor.IsDirty && CanSaveInlineDefinition)
+            CurrentJobActionErrorMessage = null;
+    }
+
+    private void NotifyInlineDefinitionCommandState()
+    {
+        AddInlineFolderPairCommand.NotifyCanExecuteChanged();
+        RemoveInlineFolderPairCommand.NotifyCanExecuteChanged();
+        SaveInlineDefinitionCommand.NotifyCanExecuteChanged();
+        ReloadInlineDefinitionCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanEditInlineDefinition));
+        OnPropertyChanged(nameof(CanRemoveInlineFolderPair));
+        OnPropertyChanged(nameof(CanSaveInlineDefinition));
+        OnPropertyChanged(nameof(CanReloadInlineDefinition));
     }
 
     private void BeginSelectedRunLoad(JobRunRowViewModel value)
@@ -409,10 +712,43 @@ public partial class JobsListViewModel : ObservableObject
         version == _selectionLoadVersion &&
         ReferenceEquals(SelectedRun, selected);
 
+    private RefreshSelection ResolveRefreshSelection(
+        int refreshStartedSelectionVersion,
+        string? refreshStartedSelectedDefinitionKey,
+        string? refreshStartedSelectedRunId,
+        bool? refreshStartedSelectedRunIsGroup)
+    {
+        var selectionChangedDuringRefresh = refreshStartedSelectionVersion != _selectionChangeVersion;
+        var selectedDefinitionKey = selectionChangedDuringRefresh
+            ? SelectedDefinition?.Key
+            : refreshStartedSelectedDefinitionKey;
+        var selectedRunId = selectionChangedDuringRefresh
+            ? SelectedRun?.RunId
+            : refreshStartedSelectedRunId;
+        var selectedRunIsGroup = selectionChangedDuringRefresh
+            ? SelectedRun?.IsGroup
+            : refreshStartedSelectedRunIsGroup;
+
+        return _pendingRunSelection is { } pendingRunSelection
+            ? new RefreshSelection(
+                pendingRunSelection.JobDefinitionName ?? selectedDefinitionKey,
+                pendingRunSelection.RunId,
+                pendingRunSelection.IsGroup)
+            : new RefreshSelection(selectedDefinitionKey, selectedRunId, selectedRunIsGroup);
+    }
+
+    private RefreshSelection ResolveCurrentRefreshSelection() =>
+        ResolveRefreshSelection(
+            _selectionChangeVersion,
+            SelectedDefinition?.Key,
+            SelectedRun?.RunId,
+            SelectedRun?.IsGroup);
+
     private void ApplyRefreshSnapshot(
         IReadOnlyList<ProfileSummaryDto> profiles,
         IReadOnlyDictionary<string, ProfileDto> profileDetails,
         IReadOnlyList<JobRunRowViewModel> runs,
+        IReadOnlyDictionary<string, NamedJobStatus> preparationStatuses,
         string? desiredDefinitionKey,
         string? desiredRunId,
         bool? desiredRunIsGroup,
@@ -430,7 +766,10 @@ public partial class JobsListViewModel : ObservableObject
                         .Where(r => string.Equals(r.JobDefinitionName, profile.Name, StringComparison.OrdinalIgnoreCase))
                         .OrderByDescending(r => r.CreatedAt)
                         .ToArray();
-                    return new JobDefinitionSnapshot(profile, detail, definitionRuns);
+                    NamedJobStatus? preparationStatus = preparationStatuses.TryGetValue(profile.Name, out var matchedPreparationStatus)
+                        ? matchedPreparationStatus
+                        : null;
+                    return new JobDefinitionSnapshot(profile, detail, definitionRuns, preparationStatus);
                 })
                 .ToArray();
             ApplyDefinitionRows(definitions);
@@ -465,6 +804,9 @@ public partial class JobsListViewModel : ObservableObject
                     ? $"Showing deep verification for '{selectedDisplayName}'."
                     : $"Showing live progress for '{selectedDisplayName}'.";
             }
+
+            SyncInlineDefinitionEditorFromSnapshot(profileDetails);
+            NotifyJobDefinitionCommandState();
         }
         finally
         {
@@ -477,39 +819,29 @@ public partial class JobsListViewModel : ObservableObject
         CancellationToken ct)
     {
         var result = new Dictionary<string, ProfileDto>(StringComparer.OrdinalIgnoreCase);
-        foreach (var profile in profiles)
+        using var throttle = new SemaphoreSlim(initialCount: 4);
+        var tasks = profiles.Select(LoadDetailAsync).ToArray();
+        var details = await Task.WhenAll(tasks);
+        foreach (var (profileName, detail) in details)
         {
-            var detail = await _client.GetProfileAsync(profile.Name, ct);
             if (detail is not null)
-                result[profile.Name] = detail;
+                result[profileName] = detail;
         }
 
         return result;
-    }
 
-    private async Task<Dictionary<string, JobStatusDto>> LoadRunStatusHintsAsync(
-        IReadOnlyList<JobSummaryDto> jobs,
-        IReadOnlyList<JobGroupSummaryDto> groups,
-        CancellationToken ct)
-    {
-        var runIds = jobs
-            .Where(j => JobStatuses.IsTerminal(j.Status))
-            .Select(j => j.RunId)
-            .Concat(groups.SelectMany(g => g.Children
-                .Where(c => JobStatuses.IsTerminal(c.Status))
-                .Select(c => c.RunId)))
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
-        var result = new Dictionary<string, JobStatusDto>(StringComparer.Ordinal);
-
-        foreach (var runId in runIds)
+        async Task<(string ProfileName, ProfileDto? Detail)> LoadDetailAsync(ProfileSummaryDto profile)
         {
-            var status = await _client.GetJobAsync(runId, ct);
-            if (status is not null)
-                result[runId] = status;
+            await throttle.WaitAsync(ct);
+            try
+            {
+                return (profile.Name, await _client.GetProfileAsync(profile.Name, ct));
+            }
+            finally
+            {
+                throttle.Release();
+            }
         }
-
-        return result;
     }
 
     private void ApplyDefinitionRows(IReadOnlyList<JobDefinitionSnapshot> definitions)
@@ -519,11 +851,15 @@ public partial class JobsListViewModel : ObservableObject
         {
             if (existing.TryGetValue(definition.Summary.Name, out var row))
             {
-                row.Update(definition.Summary, definition.Detail, definition.Runs);
+                row.Update(definition.Summary, definition.Detail, definition.Runs, definition.PreparationStatus);
                 return row;
             }
 
-            return new JobDefinitionRowViewModel(definition.Summary, definition.Detail, definition.Runs);
+            return new JobDefinitionRowViewModel(
+                definition.Summary,
+                definition.Detail,
+                definition.Runs,
+                definition.PreparationStatus);
         }).ToArray();
 
         for (var i = 0; i < ordered.Length; i++)
@@ -539,20 +875,32 @@ public partial class JobsListViewModel : ObservableObject
             JobDefinitions.RemoveAt(JobDefinitions.Count - 1);
     }
 
+    private void TraceRefreshPhase(string phase, System.Diagnostics.Stopwatch elapsed)
+    {
+        var message = $"[AegisSync.UI] Jobs refresh {phase} at {elapsed.ElapsedMilliseconds} ms";
+        System.Diagnostics.Trace.WriteLine(message);
+        _diagnosticsLog?.Invoke(message);
+    }
+
+    private void NotifyJobDefinitionCommandState()
+    {
+        RunCommand.NotifyCanExecuteChanged();
+        RunWithDeepVerifyCommand.NotifyCanExecuteChanged();
+        OnPropertyChanged(nameof(CanRun));
+        OnPropertyChanged(nameof(CanRunWithDeepVerify));
+    }
+
     private static IReadOnlyList<JobRunRowViewModel> BuildRunRows(
         IReadOnlyList<JobSummaryDto> jobs,
         IReadOnlyList<JobGroupSummaryDto> groups,
         HashSet<string> groupedRunIds,
-        IReadOnlyDictionary<string, JobStatusDto> statusHints,
         IReadOnlyList<WizardTaskDto> wizardTasks)
     {
         var runs = new List<JobRunRowViewModel>();
-        runs.AddRange(groups.Select(g => new JobRunRowViewModel(g, statusHints)));
+        runs.AddRange(groups.Select(g => new JobRunRowViewModel(g)));
         runs.AddRange(jobs
             .Where(j => !groupedRunIds.Contains(j.RunId))
-            .Select(j => new JobRunRowViewModel(
-                j,
-                statusHints.TryGetValue(j.RunId, out var hint) ? hint : null)));
+            .Select(j => new JobRunRowViewModel(j)));
         runs.AddRange(wizardTasks
             .Where(t =>
                 string.Equals(t.Kind, "DeepVerification", StringComparison.OrdinalIgnoreCase) &&
@@ -561,16 +909,40 @@ public partial class JobsListViewModel : ObservableObject
         return runs;
     }
 
+    private static IReadOnlyDictionary<string, NamedJobStatus> BuildPreparationStatusMap(IReadOnlyList<WizardTaskDto> wizardTasks)
+    {
+        var result = new Dictionary<string, NamedJobStatus>(StringComparer.OrdinalIgnoreCase);
+        foreach (var task in wizardTasks
+                     .Where(task =>
+                         string.Equals(task.Kind, "RunPreparation", StringComparison.OrdinalIgnoreCase) &&
+                         !string.IsNullOrWhiteSpace(task.JobDefinitionName) &&
+                         !IsTerminalWizardTask(task.Status)))
+        {
+            result.TryAdd(task.JobDefinitionName!, NamedJobStatus.Preparing);
+        }
+
+        return result;
+    }
+
+    private static bool IsTerminalWizardTask(string status) =>
+        status is "Succeeded" or "Failed" or "Cancelled";
+
     private sealed record JobDefinitionSnapshot(
         ProfileSummaryDto Summary,
         ProfileDto? Detail,
-        IReadOnlyList<JobRunRowViewModel> Runs);
+        IReadOnlyList<JobRunRowViewModel> Runs,
+        NamedJobStatus? PreparationStatus);
 
     private sealed record PendingRunSelection(
         string RunId,
         bool IsGroup,
         string? JobDefinitionName,
         string? DisplayName);
+
+    private readonly record struct RefreshSelection(
+        string? DefinitionKey,
+        string? RunId,
+        bool? RunIsGroup);
 }
 
 public sealed class JobDefinitionRowViewModel : ObservableObject
@@ -583,18 +955,19 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
     private string _kind = "";
     private int _pairs;
     private DateTimeOffset? _lastRun;
-    private string _status = "";
+    private NamedJobStatus _status;
     private int _totalRuns;
 
     public JobDefinitionRowViewModel(
         ProfileSummaryDto summary,
         ProfileDto? detail,
-        IReadOnlyList<JobRunRowViewModel> runs)
+        IReadOnlyList<JobRunRowViewModel> runs,
+        NamedJobStatus? preparationStatus = null)
     {
         FolderPairs = [];
         Runs = [];
         _summary = summary;
-        Update(summary, detail, runs);
+        Update(summary, detail, runs, preparationStatus);
     }
 
     public string Key
@@ -639,17 +1012,30 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
         private set => SetProperty(ref _lastRun, value);
     }
 
-    public string Status
+    public NamedJobStatus Status
     {
         get => _status;
-        private set => SetProperty(ref _status, value);
+        private set
+        {
+            if (SetProperty(ref _status, value))
+            {
+                OnPropertyChanged(nameof(StatusText));
+                OnPropertyChanged(nameof(IsReadyToRun));
+            }
+        }
     }
+
+    public string StatusText => Status.ToString();
 
     public int TotalRuns
     {
         get => _totalRuns;
         private set => SetProperty(ref _totalRuns, value);
     }
+
+    public bool IsReadyToRun => Status is not NamedJobStatus.Preparing
+        and not NamedJobStatus.Running
+        and not NamedJobStatus.Paused;
 
     public ObservableCollection<JobFolderPairRowViewModel> FolderPairs { get; }
     public ObservableCollection<JobRunRowViewModel> Runs { get; }
@@ -659,7 +1045,8 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
     public void Update(
         ProfileSummaryDto summary,
         ProfileDto? detail,
-        IReadOnlyList<JobRunRowViewModel> runs)
+        IReadOnlyList<JobRunRowViewModel> runs,
+        NamedJobStatus? preparationStatus = null)
     {
         _summary = summary;
         Key = summary.Name;
@@ -670,7 +1057,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
         Kind = DetermineKind(detail?.FolderPairs);
         TotalRuns = runs.Count;
         LastRun = runs.OrderByDescending(r => r.CreatedAt).FirstOrDefault()?.CreatedAt;
-        Status = DetermineStatus(runs);
+        Status = DetermineStatus(runs, preparationStatus);
 
         ApplyFolderPairs(detail?.FolderPairs ?? []);
         ApplyRuns(runs);
@@ -764,10 +1151,15 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             _ => string.IsNullOrWhiteSpace(pair.SyncMode) ? "" : pair.SyncMode
         };
 
-    private static string DetermineStatus(IReadOnlyList<JobRunRowViewModel> runs)
+    private static NamedJobStatus DetermineStatus(
+        IReadOnlyList<JobRunRowViewModel> runs,
+        NamedJobStatus? preparationStatus)
     {
+        if (preparationStatus is { } status)
+            return status;
+
         if (runs.Count == 0)
-            return "";
+            return NamedJobStatus.New;
 
         var active = runs
             .Where(r => !JobStatuses.IsTerminal(r.Status))
@@ -775,24 +1167,23 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
             .FirstOrDefault();
         if (active is not null)
         {
-            if (active.IsDeepVerification)
-                return active.StatusText;
+            if (active.IsPaused)
+                return NamedJobStatus.Paused;
 
-            return active.Status == JobStatus.Running ? "Running" : active.Status.ToString();
+            return NamedJobStatus.Running;
         }
 
         var latest = runs.OrderByDescending(r => r.CreatedAt).First();
-        if (latest.IsDeepVerification)
-            return latest.StatusText;
 
         if (latest.HasFailures)
-            return "Failed";
+            return NamedJobStatus.Failed;
 
         return latest.Status switch
         {
-            JobStatus.Completed => "Succeeded",
-            JobStatus.Cancelled => "Cancelled",
-            var status => status.ToString()
+            JobStatus.Completed => NamedJobStatus.Succeeded,
+            JobStatus.Cancelled => NamedJobStatus.Cancelled,
+            JobStatus.Failed => NamedJobStatus.Failed,
+            _ => NamedJobStatus.Failed
         };
     }
 }
@@ -887,18 +1278,17 @@ public sealed class JobRunRowViewModel : ObservableObject
     private bool _isDeepVerification;
     private int _childCount;
     private bool _hasFailures;
+    private bool _isPaused;
     private string? _statusTextOverride;
 
-    public JobRunRowViewModel(JobSummaryDto summary, JobStatusDto? statusHint = null)
+    public JobRunRowViewModel(JobSummaryDto summary)
     {
-        Update(summary, statusHint);
+        Update(summary);
     }
 
-    public JobRunRowViewModel(
-        JobGroupSummaryDto summary,
-        IReadOnlyDictionary<string, JobStatusDto>? statusHints = null)
+    public JobRunRowViewModel(JobGroupSummaryDto summary)
     {
-        Update(summary, statusHints);
+        Update(summary);
     }
 
     public JobRunRowViewModel(WizardTaskDto task)
@@ -992,6 +1382,12 @@ public sealed class JobRunRowViewModel : ObservableObject
         }
     }
 
+    public bool IsPaused
+    {
+        get => _isPaused;
+        private set => SetProperty(ref _isPaused, value);
+    }
+
     public string Kind => IsDeepVerification ? "Deep verify" : IsGroup ? $"Group ({ChildCount})" : "Run";
     public string StatusText => _statusTextOverride ?? (HasFailures ? "Failed" : Status.ToString());
 
@@ -1008,12 +1404,13 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsDeepVerification = source.IsDeepVerification;
         ChildCount = source.ChildCount;
         HasFailures = source.HasFailures;
+        IsPaused = source.IsPaused;
         _statusTextOverride = source._statusTextOverride;
         OnPropertyChanged(nameof(Kind));
         OnPropertyChanged(nameof(StatusText));
     }
 
-    private void Update(JobSummaryDto summary, JobStatusDto? statusHint)
+    private void Update(JobSummaryDto summary)
     {
         RunId = summary.RunId;
         CreatedAt = summary.CreatedAt;
@@ -1025,13 +1422,12 @@ public sealed class JobRunRowViewModel : ObservableObject
         IsGroup = false;
         IsDeepVerification = false;
         ChildCount = 0;
-        HasFailures = HasFailureCounts(statusHint);
+        HasFailures = HasFailureCounts(summary.FailedActions, summary.VerificationFailedActions);
+        IsPaused = summary.IsPaused;
         _statusTextOverride = null;
     }
 
-    private void Update(
-        JobGroupSummaryDto summary,
-        IReadOnlyDictionary<string, JobStatusDto>? statusHints)
+    private void Update(JobGroupSummaryDto summary)
     {
         RunId = summary.GroupId;
         CreatedAt = summary.CreatedAt;
@@ -1046,9 +1442,8 @@ public sealed class JobRunRowViewModel : ObservableObject
             : summary.DisplayName;
         JobDefinitionName = summary.JobDefinitionName;
         HasFailures = summary.Children.Any(c =>
-            statusHints is not null &&
-            statusHints.TryGetValue(c.RunId, out var hint) &&
-            HasFailureCounts(hint));
+            HasFailureCounts(c.FailedActions, c.VerificationFailedActions));
+        IsPaused = summary.IsPaused || summary.Children.Any(c => c.IsPaused);
         _statusTextOverride = null;
     }
 
@@ -1066,12 +1461,13 @@ public sealed class JobRunRowViewModel : ObservableObject
         ChildCount = 0;
         HasFailures = string.Equals(task.Status, "Failed", StringComparison.OrdinalIgnoreCase) ||
             task.DeepVerificationResult is { Problems: > 0 };
+        IsPaused = false;
         _statusTextOverride = ToDeepVerificationStatusText(task);
         OnPropertyChanged(nameof(StatusText));
     }
 
-    private static bool HasFailureCounts(JobStatusDto? status) =>
-        status is { Failed: > 0 } or { VerificationFailed: > 0 };
+    private static bool HasFailureCounts(int failedActions, int verificationFailedActions) =>
+        failedActions > 0 || verificationFailedActions > 0;
 
     private static JobStatus ToJobStatus(string status) =>
         status switch

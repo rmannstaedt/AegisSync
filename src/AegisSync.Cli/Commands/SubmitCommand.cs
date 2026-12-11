@@ -6,37 +6,28 @@ public static class SubmitCommand
     {
         var planOption = new Option<FileInfo>("--plan", [])
         {
-            Description = "Plan JSON file to submit to the running master service.",
+            Description = "Plan JSON file to submit to the running orchestrator service.",
             Required = true
         };
-        var masterFolderOption = new Option<string?>("--master-folder", ["--submit-folder"])
+        var submitFolderOption = new Option<string?>("--submit-folder", [])
         {
-            Description = $"Master submit folder. Defaults to {SubmitProtocol.DefaultSubmitFolder}."
-        };
-        var endpointJobsOption = new Option<string?>("--endpoint-jobs", [])
-        {
-            Description = "Endpoint AegisSyncJobs folder the master service should use."
+            Description = $"Orchestrator submit folder. Defaults to {SubmitProtocol.DefaultSubmitFolder}."
         };
 
         var cmd = new Command("submit",
-            "Submit an approved plan to the running master service (Phase 6 file-based protocol).");
+            "Submit an approved plan to the running orchestrator service.");
         cmd.Add(planOption);
-        cmd.Add(masterFolderOption);
-        cmd.Add(endpointJobsOption);
+        cmd.Add(submitFolderOption);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
             var planFile = pr.GetRequiredValue(planOption);
-            var masterFolderInput = pr.GetValue(masterFolderOption) ?? SubmitProtocol.DefaultSubmitFolder;
-            var endpointJobsInput = pr.GetValue(endpointJobsOption);
+            var submitFolderInput = pr.GetValue(submitFolderOption) ?? SubmitProtocol.DefaultSubmitFolder;
 
-            string masterFolder;
-            string endpointJobs = "";
+            string submitFolder;
             try
             {
-                masterFolder = DirectoryPathInput.Normalize(masterFolderInput);
-                if (!string.IsNullOrWhiteSpace(endpointJobsInput))
-                    endpointJobs = DirectoryPathInput.Normalize(endpointJobsInput);
+                submitFolder = DirectoryPathInput.Normalize(submitFolderInput);
             }
             catch (ArgumentException ex)
             {
@@ -70,13 +61,12 @@ public static class SubmitCommand
             {
                 RunId = runId,
                 PlanPath = planFile.FullName,
-                EndpointJobsFolder = endpointJobs,
                 SubmittedAt = DateTimeOffset.UtcNow
             };
 
             try
             {
-                await SubmitProtocol.WriteAsync(request, masterFolder, ct);
+                await SubmitProtocol.WriteAsync(request, submitFolder, ct);
             }
             catch (IOException ex)
             {
@@ -84,11 +74,9 @@ public static class SubmitCommand
                 return 1;
             }
 
-            Console.WriteLine($"Submitted to:  {masterFolder}");
+            Console.WriteLine($"Submitted to:  {submitFolder}");
             Console.WriteLine($"Run id:        {runId}");
             Console.WriteLine($"Plan:          {planFile.FullName}");
-            if (!string.IsNullOrWhiteSpace(endpointJobs))
-                Console.WriteLine($"Endpoint jobs: {endpointJobs}");
             return 0;
         });
 

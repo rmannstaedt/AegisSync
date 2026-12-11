@@ -12,33 +12,45 @@ public partial class App : System.Windows.Application
 {
     private IServiceProvider? _services;
 
+    public App()
+    {
+        WpfCrashLog.Register(this);
+    }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
-        // Composition root. The HTTP base address is configurable via --master-url on the
-        // command line; default points at 127.0.0.1:9444 to match the documented default.
+        // Composition root. The HTTP base address is configurable via --orchestrator-url;
+        // default points at 127.0.0.1:9444.
         // ADR-014: loopback only.
-        var masterUrl = "http://127.0.0.1:9444";
+        var orchestratorUrl = "http://127.0.0.1:9444";
         for (var i = 0; i < e.Args.Length - 1; i++)
         {
-            if (string.Equals(e.Args[i], "--master-url", StringComparison.OrdinalIgnoreCase))
-                masterUrl = e.Args[i + 1];
+            if (string.Equals(e.Args[i], "--orchestrator-url", StringComparison.OrdinalIgnoreCase))
+            {
+                orchestratorUrl = e.Args[i + 1];
+            }
         }
 
+        var runtimeLog = new UiRuntimeLog();
         var services = new ServiceCollection();
         services.AddSingleton<IClock>(new SystemClock());
-        services.AddSingleton<IMasterControlClient>(_ => new HttpMasterControlClient(masterUrl));
+        services.AddSingleton(runtimeLog);
+        services.AddSingleton<HttpOrchestratorControlClient>(_ =>
+            new HttpOrchestratorControlClient(orchestratorUrl, runtimeLog.Write));
+        services.AddSingleton<IOrchestratorControlClient>(sp => sp.GetRequiredService<HttpOrchestratorControlClient>());
         services.AddSingleton(new UiRuntimeDetails(
-            MasterUrl: masterUrl,
+            OrchestratorUrl: orchestratorUrl,
             LayoutFilePath: UiLayoutStore.DefaultPath,
+            CrashLogFilePath: WpfCrashLog.DefaultPath,
+            RuntimeLogFilePath: runtimeLog.FilePath,
             CommandLine: BuildCommandLine()));
         services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
         services.AddSingleton<IFolderPicker, WpfFolderPicker>();
         services.AddSingleton<IFileOpener, WpfFileOpener>();
 
         services.AddSingleton<ServiceStatusViewModel>();
-        services.AddSingleton<JobsListViewModel>();
         services.AddSingleton<JobDetailsViewModel>();
         services.AddSingleton<NewJobWizardViewModel>();
         services.AddSingleton<WizardTasksViewModel>();
@@ -46,6 +58,14 @@ public partial class App : System.Windows.Application
         services.AddSingleton<ProfileEditorViewModel>();
         services.AddSingleton<ReportsListViewModel>();
         services.AddSingleton<SettingsViewModel>();
+        services.AddSingleton(sp => new JobsListViewModel(
+            sp.GetRequiredService<IOrchestratorControlClient>(),
+            sp.GetRequiredService<JobDetailsViewModel>(),
+            sp.GetRequiredService<WizardTasksViewModel>(),
+            sp.GetRequiredService<ProfileEditorViewModel>(),
+            sp.GetRequiredService<IFolderPicker>(),
+            sp.GetRequiredService<IFileOpener>(),
+            diagnosticsLog: runtimeLog.Write));
         services.AddSingleton<MainWindowViewModel>();
 
         _services = services.BuildServiceProvider();

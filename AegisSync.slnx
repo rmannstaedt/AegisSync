@@ -1,17 +1,24 @@
 <Solution>
   <Folder Name="/Solution Items/">
-    <File Path="AGENTS.md" />
     <File Path="Directory.Build.props" />
-    <File Path="README.md" />
     <File Path="AegisSync.slnLaunch" />
   </Folder>
 
-  <Folder Name="/docs/">
+  <Folder Name="/Project Guidance/" />
+
+  <Folder Name="/Project Guidance/Root Docs/">
+    <File Path="AGENTS.md" />
+    <File Path="LICENSE" />
+    <File Path="README.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/docs/">
     <File Path="docs/PROJECT-GUIDE.md" />
     <File Path="docs/AegisSync-CliReference.md" />
     <File Path="docs/AegisSync-Design.md" />
     <File Path="docs/AegisSync-Requirements.md" />
     <File Path="docs/AegisSync-SystemArchitecture.md" />
+    <File Path="docs/AegisSync-ResumeRecoveryDesign.md" />
     <File Path="docs/AegisSync-ImplementationPlan.md" />
     <File Path="docs/AegisSync-NumberedRules-Index.md" />
     <File Path="docs/AegisSync-BusinessRules.md" />
@@ -20,53 +27,138 @@
     <File Path="docs/AegisSync-QualityRequirements.md" />
     <File Path="docs/AegisSync-UIBehaviour.md" />
     <File Path="docs/AegisSync-UIConcept.md" />
-    <File Path="docs/AegisSync-UIDesignGuide-SyncFolderViews.md" />
   </Folder>
   
-  <Folder Name="/.ai/" />
+  <Folder Name="/Project Guidance/.agents/" />
 
-  <Folder Name="/.ai/context/">
+  <Folder Name="/Project Guidance/.agents/skills/" />
+
+  <Folder Name="/Project Guidance/.agents/skills/architecture-review/">
+    <File Path=".agents/skills/architecture-review/SKILL.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/architecture-review/references/">
+    <File Path=".agents/skills/architecture-review/references/project-guidance.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/code-review/">
+    <File Path=".agents/skills/code-review/SKILL.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/code-review/references/">
+    <File Path=".agents/skills/code-review/references/code-review-checks.md" />
+    <File Path=".agents/skills/code-review/references/project-guidance.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/documentation-refresh/">
+    <File Path=".agents/skills/documentation-refresh/SKILL.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/documentation-refresh/references/">
+    <File Path=".agents/skills/documentation-refresh/references/project-guidance.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/handoff-generation/">
+    <File Path=".agents/skills/handoff-generation/SKILL.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/implementation-plan/">
+    <File Path=".agents/skills/implementation-plan/SKILL.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/implementation-plan/references/">
+    <File Path=".agents/skills/implementation-plan/references/project-guidance.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/plan-runner/">
+    <File Path=".agents/skills/plan-runner/SKILL.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/plan-runner/references/">
+    <File Path=".agents/skills/plan-runner/references/project-guidance.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/refactor-planning/">
+    <File Path=".agents/skills/refactor-planning/SKILL.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/refactor-planning/references/">
+    <File Path=".agents/skills/refactor-planning/references/project-guidance.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/ui-review/">
+    <File Path=".agents/skills/ui-review/SKILL.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.agents/skills/ui-review/references/">
+    <File Path=".agents/skills/ui-review/references/project-guidance.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.ai/" />
+
+  <Folder Name="/Project Guidance/.ai/context/">
     <File Path=".ai/context/architecture.md" />
     <File Path=".ai/context/decisions.md" />
     <File Path=".ai/context/HANDOFF.md" />
-    <File Path=".ai/context/phase7-resume-design.md" />
-    <File Path=".ai/context/phase8-ui-control-channel-design.md" />
     <File Path=".ai/context/progress.md" />
   </Folder>
+  <Folder Name="/Project Guidance/.ai/archive/" />
 
-  <Folder Name="/.ai/implementation-plans/">
+  <Folder Name="/Project Guidance/.ai/archive/phase-notes/">
+    <File Path=".ai/archive/phase-notes/phase7-resume-design.md" />
+    <File Path=".ai/archive/phase-notes/phase8-ui-control-channel-design.md" />
+    <File Path=".ai/archive/phase-notes/phase9.1-architecture-review.md" />
+  </Folder>
+
+  <Folder Name="/Project Guidance/.ai/implementation-plans/">
     <File Path=".ai/implementation-plans/README.md" />
     <File Path=".ai/implementation-plans/template.md" />
   </Folder>
 
-  <Folder Name="/.ai/implementation-plans/active/">
-    <File Path=".ai/implementation-plans/active/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md" />
+  <Folder Name="/Project Guidance/.ai/implementation-plans/active/">
+    <File Path=".ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md" />
   </Folder>
 
-  <Folder Name="/.ai/implementation-plans/completed/">
+  <Folder Name="/Project Guidance/.ai/implementation-plans/completed/">
+    <File Path=".ai/implementation-plans/completed/2026-12-11-beta-evaluation-license.md" />
+    <File Path=".ai/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md" />
+    <File Path=".ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md" />
+    <File Path=".ai/implementation-plans/completed/2026-05-31-plan-review-presentation-decomposition-plan.md" />
+    <File Path=".ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md" />
+    <File Path=".ai/implementation-plans/completed/2026-05-31-staged-execution-scheduling-boundaries-plan.md" />
+    <File Path=".ai/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md" />
+    <File Path=".ai/implementation-plans/completed/2026-06-04-orchestrator-endpoint-topology-cleanup-plan.md" />
+    <File Path=".ai/implementation-plans/completed/2026-06-04-orchestrator-two-endpoint-topology-plan.md" />
+    <File Path=".ai/implementation-plans/completed/2026-06-13-complete-performance-progress-and-eta-plan.md" />
   </Folder>
 
-  <Folder Name="/.ai/implementation-plans/superseded/">
+  <Folder Name="/Project Guidance/.ai/implementation-plans/superseded/">
+    <File Path=".ai/implementation-plans/superseded/2026-06-03-master-endpoint-preparation-parallelization-plan.md" />
+    <File Path=".ai/implementation-plans/superseded/2026-05-31-live-progress-projection-plan.md" />
   </Folder>
 
-  <Folder Name="/.ai/prompts/">
+  <Folder Name="/Project Guidance/.ai/prompts/">
     <File Path=".ai/prompts/onboarding.md" />
   </Folder>
 
-  <Folder Name="/.ai/skills/">
+  <Folder Name="/Project Guidance/.ai/skills/">
     <File Path=".ai/skills/architecture-review.md" />
     <File Path=".ai/skills/code-review.md" />
     <File Path=".ai/skills/documentation-refresh.md" />
     <File Path=".ai/skills/handoff-generation.md" />
     <File Path=".ai/skills/refactor-planning.md" />
-    <File Path="implementation-plan-runner.md" />
+    <File Path=".ai/skills/plan-runner.md" />
+  </Folder>
+  <Folder Name="/Project Guidance/.ai/skills/references/">
+    <File Path=".ai/skills/references/code-review-checks.md" />
   </Folder>
 
-  <Folder Name="/.ai/standards/">
+  <Folder Name="/Project Guidance/.ai/standards/">
     <File Path=".ai/standards/architecture-principles.md" />
     <File Path=".ai/standards/coding-standards.md" />
     <File Path=".ai/standards/persistence-and-artifacts.md" />
     <File Path=".ai/standards/service-and-job-design.md" />
+    <File Path=".ai/standards/ui-design-standards.md" />
     <File Path=".ai/standards/ui-mechanics.md" />
   </Folder>
   <Project Path="src/AegisSync.Application/AegisSync.Application.csproj" />
@@ -75,12 +167,11 @@
   <Project Path="src/AegisSync.Infrastructure/AegisSync.Infrastructure.csproj" />
   <Project Path="src/AegisSync.Presentation.Wpf/AegisSync.Presentation.Wpf.csproj" />
   <Project Path="src/AegisSync.Presentation/AegisSync.Presentation.csproj" />
+  <Project Path="src/AegisSync.Service.Endpoint.Aegis/AegisSync.Service.Endpoint.Aegis.csproj" />
   <Project Path="src/AegisSync.Service.Endpoint/AegisSync.Service.Endpoint.csproj" />
   <Project Path="src/AegisSync.Service/AegisSync.Service.csproj" />
   <Project Path="tests/AegisSync.Application.Tests/AegisSync.Application.Tests.csproj" />
-  <Project Path="tests/AegisSync.Cli.Tests/AegisSync.Cli.Tests.csproj">
-    <Build Solution="Debug|*" Project="false" />
-  </Project>
+  <Project Path="tests/AegisSync.Cli.Tests/AegisSync.Cli.Tests.csproj" />
   <Project Path="tests/AegisSync.Domain.Tests/AegisSync.Domain.Tests.csproj" />
   <Project Path="tests/AegisSync.Infrastructure.Tests/AegisSync.Infrastructure.Tests.csproj" />
   <Project Path="tests/AegisSync.Presentation.Tests/AegisSync.Presentation.Tests.csproj" />

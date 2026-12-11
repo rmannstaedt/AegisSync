@@ -7,8 +7,8 @@ public interface IPathAllowlist
     bool RestrictedModeEnabled { get; }
 }
 
-// Optional restricted-mode root policy. Phase 8.6 makes trusted endpoint pairing the default
-// endpoint boundary; this class remains for deployments that want local root scoping.
+// Optional restricted-mode root policy. Trusted endpoint pairing is the default endpoint
+// boundary; this class remains for deployments that want local root scoping.
 public sealed class PathAllowlist : IPathAllowlist
 {
     private readonly string[] _roots;

@@ -9,6 +9,7 @@ public sealed record JobStatusSnapshot
     public required int Approved { get; init; }
     public required int CopyingToStaging { get; init; }
     public required int DestinationVerifying { get; init; }
+    public required int Finalizing { get; init; }
     public required int Finalized { get; init; }
     public required int Skipped { get; init; }
     public required int Failed { get; init; }

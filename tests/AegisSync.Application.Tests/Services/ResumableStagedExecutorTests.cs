@@ -36,7 +36,7 @@ public sealed class ResumableStagedExecutorTests
     [Fact]
     public async Task ExecuteAsync_MidFlightAction_EmitsResumeEvent_ThenRunsInner()
     {
-        // act-0001 was mid-copy when the master died.
+        // act-0001 was mid-copy when the orchestrator died.
         var log = new FakeActionEventLog();
         await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.CopyingToStaging));
 
@@ -106,6 +106,28 @@ public sealed class ResumableStagedExecutorTests
         Assert.Equal(1, inner.InvocationCount);
     }
 
+    [Fact]
+    public async Task ExecuteAsync_WithDispatchPreconditions_ForwardsProofToPreconditionedInner()
+    {
+        var log = new FakeActionEventLog();
+        await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.Finalized));
+        await log.AppendAsync(Transition("act-0002", ActionState.Approved, ActionState.CopyingToStaging));
+
+        var inner = new PreconditionedRecordingExecutor();
+        IEndpointPreconditionedStagedPlanExecutor executor =
+            new ResumableStagedExecutor(inner, new FakeClock(Now));
+        var proof = new EndpointExecutionDispatchPreconditions(
+            DestinationSpaceProofSatisfied: true,
+            PlanSafetyProofSatisfied: true,
+            ProofId: "proof-1");
+
+        await executor.ExecuteAsync(BuildJob(log, "act-0001", "act-0002", "act-0003"), "endpoint-jobs", proof);
+
+        Assert.False(inner.CalledWithoutProof);
+        Assert.Equal(["act-0002", "act-0003"], inner.ReceivedActions);
+        Assert.Equal(proof, inner.DispatchPreconditions);
+    }
+
     private static ActionEvent Transition(string actionId, ActionState from, ActionState to) => new()
     {
         ActionId = actionId,
@@ -121,7 +143,7 @@ public sealed class ResumableStagedExecutorTests
             ActionId = id,
             RelativePath = RelativeFilePath.Parse($"{id}.bin"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft
+            Reason = ActionReason.MissingRight
         }).ToArray();
 
         return new JobHandle
@@ -175,6 +197,31 @@ public sealed class ResumableStagedExecutorTests
                     Message = "inner done"
                 }, cancellationToken);
             }
+        }
+    }
+
+    private sealed class PreconditionedRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor
+    {
+        public List<string> ReceivedActions { get; } = [];
+        public EndpointExecutionDispatchPreconditions? DispatchPreconditions { get; private set; }
+        public bool CalledWithoutProof { get; private set; }
+
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        {
+            CalledWithoutProof = true;
+            ReceivedActions.AddRange(job.Plan.Actions.Select(a => a.ActionId));
+            return Task.CompletedTask;
+        }
+
+        public Task ExecuteAsync(
+            JobHandle job,
+            string endpointJobsFolder,
+            EndpointExecutionDispatchPreconditions dispatchPreconditions,
+            CancellationToken cancellationToken = default)
+        {
+            DispatchPreconditions = dispatchPreconditions;
+            ReceivedActions.AddRange(job.Plan.Actions.Select(a => a.ActionId));
+            return Task.CompletedTask;
         }
     }
 }

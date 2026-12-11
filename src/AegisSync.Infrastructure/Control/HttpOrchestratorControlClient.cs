@@ -1,0 +1,545 @@
+using System.Net.Http;
+using System.Net.Http.Json;
+using System.Diagnostics;
+
+namespace AegisSync.Infrastructure;
+
+// ADR-014: HTTP implementation of IOrchestratorControlClient.
+// Talks to the orchestrator loopback HTTP host through the existing route surface.
+public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, IDisposable
+{
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+
+    private readonly HttpClient _http;
+    private readonly bool _ownsHttp;
+    private readonly Action<string>? _diagnosticsLog;
+
+    public HttpOrchestratorControlClient(string baseAddress, Action<string>? diagnosticsLog = null)
+    {
+        _http = new HttpClient { BaseAddress = new Uri(baseAddress.TrimEnd('/') + "/") };
+        _ownsHttp = true;
+        _diagnosticsLog = diagnosticsLog;
+    }
+
+    // For tests: supply a preconfigured HttpClient (e.g., from WebApplicationFactory.CreateClient()).
+    public HttpOrchestratorControlClient(HttpClient http, Action<string>? diagnosticsLog = null)
+    {
+        _http = http;
+        _ownsHttp = false;
+        _diagnosticsLog = diagnosticsLog;
+    }
+
+    public void Dispose()
+    {
+        if (_ownsHttp) _http.Dispose();
+    }
+
+    public async Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("health", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<OrchestratorHealth>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("jobs", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<JobSummaryDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
+
+    public async Task<JobStatusDto?> GetJobAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<JobStatusDto>(JsonOptions, cancellationToken);
+    }
+
+    public async Task<JobRunDefinitionDto?> GetJobDefinitionAsync(
+        string runId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}/definition", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            response = await GetAsync($"job-groups/{Uri.EscapeDataString(runId)}/definition", cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        }
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<JobRunDefinitionDto>(JsonOptions, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<JobGroupSummaryDto>> ListJobGroupsAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("job-groups", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<JobGroupSummaryDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
+
+    public async Task<JobGroupSummaryDto?> GetJobGroupAsync(
+        string groupId,
+        CancellationToken cancellationToken = default,
+        bool includeExecutionProgress = false)
+    {
+        var path = $"job-groups/{Uri.EscapeDataString(groupId)}";
+        if (includeExecutionProgress)
+            path += "?includeExecutionProgress=true";
+
+        var response = await GetAsync(path, cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<JobGroupSummaryDto>(JsonOptions, cancellationToken);
+    }
+
+    public async Task<JobReviewPlansDto?> GetReviewPlansAsync(
+        string runId,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}/review-plans", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+        {
+            response = await GetAsync($"job-groups/{Uri.EscapeDataString(runId)}/review-plans", cancellationToken);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        }
+
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<JobReviewPlansDto>(JsonOptions, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(
+        string runId, int since = 0, CancellationToken cancellationToken = default)
+    {
+        var path = $"jobs/{Uri.EscapeDataString(runId)}/events?since={since}";
+        var response = await GetAsync(path, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ActionEventDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
+
+    public async Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}/report", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<RunReport>(JsonOptions, cancellationToken);
+    }
+
+    public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("jobs/submit", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<SubmitResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("job-groups/submit", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<SubmitGroupResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default) =>
+        PostControlAsync(runId, "cancel", cancellationToken);
+
+    public Task<JobControlResult> PauseAsync(string runId, CancellationToken cancellationToken = default) =>
+        PostControlAsync(runId, "pause", cancellationToken);
+
+    public Task<JobControlResult> ResumeAsync(string runId, CancellationToken cancellationToken = default) =>
+        PostControlAsync(runId, "resume", cancellationToken);
+
+    public Task<JobControlResult> CancelGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
+        PostGroupControlAsync(groupId, "cancel", cancellationToken);
+
+    public Task<JobControlResult> PauseGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
+        PostGroupControlAsync(groupId, "pause", cancellationToken);
+
+    public Task<JobControlResult> ResumeGroupAsync(string groupId, CancellationToken cancellationToken = default) =>
+        PostGroupControlAsync(groupId, "resume", cancellationToken);
+
+    public async Task<RuntimeConfigurationDto> GetConfigurationAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("configuration", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RuntimeConfigurationDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<RuntimeConfigurationDto> UpdateConfigurationAsync(
+        RuntimeConfigurationDto configuration,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await PutJsonAsync("configuration", configuration, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<RuntimeConfigurationDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync(BuildSetupDataPath(preview: true, []), cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ClearAllDataPreviewDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync(BuildSetupDataPath(preview: true, targetKinds), cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ClearAllDataPreviewDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await DeleteAsync(BuildSetupDataPath(preview: false, []), cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<ClearAllDataResultDto> ClearAllDataAsync(
+        IReadOnlyList<string> targetKinds,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await DeleteAsync(BuildSetupDataPath(preview: false, targetKinds), cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    private static string BuildSetupDataPath(bool preview, IReadOnlyList<string> targetKinds)
+    {
+        var path = preview ? "setup/data/preview" : "setup/data";
+        if (targetKinds.Count == 0)
+            return path;
+
+        var query = string.Join("&", targetKinds
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => $"target={Uri.EscapeDataString(k)}"));
+        return string.IsNullOrWhiteSpace(query) ? path : $"{path}?{query}";
+    }
+
+    private async Task<JobControlResult> PostControlAsync(string runId, string verb, CancellationToken ct)
+    {
+        var response = await PostAsync($"jobs/{Uri.EscapeDataString(runId)}/{verb}", ct);
+        await EnsureSuccessStatusCodeAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<JobControlResult>(JsonOptions, ct))!;
+    }
+
+    private async Task<JobControlResult> PostGroupControlAsync(string groupId, string verb, CancellationToken ct)
+    {
+        var response = await PostAsync($"job-groups/{Uri.EscapeDataString(groupId)}/{verb}", ct);
+        await EnsureSuccessStatusCodeAsync(response, ct);
+        return (await response.Content.ReadFromJsonAsync<JobControlResult>(JsonOptions, ct))!;
+    }
+
+    // ── Engine + profile endpoints ───────────────────────────────────────────
+
+    public async Task<PlanResultDto> PlanAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var task = await StartPlanTaskAsync(request, cancellationToken);
+        task = await WaitForTaskAsync(task.TaskId, cancellationToken);
+        return task.PlanResult ?? throw new InvalidOperationException("Plan task completed without a plan result.");
+    }
+
+    public async Task<PreflightResultDto> PreflightAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var task = await StartPreflightTaskAsync(request, cancellationToken);
+        task = await WaitForTaskAsync(task.TaskId, cancellationToken);
+        return task.PreflightResult ?? throw new InvalidOperationException("Preflight task completed without a preflight result.");
+    }
+
+    public async Task<RunPreparationResultDto> PrepareRunAsync(
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var task = await StartRunPreparationTaskAsync(request, cancellationToken);
+        task = await WaitForTaskAsync(task.TaskId, cancellationToken);
+        return task.RunPreparationResult ??
+            throw new InvalidOperationException("Run preparation task completed without a preparation result.");
+    }
+
+    public async Task<PreflightResultDto> CheckDestinationSpaceAsync(
+        DestinationSpaceCheckRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("plans/destination-space", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<PreflightResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<PlanResultDto> SavePlanApprovalsAsync(
+        PlanApprovalRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("plan/approvals", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<PlanResultDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("wizard/tasks/plan", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto> StartPreflightTaskAsync(PreflightRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("wizard/tasks/preflight", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto> StartRunPreparationTaskAsync(
+        RunPreparationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("wizard/tasks/run-preparation", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto> StartDeepVerificationTaskAsync(
+        DeepVerificationRequestDto request,
+        CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("wizard/tasks/deep-verification", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<WizardTaskDto?> GetWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<WizardTaskDto>> ListWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("wizard/tasks", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
+
+    public async Task<WizardTaskDto> CancelWizardTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        var response = await PostAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}/cancel", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<WizardTaskDto>(JsonOptions, cancellationToken))!;
+    }
+
+    public async Task<int> ClearCompletedWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await DeleteAsync("wizard/tasks/completed", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        var result = await response.Content.ReadFromJsonAsync<ClearWizardTasksResult>(JsonOptions, cancellationToken);
+        return result?.Deleted ?? 0;
+    }
+
+    public async Task<int> ClearWizardTasksAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await DeleteAsync("wizard/tasks", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        var result = await response.Content.ReadFromJsonAsync<ClearWizardTasksResult>(JsonOptions, cancellationToken);
+        return result?.Deleted ?? 0;
+    }
+
+    private async Task<WizardTaskDto> WaitForTaskAsync(string taskId, CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var task = await GetWizardTaskAsync(taskId, cancellationToken)
+                ?? throw new InvalidOperationException($"Wizard task '{taskId}' was not found.");
+
+            if (string.Equals(task.Status, "Succeeded", StringComparison.OrdinalIgnoreCase))
+            {
+                return task;
+            }
+            if (string.Equals(task.Status, "Failed", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(task.ErrorMessage ?? $"Wizard task '{taskId}' failed.");
+            }
+            if (string.Equals(task.Status, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new OperationCanceledException($"Wizard task '{taskId}' was cancelled.");
+            }
+
+            await Task.Delay(TimeSpan.FromMilliseconds(300), cancellationToken);
+        }
+    }
+
+    public async Task<IReadOnlyList<ProfileSummaryDto>> ListProfilesAsync(CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync("profiles", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ProfileSummaryDto[]>(JsonOptions, cancellationToken)) ?? [];
+    }
+
+    public async Task<ProfileDto?> GetProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var response = await GetAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return await response.Content.ReadFromJsonAsync<ProfileDto>(JsonOptions, cancellationToken);
+    }
+
+    public async Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
+    {
+        var response = await PostJsonAsync("profiles", request, cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+    }
+
+    public async Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default)
+    {
+        var response = await DeleteAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+    }
+
+    private Task<HttpResponseMessage> GetAsync(string path, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Get, path, content: null, cancellationToken);
+
+    private Task<HttpResponseMessage> DeleteAsync(string path, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Delete, path, content: null, cancellationToken);
+
+    private Task<HttpResponseMessage> PostAsync(string path, CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Post, path, content: null, cancellationToken);
+
+    private Task<HttpResponseMessage> PostJsonAsync<T>(
+        string path,
+        T request,
+        CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Post, path, JsonContent.Create(request, options: JsonOptions), cancellationToken);
+
+    private Task<HttpResponseMessage> PutJsonAsync<T>(
+        string path,
+        T request,
+        CancellationToken cancellationToken) =>
+        SendAsync(HttpMethod.Put, path, JsonContent.Create(request, options: JsonOptions), cancellationToken);
+
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpMethod method,
+        string path,
+        HttpContent? content,
+        CancellationToken cancellationToken)
+    {
+        var elapsed = Stopwatch.StartNew();
+        try
+        {
+            using var request = new HttpRequestMessage(method, path)
+            {
+                Content = content
+            };
+            var response = await _http.SendAsync(request, cancellationToken);
+            LogDiagnostic(
+                $"[AegisSync.HTTP] {method.Method} {path} -> {(int)response.StatusCode} in {elapsed.ElapsedMilliseconds} ms");
+            return response;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            LogDiagnostic(
+                $"[AegisSync.HTTP] {method.Method} {path} cancelled in {elapsed.ElapsedMilliseconds} ms");
+            throw;
+        }
+        catch (Exception ex)
+        {
+            LogDiagnostic(
+                $"[AegisSync.HTTP] {method.Method} {path} failed after {elapsed.ElapsedMilliseconds} ms: {ex.GetType().Name}");
+            throw;
+        }
+    }
+
+    private void LogDiagnostic(string message)
+    {
+        try
+        {
+            _diagnosticsLog?.Invoke(message);
+        }
+        catch (Exception ex)
+        {
+            Trace.WriteLine($"[AegisSync.HTTP] Diagnostic sink failed: {ex.Message}");
+        }
+    }
+
+    private static async Task EnsureSuccessStatusCodeAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        if (response.IsSuccessStatusCode)
+            return;
+
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        var detail = FormatErrorDetail(body);
+        var reason = string.IsNullOrWhiteSpace(response.ReasonPhrase)
+            ? response.StatusCode.ToString()
+            : response.ReasonPhrase;
+        var message = string.IsNullOrWhiteSpace(detail)
+            ? $"HTTP {(int)response.StatusCode} ({reason})."
+            : $"HTTP {(int)response.StatusCode} ({reason}): {detail}";
+
+        throw new HttpRequestException(message, null, response.StatusCode);
+    }
+
+    private static string? FormatErrorDetail(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+            return null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+                return body.Trim();
+
+            var parts = new List<string>();
+            if (TryGetString(root, "error") is { } error)
+                parts.Add(error);
+            if (TryGetString(root, "detail") is { } detail)
+                parts.Add(detail);
+            if (TryGetString(root, "planPath") is { } planPath)
+                parts.Add($"plan={planPath}");
+
+            if (root.TryGetProperty("findings", out var findings) &&
+                findings.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var finding in findings.EnumerateArray())
+                {
+                    if (finding.ValueKind != JsonValueKind.Object)
+                        continue;
+
+                    var code = TryGetString(finding, "code");
+                    var message = TryGetString(finding, "message");
+                    if (code is not null && message is not null)
+                        parts.Add($"{code}: {message}");
+                    else if (message is not null)
+                        parts.Add(message);
+                    else if (code is not null)
+                        parts.Add(code);
+                }
+            }
+
+            return parts.Count == 0 ? body.Trim() : string.Join("; ", parts);
+        }
+        catch (JsonException)
+        {
+            return body.Trim();
+        }
+    }
+
+    private static string? TryGetString(JsonElement element, string propertyName)
+    {
+        if (!element.TryGetProperty(propertyName, out var property) ||
+            property.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        var value = property.GetString();
+        return string.IsNullOrWhiteSpace(value) ? null : value;
+    }
+
+    private sealed record ClearWizardTasksResult(int Deleted);
+}

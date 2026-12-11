@@ -5,9 +5,13 @@ namespace AegisSync.Domain;
 public enum ActionReason
 {
     Same,
-    OnlyInLeft,
-    OnlyInRight,
-    Different,
+    MissingLeft,
+    MissingRight,
+    NewerLeft,
+    NewerRight,
+    SyncConflict,
+    SizeDiffers,
+    HashDiffers,
     Unstable,
     NameConflict
 }

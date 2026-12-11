@@ -1,357 +1,284 @@
-# AegisSync Decisions
+# AegisSync Decision Context
 
-This file records durable architectural and implementation decisions for AI-assisted work. Update it when a decision changes
-or a new durable decision is made.
+This file records durable decisions that should guide future implementation.
 
-## ADR-001 — Verified sync over blind copy
+## ADR-001 - UI Controls, Services Execute
 
-AegisSync exists to produce trustworthy synchronization jobs, not merely to copy files.
+Decision: WPF is a control and observation surface. Backend work belongs to the orchestrator and
+endpoint services.
 
-Consequences:
+Rationale: Long-running filesystem work must be resumable, auditable, and independent of UI
+lifetime.
 
-- Copy completion alone is not success.
-- Modified/new files are checksum-verified by default.
-- Reports and durable artifacts matter.
+Implications:
 
-## ADR-002 — Staged workflow
+- ViewModels call Application services or orchestrator control ports.
+- WPF code-behind remains WPF-only.
+- Transfer, hashing, verification, finalization, persistence, and sync-policy decisions do not
+  belong in the UI.
 
-The workflow is:
+## ADR-002 - Three-Role Runtime Topology
 
-```text
-preflight -> compare -> plan review -> sync execution -> endpoint verification -> report
-```
-
-Compare and execution are intentionally separated by a reviewable plan.
-
-## ADR-003 — Initial topology
-
-The initial real-world topology is:
+Decision: The durable topology is:
 
 ```text
-FIREBIRD: UI + master service
-AEGIS: endpoint service
+UI -> Orchestrator -> Endpoint firebird/FIREBIRD
+                 \-> Endpoint aegis/AEGIS
 ```
 
-The UI controls and observes. The master service executes. The endpoint service verifies and finalizes local payloads.
+Rationale: Both machines perform endpoint-local work. The policy and presentation responsibilities
+are separate from endpoint execution.
 
-## ADR-004 — Service-owned long-running work
+Implications:
 
-Long-running transfer, hashing, verification, finalization, durable execution, and resume logic belong in services and Application workflows,
-not in WPF code-behind or UI ViewModels.
+- The orchestrator coordinates two endpoint services instead of behaving as a special endpoint.
+- Endpoint roots are addressed by endpoint id.
+- Public service roles are `orchestrator` and `endpoint`.
 
-Durable background preparation work follows the same rule: wizard scan/plan/preflight tasks are
-master-service owned, cancellable, and tied to host lifetime so shutdown can cancel and drain active
-work before the process exits.
+## ADR-003 - File-Based Endpoint Work
 
-## ADR-005 — Endpoint-local verification
+Decision: Endpoint communication uses file-based endpoint-work request, progress, and result
+artifacts rather than HTTP/HTTPS endpoint calls.
 
-For networked folder pairs, destination-side verification should be performed locally by the endpoint service to avoid reading
-multi-terabyte destination contents back over SMB.
+Rationale: SMB-visible files are simpler for the current environment and avoid firewall complexity.
 
-## ADR-006 — File-based endpoint protocol first
+Implications:
 
-The initial remote endpoint communication model uses SMB-visible job/staging/result folders rather than a custom remote API.
+- Orchestrator startup requires endpoint root mappings for `firebird` and `aegis`.
+- Each endpoint process has one local `--jobs <folder>` root.
+- Endpoint-work artifacts must be durable, inspectable, and safe after restart.
 
-Consequences:
+## ADR-004 - Trusted-Orchestrator Authorization
 
-- Remote coordination remains inspectable.
-- Job/result artifacts are ordinary files.
-- Trusted-master authorization and ready markers are mandatory safety controls.
-- Optional restricted-path policy remains available when a deployment needs local root scoping.
+Decision: Endpoint-work requests must be signed by the configured trusted orchestrator and matched
+to the local endpoint id before endpoint-local I/O.
 
-## ADR-007 — Destination-volume staging
+Rationale: Endpoint services must not become general remote execution agents.
 
-Large payloads should be staged on the same volume as their final destination to permit cheap same-volume finalization moves.
+Implications:
 
-## ADR-008 — Ready markers declare payload completeness
+- Missing, malformed, mismatched, or invalid signatures fail closed.
+- Optional restricted-path policy applies after authorization and before local path access.
+- Endpoint services write durable failure artifacts for rejected work where safe.
 
-Endpoint services process ready markers, not raw payload files. A ready marker is written only after payload copy is complete and closed.
+## ADR-005 - Plan Before Execution
 
-## ADR-009 — Job-level resume, not partial-file resume initially
+Decision: Sync plans are first-class artifacts that must be generated and reviewed before execution.
 
-AegisSync supports job-level resume. Interrupted individual file transfers may be redone from the beginning.
-Partial-file resume is not an early requirement.
+Rationale: Operators need visibility into what will change before any mutation occurs.
 
-## ADR-010 — One-way first, two-way later
+Implications:
 
-The first stable feature set is verified one-way synchronization. Two-way sync requires stored baseline state and explicit conflict handling.
+- Destructive operations require explicit planned actions and approval.
+- Suspicious-plan gates run before runnable work is submitted.
+- CLI and service paths must not bypass plan review semantics.
 
-## ADR-011 — Inspectable artifacts
+## ADR-006 - Checksum Proof Before Success
 
-Profiles, manifests, plans, job state, endpoint results, and reports should use inspectable formats such as JSON, JSON Lines,
-Markdown, and HTML.
+Decision: Copy completion is not success. Destination finalization requires endpoint-local checksum
+verification, and reports must distinguish copy, verification, finalization, and failure.
 
-## ADR-012 — Hyphenated documentation filenames
+Rationale: Network copies can complete without proving destination content.
 
-Documentation filenames use hyphens, for example `PROJECT-GUIDE.md` and `AegisSync-SystemArchitecture.md`.
+Implications:
 
-## ADR-014 — UI↔master control channel: localhost HTTP + JSON
+- Destination endpoints hash staged payloads locally.
+- Destination preconditions are rechecked before finalization.
+- Failed payloads and failed endpoint operations leave durable evidence.
 
-Phase 8 adds a UI control surface (`AegisSync.Presentation.Wpf`) that needs to drive interactive controls
-(status polling, cancel, pause/resume, list jobs, list events, list reports) against the master service.
+## ADR-007 - Same-Volume Staging
 
-The chosen transport is **localhost HTTP plus a small JSON contract** served by `Microsoft.AspNetCore` (minimal API)
-hosted inside `AegisSync.Service` when running in the master role. The Phase 6 file-based submit protocol is **retained**
-(the UI's "Submit" calls into the same `MasterPlanSubmissionService` via HTTP, which then writes the durable submit artifact).
-HTTP adds *new* surfaces on top.
+Decision: Large destination payloads should stage on the same volume as the final destination.
 
-Rationale:
+Rationale: Same-volume finalization can use atomic or near-atomic filesystem operations and avoids
+cross-volume move surprises.
 
-- Inspectable with `curl`, easier to test than named pipes.
-- Plays well with `Microsoft.Extensions.Hosting`, which is already in the master service.
-- Loopback-only binding (`http://127.0.0.1:<port>`) keeps the API off the network without bringing in TLS work in Phase 8.
-- Submit stays file-based so the durable-artifact safety property of Phase 6 is preserved.
+Implications:
 
-Consequences:
+- Staging path resolution is a neutral Application helper.
+- Staged payloads use AegisSync-reserved names.
+- Plain `.part` semantics are not trusted because real files may use that suffix.
 
-- New port `AegisSync.Application.IMasterControlClient` + concrete `Infrastructure.HttpMasterControlClient`.
-- Master service composition adds Kestrel; default bind `http://127.0.0.1:<port>` with `--http-port` flag
-  (no default port chosen here; lands during 8a).
-- ViewModels (and `Presentation.Tests`) talk to the port, not to HTTP directly; tests use a `FakeMasterControlClient`.
-- Tests cover the HTTP contract end-to-end in `AegisSync.Service.Tests`.
+## ADR-008 - Resume Without Time-Based Staleness
 
-## ADR-015 — MVVM helper: CommunityToolkit.Mvvm
+Decision: Startup recovery classifies durable artifacts by explicit state and ownership evidence,
+not by age alone.
 
-`AegisSync.Presentation` uses `CommunityToolkit.Mvvm` for `ObservableObject`, `[ObservableProperty]`,
-and `RelayCommand` source generators. No alternative MVVM frameworks are introduced. ViewModels stay `net10.0` (no WPF dependency).
+Rationale: Long transfers may legitimately take a long time, and wall-clock thresholds can create
+false abandonment.
 
-## ADR-016 — Soft pause/resume semantics
+Implications:
 
-Phase 8 introduces job-level **soft pause/resume**, not action-level. When paused:
+- Orchestrator recovery needs durable dispatch proof and endpoint result proof.
+- Endpoint recovery treats claimed endpoint-work artifacts according to ownership and terminal
+  artifacts.
+- Cleanup remains explicit, previewed, and reportable.
 
-- The master finishes the currently-executing action.
-- The executor's outer loop (`ResumableStagedExecutor.ExecuteAsync` → inner `StagedTransferExecutor.ExecuteAsync`)
-  checks an `IJobPauseController` between actions and waits (with cancellation support) while the job is paused.
-- Resume releases the gate.
+## ADR-009 - Fail Closed On Safety-Affecting Artifact Values
 
-Pause state is **in-process only**: not durable, not propagated to the endpoint. On master-host restart,
-any paused job comes back up as Running and continues. This matches `SR-JOB-004` (job-level resume);
-per-action restart from beginning remains the contract. A future hardening phase may add durable pause state.
+Decision: Invalid enum/status/policy values in profiles, plans, jobs, and endpoint-work artifacts are
+errors, not permissive defaults.
 
-Cancel uses the existing `CancellationToken` plumbing — the in-flight action is interrupted;
-the job stays Running so master-host recovery picks it back up.
-Cancelling a paused job is allowed and immediately throws `OperationCanceledException` from the pause gate.
+Rationale: Silent defaulting can turn corrupt or unfamiliar data into unsafe actions.
 
-## ADR-017 — Engine operations exposed over the same HTTP control channel
-
-Phase 8.1 extends the master service's loopback HTTP channel (ADR-014) with endpoints that drive the engine
-on behalf of the WPF wizard, so the GUI can run a full job end-to-end without dropping to the CLI.
-
-New surfaces:
-
-- `POST /scan` — runs `ScanService` against a folder; returns a manifest path + counts.
-- `POST /plan` — runs `FastComparer`/`ChecksumComparer` + `OneWayLeftToRightPlanGenerator` against two manifest paths;
-  returns a plan path + summary.
-- `POST /preflight` — runs `PreflightService` against an optional profile + optional plan; returns the issue list.
-- `GET /profiles` — lists `*.profile.json` files in a configured profiles folder.
-- `GET /profiles/{name}` — reads one profile.
-- `POST /profiles` — writes one profile (create-or-update by `name`).
-
-All accept and return JSON. They are still loopback-only and unauthenticated (ADR-014).
-
-Manifests, diffs, and plans produced by the wizard land in a configured **scratch folder** owned by the master service.
-The wizard refers to them by path through subsequent calls; nothing is hidden behind opaque session ids in this first cut.
-Garbage-collection of the scratch folder is operator policy (Phase 14); for now it accumulates and the operator can prune manually.
-
-Scope guardrails (preserved):
-
-- The UI never reads or writes files directly. Every engine call goes through HTTP (UI-ROLE-001).
-- Scan/hash work happens **inside the master service process**, not inside the WPF executable.
-  Phase 8.5 switches the WPF path to durable background wizard tasks with polling/cancel/status semantics;
-  unfinished job definitions are intentionally not resumed across WPF restarts. The older synchronous endpoints remain for compatibility.
-- The endpoint role of the service is unchanged.
-
-## ADR-018 — Multi-pair wizard work is serially reviewed, durable, and per-file approvable
-
-Status: superseded for the primary user experience by ADR-022. The durable task, safe task ID,
-service-lifetime draining, per-file approval, and grouped submission parts remain valid. The serial
-per-folder-pair review decision is retained here as implementation history for Phase 8.5.
-
-Profiles can contain multiple folder pairs, but the user should not be forced into a dense or
-ambiguous review surface. The Phase 8.5 UI used `docs/screenshots/FreeFileSync interface.png` as a
-reference for the amount of state users need to inspect and originally walked through consequences
-per folder pair; ADR-022 now supersedes that serial review with one combined run-level review.
-
-Decisions:
-
-- Phase 8.5 owns durable wizard sessions/tasks for scan, preflight, compare/plan, progress polling, cancellation,
-  startup cleanup of unfinished job definitions, per-file action approval, and grouped multi-pair submission.
-  Its original serial multi-pair review UI is superseded by ADR-022.
-- Wizard task IDs are service-generated filesystem-safe path segments. Any externally supplied task
-  ID must be validated before it is used for record lookup, cancellation, cleanup, or deletion.
-- Active wizard task work is linked to the master-service lifetime so host shutdown cancels and
-  drains scan/plan/preflight tasks.
-- A new job uses the enabled folder pairs in its job/profile definition as a coherent set. The wizard should not offer ad-hoc
-  "run only this subset today" toggles.
-- To run a different subset, the user copies the job/profile, edits the copied folder-pair set, and starts that as a new job.
-  The UI needs a visible copy-job/copy-profile-for-new-job command.
-- Historical Phase 8.5 UI: for N folder pairs, the wizard produced N plan artifacts and reviewed them serially.
-  Current primary UX: ADR-022 combines all folder-pair plans into one review surface.
-- If any folder pair fails preflight or cannot produce a valid plan, no execution submission happens for the current job
-  until the issue is resolved and all job pairs pass preflight.
-- Plan review must support per-file action decisions. Directional copy/update actions need `Process` or `Ignore`;
-  two-way/sync actions need `Ignore`, `Left-to-right`, or `Right-to-left`.
-- Per-file choices are persisted in plan/job artifacts and must appear in reports as user-approved/user-ignored choices,
-  not merely transient UI state.
-
-## ADR-013 — Endpoint-owned durable state, no time-based stale heuristics
-
-Recovery decisions on the endpoint are driven by explicit durable state, not by inferences from file age, modification timestamps,
-or any other indirect signal.
-
-The endpoint continuously maintains durable per-claim state during normal operation. On restart, recovery reconstructs
-that state from artifacts. Anything in `working/` that does not correspond to a freshly-resumed in-process operation is
-transitioned to `abandoned/` with a structured reason code. "Stale" is not a state; the absence of clear ownership is itself the evidence.
-
-Consequences:
-
-- The endpoint must write durable state updates as it claims, hashes, verifies, finalizes, fails, or abandons work, not only at restart.
-- A runtime `IEndpointOperationRegistry` represents live operations; durable artifacts represent persisted truth. Recovery reasons over both.
-- The vocabulary of endpoint states (`queued`, `working`, `completed`, `failed`, `abandoned`) and abandonment reasons
-  (`EndpointRestartedWithClaimedMarker`, `PayloadWithoutReadyMarker`, `MarkerReferencesMissingPayload`, `MalformedMarker`, ...)
-  lives in Domain.
-- The master applies the same model to its own FIREBIRD-side staging for consistency.
-- Time thresholds, "old enough to be stale" rules, and any similar heuristics are rejected as the basis for safety decisions.
-
-See `.ai/context/phase7-resume-design.md` for the detailed model.
-
-## ADR-019 — Trusted endpoint pairing plus ransomware propagation guard
-
-Mandatory destination allowlists are not the primary safety boundary for the intended
-FIREBIRD-to-AEGIS backup topology because AEGIS may receive data across many drives. The endpoint
-must instead accept work only from its configured trusted/paired master. Optional restricted-path
-mode remains available for deployments that want root scoping.
-
-Implementation: service-host and staged CLI flows use HMAC-SHA256 signed ready markers with a
-shared pairing key plus `masterId`, `endpointId`, and `keyId`. The endpoint verifies the signature
-before claiming work or touching local destination paths. Optional restricted roots are available
-but are not the primary trust boundary.
-
-AegisSync also needs a guard against becoming a ransomware propagation tool. It does not try to
-survive malware that already owns a machine or service account, but before execution the master must
-detect suspicious mass-change plans such as broad overwrite waves, delete waves, extension-change
-waves, or timestamp waves. Suspicious plans are blocked or escalated for explicit
-human/operator approval. Scheduled jobs obey the same guard.
-
-Destructive operations are not forbidden. Deletes and overwrites are allowed when the selected
-sync/copy policy produces explicit plan actions and the user or automation policy accepts that plan.
-The current implementation blocks suspicious overwrite waves, excessive overwrite bytes, same-size
-overwrite waves, and suspicious new-extension waves. Delete-wave checks follow when plans can
-represent explicit delete actions.
-
-## ADR-020 — Generated endpoint setup packages for deployment
-
-Pairing keys are deployment artifacts, not compiled product secrets. The intended deployment model
-is that the Master/UI installer runs locally on the master machine, asks which endpoint machine will
-be installed, and generates endpoint-specific bootstrap material. The endpoint installer executable
-can be static; the generated deployment artifact is a small pairing bundle placed beside or imported
-by that installer. That bundle may contain a per-deployment one-time bootstrap token; the generic
-product installer must not contain a universal bootstrap secret. The endpoint setup wizard may be
-copied manually or placed on a share, but before pairing it is inert: it cannot process ready
-markers, hash payloads, finalize files, or execute jobs.
-
-The bootstrap package exists only to complete pairing and write the endpoint's local service
-configuration with tight ACLs. After pairing, bootstrap mode is disabled and normal endpoint trust
-uses the HMAC ready-marker signing model. AegisSync must not add a general-purpose remote command
-or remote deployment protocol; future convenience can orchestrate generated packages with explicit
-Windows administration tooling.
-
-## ADR-021 — Execution IDs are per execution, not plan identity
-
-`runIdCandidate` in a plan is provenance for the reviewable plan artifact. It must not be reused as
-the durable job ID for every execution of that plan.
-
-Decisions:
-
-- CLI `execute`, CLI `submit`, HTTP submit, and grouped multi-pair submission mint fresh execution
-  run IDs for new work.
-- Existing run IDs are reserved for recovery/resume of already-created durable jobs and claims.
-- Submit/job stores reject duplicate durable execution artifacts rather than silently merging two
-  independent runs into one job folder.
-
-## ADR-022 — Plan review is combined at run level, not serial by folder pair
-
-The primary WPF plan-review experience for a named job with multiple folder pairs is one combined
-run-level review workspace. Users should not be required to review "pair 1", "pair 2", and so on.
-The folder pair remains an internal execution, approval, reporting, and troubleshooting identity,
-but it is not the primary user-facing navigation model.
-
-Decisions:
-
-- The Run flow prepares all enabled folder pairs, then shows one combined plan-review page.
-- The combined review explains what will happen, where it will happen, and why, using folder
-  structure, action filters, summaries, and details rather than internal pair IDs.
-- The review supports Grouped by Folder and Folder tree modes. Folder tree is the preferred large-tree inspection mode because
-  it keeps compact rows while showing current left/right folder paths.
-- Action-first filtering is required review behavior. The retired folder-summary mode is now handled
-  by collapsing folders in Folder tree.
-- Plan approval, save-as-draft, and Run operate on the combined review. There is no separate
-  submit page in the primary flow.
-- The review can be detached into a larger window. The embedded and detached views share the same
-  review model and selection state.
-- Missing files and folders are explicit with `<not present>` markers and explanatory tooltips.
-- Keyboard navigation is part of the plan-review contract: Up/Down move selection, Home/End jump
-  to first/last row, Left collapses the selected folder, and Right expands the selected folder and
-  descendants.
-- The implementation should use a virtualized flattened row projection rather than relying on WPF
-  `TreeView` or heavyweight grouping for large plans.
-- The master service still owns scan, preflight, plan creation, submission, execution, and reports.
-  Presentation owns review state and WPF owns only view mechanics.
-
-Consequences:
-
-- Phase 8.7 supersedes the Phase 8.5 serial folder-pair review UI.
-- ViewModels must map combined rows and user approval choices back to the correct underlying plan
-  artifact and action ID.
-- The UI should avoid exposing internal identifiers such as `pair-1` in primary text, especially in
-  warnings and review rows.
-
-## ADR-023 — Safety artifacts fail closed and failed submissions become durable records
-
-Plan, profile, and submit artifacts influence whether AegisSync copies, skips, verifies, or fails
-work. Invalid values in those artifacts must therefore fail closed instead of silently defaulting.
-
-Decisions:
-
-- Plan action `approval` is required for current artifacts. Invalid values such as a misspelled
-  approval are rejected instead of becoming `Process`.
-- Profile enum values must be valid strings for their fields. Well-formed JSON with invalid values
-  is rejected with a field-specific error and leaves the existing profile unchanged.
-- `JobStatus.Failed` is a first-class terminal state for automatic safety/action failures. User
-  `Ignore` choices remain successful ignored outcomes and do not make the job failed.
-- File-based submit failures must leave a durable, inactive artifact. If the run ID and plan can be
-  read safely, create a normal failed job folder/report. If the claim cannot be read safely or
-  required identifiers/paths are unsafe, move it to `failed-submissions/<timestamp-safe-id>/` with
-  `failure.json`.
-
-Consequences:
-
-- AegisSync may reject hand-edited artifacts that older prototypes tolerated, but it will not
-  silently weaken a checksum-intended profile or process an action that was meant to be ignored.
-- Submit recovery can distinguish active/recoverable claims from invalid claims that need operator
-  inspection.
-
-## ADR-024 — Live progress and ETA are master/Application-owned
-
-Live transfer progress, throughput, verification progress, and ETA are execution observability,
-not WPF policy.
-
-Decisions:
-
-- Copy and verification byte sampling belongs in Application/master-service execution paths and is
-  exposed as a UI-neutral progress snapshot.
-- WPF displays current MB/s, last-minute averages, copy/verify bytes, ETA confidence/ranges, and
-  paused markers from that snapshot. It must not parse action-event messages or inspect files to
-  reconstruct progress.
-- ETA must match the execution model. While staged execution is sequential, ETA remains sequential
-  and cautious. After Phase 9.3 introduces bounded pipeline concurrency, ETA should switch to the
-  pipelined model in `docs/AegisSync-Performance-Evaluation-Design.md`.
-- Pausing a run should preserve the last useful ETA text with a paused marker rather than letting
-  wall-clock pause time degrade the estimate.
-
-Consequences:
-
-- Presentation tests can verify formatting, but correctness of rates and ETA belongs in
-  Application tests.
-- Historical performance, anomaly detection, and report-level performance summaries can build on
-  the snapshot later without moving ownership into the UI.
+Implications:
+
+- Parsers reject unknown safety-affecting values.
+- Reports and failed artifacts preserve diagnostic reason text.
+- Format changes require documentation and tests.
+
+## ADR-010 - Compatibility Is Not Preserved
+
+Decision: The current cleanup does not preserve transitional aliases, old artifact schemas, or
+singular endpoint-root assumptions.
+
+Rationale: There is no production durable history to migrate, and simplifying the topology reduces
+future safety and maintenance risk.
+
+Implications:
+
+- New docs and tests should describe only the three-role topology.
+- Old compatibility-only tests and commands should not be reintroduced.
+- Future work should build on endpoint-work contracts.
+
+## ADR-011 - Endpoint-Owned Volume Lanes For Preparation Work
+
+Decision: Endpoint services should own endpoint-local scheduling for preparation scan/hash work by
+local volume. Work on the same endpoint-local volume is serialized. Work on different endpoint-local
+volumes may run concurrently.
+
+Rationale: The endpoint has the best local knowledge of its disks and must remain in control of
+endpoint-local resource use. The orchestrator should decide what work is needed, but not micromanage
+local disk concurrency.
+
+Tradeoffs:
+
+- This adds an endpoint-local scheduler and a volume identity abstraction.
+- It may serialize more than strictly necessary when volume identity cannot be resolved.
+- It avoids misleading orchestration-level assumptions about disk locality.
+
+Implications:
+
+- Windows volume identity is the preferred lane key when it can be resolved.
+- Drive root, UNC/share root, or a conservative normalized root key may be used as fallback.
+- Metadata scan work uses a distinct priority lane and does not wait behind content hashing for the
+  same volume.
+- Heavier content-hash, transfer, and verification work remains bounded by endpoint I/O lanes.
+- Application owns the scheduler contract; Infrastructure owns concrete Windows volume identity
+  resolution.
+- Implemented in the endpoint preparation path on 2026-06-07.
+
+## ADR-012 - Preparation Progress Separates Metadata Scan From Content Hash
+
+Decision: Preparation progress should distinguish metadata scanning from content hashing. UI text
+must not label metadata enumeration as file content being read.
+
+Rationale: Fast compare only needs path, size, and modified timestamp metadata. Calling that work
+`Read` suggests payload bytes were read, which is false and confusing. Checksum compare and deep
+verification are the flows that read file content to hash it endpoint-locally.
+
+Implications:
+
+- Fast compare progress should use terms such as `Scanning metadata` and `Scanned metadata`.
+- Checksum compare progress should use terms such as `Hashing content` and `Hashed content`.
+- One preparation ETA should remain, but it should be based on the active preparation work model.
+- The UI must warn about skipped failed folder pairs before `Run` can be used, including when Plan
+  review is automatically revealed after preparation.
+- Implemented in the run-preparation path on 2026-06-07.
+
+## ADR-013 - Checksum Preparation Hashes Only Plan-Relevant Counterparts
+
+Decision: Fast preparation is metadata-only. Checksum preparation and `Run with deep verify` hash
+same-size counterpart files where the hash can affect whether the generated plan contains a copy or
+no-op action. Missing counterparts and size-different counterparts are known mismatches and are not
+hashed during preparation merely to prove that they differ.
+
+Rationale: Hashing missing or size-different pairs cannot change the plan decision and wastes time,
+especially for large files. Same-size counterpart files can still match even when modified
+timestamps differ, so their hashes can affect the plan.
+
+Implications:
+
+- Destination-missing files in checksum roots skip preparation hashing and become copy actions.
+- Size-different counterpart files skip preparation hashing and become copy/overwrite actions.
+- Same-size counterpart files are hashed during checksum preparation, including files where only
+  modified timestamp differs.
+- Run with deep verify uses the same normal plan-review path with checksum compare temporarily
+  applied to every enabled folder pair.
+
+## ADR-014 - Copied Payload Source Proof Is Produced Exactly Once
+
+Decision: Every copied file requires source-side checksum proof and destination-local staged-payload
+verification. Source-side proof is produced exactly once for the copied payload: execution reuses an
+approved preparation checksum when one exists for that source file, otherwise the source endpoint
+hashes while staging. The destination endpoint always verifies the staged payload locally before
+finalization.
+
+Rationale: Source rehashing after checksum preparation provides no additional proof for the same
+approved source content and can be expensive. Destination-local verification is still required
+because copy completion alone is not proof.
+
+Implications:
+
+- Plans/actions must carry enough checksum evidence for execution to reuse approved source hashes.
+- Destination verification remains mandatory for copied payloads.
+- Source proof reuse must not weaken source-drift checks around approved preparation evidence.
+
+## ADR-015 - Endpoint Execution Batches Are Endpoint-Owned
+
+Decision: The orchestrator submits approved execution work in endpoint-owned batches, usually by
+folder pair. Endpoints own local ordering and resource scheduling within approved batches. The
+orchestrator observes progress and reconciles terminal evidence instead of submitting one file at a
+time.
+
+Rationale: Endpoints have the local disk/resource context and should be able to optimize work
+without the orchestrator micromanaging file order. This preserves the topology while improving
+throughput and responsiveness.
+
+Implications:
+
+- Orchestrator remains policy owner: plan generation, approval, safety gates, and terminal
+  reconciliation stay orchestrator-side.
+- Endpoint progress/result artifacts need item-level state so the UI can show what the endpoint is
+  currently processing.
+- Future endpoint scheduling changes should stay inside endpoint-owned execution boundaries.
+
+## ADR-016 - Review Plan Is The Primary Run Inspection Surface
+
+Decision: Normal sync execution stays on the retained Review plan surface before, during, and after
+submission. The planned Action column remains stable. The State column shows plan reasons before
+submission and execution state after submission.
+
+Rationale: Users need to see both what was planned and what happened without switching to a
+separate run details screen that loses plan context.
+
+Implications:
+
+- Per-action execution states should map onto retained plan rows.
+- Long copy/verify states may show State-cell progress bars; short operations should remain text
+  only.
+- Technical artifact commands belong behind secondary actions such as `More`, not in the primary
+  inspection path.
+
+## ADR-017 - Endpoints Execute Authorized Buckets Autonomously
+
+Decision: After the user approves and runs a plan, the orchestrator signs and publishes all source
+and destination endpoint-work buckets needed for the approved folder-pair/root work up front.
+Endpoints execute and recover those already-authorized buckets autonomously. Destination buckets wait
+for matching source proof/payload before verification and finalization.
+
+Rationale: The orchestrator is a policy, dispatch, observation, reconciliation, and reporting role.
+It should not have to remain live for already-approved endpoint-local work to continue. This also
+supports future multi-endpoint topology where endpoints may be scattered across different machines,
+storage devices, or network locations.
+
+Implications:
+
+- Endpoints do not decide sync policy or create new destination work.
+- Endpoint work remains signed, endpoint-id scoped, and path-policy checked before local I/O.
+- Per-item endpoint state and source proof sidecars are durable recovery artifacts.
+- Completed rows stay completed across restart.
+- Process-down recovery does not count as a row processing failure attempt.
+- Real row processing failures retry twice, for three total attempts, before becoming failed.
+- Orchestrator recovery/reconciliation may synthesize job action events from durable endpoint item
+  state/result proof, but must not invent success without endpoint proof.

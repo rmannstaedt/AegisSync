@@ -19,6 +19,13 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
             compareMode = report.CompareMode.ToString(),
             leftRoot = report.LeftRoot,
             rightRoot = report.RightRoot,
+            topology = report.Topology is null ? null : new
+            {
+                coordinatorRole = report.Topology.CoordinatorRole,
+                executionModel = report.Topology.ExecutionModel,
+                sourceEndpointIds = report.Topology.SourceEndpointIds,
+                destinationEndpointIds = report.Topology.DestinationEndpointIds
+            },
             summary = new
             {
                 planned = report.Summary.Planned,
@@ -26,8 +33,28 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 reported = report.Summary.Reported,
                 skipped = report.Summary.Skipped,
                 failed = report.Summary.Failed,
-                verificationFailed = report.Summary.VerificationFailed,
-                abandoned = report.Summary.Abandoned
+                verificationFailed = report.Summary.VerificationFailed
+            },
+            performanceSummary = report.Performance is null ? null : new
+            {
+                totalElapsedSeconds = report.Performance.TotalElapsedSeconds,
+                copyBytes = report.Performance.CopyBytes,
+                verifiedBytes = report.Performance.VerifiedBytes,
+                filesCompleted = report.Performance.FilesCompleted,
+                averageCopyThroughputBytesPerSecond = report.Performance.AverageCopyThroughputBytesPerSecond,
+                averageEndpointVerificationThroughputBytesPerSecond = report.Performance.AverageEndpointVerificationThroughputBytesPerSecond,
+                averageActionOverheadSeconds = report.Performance.AverageActionOverheadSeconds,
+                averageFinalizationOverheadSeconds = report.Performance.AverageFinalizationOverheadSeconds,
+                etaConfidenceAtMidpoint = report.Performance.EtaConfidenceAtMidpoint,
+                isAnomalous = report.Performance.IsAnomalous,
+                historicalComparison = report.Performance.HistoricalComparison is null ? null : new
+                {
+                    priorSampleCount = report.Performance.HistoricalComparison.PriorSampleCount,
+                    copyThroughputDeltaPercent = report.Performance.HistoricalComparison.CopyThroughputDeltaPercent,
+                    verifyThroughputDeltaPercent = report.Performance.HistoricalComparison.VerifyThroughputDeltaPercent,
+                    actionOverheadDeltaPercent = report.Performance.HistoricalComparison.ActionOverheadDeltaPercent,
+                    finalizationOverheadDeltaPercent = report.Performance.HistoricalComparison.FinalizationOverheadDeltaPercent
+                }
             },
             actions = report.Actions.Select(a => new
             {
@@ -41,8 +68,7 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 message = a.Message,
                 expectedChecksum = a.ExpectedChecksum,
                 actualChecksum = a.ActualChecksum,
-                failedPayloadPath = a.FailedPayloadPath,
-                abandonReason = a.AbandonReason?.ToString()
+                failedPayloadPath = a.FailedPayloadPath
             }).ToArray()
         };
         return JsonSerializer.Serialize(dto, Options);

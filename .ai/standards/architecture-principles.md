@@ -77,8 +77,8 @@ Infrastructure implements technical details, including:
 * hashing;
 * JSON/JSONL persistence;
 * manifest and artifact writing;
-* ready markers;
-* endpoint job folders;
+* endpoint-work artifact stores;
+* endpoint-work roots;
 * reports;
 * OS-specific behavior;
 * transport or host integration details.
@@ -123,7 +123,8 @@ or domain rules.
 ```text
 FIREBIRD
   AegisSync UI
-  AegisSync Service - master role
+  AegisSync Service - orchestrator role
+  AegisSync Service - endpoint role for FIREBIRD-local roots
 
 AEGIS
   AegisSync Service - endpoint role
@@ -131,9 +132,14 @@ AEGIS
 
 The UI controls and observes.
 
-The FIREBIRD master service executes approved jobs.
+The Orchestrator service owns sync policy, approvals, safety gates, durable jobs, preparation
+coordination, progress aggregation, recovery, and reports.
 
-The AEGIS endpoint service verifies and finalizes local staged payloads.
+Endpoint services own local file stats, enumeration, hashing, verification, finalization, failed
+payload handling, and endpoint result artifacts for their assigned roots.
+
+The supported service roles are `orchestrator` and `endpoint`. Architecture work should use
+Orchestrator and Endpoint terminology consistently.
 
 Runtime topology and communication boundaries must remain explicit, intentional, and safe,
 including which components may call, command, observe, or mutate which other components.
@@ -158,14 +164,14 @@ The UI must not:
 * directly finalize endpoint work;
 * silently perform destructive operations.
 
-### Master Service
+### Orchestrator Service
 
-The master service owns approved job execution from the master side.
+The orchestrator service owns approved job execution and coordination.
 
 It may:
 
 * execute approved plans;
-* coordinate source-side work;
+* coordinate endpoint-local work;
 * submit approved endpoint work;
 * track progress;
 * collect results;
@@ -184,7 +190,7 @@ The endpoint service owns endpoint-local execution, verification, and finalizati
 
 It may:
 
-* receive approved work from trusted/paired masters;
+* receive approved work from trusted/paired orchestrators;
 * process staged payloads;
 * verify local content;
 * finalize local endpoint changes;
@@ -193,7 +199,7 @@ It may:
 It must not:
 
 * execute arbitrary remote commands;
-* accept work from untrusted masters;
+* accept work from untrusted orchestrators;
 * touch paths outside allowlists or restricted roots when such policy is enabled;
 * finalize incomplete or unverified staged payloads;
 * report success without sufficient local proof.
@@ -208,7 +214,7 @@ These invariants must remain stable unless an explicit architecture decision cha
 * Destination-local verification before finalization.
 * No silent destructive operations.
 * Two-way sync requires baseline state.
-* Endpoint services accept work only from trusted/paired masters.
+* Endpoint services accept work only from trusted/paired orchestrators.
 * Endpoint services do not execute arbitrary commands.
 * Optional restricted-path policy is available for deployments that need local root scoping.
 * Suspicious mass-change plans are blocked or escalated before execution.
@@ -226,7 +232,7 @@ The design must preserve these principles:
 * Hash algorithm choice must be explicit where the safety guarantee depends on it.
 * Source-changed-during-read cases must not create false success.
 * Staged payloads must not be finalized before required payload and metadata are durable.
-* Ready markers must not make incomplete work appear complete.
+* Endpoint-work requests and results must not make incomplete work appear complete.
 * Finalization must happen only after required local verification succeeds.
 * Failures must be durable enough to diagnose later.
 * Retry, resume, and cancellation must leave truthful state.
@@ -321,8 +327,8 @@ Before accepting a structural change, check:
 * Did Presentation or WPF code-behind gain transfer, hashing, verification, finalization, persistence, or durable job execution logic?
 * Did a ViewModel start depending directly on concrete Infrastructure?
 * Did CLI code duplicate workflow policy that belongs in Application?
-* Did endpoint code gain arbitrary command execution, bypass trusted-master authorization, or bypass restricted-path policy when enabled?
-* Did master-side planning/submission bypass suspicious-batch safety gates?
+* Did endpoint code gain arbitrary command execution, bypass trusted-orchestrator authorization, or bypass restricted-path policy when enabled?
+* Did orchestrator-side planning/submission bypass suspicious-batch safety gates?
 * Did the change preserve the staged workflow and checksum proof model?
 * Did a new abstraction make the code clearer, safer, or more testable, or only more indirect?
 * Did decomposition create coherent components, or a proliferation of overlapping miniature services?

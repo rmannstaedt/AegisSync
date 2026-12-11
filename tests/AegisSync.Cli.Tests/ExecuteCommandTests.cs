@@ -12,11 +12,11 @@ public sealed class ExecuteCommandTests
             new FakePlanReader(SuspiciousOverwritePlan()),
             jobStore,
             new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-            _ => new ThrowingStagedExecutor(),
             new ReportBuilder(new FakeClock()),
             new ThrowingMarkdownReportWriter(),
             new ThrowingJsonReportWriter(),
-            new SuspiciousBatchPlanSafetyGuard());
+            new SuspiciousBatchPlanSafetyGuard(),
+            GenerousDestinationSpaceScheduler());
 
         var originalError = Console.Error;
         using var error = new StringWriter();
@@ -45,11 +45,11 @@ public sealed class ExecuteCommandTests
             new FakePlanReader(EmptyPlan("plan-candidate")),
             jobStore,
             new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-            _ => new ThrowingStagedExecutor(),
             new ReportBuilder(new FakeClock()),
             new NoOpMarkdownReportWriter(),
             new NoOpJsonReportWriter(),
-            new SuspiciousBatchPlanSafetyGuard());
+            new SuspiciousBatchPlanSafetyGuard(),
+            GenerousDestinationSpaceScheduler());
 
         var originalOut = Console.Out;
         using var output = new StringWriter();
@@ -82,15 +82,15 @@ public sealed class ExecuteCommandTests
         {
             var jobsRoot = Path.Combine(root, "jobs");
             var jobStore = new AegisSync.Infrastructure.FileSystemJobStore(jobsRoot, new FakeClock());
-            var command = ExecuteCommand.Build(
-                new FakePlanReader(EmptyPlan("plan-candidate")),
-                jobStore,
-                new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-                _ => new ThrowingStagedExecutor(),
-                new ReportBuilder(new FakeClock()),
-                new NoOpMarkdownReportWriter(),
-                new NoOpJsonReportWriter(),
-                new SuspiciousBatchPlanSafetyGuard());
+        var command = ExecuteCommand.Build(
+            new FakePlanReader(EmptyPlan("plan-candidate")),
+            jobStore,
+            new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
+            new ReportBuilder(new FakeClock()),
+            new NoOpMarkdownReportWriter(),
+            new NoOpJsonReportWriter(),
+                new SuspiciousBatchPlanSafetyGuard(),
+                GenerousDestinationSpaceScheduler());
 
             var originalOut = Console.Out;
             using var output = new StringWriter();
@@ -124,45 +124,38 @@ public sealed class ExecuteCommandTests
     }
 
     [Fact]
-    public async Task Execute_SafetySkippedAction_MarksJobFailedAndReturnsTwo()
+    public async Task Execute_StagedMode_ReturnsOneAndDoesNotCreateJob()
     {
-        var root = Path.Combine(Path.GetTempPath(), "AegisSync.Cli.Tests", Guid.NewGuid().ToString("N"));
-        var endpointJobs = Path.Combine(root, "endpoint-jobs");
-        Directory.CreateDirectory(endpointJobs);
         var jobStore = new SuccessfulJobStore();
         var command = ExecuteCommand.Build(
             new FakePlanReader(SingleActionPlan("plan-candidate")),
             jobStore,
             new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-            _ => new SafetySkippedStagedExecutor(),
             new ReportBuilder(new FakeClock()),
             new NoOpMarkdownReportWriter(),
             new NoOpJsonReportWriter(),
-            new SuspiciousBatchPlanSafetyGuard());
+            new SuspiciousBatchPlanSafetyGuard(),
+            GenerousDestinationSpaceScheduler());
 
-        var originalOut = Console.Out;
-        using var output = new StringWriter();
+        var originalError = Console.Error;
+        using var error = new StringWriter();
         try
         {
-            Console.SetOut(output);
+            Console.SetError(error);
 
             var exitCode = await command.Parse(
                 [
                     "--plan", "plan.json",
-                    "--mode", "staged",
-                    "--endpoint-jobs", endpointJobs,
-                    "--pairing-key", "local-dev"
+                    "--mode", "staged"
                 ]).InvokeAsync();
 
-            Assert.Equal(2, exitCode);
-            Assert.Equal([JobStatus.Running, JobStatus.Failed], jobStore.StatusTransitions);
-            Assert.Contains("Skipped:   1", output.ToString());
+            Assert.Equal(1, exitCode);
+            Assert.Empty(jobStore.StatusTransitions);
+            Assert.Contains("Use 'local'", error.ToString());
         }
         finally
         {
-            Console.SetOut(originalOut);
-            if (Directory.Exists(root))
-                Directory.Delete(root, recursive: true);
+            Console.SetError(originalError);
         }
     }
 
@@ -179,7 +172,7 @@ public sealed class ExecuteCommandTests
                 ActionId = $"act-{i:0000}",
                 RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
                 Type = SyncActionType.CopyOverwrite,
-                Reason = ActionReason.Different,
+                Reason = ActionReason.NewerLeft,
                 ExpectedSizeBytes = 100
             })
             .ToArray()
@@ -204,10 +197,14 @@ public sealed class ExecuteCommandTests
                 ActionId = "act-0001",
                 RelativePath = RelativeFilePath.Parse("file.txt"),
                 Type = SyncActionType.CopyNew,
-                Reason = ActionReason.OnlyInLeft
+                Reason = ActionReason.MissingRight,
+                ExpectedSizeBytes = 100
             }
         ]
     };
+
+    private static DestinationSpaceScheduler GenerousDestinationSpaceScheduler() =>
+        new(new GenerousFileSystem());
 
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
     {
@@ -223,7 +220,8 @@ public sealed class ExecuteCommandTests
             SyncPlan plan,
             string? profileId = null,
             string? displayName = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? folderPairId = null)
         {
             CreatedJobs++;
             throw new InvalidOperationException("The suspicious plan should be blocked before job creation.");
@@ -239,6 +237,12 @@ public sealed class ExecuteCommandTests
             throw new NotSupportedException();
 
         public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
 
         public Task WriteCurrentStateAsync(
@@ -267,7 +271,8 @@ public sealed class ExecuteCommandTests
             SyncPlan plan,
             string? profileId = null,
             string? displayName = null,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+            string? folderPairId = null)
         {
             CreatedPlan = plan;
             CreatedRunId = plan.RunIdCandidate;
@@ -300,6 +305,12 @@ public sealed class ExecuteCommandTests
             StatusTransitions.Add(status);
             return Task.CompletedTask;
         }
+
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
 
         public Task WriteCurrentStateAsync(
             JobHandle job,
@@ -340,33 +351,6 @@ public sealed class ExecuteCommandTests
     private sealed class FakeClock : IClock
     {
         public DateTimeOffset UtcNow => Now;
-    }
-
-    private sealed class ThrowingStagedExecutor : IStagedPlanExecutor
-    {
-        public Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-    }
-
-    private sealed class SafetySkippedStagedExecutor : IStagedPlanExecutor
-    {
-        public async Task ExecuteAsync(
-            JobHandle job,
-            string endpointJobsFolder,
-            CancellationToken cancellationToken = default)
-        {
-            await job.EventLog.AppendAsync(new ActionEvent
-            {
-                ActionId = "act-0001",
-                Timestamp = Now,
-                FromState = ActionState.Approved,
-                ToState = ActionState.Skipped,
-                Message = "Source drifted from plan."
-            }, cancellationToken);
-        }
     }
 
     private sealed class ThrowingMarkdownReportWriter : IMarkdownReportWriter
@@ -411,11 +395,47 @@ public sealed class ExecuteCommandTests
             CancellationToken cancellationToken = default,
             IProgress<CopyProgress>? progress = null) =>
             throw new NotSupportedException();
+        public Task<CopyOutcome> CopyAsync(
+            string sourcePath,
+            string destinationStagingPath,
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
+            throw new NotSupportedException();
         public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
+        public void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc) =>
+            throw new NotSupportedException();
         public void Delete(string absolutePath) => throw new NotSupportedException();
         public void EnsureDirectoryFor(string filePath) => throw new NotSupportedException();
         public void EnsureDirectory(string directoryPath) => throw new NotSupportedException();
         public long? GetAvailableFreeSpace(string anyPathOnVolume) => throw new NotSupportedException();
+        public IEnumerable<string> EnumerateFiles(string directory, string searchPattern) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class GenerousFileSystem : IFileSystem
+    {
+        public bool FileExists(string absolutePath) => false;
+        public bool DirectoryExists(string absolutePath) => true;
+        public FileMetadataSnapshot? TryGetMetadata(string absolutePath) => null;
+        public Task<CopyOutcome> CopyWithHashAsync(
+            string sourcePath,
+            string destinationStagingPath,
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
+            throw new NotSupportedException();
+        public Task<CopyOutcome> CopyAsync(
+            string sourcePath,
+            string destinationStagingPath,
+            CancellationToken cancellationToken = default,
+            IProgress<CopyProgress>? progress = null) =>
+            throw new NotSupportedException();
+        public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
+        public void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc) =>
+            throw new NotSupportedException();
+        public void Delete(string absolutePath) => throw new NotSupportedException();
+        public void EnsureDirectoryFor(string filePath) => throw new NotSupportedException();
+        public void EnsureDirectory(string directoryPath) => throw new NotSupportedException();
+        public long? GetAvailableFreeSpace(string anyPathOnVolume) => long.MaxValue;
         public IEnumerable<string> EnumerateFiles(string directory, string searchPattern) =>
             throw new NotSupportedException();
     }

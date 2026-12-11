@@ -17,7 +17,7 @@ public static class PairingCommand
             DefaultValueFactory = _ => 32
         };
 
-        var cmd = new Command("generate-key", "Generate a base64 pairing key for master/endpoint service configuration.");
+        var cmd = new Command("generate-key", "Generate a base64 pairing key for orchestrator/endpoint service configuration.");
         cmd.Add(bytesOption);
         cmd.SetAction((ParseResult pr) =>
         {

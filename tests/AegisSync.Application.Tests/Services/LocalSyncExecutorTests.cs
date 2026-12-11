@@ -18,7 +18,9 @@ public class LocalSyncExecutorTests
         seed?.Invoke(fs);
 
         var log = new FakeActionEventLog();
-        var hasher = new FakeHashCalculator();
+        var hasher = new FakeHashCalculator(path => fs.HasFile(path)
+            ? new HashOutcome("SHA-256", ExpectedSha(fs.GetContent(path)), FileStatus.Ok)
+            : new HashOutcome("SHA-256", null, FileStatus.Error));
         var job = new JobHandle
         {
             RunId = "run-1",
@@ -56,7 +58,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = hash,
@@ -71,11 +73,41 @@ public class LocalSyncExecutorTests
         await executor.ExecuteAsync(job);
 
         Assert.True(fs.HasFile(@"C:\Right\a.txt"));
+        Assert.Equal(T1, fs.TryGetMetadata(@"C:\Right\a.txt")?.LastModifiedUtc);
         Assert.False(fs.HasFile(@"C:\Right\a.txt.aegissync-part"));
         // BR-FILE-001: left is unchanged.
         Assert.Equal(bytes, fs.GetContent(@"C:\Left\a.txt"));
         // Last event reaches Finalized.
         Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+        Assert.Equal(0, fs.CopyWithHashCallCount);
+        Assert.Equal(1, fs.CopyWithoutHashCallCount);
+    }
+
+    [Fact]
+    public async Task Execute_CopyNewWithoutExpectedChecksum_HashesWhileStaging()
+    {
+        var bytes = "hello"u8.ToArray();
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.MissingRight,
+            ExpectedSizeBytes = bytes.Length,
+            ExpectedLastModifiedUtc = T1
+        };
+
+        var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
+        {
+            seed.AddFile(@"C:\Left\a.txt", bytes, T1);
+        });
+
+        await executor.ExecuteAsync(job);
+
+        Assert.True(fs.HasFile(@"C:\Right\a.txt"));
+        Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+        Assert.Equal(1, fs.CopyWithHashCallCount);
+        Assert.Equal(0, fs.CopyWithoutHashCallCount);
     }
 
     [Fact]
@@ -87,7 +119,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             Approval = PlanActionApproval.Ignore,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1
@@ -117,7 +149,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyOverwrite,
-            Reason = ActionReason.Different,
+            Reason = ActionReason.NewerLeft,
             ExpectedSizeBytes = newBytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = hash
@@ -144,7 +176,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyOverwrite,
-            Reason = ActionReason.Different,
+            Reason = ActionReason.NewerLeft,
             ExpectedSizeBytes = newBytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(newBytes),
@@ -176,7 +208,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = 999,            // plan expects 999 bytes
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(bytes)
@@ -203,7 +235,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("ghost.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft
+            Reason = ActionReason.MissingRight
         };
 
         var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action));
@@ -225,7 +257,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = "deadbeef" // wrong on purpose
@@ -245,6 +277,38 @@ public class LocalSyncExecutorTests
     }
 
     [Fact]
+    public async Task Execute_CopyNew_UsesStagedPayloadHashBeforeFinalizing()
+    {
+        var bytes = "hello"u8.ToArray();
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.CopyNew,
+            Reason = ActionReason.MissingRight,
+            ExpectedSizeBytes = bytes.Length,
+            ExpectedLastModifiedUtc = T1,
+            ExpectedChecksum = ExpectedSha(bytes),
+            ExpectedChecksumAlgorithm = "SHA-256"
+        };
+
+        var (executor, fs, log, job, hasher) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
+        {
+            seed.AddFile(@"C:\Left\a.txt", bytes, T1);
+        });
+        hasher.FixedOutcome = new HashOutcome("SHA-256", "bad-destination-hash", FileStatus.Ok);
+
+        await executor.ExecuteAsync(job);
+
+        Assert.Contains(@"C:\Right\a.txt.aegissync-part", hasher.RequestedPaths);
+        Assert.False(fs.HasFile(@"C:\Right\a.txt"));
+        Assert.False(fs.HasFile(@"C:\Right\a.txt.aegissync-part"));
+        var last = log.Events[^1];
+        Assert.Equal(ActionState.DestinationVerificationFailed, last.ToState);
+        Assert.Contains("bad-destination-hash", last.Message);
+    }
+
+    [Fact]
     public async Task Execute_PerActionError_ContainedDoesNotStopRun()
     {
         // SR-FILE-005: one failed action does not abort the whole run.
@@ -255,7 +319,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("bad.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = failBytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = "bad"
@@ -265,7 +329,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0002",
             RelativePath = RelativeFilePath.Parse("good.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = goodBytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(goodBytes)
@@ -298,7 +362,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("only-right.txt"),
             Type = SyncActionType.Report,
-            Reason = ActionReason.OnlyInRight
+            Reason = ActionReason.MissingLeft
         };
 
         var (executor, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
@@ -346,7 +410,7 @@ public class LocalSyncExecutorTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft,
+            Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = bytes.Length,
             ExpectedLastModifiedUtc = T1,
             ExpectedChecksum = ExpectedSha(bytes)

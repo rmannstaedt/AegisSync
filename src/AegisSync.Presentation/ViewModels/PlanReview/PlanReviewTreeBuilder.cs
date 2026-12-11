@@ -1,0 +1,100 @@
+namespace AegisSync.Presentation;
+
+internal static class PlanReviewTreeBuilder
+{
+    public static PlanReviewTreeFolderNode Build(
+        PlanReviewTreeKey key,
+        IEnumerable<PlanActionReviewViewModel> actions)
+    {
+        var root = new PlanReviewTreeFolderNode(key, "", 0);
+        var nodes = new Dictionary<string, PlanReviewTreeFolderNode>(StringComparer.OrdinalIgnoreCase)
+        {
+            [""] = root
+        };
+
+        foreach (var action in actions.OrderBy(a => a.RelativePath, StringComparer.OrdinalIgnoreCase))
+        {
+            var parentPath = NormalizeFolderPath(action.ParentPath);
+            var node = EnsureNode(key, nodes, parentPath);
+            node.DirectActions.Add(action);
+        }
+
+        return root;
+    }
+
+    private static PlanReviewTreeFolderNode EnsureNode(
+        PlanReviewTreeKey key,
+        IDictionary<string, PlanReviewTreeFolderNode> nodes,
+        string relativeFolderPath)
+    {
+        if (nodes.TryGetValue(relativeFolderPath, out var existing))
+            return existing;
+
+        var parentPath = GetParentFolderPath(relativeFolderPath);
+        var parent = EnsureNode(key, nodes, parentPath);
+        var node = new PlanReviewTreeFolderNode(key, relativeFolderPath, parent.Depth + 1);
+        nodes[relativeFolderPath] = node;
+        parent.Children.Add(node);
+        return node;
+    }
+
+    private static string NormalizeFolderPath(string folderPath) =>
+        string.IsNullOrWhiteSpace(folderPath)
+            ? ""
+            : folderPath.Replace('\\', '/').Trim('/');
+
+    private static string GetParentFolderPath(string relativeFolderPath)
+    {
+        var normalized = NormalizeFolderPath(relativeFolderPath);
+        if (string.IsNullOrWhiteSpace(normalized))
+            return "";
+
+        var index = normalized.LastIndexOf('/');
+        return index < 0 ? "" : normalized[..index];
+    }
+}
+
+internal sealed record PlanReviewTreeKey(
+    int PlanIndex,
+    string PlanPath,
+    string LeftRoot,
+    string RightRoot);
+
+internal sealed class PlanReviewTreeFolderNode
+{
+    public PlanReviewTreeFolderNode(PlanReviewTreeKey planKey, string relativeFolderPath, int depth)
+    {
+        PlanKey = planKey;
+        RelativeFolderPath = relativeFolderPath;
+        Depth = depth;
+        FolderKey = $"{planKey.PlanIndex}|{planKey.PlanPath}|{relativeFolderPath}";
+    }
+
+    public PlanReviewTreeKey PlanKey { get; }
+    public string RelativeFolderPath { get; }
+    public int Depth { get; }
+    public string FolderKey { get; }
+    public List<PlanReviewTreeFolderNode> Children { get; } = [];
+    public List<PlanActionReviewViewModel> DirectActions { get; } = [];
+
+    public IEnumerable<PlanActionReviewViewModel> AllActions()
+    {
+        foreach (var action in DirectActions)
+            yield return action;
+
+        foreach (var child in Children)
+        {
+            foreach (var action in child.AllActions())
+                yield return action;
+        }
+    }
+
+    public int DescendantFolderCount()
+    {
+        var count = Children.Count;
+        foreach (var child in Children)
+            count += child.DescendantFolderCount();
+
+        return count;
+    }
+}

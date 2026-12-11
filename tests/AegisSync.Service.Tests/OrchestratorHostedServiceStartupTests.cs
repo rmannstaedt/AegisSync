@@ -1,0 +1,88 @@
+using AegisSync.Service.Roles;
+using Microsoft.Extensions.Hosting;
+
+namespace AegisSync.Service.Tests;
+
+public sealed class OrchestratorHostedServiceStartupTests
+{
+    [Fact]
+    public async Task StartAsync_ReturnsBeforeApplicationStartedAndRecoveryWaitsForHostStartup()
+    {
+        using var tmp = new TempDirectory();
+        var recovery = new BlockingStartupRecovery();
+        var lifetime = new FakeHostApplicationLifetime();
+        var service = new OrchestratorHostedService(
+            new OrchestratorServiceOptions
+            {
+                SubmitFolder = Path.Combine(tmp.Root, "submit"),
+                JobsRoot = Path.Combine(tmp.Root, "jobs"),
+                EndpointJobRoots = EndpointJobRootMap.FromDictionary(
+                    new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["firebird"] = Path.Combine(tmp.Root, "firebird"),
+                        ["aegis"] = Path.Combine(tmp.Root, "aegis")
+                    })
+            },
+            new FileSubmitQueue(Path.Combine(tmp.Root, "submit")),
+            submissionService: null!,
+            startupRecovery: recovery,
+            jobRecovery: null!,
+            applicationLifetime: lifetime);
+
+        using var startCancellation = new CancellationTokenSource();
+        var startTask = Task.Run(() => service.StartAsync(startCancellation.Token));
+
+        try
+        {
+            Assert.True(
+                await Task.WhenAny(startTask, Task.Delay(TimeSpan.FromMilliseconds(250))) == startTask,
+                "Starting the orchestrator hosted service should not block on startup recovery.");
+            Assert.False(recovery.Started.IsCompleted);
+
+            lifetime.Start();
+
+            Assert.True(
+                await Task.WhenAny(recovery.Started, Task.Delay(TimeSpan.FromMilliseconds(250))) == recovery.Started,
+                "Startup recovery should launch after the host reports ApplicationStarted.");
+        }
+        finally
+        {
+            await startCancellation.CancelAsync();
+            recovery.Release();
+            await service.StopAsync(CancellationToken.None);
+        }
+    }
+
+    private sealed class BlockingStartupRecovery : IOrchestratorStartupRecovery
+    {
+        private readonly ManualResetEventSlim _release = new();
+        private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Started => _started.Task;
+
+        public Task<IReadOnlyList<string>> RunAsync(CancellationToken ct)
+        {
+            _started.TrySetResult();
+            while (!_release.IsSet && !ct.IsCancellationRequested)
+                Thread.Sleep(10);
+
+            return Task.FromResult<IReadOnlyList<string>>([]);
+        }
+
+        public void Release() => _release.Set();
+    }
+
+    private sealed class FakeHostApplicationLifetime : IHostApplicationLifetime
+    {
+        private readonly CancellationTokenSource _started = new();
+        private readonly CancellationTokenSource _stopping = new();
+        private readonly CancellationTokenSource _stopped = new();
+
+        public CancellationToken ApplicationStarted => _started.Token;
+        public CancellationToken ApplicationStopping => _stopping.Token;
+        public CancellationToken ApplicationStopped => _stopped.Token;
+
+        public void Start() => _started.Cancel();
+        public void StopApplication() => _stopping.Cancel();
+    }
+}

@@ -174,6 +174,22 @@ public sealed class JsonlManifestRoundTripTests : IDisposable
     }
 
     [Fact]
+    public async Task Reader_NumericFileStatus_Throws()
+    {
+        var outPath = _dir.ManifestPath();
+        await File.WriteAllTextAsync(
+            outPath,
+            """
+            {"type":"header","schemaVersion":"1","runId":"r","folderPairId":"p","rootPath":"C:\\x","scannedAt":"2025-01-01T00:00:00+00:00"}
+            {"type":"file","relativePath":"a.txt","sizeBytes":1,"lastModifiedUtc":"2025-01-01T00:00:00+00:00","status":"999"}
+            {"type":"footer","totalFiles":1,"totalErrors":0,"completedAt":"2025-01-01T00:00:00+00:00"}
+            """ + "\n");
+
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(outPath));
+        Assert.Contains("status", ex.Message);
+    }
+
+    [Fact]
     public async Task RoundTrip_MultipleEntriesMaintainOrder()
     {
         var outPath = _dir.ManifestPath();

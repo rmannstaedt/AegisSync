@@ -49,16 +49,28 @@ public sealed class DeepVerificationService
         CancellationToken cancellationToken,
         IProgress<DeepVerificationProgress>? progress)
     {
-        var left = await ScanSideAsync(pair.Id, pair.LeftPath, DeepVerificationSide.Left, cancellationToken, progress);
-        var right = await ScanSideAsync(pair.Id, pair.RightPath, DeepVerificationSide.Right, cancellationToken, progress);
+        var leftMetadata = await ScanSideAsync(pair.Id, pair.LeftPath, DeepVerificationSide.Left, null, cancellationToken, progress);
+        var rightMetadata = await ScanSideAsync(pair.Id, pair.RightPath, DeepVerificationSide.Right, null, cancellationToken, progress);
+        var hashRelativePaths = SelectEqualSizeCounterpartPaths(leftMetadata, rightMetadata);
+        var left = hashRelativePaths.Count == 0
+            ? leftMetadata
+            : await ScanSideAsync(pair.Id, pair.LeftPath, DeepVerificationSide.Left, hashRelativePaths, cancellationToken, progress);
+        var right = hashRelativePaths.Count == 0
+            ? rightMetadata
+            : await ScanSideAsync(pair.Id, pair.RightPath, DeepVerificationSide.Right, hashRelativePaths, cancellationToken, progress);
 
         var entries = new List<DeepVerificationEntry>(left.Errors.Count + right.Errors.Count);
         entries.AddRange(left.Errors);
         entries.AddRange(right.Errors);
+        var errorPaths = entries
+            .Where(entry => entry.Status == DeepVerificationStatus.Error)
+            .Select(entry => RelativeFilePath.Parse(entry.RelativePath))
+            .ToHashSet(StringComparerAdapter.Instance);
 
         var paths = left.Files.Keys
             .Concat(right.Files.Keys)
             .Distinct()
+            .Where(path => !errorPaths.Contains(path))
             .OrderBy(p => p)
             .ToArray();
 
@@ -96,6 +108,7 @@ public sealed class DeepVerificationService
         string pairId,
         string rootPath,
         DeepVerificationSide side,
+        IReadOnlySet<RelativeFilePath>? hashRelativePaths,
         CancellationToken cancellationToken,
         IProgress<DeepVerificationProgress>? progress)
     {
@@ -118,26 +131,41 @@ public sealed class DeepVerificationService
                 continue;
             }
 
-            try
+            var shouldHash = hashRelativePaths?.Contains(entry.RelativePath) == true;
+            if (shouldHash)
             {
-                var outcome = await _hashCalculator.ComputeAsync(entry.AbsolutePath, cancellationToken);
+                try
+                {
+                    var outcome = await _hashCalculator.ComputeAsync(entry.AbsolutePath, cancellationToken);
+                    files[entry.RelativePath] = new SideFile(
+                        entry.SizeBytes,
+                        entry.LastModifiedUtc,
+                        outcome.AlgorithmName,
+                        outcome.Hash,
+                        outcome.Status);
+                    processed++;
+                    bytes += entry.SizeBytes;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    errors.Add(ErrorEntry(entry.RelativePath, side, ex.Message));
+                    errorCount++;
+                    bytes += entry.SizeBytes;
+                }
+            }
+            else
+            {
                 files[entry.RelativePath] = new SideFile(
                     entry.SizeBytes,
                     entry.LastModifiedUtc,
-                    outcome.AlgorithmName,
-                    outcome.Hash,
-                    outcome.Status);
+                    null,
+                    null,
+                    FileStatus.Ok);
                 processed++;
-                bytes += entry.SizeBytes;
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                errors.Add(ErrorEntry(entry.RelativePath, side, ex.Message));
-                errorCount++;
                 bytes += entry.SizeBytes;
             }
 
@@ -148,6 +176,23 @@ public sealed class DeepVerificationService
         return new SideScan(files, errors);
     }
 
+    private static IReadOnlySet<RelativeFilePath> SelectEqualSizeCounterpartPaths(
+        SideScan left,
+        SideScan right)
+    {
+        var paths = new HashSet<RelativeFilePath>(StringComparerAdapter.Instance);
+        foreach (var (path, leftFile) in left.Files)
+        {
+            if (right.Files.TryGetValue(path, out var rightFile) &&
+                leftFile.SizeBytes == rightFile.SizeBytes)
+            {
+                paths.Add(path);
+            }
+        }
+
+        return paths;
+    }
+
     private static DeepVerificationEntry ComparePair(RelativeFilePath path, SideFile left, SideFile right)
     {
         if (left.Status == FileStatus.Unstable || right.Status == FileStatus.Unstable)
@@ -156,19 +201,16 @@ public sealed class DeepVerificationService
                 "At least one side changed while it was being hashed.");
         }
 
+        var sameSize = left.SizeBytes == right.SizeBytes;
+        if (!sameSize)
+            return Entry(path, DeepVerificationStatus.Mismatched, left, right, "File sizes differ.");
+
         var sameChecksum = !string.IsNullOrEmpty(left.Checksum)
             && !string.IsNullOrEmpty(right.Checksum)
             && string.Equals(left.Checksum, right.Checksum, StringComparison.OrdinalIgnoreCase);
-        var sameSize = left.SizeBytes == right.SizeBytes;
-
-        if (sameChecksum && sameSize)
-            return Entry(path, DeepVerificationStatus.Matched, left, right, "Checksums match.");
 
         if (sameChecksum)
-        {
-            return Entry(path, DeepVerificationStatus.Mismatched, left, right,
-                "Checksums match but file sizes differ; treating as mismatch.");
-        }
+            return Entry(path, DeepVerificationStatus.Matched, left, right, "Checksums match.");
 
         return Entry(path, DeepVerificationStatus.Mismatched, left, right, "Checksums differ.");
     }
@@ -262,7 +304,7 @@ public sealed class DeepVerificationService
     private sealed record SideFile(
         long SizeBytes,
         DateTimeOffset LastModifiedUtc,
-        string AlgorithmName,
+        string? AlgorithmName,
         string? Checksum,
         FileStatus Status);
 

@@ -24,6 +24,50 @@ public sealed class JobExecutionProgressCalculatorTests
         Assert.Null(progress.CurrentMegabytesPerSecond);
         Assert.Null(progress.OneMinuteAverageMegabytesPerSecond);
         Assert.Equal(0, progress.CautiousEtaSeconds);
+        Assert.Equal(ProgressEstimateSource.None, progress.EtaEstimateSource);
+    }
+
+    [Fact]
+    public void FromPendingPlan_WithoutHistoryKeepsEtaUnavailable()
+    {
+        var plan = Plan(CopyAction("act-0001", 100 * MiB));
+
+        var progress = JobExecutionProgressCalculator.FromPendingPlan(plan);
+
+        Assert.Equal(100 * MiB, progress.TotalCopyBytes);
+        Assert.Equal(0, progress.CopiedBytes);
+        Assert.Equal(100 * MiB, progress.RemainingCopyBytes);
+        Assert.Equal(100 * MiB, progress.TotalVerifyBytes);
+        Assert.Equal(0, progress.VerifiedBytes);
+        Assert.Equal(100 * MiB, progress.RemainingVerifyBytes);
+        Assert.Null(progress.CautiousEtaSeconds);
+        Assert.Equal(EstimateConfidence.None, progress.EtaConfidence);
+        Assert.Equal(ProgressEstimateSource.None, progress.EtaEstimateSource);
+        Assert.Null(progress.HistoricalSampleCount);
+    }
+
+    [Fact]
+    public void FromPendingPlan_WithHistoricalRatesSeedsCautiousEta()
+    {
+        var plan = Plan(CopyAction("act-0001", 100 * MiB));
+        var history = History(
+            copyRate: 10 * MiB,
+            verifyRate: 5 * MiB,
+            actionOverhead: 2,
+            sampleCount: 4);
+
+        var progress = JobExecutionProgressCalculator.FromPendingPlan(plan, history);
+
+        Assert.Equal(100 * MiB, progress.TotalCopyBytes);
+        Assert.Equal(100 * MiB, progress.RemainingCopyBytes);
+        Assert.Equal(100 * MiB, progress.TotalVerifyBytes);
+        Assert.Equal(100 * MiB, progress.RemainingVerifyBytes);
+        Assert.Equal(32, progress.CautiousEtaSeconds);
+        Assert.Equal(EstimateConfidence.Low, progress.EtaConfidence);
+        Assert.Equal(16, progress.CautiousEtaLowerBoundSeconds);
+        Assert.Equal(64, progress.CautiousEtaUpperBoundSeconds);
+        Assert.Equal(ProgressEstimateSource.Historical, progress.EtaEstimateSource);
+        Assert.Equal(4, progress.HistoricalSampleCount);
     }
 
     [Fact]
@@ -344,6 +388,80 @@ public sealed class JobExecutionProgressCalculatorTests
         Assert.True(progress.IsProgressStale);
     }
 
+    [Fact]
+    public void Aggregate_DoesNotUseCompletedChildEtaWhenRemainingAggregateNeedsUnknownVerifyRate()
+    {
+        var progress = JobExecutionProgressAggregator.Aggregate(
+        [
+            new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * MiB,
+                CopiedBytes: 100 * MiB,
+                RemainingCopyBytes: 0,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: 0,
+                LastSampleAt: Now.AddSeconds(-1),
+                TotalVerifyBytes: 100 * MiB,
+                VerifiedBytes: 100 * MiB,
+                RemainingVerifyBytes: 0),
+            new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * MiB,
+                CopiedBytes: 50 * MiB,
+                RemainingCopyBytes: 50 * MiB,
+                CurrentMegabytesPerSecond: 10,
+                OneMinuteAverageMegabytesPerSecond: 8,
+                CautiousEtaSeconds: null,
+                LastSampleAt: Now.AddSeconds(-1),
+                TotalVerifyBytes: 100 * MiB,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 100 * MiB)
+        ]);
+
+        Assert.NotNull(progress);
+        Assert.Equal(50 * MiB, progress!.RemainingCopyBytes);
+        Assert.Equal(100 * MiB, progress.RemainingVerifyBytes);
+        Assert.Null(progress.CautiousEtaSeconds);
+        Assert.NotEqual(0, progress.CautiousEtaSeconds);
+    }
+
+    [Fact]
+    public void Aggregate_PropagatesHistoricalEstimateSourceAndWeakestConfidence()
+    {
+        var progress = JobExecutionProgressAggregator.Aggregate(
+        [
+            new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * MiB,
+                CopiedBytes: 0,
+                RemainingCopyBytes: 100 * MiB,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: 30,
+                LastSampleAt: null,
+                TotalVerifyBytes: 100 * MiB,
+                RemainingVerifyBytes: 100 * MiB,
+                EtaConfidence: EstimateConfidence.Low,
+                EtaEstimateSource: ProgressEstimateSource.Historical,
+                HistoricalSampleCount: 3),
+            new JobExecutionProgressDto(
+                TotalCopyBytes: 50 * MiB,
+                CopiedBytes: 25 * MiB,
+                RemainingCopyBytes: 25 * MiB,
+                CurrentMegabytesPerSecond: 5,
+                OneMinuteAverageMegabytesPerSecond: 5,
+                CautiousEtaSeconds: 5,
+                LastSampleAt: Now.AddSeconds(-1),
+                TotalVerifyBytes: 50 * MiB,
+                RemainingVerifyBytes: 50 * MiB,
+                EtaConfidence: EstimateConfidence.Medium,
+                EtaEstimateSource: ProgressEstimateSource.Live)
+        ]);
+
+        Assert.NotNull(progress);
+        Assert.Equal(EstimateConfidence.Low, progress!.EtaConfidence);
+        Assert.Equal(ProgressEstimateSource.Mixed, progress.EtaEstimateSource);
+        Assert.Equal(3, progress.HistoricalSampleCount);
+    }
+
     private static async Task AppendCopyAsync(
         JobHandle job,
         string actionId,
@@ -401,25 +519,53 @@ public sealed class JobExecutionProgressCalculatorTests
         ActionId = id,
         RelativePath = RelativeFilePath.Parse($"{id}.bin"),
         Type = SyncActionType.CopyNew,
-        Reason = ActionReason.OnlyInLeft,
+        Reason = ActionReason.MissingRight,
         ExpectedSizeBytes = bytes
     };
+
+    private static SyncPlan Plan(params SyncAction[] actions) => new()
+    {
+        RunIdCandidate = "run-1",
+        LeftRoot = @"C:\left",
+        RightRoot = @"D:\right",
+        SyncMode = SyncMode.OneWayLeftToRight,
+        CompareMode = CompareMode.Checksum,
+        GeneratedAt = Now,
+        Actions = actions
+    };
+
+    private static PerformanceHistoryRecord History(
+        double copyRate,
+        double verifyRate,
+        double actionOverhead,
+        int sampleCount) =>
+        new(
+            SchemaVersion: PerformanceHistoryPolicy.SchemaVersion,
+            Key: new PerformanceHistoryKey(
+                ProfileId: "profile-1",
+                FolderPairId: "pair-1",
+                SyncDirection: "OneWayLeftToRight",
+                SourceEndpointId: "firebird",
+                DestinationEndpointId: "aegis",
+                SourceRootIdentity: "source-root-1",
+                DestinationRootIdentity: "destination-root-1",
+                HashAlgorithm: "SHA256",
+                TransferMode: "EndpointStaged"),
+            SampleCount: sampleCount,
+            LastUpdatedUtc: Now.AddDays(-1),
+            LastRunId: "run-history",
+            CopyThroughputBytesPerSecondEma: copyRate,
+            VerifyThroughputBytesPerSecondEma: verifyRate,
+            ActionOverheadSecondsEma: actionOverhead,
+            FinalizationOverheadSecondsEma: null,
+            LastRunWasAnomalous: false);
 
     private static JobHandle Job(params SyncAction[] actions) => new()
     {
         RunId = "run-1",
         JobFolder = @"C:\jobs\run-1",
         Metadata = new JobMetadata { RunId = "run-1", CreatedAt = Now },
-        Plan = new SyncPlan
-        {
-            RunIdCandidate = "run-1",
-            LeftRoot = @"C:\left",
-            RightRoot = @"D:\right",
-            SyncMode = SyncMode.OneWayLeftToRight,
-            CompareMode = CompareMode.Checksum,
-            GeneratedAt = Now,
-            Actions = actions
-        },
+        Plan = Plan(actions),
         EventLog = new FakeActionEventLog()
     };
 }

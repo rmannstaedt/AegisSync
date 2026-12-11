@@ -6,6 +6,7 @@ namespace AegisSync.Presentation;
 public partial class MainWindowViewModel : ObservableObject
 {
     private AppPage _newJobReturnPage = AppPage.Jobs;
+    private Task _newJobStartupInitialization = Task.CompletedTask;
 
     [ObservableProperty]
     private AppPage _currentPage = AppPage.Jobs;
@@ -38,15 +39,72 @@ public partial class MainWindowViewModel : ObservableObject
         Reports = reports;
         Settings = settings;
         JobsList.RunRequested += OnRunRequested;
+        JobsList.RunWithDeepVerifyRequested += OnRunWithDeepVerifyRequested;
         NewJob.JobDefinitionSaved += OnJobDefinitionSaved;
         NewJob.ReturnToJobsRequested += (_, _) => CurrentPage = _newJobReturnPage;
         NewJob.RunSubmitted += OnRunSubmitted;
         NewJob.PropertyChanged += OnNewJobPropertyChanged;
         JobDetails.RunAgainRequested += OnRunAgainRequested;
+        JobsList.ReviewPlanRequested += OnReviewPlanRequested;
+        JobsList.DeepVerificationDetailsRequested += OnDeepVerificationDetailsRequested;
+        Profiles.RunWithDeepVerifyRequested += OnRunWithDeepVerifyRequested;
         Settings.DataCleared += OnDataCleared;
+        Settings.ConfigurationChanged += OnConfigurationChanged;
     }
 
     public bool ShowShellChrome => CurrentPage != AppPage.NewJob || !NewJob.UseFocusedRunShell;
+    public bool ShouldNavigateToJobsForWindowClose => CurrentPage == AppPage.NewJob && NewJob.UseFocusedRunShell;
+
+    public async Task InitializeStartupAsync(CancellationToken ct = default)
+    {
+        _newJobStartupInitialization = InitializeNewJobForStartupAsync();
+
+        await Task.WhenAll(
+            RefreshServiceStatusForStartupAsync(ct),
+            RefreshJobsForStartupAsync(ct));
+    }
+
+    public async Task<bool> TryNavigateToJobsForWindowCloseAsync(CancellationToken ct = default)
+    {
+        if (!ShouldNavigateToJobsForWindowClose)
+            return false;
+
+        CurrentPage = AppPage.Jobs;
+        try { await JobsList.RefreshAsync(ct); }
+        catch
+        {
+            // JobsList exposes refresh errors on the Jobs page; close-as-navigation should still land there.
+        }
+
+        return true;
+    }
+
+    private async Task RefreshServiceStatusForStartupAsync(CancellationToken ct)
+    {
+        try { await ServiceStatus.RefreshAsync(ct); }
+        catch
+        {
+            // ServiceStatus owns connection state and error text for user-visible startup failures.
+        }
+    }
+
+    private async Task RefreshJobsForStartupAsync(CancellationToken ct)
+    {
+        try { await JobsList.RefreshAsync(ct); }
+        catch
+        {
+            // JobsList exposes refresh errors on the Jobs page.
+        }
+    }
+
+    private async Task InitializeNewJobForStartupAsync()
+    {
+        try { await NewJob.InitializeFreshDefinitionAsync(); }
+        catch
+        {
+            // Startup cleanup/profile defaults are best effort; the Jobs page must remain usable.
+        }
+    }
 
     [RelayCommand]
     public void NavigateTo(AppPage page)
@@ -82,15 +140,99 @@ public partial class MainWindowViewModel : ObservableObject
     private async void OnRunAgainRequested(object? sender, string runId)
     {
         _newJobReturnPage = AppPage.Jobs;
-        await NewJob.LoadJobDefinitionAsync(runId);
         CurrentPage = AppPage.NewJob;
+        await LoadNewJobViewAsync(
+            () => NewJob.LoadJobDefinitionAsync(runId),
+            $"Could not load run '{runId}' for rerun");
+    }
+
+    private async void OnReviewPlanRequested(object? sender, string runId)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        CurrentPage = AppPage.NewJob;
+        await LoadNewJobViewAsync(
+            () => NewJob.LoadReviewedRunAsync(runId),
+            $"Could not load retained review plan for run '{runId}'");
+    }
+
+    private async void OnDeepVerificationDetailsRequested(
+        object? sender,
+        DeepVerificationDetailsRequestedEventArgs e)
+    {
+        _newJobReturnPage = AppPage.Jobs;
+        CurrentPage = AppPage.NewJob;
+        await LoadNewJobViewAsync(
+            () => NewJob.LoadDeepVerificationDetailsAsync(e.TaskId, e.DisplayName),
+            $"Could not load deep verification details for task '{e.TaskId}'");
     }
 
     private async void OnRunRequested(object? sender, ProfileSummaryDto definition)
     {
+        await StartRunFromProfileRequestAsync(definition);
+    }
+
+    private async void OnRunWithDeepVerifyRequested(object? sender, ProfileSummaryDto definition)
+    {
+        await StartRunFromProfileRequestAsync(definition, forceChecksumCompare: true);
+    }
+
+    public async Task StartRunFromProfileRequestAsync(
+        ProfileSummaryDto definition,
+        bool forceChecksumCompare = false,
+        CancellationToken ct = default)
+    {
         _newJobReturnPage = AppPage.Jobs;
-        CurrentPage = AppPage.NewJob;
-        await NewJob.StartRunFromProfileAsync(definition);
+        try
+        {
+            await EnsureNewJobStartupInitializedAsync(ct);
+            CurrentPage = AppPage.NewJob;
+
+            if (forceChecksumCompare)
+                await NewJob.StartRunFromProfileWithDeepVerifyAsync(definition, ct);
+            else
+                await NewJob.StartRunFromProfileAsync(definition, ct);
+        }
+        catch (OperationCanceledException)
+        {
+            NewJob.WizardStatusText = "Run preparation was cancelled.";
+            NewJob.NotifyAllCanExecute();
+        }
+        catch (Exception ex)
+        {
+            var name = string.IsNullOrWhiteSpace(definition.DisplayName)
+                ? definition.Name
+                : definition.DisplayName;
+            NewJob.WizardStatusText = $"Could not start run '{name}': {ex.Message}";
+            NewJob.NotifyAllCanExecute();
+        }
+    }
+
+    private async Task LoadNewJobViewAsync(Func<Task> loadAsync, string failurePrefix)
+    {
+        try
+        {
+            await EnsureNewJobStartupInitializedAsync(CancellationToken.None);
+            await loadAsync();
+        }
+        catch (OperationCanceledException)
+        {
+            NewJob.WizardStatusText = "Operation cancelled.";
+            NewJob.NotifyAllCanExecute();
+        }
+        catch (Exception ex)
+        {
+            NewJob.WizardStatusText = $"{failurePrefix}: {ex.Message}";
+            NewJob.NotifyAllCanExecute();
+        }
+    }
+
+    private async Task EnsureNewJobStartupInitializedAsync(CancellationToken ct)
+    {
+        var initialization = _newJobStartupInitialization;
+        if (initialization.IsCompleted)
+            return;
+
+        await initialization.WaitAsync(ct);
     }
 
     private async void OnRunSubmitted(object? sender, SubmittedRunEventArgs run)
@@ -121,6 +263,14 @@ public partial class MainWindowViewModel : ObservableObject
         await Profiles.RefreshAsync();
         await Reports.RefreshAsync();
         CurrentPage = AppPage.Jobs;
+    }
+
+    private void OnConfigurationChanged(object? sender, RuntimeConfigurationDto configuration)
+    {
+        var normalized = configuration.Validate();
+        JobsList.PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
+        JobDetails.PlayCompletionSounds = normalized.UserInterface.PlayCompletionSounds;
+        NewJob.ApplyRuntimeConfiguration(normalized);
     }
 
     partial void OnCurrentPageChanged(AppPage value) =>

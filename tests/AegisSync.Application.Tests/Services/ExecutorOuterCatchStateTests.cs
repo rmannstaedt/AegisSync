@@ -28,7 +28,18 @@ public class ExecutorOuterCatchStateTests
                 throw new IOException("simulated mid-copy failure");
             return _inner.CopyWithHashAsync(src, dest, ct, progress);
         }
+        public Task<CopyOutcome> CopyAsync(
+            string src,
+            string dest,
+            CancellationToken ct = default,
+            IProgress<CopyProgress>? progress = null)
+        {
+            if (_shouldThrow(dest))
+                throw new IOException("simulated mid-copy failure");
+            return _inner.CopyAsync(src, dest, ct, progress);
+        }
         public void Move(string a, string b, bool o) => _inner.Move(a, b, o);
+        public void SetLastModifiedUtc(string p, DateTimeOffset m) => _inner.SetLastModifiedUtc(p, m);
         public void Delete(string p) => _inner.Delete(p);
         public void EnsureDirectoryFor(string p) => _inner.EnsureDirectoryFor(p);
         public void EnsureDirectory(string p) => _inner.EnsureDirectory(p);
@@ -62,7 +73,7 @@ public class ExecutorOuterCatchStateTests
                     ActionId = "act-0001",
                     RelativePath = RelativeFilePath.Parse("a.txt"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.OnlyInLeft,
+                    Reason = ActionReason.MissingRight,
                     ExpectedSizeBytes = bytes.Length,
                     ExpectedLastModifiedUtc = Now
                 }

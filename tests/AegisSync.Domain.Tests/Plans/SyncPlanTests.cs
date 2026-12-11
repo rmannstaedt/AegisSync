@@ -35,12 +35,12 @@ public class SyncPlanTests
             ActionId = "act-0001",
             RelativePath = RelativeFilePath.Parse("a.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft
+            Reason = ActionReason.MissingRight
         };
         Assert.Equal("act-0001", action.ActionId);
         Assert.Equal("a.txt", action.RelativePath.Value);
         Assert.Equal(SyncActionType.CopyNew, action.Type);
-        Assert.Equal(ActionReason.OnlyInLeft, action.Reason);
+        Assert.Equal(ActionReason.MissingRight, action.Reason);
     }
 
     [Fact]
@@ -74,9 +74,13 @@ public class SyncPlanTests
     {
         var names = Enum.GetNames<ActionReason>();
         Assert.Contains("Same", names);
-        Assert.Contains("OnlyInLeft", names);
-        Assert.Contains("OnlyInRight", names);
-        Assert.Contains("Different", names);
+        Assert.Contains("MissingRight", names);
+        Assert.Contains("MissingLeft", names);
+        Assert.Contains("NewerLeft", names);
+        Assert.Contains("NewerRight", names);
+        Assert.Contains("SyncConflict", names);
+        Assert.Contains("SizeDiffers", names);
+        Assert.Contains("HashDiffers", names);
         Assert.Contains("Unstable", names);
         Assert.Contains("NameConflict", names);
     }

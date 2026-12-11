@@ -11,7 +11,7 @@ public class CurrentStateReplayTests
             ActionId = id,
             RelativePath = RelativeFilePath.Parse($"{id}.txt"),
             Type = SyncActionType.CopyNew,
-            Reason = ActionReason.OnlyInLeft
+            Reason = ActionReason.MissingRight
         })]
     };
 
@@ -58,5 +58,40 @@ public class CurrentStateReplayTests
 
         var states = await CurrentStateReplay.ReplayAsync(plan, log);
         Assert.Equal(ActionState.Approved, Assert.Single(states).State);
+    }
+
+    [Fact]
+    public async Task Replay_IgnoresLegacyStillRunningFailureArtifact()
+    {
+        var plan = PlanWith("a");
+        var log = new FakeActionEventLog();
+        log.Events.AddRange(new[]
+        {
+            new ActionEvent
+            {
+                ActionId = "a",
+                Timestamp = T,
+                FromState = ActionState.Approved,
+                ToState = ActionState.CopyingToStaging,
+                Message = "copying"
+            },
+            new ActionEvent
+            {
+                ActionId = "a",
+                Timestamp = T.AddSeconds(1),
+                FromState = ActionState.Approved,
+                ToState = ActionState.Failed,
+                Message = "Endpoint destination operation 'run-copy-batch-destination' is still running or not yet observable.",
+                Details = new Dictionary<string, string>
+                {
+                    ["error"] = "Endpoint destination operation 'run-copy-batch-destination' is still running or not yet observable."
+                }
+            }
+        });
+
+        var states = await CurrentStateReplay.ReplayAsync(plan, log);
+        var state = Assert.Single(states);
+        Assert.Equal(ActionState.CopyingToStaging, state.State);
+        Assert.Equal("copying", state.LastMessage);
     }
 }

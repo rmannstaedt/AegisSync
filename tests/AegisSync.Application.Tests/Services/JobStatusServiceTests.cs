@@ -22,6 +22,13 @@ public sealed class JobStatusServiceTests
             FromState = ActionState.Approved,
             ToState = ActionState.DestinationVerifying
         });
+        await log.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-0003",
+            Timestamp = Now,
+            FromState = ActionState.DestinationVerifying,
+            ToState = ActionState.Finalizing
+        });
 
         var store = new SingleJobStore(new JobHandle
         {
@@ -34,7 +41,8 @@ public sealed class JobStatusServiceTests
                 Actions =
                 [
                     Action("act-0001"),
-                    Action("act-0002")
+                    Action("act-0002"),
+                    Action("act-0003")
                 ]
             },
             EventLog = log
@@ -43,10 +51,21 @@ public sealed class JobStatusServiceTests
         var snapshots = await new JobStatusService(store).GetSnapshotsAsync();
 
         var snapshot = Assert.Single(snapshots);
-        Assert.Equal(2, snapshot.TotalActions);
+        Assert.Equal(3, snapshot.TotalActions);
         Assert.Equal(1, snapshot.Finalized);
         Assert.Equal(1, snapshot.DestinationVerifying);
+        Assert.Equal(1, snapshot.Finalizing);
         Assert.False(snapshot.IsComplete);
+    }
+
+    [Fact]
+    public async Task GetSnapshotsAsync_SkipsListedJobWhoseArtifactsAreNotMaterializedYet()
+    {
+        var store = new NotMaterializedJobStore();
+
+        var snapshots = await new JobStatusService(store).GetSnapshotsAsync();
+
+        Assert.Empty(snapshots);
     }
 
     private static SyncAction Action(string id) => new()
@@ -54,7 +73,7 @@ public sealed class JobStatusServiceTests
         ActionId = id,
         RelativePath = RelativeFilePath.Parse($"{id}.txt"),
         Type = SyncActionType.CopyNew,
-        Reason = ActionReason.OnlyInLeft
+        Reason = ActionReason.MissingRight
     };
 
     private sealed class SingleJobStore(JobHandle job) : IJobStore
@@ -63,7 +82,8 @@ public sealed class JobStatusServiceTests
             SyncPlan plan,
             string? profileId = null,
             string? displayName = null,
-            CancellationToken cancellationToken = default) =>
+            CancellationToken cancellationToken = default,
+            string? folderPairId = null) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -81,6 +101,55 @@ public sealed class JobStatusServiceTests
 
         public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
+
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        public Task WriteCurrentStateAsync(
+            JobHandle job,
+            IReadOnlyList<ActionCurrentState> states,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task WriteReportAsync(
+            JobHandle job,
+            string reportFileName,
+            string content,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class NotMaterializedJobStore : IJobStore
+    {
+        public Task<JobHandle> CreateJobAsync(
+            SyncPlan plan,
+            string? profileId = null,
+            string? displayName = null,
+            CancellationToken cancellationToken = default,
+            string? folderPairId = null) =>
+            throw new NotSupportedException();
+
+        public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
+            throw new FileNotFoundException("job.json is not materialized yet.");
+
+        public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<JobSummary>>(
+                [new JobSummary("run-not-ready", Now, @"C:\jobs\run-not-ready", JobStatus.Created)]);
+
+        public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
+            ListJobsAsync(cancellationToken);
+
+        public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task UpdateExecutionDispatchProofAsync(
+            JobHandle job,
+            JobExecutionDispatchProof proof,
+            CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
 
         public Task WriteCurrentStateAsync(
             JobHandle job,

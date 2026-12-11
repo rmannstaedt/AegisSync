@@ -10,7 +10,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_FetchesStatusEventsAndReport_WhenTerminal()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         client.EventsByRun["run-1"] =
         [
@@ -30,7 +30,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_SkipsEvents_WhenStatusIsNotYetAvailable()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.EventsByRun["run-1"] =
         [
             new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.Finalized, "done")
@@ -49,7 +49,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Refresh_AppendsNewEvents_WithoutRefetchingOldOnes()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
         client.EventsByRun["run-1"] =
         [
@@ -62,7 +62,7 @@ public sealed class JobDetailsViewModelTests
         Assert.Single(vm.LiveFileEvents);
 
         client.EventsByRun["run-1"].Add(
-            new ActionEventDto(1, "act-0001", Now, ActionState.CopyingToStaging, ActionState.Finalized, "b"));
+            new ActionEventDto(987, "act-0001", Now, ActionState.CopyingToStaging, ActionState.Finalized, "b"));
 
         await vm.RefreshAsync();
         Assert.Equal(2, vm.Events.Count);
@@ -70,12 +70,13 @@ public sealed class JobDetailsViewModelTests
         Assert.Equal(ActionState.Finalized, vm.LiveFileEvents[0].ToState);
         Assert.Equal("b", vm.LiveFileEvents[0].Message);
         Assert.Contains("Done", vm.LatestActivityText);
+        Assert.DoesNotContain("#987", vm.LatestActivityText);
     }
 
     [Fact]
     public async Task Refresh_UpdatesLiveFileRowsByFileAndMovesLatestToTail()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
         client.EventsByRun["run-1"] =
         [
@@ -103,7 +104,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_UsesPlainLanguageForLiveFileRows()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         client.EventsByRun["run-1"] =
         [
@@ -123,13 +124,40 @@ public sealed class JobDetailsViewModelTests
         var row = Assert.Single(vm.LiveFileEvents);
         Assert.Equal("Done", row.DisplayState);
         Assert.Equal("File copied to the destination and verified.", row.DisplayMessage);
-        Assert.Contains("File copied to the destination and verified.", vm.LatestActivityText);
+        Assert.Equal("", vm.LatestActivityText);
+        Assert.False(vm.HasLatestActivity);
+    }
+
+    [Fact]
+    public async Task Load_UsesPlainLanguageForRecoveredEndpointProgress()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Running);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(
+                0,
+                "act-0001",
+                Now,
+                ActionState.CopiedToStaging,
+                ActionState.DestinationVerifying,
+                "Reconciled destination endpoint verification progress.",
+                "photo.jpg")
+        ];
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        var row = Assert.Single(vm.LiveFileEvents);
+        Assert.Equal("Verifying", row.DisplayState);
+        Assert.Equal("Recovered destination verification progress.", row.DisplayMessage);
+        Assert.Contains("Recovered destination verification progress.", vm.LatestActivityText);
     }
 
     [Fact]
     public async Task Load_DisplaysFailedOutcomeWhenCompletedRunHasFailedActions()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Completed,
@@ -151,24 +179,56 @@ public sealed class JobDetailsViewModelTests
 
         Assert.Equal("Status: Failed", vm.StatusText);
         Assert.Contains("Failed=1", vm.PipelineText);
+        Assert.True(vm.IsTerminalFailure);
+        Assert.True(vm.HasTerminalStatus);
+        Assert.Equal("Run failed: 1 failed action.", vm.TerminalStatusText);
     }
 
     [Fact]
     public async Task Load_DisplaysSucceededOutcomeForCompletedRunWithoutFailures()
     {
-        var client = new FakeMasterControlClient();
-        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Completed,
+            Now,
+            Now,
+            TotalActions: 1,
+            Approved: 0,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 1,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            DestinationFreeSpace:
+            [
+                new DestinationVolumeFreeSpaceDto(@"G:\", 7L * 1024 * 1024 * 1024)
+            ]);
+        client.EventsByRun["run-1"] =
+        [
+            new ActionEventDto(0, "act-0001", Now, ActionState.DestinationVerifying, ActionState.Finalized, "done", "a.bin")
+        ];
 
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
 
         Assert.Equal("Status: Succeeded", vm.StatusText);
+        Assert.Equal("", vm.LastUpdatedText);
+        Assert.False(vm.HasLastUpdatedText);
+        Assert.Equal("", vm.LatestActivityText);
+        Assert.False(vm.HasLatestActivity);
+        Assert.True(vm.IsTerminalSuccess);
+        Assert.True(vm.HasTerminalStatus);
+        Assert.Equal($@"Run succeeded. Destination free space: G:\ {(7d):N1} GB.", vm.TerminalStatusText);
     }
 
     [Fact]
     public async Task Load_ProjectsLiveProgressSummary()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -214,9 +274,39 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_TreatsFinalizingAsActiveWork()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 0,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 1,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            Finalizing: 1);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal(1, vm.CompletedActions);
+        Assert.Equal(1, vm.ActiveActions);
+        Assert.Equal(0, vm.PendingActions);
+        Assert.Contains("Finishing=1", vm.PipelineText);
+    }
+
+    [Fact]
     public async Task Load_FormatsStaleTransferProgressAsIdleWithUnknownEta()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -257,7 +347,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_FormatsPausedTransferProgressWithPausedEta()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -297,7 +387,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Load_FormatsVerificationProgressRatesAndEtaRange()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1",
             JobStatus.Running,
@@ -340,9 +430,114 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task Load_FormatsHistoricalEtaAsHistorySeed()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 1,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 0,
+                RemainingCopyBytes: 100 * 1024 * 1024,
+                CurrentMegabytesPerSecond: null,
+                OneMinuteAverageMegabytesPerSecond: null,
+                CautiousEtaSeconds: 12 * 60,
+                LastSampleAt: null,
+                EtaConfidence: EstimateConfidence.Medium,
+                EtaEstimateSource: ProgressEstimateSource.Historical,
+                HistoricalSampleCount: 3));
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Contains("Run ETA: about 12 min", vm.TransferProgressText);
+        Assert.DoesNotContain("previous runs", vm.TransferProgressText);
+    }
+
+    [Fact]
+    public async Task Load_UsesHashProofProgressForProgressPercent()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 2,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100,
+                CopiedBytes: 50,
+                RemainingCopyBytes: 50,
+                CurrentMegabytesPerSecond: 1,
+                OneMinuteAverageMegabytesPerSecond: 1,
+                CautiousEtaSeconds: 10,
+                LastSampleAt: Now,
+                TotalVerifyBytes: 100,
+                VerifiedBytes: 0,
+                RemainingVerifyBytes: 100));
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.Equal(25, vm.ProgressPercent, precision: 3);
+        Assert.False(vm.IsProgressIndeterminate);
+        Assert.Contains("0 of 2", vm.ProgressText);
+    }
+
+    [Fact]
+    public async Task Load_ShowsIndeterminateProgressForRunningJobBeforeMeasuredHashProgress()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 2,
+            Approved: 1,
+            CopyingToStaging: 1,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadAsync("run-1");
+
+        Assert.True(vm.HasProgress);
+        Assert.True(vm.IsProgressIndeterminate);
+        Assert.Equal(0, vm.ProgressPercent);
+    }
+
+    [Fact]
     public async Task LoadGroup_AggregatesChildProgressAndEvents()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -353,7 +548,6 @@ public sealed class JobDetailsViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan-a.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -362,7 +556,6 @@ public sealed class JobDetailsViewModelTests
                 new JobGroupChildDto(
                     "child-2",
                     "plan-b.json",
-                    @"H:\Jobs",
                     "docs",
                     "Docs",
                     JobStatus.Running,
@@ -370,25 +563,33 @@ public sealed class JobDetailsViewModelTests
                     Now)
             ],
             DisplayName: "Backup",
-            JobDefinitionName: "backup",
-            ExecutionProgress: new JobExecutionProgressDto(
-                TotalCopyBytes: 200 * 1024 * 1024,
-                CopiedBytes: 50 * 1024 * 1024,
-                RemainingCopyBytes: 150 * 1024 * 1024,
-                CurrentMegabytesPerSecond: 10,
-                OneMinuteAverageMegabytesPerSecond: 8,
-                CautiousEtaSeconds: 18.75,
-                LastSampleAt: Now)));
+            JobDefinitionName: "backup"));
         client.JobStatuses["child-1"] = new JobStatusDto(
             "child-1", JobStatus.Running, Now, Now,
             TotalActions: 6, Approved: 6, CopyingToStaging: 1, DestinationVerifying: 0,
             Finalized: 2, Skipped: 1, Failed: 0, VerificationFailed: 0,
-            IsPaused: false, IsCancelRequested: false);
+            IsPaused: false, IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 25 * 1024 * 1024,
+                RemainingCopyBytes: 75 * 1024 * 1024,
+                CurrentMegabytesPerSecond: 5,
+                OneMinuteAverageMegabytesPerSecond: 4,
+                CautiousEtaSeconds: 18.75,
+                LastSampleAt: Now));
         client.JobStatuses["child-2"] = new JobStatusDto(
             "child-2", JobStatus.Running, Now, Now,
             TotalActions: 4, Approved: 4, CopyingToStaging: 0, DestinationVerifying: 1,
             Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
-            IsPaused: false, IsCancelRequested: false);
+            IsPaused: false, IsCancelRequested: false,
+            ExecutionProgress: new JobExecutionProgressDto(
+                TotalCopyBytes: 100 * 1024 * 1024,
+                CopiedBytes: 25 * 1024 * 1024,
+                RemainingCopyBytes: 75 * 1024 * 1024,
+                CurrentMegabytesPerSecond: 5,
+                OneMinuteAverageMegabytesPerSecond: 4,
+                CautiousEtaSeconds: 18.75,
+                LastSampleAt: Now));
         client.EventsByRun["child-1"] =
         [
             new ActionEventDto(0, "act-0001", Now, ActionState.Approved, ActionState.CopyingToStaging, "copying", "Photos/a.jpg")
@@ -401,7 +602,8 @@ public sealed class JobDetailsViewModelTests
         Assert.Equal(10, vm.Status?.TotalActions);
         Assert.Equal(4, vm.CompletedActions);
         Assert.Equal(2, vm.ActiveActions);
-        Assert.Contains("4 of 10", vm.ProgressText);
+        Assert.Equal("4 of 10 job actions complete", vm.ProgressText);
+        Assert.DoesNotContain("folder-pair", vm.ProgressText);
         Assert.Contains("Copying=1", vm.PipelineText);
         Assert.True(vm.HasTransferProgress);
         Assert.Contains("Transfer:", vm.TransferProgressText);
@@ -423,9 +625,9 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
-    public async Task LoadGroup_TracksSameRelativePathSeparatelyPerChildRun()
+    public async Task LoadGroup_StartsChildStatusRequestsConcurrently()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -433,8 +635,84 @@ public sealed class JobDetailsViewModelTests
             JobStatus.Running,
             @"C:\Jobs\_groups\group-1",
             [
-                new JobGroupChildDto("child-1", "plan-a.json", @"H:\Jobs", "photos", "Photos", JobStatus.Running, null, Now),
-                new JobGroupChildDto("child-2", "plan-b.json", @"H:\Jobs", "archive", "Archive", JobStatus.Running, null, Now)
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Running, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "docs", "Docs", JobStatus.Running, null, Now)
+            ]));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.JobStatuses["child-2"] = new JobStatusDto(
+            "child-2", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.JobStatusDelayGates["child-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusDelayGates["child-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["child-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["child-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var vm = new JobDetailsViewModel(client);
+
+        var load = vm.LoadGroupAsync("group-1");
+        await client.JobStatusRequestedSignals["child-1"].Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await client.JobStatusRequestedSignals["child-2"].Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        client.JobStatusDelayGates["child-1"].SetResult();
+        client.JobStatusDelayGates["child-2"].SetResult();
+        await load;
+        Assert.Equal(2, vm.Status?.TotalActions);
+    }
+
+    [Fact]
+    public async Task LoadGroup_AggregatesFinalizingChildStatus()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Running, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "docs", "Docs", JobStatus.Completed, null, Now)
+            ]));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 2, Approved: 0, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false, Finalizing: 1);
+        client.JobStatuses["child-2"] = new JobStatusDto(
+            "child-2", JobStatus.Completed, Now, Now,
+            TotalActions: 1, Approved: 0, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group-1");
+
+        Assert.Equal(1, vm.CompletedActions);
+        Assert.Equal(1, vm.ActiveActions);
+        Assert.Equal(1, vm.PendingActions);
+        Assert.Contains("Finishing=1", vm.PipelineText);
+    }
+
+    [Fact]
+    public async Task LoadGroup_TracksSameRelativePathSeparatelyPerChildRun()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Running, null, Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "archive", "Archive", JobStatus.Running, null, Now)
             ]));
         client.JobStatuses["child-1"] = new JobStatusDto(
             "child-1", JobStatus.Running, Now, Now,
@@ -473,9 +751,100 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task LoadGroup_UsesChildJobParentAsUsefulArtifactFolder()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Completed,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Completed, @"C:\Jobs\child-1", Now),
+                new JobGroupChildDto("child-2", "plan-b.json", "docs", "Docs", JobStatus.Completed, @"C:\Jobs\child-2", Now)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Completed, Now, Now,
+            TotalActions: 1, Approved: 0, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        client.JobStatuses["child-2"] = new JobStatusDto(
+            "child-2", JobStatus.Completed, Now, Now,
+            TotalActions: 1, Approved: 0, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group-1");
+
+        Assert.Equal(@"C:\Jobs", vm.JobFolder);
+        Assert.Equal(@"C:\Jobs", vm.ReportFilePath);
+        Assert.Equal("Open artifact folders", vm.OpenJobFolderButtonText);
+        Assert.Equal("Open report folder", vm.OpenReportButtonText);
+        Assert.True(vm.HasReportFile);
+    }
+
+    [Fact]
+    public async Task GroupPauseResumeAndCancel_CallGroupControlEndpoints()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto("child-1", "plan-a.json", "photos", "Photos", JobStatus.Running, @"C:\Jobs\child-1", Now)
+            ],
+            DisplayName: "Backup",
+            JobDefinitionName: "backup"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+
+        var vm = new JobDetailsViewModel(client);
+        await vm.LoadGroupAsync("group-1");
+
+        Assert.True(vm.CanPause);
+        Assert.True(vm.CanCancel);
+
+        await vm.PauseAsync();
+        await vm.ResumeAsync();
+        await vm.CancelAsync();
+
+        Assert.Equal(["group-1"], client.PauseGroupCalls);
+        Assert.Equal(["group-1"], client.ResumeGroupCalls);
+        Assert.Equal(["group-1"], client.CancelGroupCalls);
+        Assert.Empty(client.PauseCalls);
+        Assert.Empty(client.ResumeCalls);
+        Assert.Empty(client.CancelCalls);
+    }
+
+    [Fact]
+    public async Task ReviewPlan_RaisesSelectedRunId()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        var vm = new JobDetailsViewModel(client);
+        string? requestedRunId = null;
+        vm.ReviewPlanRequested += (_, runId) => requestedRunId = runId;
+
+        await vm.LoadAsync("run-1");
+        vm.ReviewPlan();
+
+        Assert.Equal("run-1", requestedRunId);
+    }
+
+    [Fact]
     public async Task PauseAndResume_RoundTripThroughClient()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
@@ -488,7 +857,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task Cancel_CallsClientCancel()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
@@ -497,9 +866,37 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public void StatusChange_NotifiesRunControlCommands()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var vm = new JobDetailsViewModel(client);
+        var changedProperties = new List<string?>();
+        var pauseCanExecuteChanged = 0;
+        var resumeCanExecuteChanged = 0;
+        var cancelCanExecuteChanged = 0;
+
+        vm.PropertyChanged += (_, e) => changedProperties.Add(e.PropertyName);
+        vm.PauseCommand.CanExecuteChanged += (_, _) => pauseCanExecuteChanged++;
+        vm.ResumeCommand.CanExecuteChanged += (_, _) => resumeCanExecuteChanged++;
+        vm.CancelCommand.CanExecuteChanged += (_, _) => cancelCanExecuteChanged++;
+
+        vm.Status = Status(JobStatus.Running);
+
+        Assert.Contains(nameof(vm.CanPause), changedProperties);
+        Assert.Contains(nameof(vm.CanResume), changedProperties);
+        Assert.Contains(nameof(vm.CanCancel), changedProperties);
+        Assert.True(pauseCanExecuteChanged > 0);
+        Assert.True(resumeCanExecuteChanged > 0);
+        Assert.True(cancelCanExecuteChanged > 0);
+        Assert.True(vm.PauseCommand.CanExecute(null));
+        Assert.False(vm.ResumeCommand.CanExecute(null));
+        Assert.True(vm.CancelCommand.CanExecute(null));
+    }
+
+    [Fact]
     public async Task TerminalJob_CannotPauseResumeOrCancel()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         var vm = new JobDetailsViewModel(client);
         await vm.LoadAsync("run-1");
@@ -511,7 +908,7 @@ public sealed class JobDetailsViewModelTests
     [Fact]
     public async Task RunAgain_RaisesSelectedRunId()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
         var vm = new JobDetailsViewModel(client);
         string? requestedRunId = null;

@@ -2,12 +2,14 @@ namespace AegisSync.Presentation;
 
 // One job's detail view. Holds the current status snapshot and exposes pause/resume/cancel
 // commands. Tabs (summary / actions / events / report) are projected through the same view
-// model by the WPF view; for Phase 8 first cut we keep everything flat on this single VM.
+// model by the WPF view.
 public partial class JobDetailsViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly IFileOpener? _fileOpener;
     private readonly Dictionary<string, int> _groupLastEventIndexes = new(StringComparer.Ordinal);
+    private bool _observedLiveRunInCurrentLoad;
+    private string? _notifiedTerminalRunId;
 
     [ObservableProperty]
     private string? _runId;
@@ -30,7 +32,10 @@ public partial class JobDetailsViewModel : ObservableObject
     public ObservableCollection<RunActionEventRowViewModel> LiveFileEvents { get; } = [];
     public ObservableCollection<JobGroupChildRowViewModel> GroupChildren { get; } = [];
     public event EventHandler<string>? RunAgainRequested;
+    public event EventHandler<string>? ReviewPlanRequested;
     public event EventHandler? LiveFileEventsChanged;
+    public event EventHandler? LiveRunTerminalStatusReached;
+    public Func<CancellationToken, Task<bool>>? BeforeUserActionAsync { get; set; }
 
     private readonly Dictionary<string, RunActionEventRowViewModel> _liveFileEventsByKey = new(StringComparer.Ordinal);
 
@@ -46,7 +51,10 @@ public partial class JobDetailsViewModel : ObservableObject
     [ObservableProperty]
     private string? _reportFilePath;
 
-    public JobDetailsViewModel(IMasterControlClient client, IFileOpener? fileOpener = null)
+    [ObservableProperty]
+    private bool _playCompletionSounds = true;
+
+    public JobDetailsViewModel(IOrchestratorControlClient client, IFileOpener? fileOpener = null)
     {
         _client = client;
         _fileOpener = fileOpener;
@@ -66,6 +74,7 @@ public partial class JobDetailsViewModel : ObservableObject
         LastEventIndex = 0;
         Report = null;
         ReportFilePath = null;
+        ResetTerminalNotificationTracking();
         NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
@@ -83,6 +92,7 @@ public partial class JobDetailsViewModel : ObservableObject
         LastEventIndex = 0;
         Report = null;
         ReportFilePath = null;
+        ResetTerminalNotificationTracking();
         NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
@@ -105,6 +115,7 @@ public partial class JobDetailsViewModel : ObservableObject
         Report = null;
         JobFolder = null;
         ReportFilePath = null;
+        ResetTerminalNotificationTracking();
         NotifyStatusProjectionChanged();
         await RefreshAsync(ct);
     }
@@ -126,10 +137,19 @@ public partial class JobDetailsViewModel : ObservableObject
         JobFolder = null;
         ReportFilePath = null;
         ErrorMessage = null;
+        ResetTerminalNotificationTracking();
         NotifyStatusProjectionChanged();
     }
 
     [RelayCommand(CanExecute = nameof(HasRunId))]
+    public async Task RefreshUserActionAsync(CancellationToken ct = default)
+    {
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
+        await RefreshAsync(ct);
+    }
+
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         if (RunId is null) return;
@@ -158,7 +178,7 @@ public partial class JobDetailsViewModel : ObservableObject
                         GroupChildren.Add(new JobGroupChildRowViewModel(child));
                     var childStatuses = await RefreshGroupChildrenAsync(group, ct);
                     Status = ToStatus(group, childStatuses);
-                    JobFolder = group.GroupFolder;
+                    ApplyGroupArtifactPaths(group);
                 }
                 return;
             }
@@ -203,7 +223,13 @@ public partial class JobDetailsViewModel : ObservableObject
     public async Task PauseAsync(CancellationToken ct = default)
     {
         if (RunId is null) return;
-        await _client.PauseAsync(RunId, ct);
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
+        if (IsGroup)
+            await _client.PauseGroupAsync(RunId, ct);
+        else
+            await _client.PauseAsync(RunId, ct);
         await RefreshAsync(ct);
     }
 
@@ -211,7 +237,13 @@ public partial class JobDetailsViewModel : ObservableObject
     public async Task ResumeAsync(CancellationToken ct = default)
     {
         if (RunId is null) return;
-        await _client.ResumeAsync(RunId, ct);
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
+        if (IsGroup)
+            await _client.ResumeGroupAsync(RunId, ct);
+        else
+            await _client.ResumeAsync(RunId, ct);
         await RefreshAsync(ct);
     }
 
@@ -219,6 +251,9 @@ public partial class JobDetailsViewModel : ObservableObject
     public async Task CancelAsync(CancellationToken ct = default)
     {
         if (RunId is null) return;
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
         if (IsDeepVerification)
         {
             DeepVerificationTask = await _client.CancelWizardTaskAsync(RunId, ct);
@@ -226,7 +261,10 @@ public partial class JobDetailsViewModel : ObservableObject
             return;
         }
 
-        await _client.CancelAsync(RunId, ct);
+        if (IsGroup)
+            await _client.CancelGroupAsync(RunId, ct);
+        else
+            await _client.CancelAsync(RunId, ct);
         await RefreshAsync(ct);
     }
 
@@ -238,12 +276,15 @@ public partial class JobDetailsViewModel : ObservableObject
     [ObservableProperty]
     private bool _isDeepVerification;
 
-    public bool CanPause => !IsDeepVerification && !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
-    public bool CanResume => !IsDeepVerification && !IsGroup && Status is { IsPaused: true };
+    public bool CanPause => !IsDeepVerification && Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
+    public bool CanResume => !IsDeepVerification && Status is { IsPaused: true };
     public bool CanCancel => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" or "Running" or "Cancelling" }
-        : !IsGroup && Status is { } s && !JobStatuses.IsTerminal(s.Status);
+        : Status is { } s && !JobStatuses.IsTerminal(s.Status);
     public bool CanRunAgain => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
+    public bool CanReviewPlan => !IsDeepVerification && !string.IsNullOrWhiteSpace(RunId);
+    public string OpenJobFolderButtonText => IsGroup ? "Open artifact folders" : "Open artifact folder";
+    public string OpenReportButtonText => IsGroup ? "Open report folder" : "Open report";
 
     public bool IsRunning => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" or "Running" or "Cancelling" }
@@ -251,6 +292,15 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool HasProgress => IsDeepVerification
         ? DeepVerificationTask is not null
         : Status is { TotalActions: > 0 };
+    public bool IsProgressIndeterminate => IsDeepVerification
+        ? IsRunning &&
+          HasProgress &&
+          ProgressPercent <= 0 &&
+          DeepVerificationTask?.Progress.TotalBytesExpected is null or <= 0
+        : IsRunning &&
+          HasProgress &&
+          ProgressPercent <= 0 &&
+          ActiveActions > 0;
     public bool HasTransferProgress => !IsDeepVerification && Status?.ExecutionProgress is { TotalCopyBytes: > 0 };
     public bool HasEvents => Events.Count > 0;
     public bool HasLiveFileEvents => LiveFileEvents.Count > 0;
@@ -263,23 +313,25 @@ public partial class JobDetailsViewModel : ObservableObject
         ? IsRunning ? 1 : 0
         : Status is null
         ? 0
-        : Status.CopyingToStaging + Status.DestinationVerifying;
+        : Status.CopyingToStaging + Status.DestinationVerifying + Status.Finalizing;
     public int PendingActions => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" } ? 1 : 0
         : Status is null
         ? 0
         : Math.Max(0, Status.TotalActions - CompletedActions - ActiveActions);
     public double ProgressPercent => IsDeepVerification
-        ? DeepVerificationTask is { Status: "Succeeded" or "Failed" or "Cancelled" } ? 100.0 : 0.0
+        ? DeepVerificationProgressPercent()
         : Status is not { TotalActions: > 0 } status
         ? 0
+        : ExecutionProgressDisplayFormatter.HashProofProgressPercent(status.ExecutionProgress) is { } hashProgress
+        ? hashProgress
         : Math.Clamp(CompletedActions / (double)status.TotalActions * 100.0, 0.0, 100.0);
     public string StatusText => IsDeepVerification
         ? $"Status: {DisplayDeepVerificationStatus(DeepVerificationTask)}"
         : Status is null
         ? RunId is null
             ? "Status: no job selected"
-            : "Status: waiting for master to start this run"
+            : "Status: waiting for orchestrator to start this run"
         : $"Status: {DisplayRunOutcome(Status)}";
     public string DisplayNameText => IsDeepVerification
         ? string.IsNullOrWhiteSpace(_deepVerificationDisplayName)
@@ -299,45 +351,72 @@ public partial class JobDetailsViewModel : ObservableObject
         : $"Run id: {RunId}";
     public string LastUpdatedText => IsDeepVerification
         ? DeepVerificationLastUpdatedText()
-        : Status?.LastUpdatedAt is { } updated
-        ? $"Updated: {updated.LocalDateTime:G}"
         : "";
+    public bool HasLastUpdatedText => !string.IsNullOrWhiteSpace(LastUpdatedText);
     public string ProgressText => IsDeepVerification
         ? DeepVerificationProgressText()
         : Status is null
         ? RunId is null ? "" : "Waiting for live run status..."
         : IsGroup
             ? HasGroupActionProgress
-                ? $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "action", "actions")} complete across {FormatCount(GroupChildren.Count, "folder-pair run", "folder-pair runs")}"
+                ? $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "job action", "job actions")} complete"
                 : $"{Status.Finalized:N0} of {FormatCount(Status.TotalActions, "folder-pair run", "folder-pair runs")} complete"
-            : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "action", "actions")} complete ({ProgressPercent:N0}%)";
+            : $"{CompletedActions:N0} of {FormatCount(Status.TotalActions, "job action", "job actions")} complete ({ProgressPercent:N0}%)";
     public string PipelineText => IsDeepVerification
         ? DeepVerificationStageText()
         : Status is null
         ? ""
         : IsGroup
             ? HasGroupActionProgress
-                ? $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}"
-                : $"Running={Status.CopyingToStaging:N0}  Complete={Status.Finalized:N0}"
-            : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
+                ? $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finishing={Status.Finalizing:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}"
+                : $"Running={Status.CopyingToStaging + Status.Finalizing:N0}  Complete={Status.Finalized:N0}"
+            : $"Pending={PendingActions:N0}  Copying={Status.CopyingToStaging:N0}  Verifying={Status.DestinationVerifying:N0}  Finishing={Status.Finalizing:N0}  Finalized={Status.Finalized:N0}  Skipped={Status.Skipped:N0}  Failed={Status.Failed:N0}  Verification failed={Status.VerificationFailed:N0}";
     public string TransferProgressText => Status?.ExecutionProgress is not { TotalCopyBytes: > 0 } progress
         ? ""
-        : FormatTransferProgress(progress, Status.IsPaused);
+        : ExecutionProgressDisplayFormatter.FormatTransferProgress(progress, Status.IsPaused);
     public string LatestActivityText => IsDeepVerification
         ? DeepVerificationActivityText()
+        : Status is { } status && JobStatuses.IsTerminal(status.Status)
+        ? ""
         : Events.LastOrDefault() is { } latest
-        ? $"Latest: #{latest.Index:N0} {DisplayEventSubject(latest)} {DisplayState(latest.ToState)} - {DisplayMessage(latest.ToState, latest.Message)}"
+        ? $"Latest: {DisplayEventSubject(latest)} {DisplayState(latest.ToState)} - {DisplayMessage(latest.ToState, latest.Message)}"
         : IsGroup
-            ? "Latest: folder-pair status is shown below."
+            ? "Latest: waiting for job activity..."
             : RunId is null
                 ? "Latest: no action events yet."
                 : "Latest: waiting for file activity...";
+    public bool HasLatestActivity => !string.IsNullOrWhiteSpace(LatestActivityText);
+    public bool HasTerminalStatus => !string.IsNullOrWhiteSpace(TerminalStatusText);
+    public bool IsTerminalFailure => Status is { } status && JobStatuses.IsTerminal(status.Status) && IsFailedOutcome(status);
+    public bool IsTerminalSuccess => Status is { } status && status.Status == JobStatus.Completed && !HasFailureCounts(status);
+    public string TerminalStatusText => Status is not { } status || !JobStatuses.IsTerminal(status.Status)
+        ? ""
+        : IsFailedOutcome(status)
+            ? FormatFailedTerminalStatus(status)
+            : status.Status == JobStatus.Completed
+                ? FormatSuccessfulTerminalStatus(status)
+                : "";
 
     private bool HasGroupActionProgress =>
         IsGroup &&
         GroupChildren.Count > 0 &&
         Status is { TotalActions: > 0 } &&
         Status.TotalActions != GroupChildren.Count;
+
+    private double DeepVerificationProgressPercent()
+    {
+        if (DeepVerificationTask is null)
+            return 0.0;
+
+        if (DeepVerificationTask.Status is "Succeeded" or "Failed" or "Cancelled")
+            return 100.0;
+
+        var totalBytes = DeepVerificationTask.Progress.TotalBytesExpected.GetValueOrDefault();
+        if (totalBytes <= 0)
+            return 0.0;
+
+        return Math.Clamp(DeepVerificationTask.Progress.BytesProcessed / (double)totalBytes * 100.0, 0.0, 100.0);
+    }
 
     private static string DisplayDeepVerificationStatus(WizardTaskDto? task)
     {
@@ -431,6 +510,7 @@ public partial class JobDetailsViewModel : ObservableObject
             DeepVerificationTask = null;
             JobFolder = null;
             ReportFilePath = null;
+            ClearLiveFileEvents();
             ErrorMessage = "Deep verification task was not found.";
             NotifyStatusProjectionChanged();
             return;
@@ -439,8 +519,114 @@ public partial class JobDetailsViewModel : ObservableObject
         DeepVerificationTask = task;
         JobFolder = task.DeepVerificationResult?.OutputFolder;
         ReportFilePath = task.DeepVerificationResult?.MarkdownReportPath;
+        ApplyDeepVerificationActivity(task);
         NotifyStatusProjectionChanged();
     }
+
+    private void ApplyDeepVerificationActivity(WizardTaskDto task)
+    {
+        if (task.DeepVerificationResult?.Issues is { Count: > 0 } issues)
+        {
+            ClearLiveFileEvents();
+            foreach (var issue in issues)
+                UpsertDeepVerificationIssue(task, issue);
+            return;
+        }
+
+        foreach (var activity in task.Activity ?? [])
+        {
+            var ev = new ActionEventDto(
+                activity.Index,
+                $"deep-verify-{activity.Index:D8}",
+                activity.Timestamp,
+                ActionState.Approved,
+                DeepVerificationActivityState(activity.State),
+                activity.Message,
+                activity.RelativePath);
+            UpsertLiveFileEvent(
+                RunId ?? task.TaskId,
+                ev,
+                displayStateOverride: DeepVerificationActivityDisplayState(activity.State),
+                moveUpdatedRowToTail: false);
+        }
+    }
+
+    private void UpsertDeepVerificationIssue(WizardTaskDto task, DeepVerificationIssueDto issue)
+    {
+        var timestamp = task.CompletedAt ?? task.StartedAt ?? task.CreatedAt;
+        var ev = new ActionEventDto(
+            issue.Index,
+            $"deep-verify-issue-{issue.Index:D8}",
+            timestamp,
+            ActionState.DestinationVerifying,
+            ActionState.DestinationVerificationFailed,
+            DeepVerificationIssueMessage(issue),
+            issue.RelativePath);
+        UpsertLiveFileEvent(
+            RunId ?? task.TaskId,
+            ev,
+            scope: DeepVerificationIssueScope(issue),
+            displayStateOverride: DeepVerificationIssueDisplayState(issue.Status),
+            moveUpdatedRowToTail: false);
+    }
+
+    private static string? DeepVerificationIssueScope(DeepVerificationIssueDto issue) =>
+        !string.IsNullOrWhiteSpace(issue.DisplayName)
+            ? issue.DisplayName
+            : !string.IsNullOrWhiteSpace(issue.PairId)
+                ? issue.PairId
+                : null;
+
+    private static string DeepVerificationIssueMessage(DeepVerificationIssueDto issue)
+    {
+        var sizeText = issue is { LeftSizeBytes: { } left, RightSizeBytes: { } right } &&
+            left != right
+                ? $" Left size: {FormatBytes(left)}; right size: {FormatBytes(right)}."
+                : "";
+        return string.IsNullOrWhiteSpace(issue.Message)
+            ? DeepVerificationIssueFallbackMessage(issue.Status) + sizeText
+            : issue.Message + sizeText;
+    }
+
+    private static string DeepVerificationIssueFallbackMessage(string status) =>
+        status switch
+        {
+            "Mismatched" => "File content or size differs.",
+            "OnlyInLeft" => "File exists only on the left side.",
+            "OnlyInRight" => "File exists only on the right side.",
+            "Unstable" => "At least one side changed while it was being checked.",
+            "Error" => "Unable to read or hash file.",
+            _ => "Deep verification issue."
+        };
+
+    private static string DeepVerificationIssueDisplayState(string status) =>
+        status switch
+        {
+            "Mismatched" => "Mismatch",
+            "OnlyInLeft" => "Only in left",
+            "OnlyInRight" => "Only in right",
+            "Unstable" => "Unstable",
+            "Error" => "Error",
+            _ => status
+        };
+
+    private static ActionState DeepVerificationActivityState(string state) =>
+        state switch
+        {
+            "Hashing" => ActionState.DestinationVerifying,
+            "Checked" => ActionState.Finalized,
+            "Failed" => ActionState.Failed,
+            _ => ActionState.DestinationVerifying
+        };
+
+    private static string? DeepVerificationActivityDisplayState(string state) =>
+        state switch
+        {
+            "Hashing" => "Hashing",
+            "Checked" => "OK",
+            "Failed" => "Failed",
+            _ => null
+        };
 
     [RelayCommand(CanExecute = nameof(CanRunAgain))]
     public void RunAgain()
@@ -451,19 +637,40 @@ public partial class JobDetailsViewModel : ObservableObject
         RunAgainRequested?.Invoke(this, RunId);
     }
 
-    [RelayCommand(CanExecute = nameof(HasJobFolder))]
-    public void OpenJobFolder()
+    [RelayCommand(CanExecute = nameof(CanReviewPlan))]
+    public void ReviewPlan()
     {
+        if (string.IsNullOrWhiteSpace(RunId))
+            return;
+
+        ReviewPlanRequested?.Invoke(this, RunId);
+    }
+
+    [RelayCommand(CanExecute = nameof(HasJobFolder))]
+    public async Task OpenJobFolderAsync(CancellationToken ct = default)
+    {
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
         if (_fileOpener is null || string.IsNullOrWhiteSpace(JobFolder)) return;
         _fileOpener.RevealInFolder(JobFolder);
     }
 
     [RelayCommand(CanExecute = nameof(HasReportFile))]
-    public void OpenReportFile()
+    public async Task OpenReportFileAsync(CancellationToken ct = default)
     {
+        if (!await PrepareUserActionAsync(ct))
+            return;
+
         if (_fileOpener is null) return;
         var report = ResolveReportFilePath();
         if (string.IsNullOrWhiteSpace(report)) return;
+        if (IsGroup)
+        {
+            _fileOpener.RevealInFolder(report);
+            return;
+        }
+
         _fileOpener.OpenFile(report);
     }
 
@@ -493,16 +700,53 @@ public partial class JobDetailsViewModel : ObservableObject
 
     partial void OnRunIdChanged(string? value)
     {
-        RefreshCommand.NotifyCanExecuteChanged();
+        RefreshUserActionCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
+        ReviewPlanCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasRunId));
         OnPropertyChanged(nameof(CanRunAgain));
+        OnPropertyChanged(nameof(CanReviewPlan));
         OnPropertyChanged(nameof(RunIdText));
     }
 
+    private async Task<bool> PrepareUserActionAsync(CancellationToken ct) =>
+        BeforeUserActionAsync is null || await BeforeUserActionAsync(ct);
+
     partial void OnStatusChanged(JobStatusDto? value)
     {
+        TrackTerminalNotification(value);
         NotifyStatusProjectionChanged();
+    }
+
+    private void TrackTerminalNotification(JobStatusDto? value)
+    {
+        if (IsDeepVerification || value is null)
+            return;
+
+        if (!JobStatuses.IsTerminal(value.Status))
+        {
+            _observedLiveRunInCurrentLoad = true;
+            return;
+        }
+
+        if (!_observedLiveRunInCurrentLoad)
+            return;
+
+        var runId = string.IsNullOrWhiteSpace(RunId) ? value.RunId : RunId;
+        if (string.IsNullOrWhiteSpace(runId) ||
+            string.Equals(_notifiedTerminalRunId, runId, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _notifiedTerminalRunId = runId;
+        LiveRunTerminalStatusReached?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void ResetTerminalNotificationTracking()
+    {
+        _observedLiveRunInCurrentLoad = false;
+        _notifiedTerminalRunId = null;
     }
 
     partial void OnIsGroupChanged(bool value)
@@ -511,7 +755,11 @@ public partial class JobDetailsViewModel : ObservableObject
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
+        ReviewPlanCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRunAgain));
+        OnPropertyChanged(nameof(CanReviewPlan));
+        OnPropertyChanged(nameof(OpenJobFolderButtonText));
+        OnPropertyChanged(nameof(OpenReportButtonText));
     }
 
     partial void OnIsDeepVerificationChanged(bool value)
@@ -520,7 +768,9 @@ public partial class JobDetailsViewModel : ObservableObject
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
+        ReviewPlanCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(CanRunAgain));
+        OnPropertyChanged(nameof(CanReviewPlan));
         NotifyStatusProjectionChanged();
     }
 
@@ -550,7 +800,8 @@ public partial class JobDetailsViewModel : ObservableObject
             IsCancelRequested: false,
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
-            ExecutionProgress: group.ExecutionProgress);
+            ExecutionProgress: group.ExecutionProgress,
+            Finalizing: 0);
 
     private async Task<IReadOnlyList<JobStatusDto>> RefreshGroupChildrenAsync(
         JobGroupSummaryDto group,
@@ -558,19 +809,22 @@ public partial class JobDetailsViewModel : ObservableObject
     {
         var statuses = new List<JobStatusDto>(group.Children.Count);
         var hasNewEvents = false;
+        var requests = group.Children
+            .Select(child => (Child: child, Since: _groupLastEventIndexes.GetValueOrDefault(child.RunId)))
+            .ToArray();
+        using var throttle = new SemaphoreSlim(initialCount: 4);
+        var childRefreshTasks = requests.Select(RefreshChildAsync).ToArray();
+        var childRefreshes = await Task.WhenAll(childRefreshTasks);
 
-        foreach (var child in group.Children)
+        foreach (var refresh in childRefreshes)
         {
-            var status = await _client.GetJobAsync(child.RunId, ct);
-            if (status is null)
+            if (refresh.Status is null)
                 continue;
 
-            statuses.Add(status);
+            statuses.Add(refresh.Status);
 
-            var since = _groupLastEventIndexes.GetValueOrDefault(child.RunId);
-            var newEvents = await _client.GetEventsAsync(child.RunId, since, ct);
-            _groupLastEventIndexes[child.RunId] = since + newEvents.Count;
-            foreach (var ev in newEvents)
+            _groupLastEventIndexes[refresh.Child.RunId] = refresh.Since + refresh.NewEvents.Count;
+            foreach (var ev in refresh.NewEvents)
             {
                 var rowEvent = new ActionEventDto(
                     Events.Count,
@@ -578,10 +832,10 @@ public partial class JobDetailsViewModel : ObservableObject
                     ev.Timestamp,
                     ev.FromState,
                     ev.ToState,
-                    PrefixGroupEventMessage(child, ev.Message),
+                    PrefixGroupEventMessage(refresh.Child, ev.Message),
                     RelativePath: ev.RelativePath);
                 Events.Add(rowEvent);
-                UpsertLiveFileEvent(child.RunId, rowEvent, DisplayGroupEventLabel(child));
+                UpsertLiveFileEvent(refresh.Child.RunId, rowEvent, DisplayGroupEventLabel(refresh.Child));
                 hasNewEvents = true;
             }
         }
@@ -590,6 +844,25 @@ public partial class JobDetailsViewModel : ObservableObject
             NotifyStatusProjectionChanged();
 
         return statuses;
+
+        async Task<(JobGroupChildDto Child, JobStatusDto? Status, int Since, IReadOnlyList<ActionEventDto> NewEvents)> RefreshChildAsync(
+            (JobGroupChildDto Child, int Since) request)
+        {
+            await throttle.WaitAsync(ct);
+            try
+            {
+                var status = await _client.GetJobAsync(request.Child.RunId, ct);
+                if (status is null)
+                    return (request.Child, null, request.Since, []);
+
+                var newEvents = await _client.GetEventsAsync(request.Child.RunId, request.Since, ct);
+                return (request.Child, status, request.Since, newEvents);
+            }
+            finally
+            {
+                throttle.Release();
+            }
+        }
     }
 
     private static JobStatusDto ToStatus(
@@ -598,6 +871,9 @@ public partial class JobDetailsViewModel : ObservableObject
     {
         if (childStatuses.Count == 0)
             return ToStatus(group);
+
+        var executionProgress = JobExecutionProgressAggregator.Aggregate(
+            childStatuses.Select(s => s.ExecutionProgress)) ?? group.ExecutionProgress;
 
         return new JobStatusDto(
             RunId: group.GroupId,
@@ -620,7 +896,9 @@ public partial class JobDetailsViewModel : ObservableObject
             IsCancelRequested: childStatuses.Any(s => s.IsCancelRequested),
             DisplayName: group.DisplayName,
             JobDefinitionName: group.JobDefinitionName,
-            ExecutionProgress: group.ExecutionProgress);
+            ExecutionProgress: executionProgress,
+            DestinationFreeSpace: CombineDestinationFreeSpace(childStatuses),
+            Finalizing: childStatuses.Sum(s => s.Finalizing));
     }
 
     private static string PrefixGroupEventMessage(JobGroupChildDto child, string? message)
@@ -645,20 +923,25 @@ public partial class JobDetailsViewModel : ObservableObject
         LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void UpsertLiveFileEvent(string runId, ActionEventDto ev, string? scope = null)
+    private void UpsertLiveFileEvent(
+        string runId,
+        ActionEventDto ev,
+        string? scope = null,
+        string? displayStateOverride = null,
+        bool moveUpdatedRowToTail = true)
     {
         var key = BuildLiveFileEventKey(runId, ev);
         if (!_liveFileEventsByKey.TryGetValue(key, out var row))
         {
-            row = new RunActionEventRowViewModel(runId, scope, ev);
+            row = new RunActionEventRowViewModel(runId, scope, ev, displayStateOverride);
             _liveFileEventsByKey[key] = row;
             LiveFileEvents.Add(row);
         }
         else
         {
-            row.Update(scope, ev);
+            row.Update(scope, ev, displayStateOverride);
             var currentIndex = LiveFileEvents.IndexOf(row);
-            if (currentIndex >= 0 && currentIndex < LiveFileEvents.Count - 1)
+            if (moveUpdatedRowToTail && currentIndex >= 0 && currentIndex < LiveFileEvents.Count - 1)
                 LiveFileEvents.Move(currentIndex, LiveFileEvents.Count - 1);
         }
 
@@ -677,6 +960,7 @@ public partial class JobDetailsViewModel : ObservableObject
 
     private void NotifyStatusProjectionChanged()
     {
+        NotifyRunControlStateChanged();
         OnPropertyChanged(nameof(IsRunning));
         OnPropertyChanged(nameof(HasProgress));
         OnPropertyChanged(nameof(HasTransferProgress));
@@ -686,14 +970,61 @@ public partial class JobDetailsViewModel : ObservableObject
         OnPropertyChanged(nameof(ActiveActions));
         OnPropertyChanged(nameof(PendingActions));
         OnPropertyChanged(nameof(ProgressPercent));
+        OnPropertyChanged(nameof(IsProgressIndeterminate));
         OnPropertyChanged(nameof(StatusText));
         OnPropertyChanged(nameof(DisplayNameText));
         OnPropertyChanged(nameof(RunIdText));
         OnPropertyChanged(nameof(LastUpdatedText));
+        OnPropertyChanged(nameof(HasLastUpdatedText));
         OnPropertyChanged(nameof(ProgressText));
         OnPropertyChanged(nameof(PipelineText));
         OnPropertyChanged(nameof(TransferProgressText));
         OnPropertyChanged(nameof(LatestActivityText));
+        OnPropertyChanged(nameof(HasLatestActivity));
+        OnPropertyChanged(nameof(TerminalStatusText));
+        OnPropertyChanged(nameof(HasTerminalStatus));
+        OnPropertyChanged(nameof(IsTerminalFailure));
+        OnPropertyChanged(nameof(IsTerminalSuccess));
+    }
+
+    private void NotifyRunControlStateChanged()
+    {
+        OnPropertyChanged(nameof(CanPause));
+        OnPropertyChanged(nameof(CanResume));
+        OnPropertyChanged(nameof(CanCancel));
+        PauseCommand.NotifyCanExecuteChanged();
+        ResumeCommand.NotifyCanExecuteChanged();
+        CancelCommand.NotifyCanExecuteChanged();
+    }
+
+    private void ApplyGroupArtifactPaths(JobGroupSummaryDto group)
+    {
+        var childFolders = group.Children
+            .Select(c => c.JobFolder)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .ToArray();
+        var commonParent = CommonParentDirectory(childFolders);
+
+        JobFolder = commonParent ?? group.GroupFolder;
+        ReportFilePath = Status is { } status && JobStatuses.IsTerminal(status.Status)
+            ? commonParent
+            : null;
+    }
+
+    private static string? CommonParentDirectory(IReadOnlyList<string> paths)
+    {
+        if (paths.Count == 0)
+            return null;
+
+        var parents = paths
+            .Select(Path.GetDirectoryName)
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        return parents.Length == 1 ? parents[0] : paths[0];
     }
 
     private static string FormatCount(long count, string singular, string plural) =>
@@ -716,102 +1047,6 @@ public partial class JobDetailsViewModel : ObservableObject
         return unit == 0
             ? $"{bytes:N0} {units[unit]}"
             : $"{value:N1} {units[unit]}";
-    }
-
-    private static string FormatRate(double? megabytesPerSecond) =>
-        megabytesPerSecond is { } value && value > 0
-            ? $"{value:N1} MB/s"
-            : "estimating";
-
-    private static string FormatTransferProgress(JobExecutionProgressDto progress, bool isPaused)
-    {
-        var verifyText = progress.TotalVerifyBytes > 0
-            ? $"  Verify: {FormatBytes(progress.VerifiedBytes)} of {FormatBytes(progress.TotalVerifyBytes)} checked ({FormatBytes(progress.RemainingVerifyBytes)} remaining)"
-            : "";
-        var verifyRate = progress.TotalVerifyBytes > 0
-            ? $", verify now {FormatRate(progress.CurrentVerifyMegabytesPerSecond)}, verify last minute {FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)}"
-            : "";
-        return $"Transfer: {FormatBytes(progress.CopiedBytes)} of {FormatBytes(progress.TotalCopyBytes)} copied ({FormatBytes(progress.RemainingCopyBytes)} remaining){verifyText}  Speed: copy now {FormatCurrentRate(progress)}, {FormatAverageRate(progress)}{verifyRate}  Run ETA: {FormatEta(progress, isPaused)}";
-    }
-
-    private static string FormatCurrentRate(JobExecutionProgressDto progress)
-    {
-        var rate = FormatRate(progress.CurrentMegabytesPerSecond);
-        if (progress.CurrentMegabytesPerSecond is > 0)
-        {
-            return progress.IsProgressStale && progress.RemainingCopyBytes > 0
-                ? $"{rate} (some progress stale)"
-                : rate;
-        }
-
-        return progress.IsProgressStale && progress.RemainingCopyBytes > 0
-            ? "idle"
-            : rate;
-    }
-
-    private static string FormatAverageRate(JobExecutionProgressDto progress)
-    {
-        var rate = FormatRate(progress.OneMinuteAverageMegabytesPerSecond);
-        return $"Last minute average {rate}";
-    }
-
-    private static string FormatEta(JobExecutionProgressDto progress, bool isPaused) =>
-        progress.IsProgressStale && progress.RemainingCopyBytes > 0 && !isPaused
-            ? "unknown"
-            : FormatEta(
-                progress.CautiousEtaSeconds,
-                progress.CautiousEtaLowerBoundSeconds,
-                progress.CautiousEtaUpperBoundSeconds,
-                progress.EtaConfidence,
-                isPaused);
-
-    private static string FormatEta(
-        double? seconds,
-        double? lowerSeconds,
-        double? upperSeconds,
-        EstimateConfidence confidence,
-        bool isPaused = false)
-    {
-        if (seconds is null)
-            return isPaused ? "estimating (paused)" : "estimating";
-        var value = seconds.Value;
-        if (value <= 0)
-            return isPaused ? "complete (paused)" : "complete";
-
-        var text = ShouldShowEtaRange(lowerSeconds, upperSeconds, confidence)
-            ? $"about {FormatEtaDuration(lowerSeconds!.Value)}-{FormatEtaDuration(upperSeconds!.Value)}"
-            : $"about {FormatEtaDuration(value)}";
-        text = confidence switch
-        {
-            EstimateConfidence.Low => $"{text} (low confidence)",
-            EstimateConfidence.Medium => $"{text} (medium confidence)",
-            _ => text
-        };
-        return isPaused ? $"{text} (paused)" : text;
-    }
-
-    private static bool ShouldShowEtaRange(
-        double? lowerSeconds,
-        double? upperSeconds,
-        EstimateConfidence confidence) =>
-        confidence != EstimateConfidence.High &&
-        lowerSeconds is { } low &&
-        upperSeconds is { } high &&
-        high > low;
-
-    private static string FormatEtaDuration(double seconds)
-    {
-        var value = Math.Max(0, seconds);
-        if (value < 60)
-            return $"{Math.Ceiling(value):N0} sec";
-        if (value < 3600)
-            return $"{Math.Ceiling(value / 60):N0} min";
-
-        var hours = Math.Floor(value / 3600);
-        var minutes = Math.Ceiling((value - hours * 3600) / 60);
-        return minutes <= 0
-            ? $"{hours:N0} h"
-            : $"{hours:N0} h {minutes:N0} min";
     }
 
     private static string DisplayEventSubject(ActionEventDto ev) =>
@@ -893,6 +1128,22 @@ public partial class JobDetailsViewModel : ObservableObject
             return "Destination file verified.";
         if (rawMessage.Equals("Reported; no action taken.", StringComparison.Ordinal))
             return "Recorded in the report; no file was changed.";
+        if (rawMessage.Equals("Reconciled source endpoint staging progress.", StringComparison.Ordinal))
+            return "Recovered source endpoint progress; copying is still in progress.";
+        if (rawMessage.Equals("Reconciled from endpoint-work source item state.", StringComparison.Ordinal))
+            return "Recovered source endpoint state; waiting for destination verification.";
+        if (rawMessage.Equals("Reconciled destination endpoint progress after source staging.", StringComparison.Ordinal))
+            return "Recovered destination endpoint progress; waiting for verification or finalization.";
+        if (rawMessage.Equals("Reconciled destination endpoint verification progress.", StringComparison.Ordinal))
+            return "Recovered destination verification progress.";
+        if (rawMessage.Equals("Reconciled destination endpoint finalization progress.", StringComparison.Ordinal))
+            return "Recovered destination finalization progress.";
+        if (rawMessage.Equals("Reconciled from endpoint-work destination item result.", StringComparison.Ordinal))
+            return "Recovered completed destination result.";
+        if (rawMessage.Equals("Reconciled destination endpoint verification failure.", StringComparison.Ordinal))
+            return "Recovered destination verification failure evidence.";
+        if (rawMessage.Equals("Reconciled endpoint-work item failure.", StringComparison.Ordinal))
+            return "Recovered endpoint failure evidence.";
 
         return rawMessage;
     }
@@ -922,6 +1173,56 @@ public partial class JobDetailsViewModel : ObservableObject
 
     private static bool HasFailureCounts(JobStatusDto status) =>
         status is { Failed: > 0 } or { VerificationFailed: > 0 };
+
+    private static bool IsFailedOutcome(JobStatusDto status) =>
+        status.Status == JobStatus.Failed || HasFailureCounts(status);
+
+    private static string FormatFailedTerminalStatus(JobStatusDto status)
+    {
+        var details = new List<string>();
+        if (status.Failed > 0)
+            details.Add(FormatCount(status.Failed, "failed action", "failed actions"));
+        if (status.VerificationFailed > 0)
+            details.Add(FormatCount(status.VerificationFailed, "verification failure", "verification failures"));
+
+        return details.Count == 0
+            ? "Run failed."
+            : $"Run failed: {string.Join(", ", details)}.";
+    }
+
+    private static string FormatSuccessfulTerminalStatus(JobStatusDto status)
+    {
+        var destinationText = FormatDestinationFreeSpace(status.DestinationFreeSpace);
+        return string.IsNullOrWhiteSpace(destinationText)
+            ? "Run succeeded."
+            : $"Run succeeded. Destination free space: {destinationText}.";
+    }
+
+    private static string FormatDestinationFreeSpace(IReadOnlyList<DestinationVolumeFreeSpaceDto>? freeSpace)
+    {
+        if (freeSpace is null || freeSpace.Count == 0)
+            return "";
+
+        var parts = freeSpace
+            .Where(v => !string.IsNullOrWhiteSpace(v.Volume))
+            .OrderBy(v => v.Volume, StringComparer.OrdinalIgnoreCase)
+            .Select(v => v.AvailableFreeBytes is { } bytes
+                ? $"{v.Volume} {FormatBytes(bytes)}"
+                : $"{v.Volume} unavailable")
+            .ToArray();
+
+        return string.Join("; ", parts);
+    }
+
+    private static IReadOnlyList<DestinationVolumeFreeSpaceDto> CombineDestinationFreeSpace(
+        IReadOnlyList<JobStatusDto> childStatuses) =>
+        childStatuses
+            .SelectMany(s => s.DestinationFreeSpace ?? [])
+            .Where(v => !string.IsNullOrWhiteSpace(v.Volume))
+            .GroupBy(v => v.Volume, StringComparer.OrdinalIgnoreCase)
+            .Select(g => g.FirstOrDefault(v => v.AvailableFreeBytes is not null) ?? g.First())
+            .OrderBy(v => v.Volume, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 }
 
 public partial class RunActionEventRowViewModel : ObservableObject
@@ -953,7 +1254,14 @@ public partial class RunActionEventRowViewModel : ObservableObject
     [ObservableProperty]
     private string? _scope;
 
-    public RunActionEventRowViewModel(string runId, string? scope, ActionEventDto ev)
+    [ObservableProperty]
+    private string? _displayStateOverride;
+
+    public RunActionEventRowViewModel(
+        string runId,
+        string? scope,
+        ActionEventDto ev,
+        string? displayStateOverride = null)
     {
         _runId = runId;
         _actionId = ev.ActionId;
@@ -964,6 +1272,7 @@ public partial class RunActionEventRowViewModel : ObservableObject
         _relativePath = ev.RelativePath;
         _scope = scope;
         _index = ev.Index;
+        _displayStateOverride = displayStateOverride;
     }
 
     public string DisplayPath
@@ -982,11 +1291,11 @@ public partial class RunActionEventRowViewModel : ObservableObject
         }
     }
 
-    public string DisplayState => JobDetailsViewModel.DisplayState(ToState);
+    public string DisplayState => DisplayStateOverride ?? JobDetailsViewModel.DisplayState(ToState);
 
     public string DisplayMessage => JobDetailsViewModel.DisplayMessage(ToState, Message);
 
-    public void Update(string? scope, ActionEventDto ev)
+    public void Update(string? scope, ActionEventDto ev, string? displayStateOverride = null)
     {
         Index = ev.Index;
         ActionId = ev.ActionId;
@@ -996,6 +1305,7 @@ public partial class RunActionEventRowViewModel : ObservableObject
         Message = ev.Message;
         RelativePath = ev.RelativePath;
         Scope = scope;
+        DisplayStateOverride = displayStateOverride;
         OnPropertyChanged(nameof(DisplayPath));
         OnPropertyChanged(nameof(DisplayState));
         OnPropertyChanged(nameof(DisplayMessage));
@@ -1004,6 +1314,7 @@ public partial class RunActionEventRowViewModel : ObservableObject
     partial void OnActionIdChanged(string value) => OnPropertyChanged(nameof(DisplayPath));
     partial void OnRelativePathChanged(string? value) => OnPropertyChanged(nameof(DisplayPath));
     partial void OnScopeChanged(string? value) => OnPropertyChanged(nameof(DisplayPath));
+    partial void OnDisplayStateOverrideChanged(string? value) => OnPropertyChanged(nameof(DisplayState));
     partial void OnToStateChanged(ActionState value)
     {
         OnPropertyChanged(nameof(DisplayState));

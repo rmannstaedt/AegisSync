@@ -8,8 +8,7 @@ internal sealed class TempDirectory : IDisposable
     {
         Root = System.IO.Path.Combine(
             System.IO.Path.GetTempPath(),
-            "AegisSyncServiceTests",
-            System.IO.Path.GetRandomFileName());
+            "AegisSyncServiceTests-" + System.IO.Path.GetRandomFileName());
         Directory.CreateDirectory(Root);
     }
 

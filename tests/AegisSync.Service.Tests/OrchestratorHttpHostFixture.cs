@@ -1,0 +1,317 @@
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using AegisSync.Service.Http;
+using AegisSync.Service.Configuration;
+using AegisSync.Service.Roles;
+
+namespace AegisSync.Service.Tests;
+
+// Spins up an in-process orchestrator HTTP host on a random loopback port. The composition mirrors
+// what Program.cs does for the orchestrator role, just bound to ephemeral disk paths and a free port
+// so multiple tests can run in parallel. Disposes everything on Dispose.
+internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
+{
+    private readonly WebApplication _app;
+    private readonly TempDirectory _tmp;
+    private readonly CancellationTokenSource _endpointStop;
+    private readonly Task[] _endpointRunners;
+
+    public string BaseAddress { get; }
+    public string SubmitFolder { get; }
+    public string JobsRoot { get; }
+    public string ServiceConfigPath { get; }
+    public IReadOnlyDictionary<string, string> EndpointJobRoots { get; }
+    public string ProfilesFolder { get; }
+    public string ScratchFolder { get; }
+    public string DeepVerificationRoot { get; }
+    public InMemoryJobPauseController PauseController { get; }
+    public FileSystemJobStore JobStore { get; }
+    public IWizardTaskStore WizardTaskStore { get; }
+    public OrchestratorRecoveryStatus RecoveryStatus { get; }
+
+    private OrchestratorHttpHostFixture(
+        WebApplication app,
+        TempDirectory tmp,
+        string baseAddress,
+        string submitFolder,
+        string jobsRoot,
+        string serviceConfigPath,
+        IReadOnlyDictionary<string, string> endpointJobRoots,
+        string profilesFolder,
+        string scratchFolder,
+        string deepVerificationRoot,
+        InMemoryJobPauseController pauseController,
+        FileSystemJobStore jobStore,
+        IWizardTaskStore wizardTaskStore,
+        OrchestratorRecoveryStatus recoveryStatus,
+        CancellationTokenSource endpointStop,
+        Task[] endpointRunners)
+    {
+        _app = app;
+        _tmp = tmp;
+        _endpointStop = endpointStop;
+        _endpointRunners = endpointRunners;
+        BaseAddress = baseAddress;
+        SubmitFolder = submitFolder;
+        JobsRoot = jobsRoot;
+        ServiceConfigPath = serviceConfigPath;
+        EndpointJobRoots = endpointJobRoots;
+        ProfilesFolder = profilesFolder;
+        ScratchFolder = scratchFolder;
+        DeepVerificationRoot = deepVerificationRoot;
+        PauseController = pauseController;
+        JobStore = jobStore;
+        WizardTaskStore = wizardTaskStore;
+        RecoveryStatus = recoveryStatus;
+    }
+
+    public static async Task<OrchestratorHttpHostFixture> StartAsync(
+        bool startEndpointRunners = false,
+        IClock? orchestrationClock = null,
+        Task? endpointStartGate = null)
+    {
+        var tmp = new TempDirectory();
+        var submitFolder = Path.Combine(tmp.Root, "submit");
+        var jobsRoot = Path.Combine(tmp.Root, "jobs");
+        var endpointJobs = Path.Combine(tmp.Root, "endpoint-jobs");
+        var firebirdEndpointJobs = Path.Combine(tmp.Root, "firebird-endpoint-jobs");
+        var profilesFolder = Path.Combine(tmp.Root, "profiles");
+        var scratchFolder = Path.Combine(tmp.Root, "scratch");
+        var deepVerificationRoot = Path.Combine(tmp.Root, "deep-verification");
+        var stagingRoot = Path.Combine(tmp.Root, "staging");
+        Directory.CreateDirectory(submitFolder);
+        Directory.CreateDirectory(jobsRoot);
+        Directory.CreateDirectory(endpointJobs);
+        Directory.CreateDirectory(firebirdEndpointJobs);
+        Directory.CreateDirectory(profilesFolder);
+        Directory.CreateDirectory(scratchFolder);
+        Directory.CreateDirectory(deepVerificationRoot);
+
+        var clock = new SystemClock();
+        var jobStore = new FileSystemJobStore(jobsRoot, clock);
+        var jobGroupStore = new FileSystemJobGroupStore(jobsRoot, clock);
+        var pauseController = new InMemoryJobPauseController();
+        var recoveryStatus = new OrchestratorRecoveryStatus();
+        var fs = new SystemFileSystem();
+        var manifestWriter = new JsonlManifestWriter();
+        var endpointWorkArtifactStore = new JsonEndpointWorkArtifactStore();
+        const string pairingKey = "fixture-shared-secret";
+        var endpointJobRoots = EndpointJobRootMap.FromDictionary(
+            new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["firebird"] = firebirdEndpointJobs,
+                ["aegis"] = endpointJobs
+            });
+        var options = new OrchestratorServiceOptions
+        {
+            SubmitFolder = submitFolder,
+            JobsRoot = jobsRoot,
+            ServiceConfigPath = Path.Combine(tmp.Root, "service.json"),
+            ServiceCommandLine = "AegisSync.Service --role orchestrator --pairing-key <redacted>",
+            OrchestratorHttpUrl = "http://127.0.0.1:0",
+            EndpointJobRoots = endpointJobRoots,
+            ProfilesFolder = profilesFolder,
+            ScratchFolder = scratchFolder,
+            OrchestratorId = "test-orchestrator",
+            EndpointId = "test-endpoint",
+            KeyId = "test-key",
+            DeferredCompletionPollInterval = TimeSpan.Zero
+        };
+        var runtimeConfigurationStore = new RuntimeConfigurationStore(
+            options.ServiceConfigPath,
+            new RuntimeConfigurationDto());
+        var wizardWorkspace = new WizardWorkspaceOptions(
+            jobsRoot,
+            scratchFolder,
+            endpointJobRoots,
+            profilesFolder,
+            deepVerificationRoot);
+
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.ConfigureKestrel(o =>
+        {
+            // Kestrel disallows ListenLocalhost(0); bind 127.0.0.1:0 explicitly for ephemeral ports.
+            o.Listen(System.Net.IPAddress.Loopback, 0);
+        });
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton<IClock>(clock);
+        builder.Services.AddSingleton<IJobStore>(jobStore);
+        builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
+        builder.Services.AddSingleton<IFileSystem>(fs);
+        builder.Services.AddSingleton<ISyncPlanReader>(new JsonSyncPlanReader());
+        builder.Services.AddSingleton<ISyncPlanWriter>(new JsonSyncPlanWriter());
+        builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
+        builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
+        builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
+        builder.Services.AddSingleton<IPerformanceHistoryStore>(new JsonPerformanceHistoryStore(profilesFolder, clock));
+        builder.Services.AddSingleton<IJobPauseController>(pauseController);
+        builder.Services.AddSingleton(recoveryStatus);
+        builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard(runtimeConfigurationStore));
+        builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
+        builder.Services.AddSingleton(new ScanService(
+            new FileSystemReader(),
+            new StreamingSha256HashCalculator(),
+            manifestWriter,
+            clock));
+        builder.Services.AddSingleton<IEndpointRunPreparationWorker>(new FileEndpointRunPreparationWorker(
+            endpointJobRoots,
+            endpointWorkArtifactStore,
+            new HmacEndpointWorkTrustService(
+                options.OrchestratorId,
+                "firebird",
+                options.KeyId,
+                pairingKey),
+            clock,
+            OrchestratorIdentity.Parse(options.OrchestratorId),
+            pickupTimeout: TimeSpan.FromSeconds(5),
+            pollInterval: TimeSpan.FromMilliseconds(10)));
+        var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
+        builder.Services.AddSingleton(destinationSpaceScheduler);
+        builder.Services.AddSingleton(runtimeConfigurationStore);
+        builder.Services.AddSingleton(new PreflightService(fs, destinationSpaceScheduler));
+        var mdWriter = new MarkdownReportWriter();
+        var jsonWriter = new JsonReportWriter();
+        builder.Services.AddSingleton<IDeepVerificationMarkdownReportWriter>(mdWriter);
+        builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
+        builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
+        builder.Services.AddSingleton(options);
+        var reconciliation = new OrchestratorJobReconciliationService(endpointWorkArtifactStore, clock);
+        builder.Services.AddSingleton(reconciliation);
+        builder.Services.AddSingleton(wizardWorkspace);
+        builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
+        builder.Services.AddSingleton<EndpointDeepVerificationService>();
+        builder.Services.AddSingleton<RunPreparationDirector>();
+        var wizardTaskStore = new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot);
+        var submitQueue = new FileSubmitQueue(submitFolder);
+        builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);
+        builder.Services.AddSingleton<ISubmitPlanReferenceReader>(submitQueue);
+        builder.Services.AddSingleton<WizardEngineService>();
+        builder.Services.AddSingleton<WizardTaskService>();
+        builder.Services.AddSingleton<SetupDataResetService>();
+        builder.Services.AddHostedService<WizardTaskHostedService>();
+        if (orchestrationClock is not null)
+        {
+            var endpointClient = new FileEndpointExecutionWorkClient(
+                endpointJobRoots,
+                endpointWorkArtifactStore,
+                new HmacEndpointWorkTrustService(options.OrchestratorId, "firebird", options.KeyId, pairingKey),
+                orchestrationClock,
+                OrchestratorIdentity.Parse(options.OrchestratorId));
+            var executor = new ResumableStagedExecutor(new EndpointCoordinatedStagedExecutor(
+                endpointClient,
+                orchestrationClock,
+                new EndpointCoordinatedStagedExecutorOptions
+                {
+                    PollInterval = TimeSpan.FromMilliseconds(10),
+                    DestinationStagingRoot = stagingRoot
+                },
+                pauseController), orchestrationClock);
+            var reportBuilder = new ReportBuilder(orchestrationClock);
+            builder.Services.AddSingleton(submitQueue);
+            builder.Services.AddSingleton(new OrchestratorPlanSubmissionService(
+                jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter, destinationSpaceScheduler));
+            builder.Services.AddSingleton(new OrchestratorJobRecoveryService(
+                jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter));
+            builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
+            builder.Services.AddHostedService<OrchestratorHostedService>();
+        }
+
+        var app = builder.Build();
+        OrchestratorHttpEndpoints.MapAll(app);
+        OrchestratorEngineEndpoints.MapAll(app);
+        OrchestratorSetupEndpoints.MapAll(app);
+        OrchestratorConfigurationEndpoints.MapAll(app);
+        await app.StartAsync();
+        var endpointStop = new CancellationTokenSource();
+        var endpointRunners = startEndpointRunners
+            ? new[]
+            {
+                StartEndpointRunner(
+                    firebirdEndpointJobs,
+                    "firebird",
+                    options.OrchestratorId,
+                    options.KeyId,
+                    pairingKey,
+                    endpointWorkArtifactStore,
+                    stagingRoot,
+                    endpointStartGate,
+                    endpointStop.Token),
+                StartEndpointRunner(
+                    endpointJobs,
+                    "aegis",
+                    options.OrchestratorId,
+                    options.KeyId,
+                    pairingKey,
+                    endpointWorkArtifactStore,
+                    stagingRoot,
+                    endpointStartGate,
+                    endpointStop.Token)
+            }
+            : [];
+
+        // Resolve the bound port.
+        var server = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>();
+        var addressesFeature = server.Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>();
+        var address = addressesFeature!.Addresses.First();
+
+        return new OrchestratorHttpHostFixture(
+            app, tmp, address, submitFolder, jobsRoot, options.ServiceConfigPath,
+            endpointJobRoots.RootsByEndpointId,
+            profilesFolder, scratchFolder, deepVerificationRoot, pauseController, jobStore, wizardTaskStore,
+            recoveryStatus,
+            endpointStop, endpointRunners);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        await _endpointStop.CancelAsync();
+        await Task.WhenAll(_endpointRunners);
+        _endpointStop.Dispose();
+        await _app.StopAsync();
+        await _app.DisposeAsync();
+        _tmp.Dispose();
+    }
+
+    private static async Task StartEndpointRunner(
+        string endpointJobsFolder,
+        string endpointId,
+        string orchestratorId,
+        string keyId,
+        string pairingKey,
+        JsonEndpointWorkArtifactStore endpointWorkArtifactStore,
+        string stagingRoot,
+        Task? startGate,
+        CancellationToken cancellationToken)
+    {
+        if (startGate is not null)
+        {
+            try { await startGate.WaitAsync(cancellationToken); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
+        }
+
+        var clock = new SystemClock();
+        var hash = new StreamingSha256HashCalculator();
+        var endpointWork = new EndpointWorkService(
+            new SystemFileSystem(),
+            hash,
+            new ScanService(
+                new FileSystemReader(),
+                hash,
+                new JsonlManifestWriter(),
+                clock),
+            endpointWorkArtifactStore,
+            new HmacEndpointWorkTrustService(orchestratorId, endpointId, keyId, pairingKey),
+            clock,
+            new EndpointWorkServiceOptions { DestinationStagingRoot = stagingRoot });
+        var runner = new EndpointWorkRunner(endpointWork, TimeSpan.FromMilliseconds(10));
+        await Task.Run(
+            () => runner.RunAsync(
+                endpointJobsFolder,
+                EndpointIdentity.Parse(endpointId),
+                UnrestrictedEndpointPathPolicy.Instance,
+                cancellationToken),
+            cancellationToken);
+    }
+}

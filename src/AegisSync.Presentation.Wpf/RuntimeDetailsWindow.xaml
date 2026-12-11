@@ -48,7 +48,7 @@
                 <TextBlock FontSize="20" FontWeight="SemiBold" Text="Runtime details" />
                 <TextBlock Margin="0,4,0,0"
                            Foreground="#57606A"
-                           Text="Copy-friendly local UI, master, and endpoint runtime paths."
+                           Text="Copy-friendly local UI, orchestrator, and endpoint runtime paths."
                            TextWrapping="Wrap" />
             </StackPanel>
         </DockPanel>
@@ -69,13 +69,14 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
+                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Master URL" />
+                        <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Orchestrator URL" />
                         <TextBox Grid.Row="0" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.UiMasterUrl"
+                                 AutomationProperties.AutomationId="RuntimeDetails.UiOrchestratorUrl"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeUiMasterUrl}" />
+                                 Text="{Binding RuntimeUiOrchestratorUrl}" />
 
                         <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Layout file" />
                         <TextBox Grid.Row="1" Grid.Column="1"
@@ -83,15 +84,27 @@
                                  Style="{StaticResource RuntimeTextBoxStyle}"
                                  Text="{Binding RuntimeUiLayoutPath}" />
 
-                        <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Launch command" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Runtime log" />
                         <TextBox Grid.Row="2" Grid.Column="1"
+                                 AutomationProperties.AutomationId="RuntimeDetails.UiRuntimeLogPath"
+                                 Style="{StaticResource RuntimeTextBoxStyle}"
+                                 Text="{Binding RuntimeUiRuntimeLogPath}" />
+
+                        <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Launch command" />
+                        <TextBox Grid.Row="3" Grid.Column="1"
                                  AutomationProperties.AutomationId="RuntimeDetails.UiCommandLine"
                                  Style="{StaticResource RuntimeMultilineTextBoxStyle}"
                                  Text="{Binding RuntimeUiCommandLine}" />
+
+                        <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Crash log" />
+                        <TextBox Grid.Row="4" Grid.Column="1"
+                                 AutomationProperties.AutomationId="RuntimeDetails.UiCrashLogPath"
+                                 Style="{StaticResource RuntimeTextBoxStyle}"
+                                 Text="{Binding RuntimeUiCrashLogPath}" />
                     </Grid>
                 </GroupBox>
 
-                <GroupBox Header="Master service" Padding="12" Margin="0,0,0,10">
+                <GroupBox Header="Orchestrator service" Padding="12" Margin="0,0,0,10">
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="160" />
@@ -118,21 +131,21 @@
 
                         <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="HTTP URL" />
                         <TextBox Grid.Row="1" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.MasterHttpUrl"
+                                 AutomationProperties.AutomationId="RuntimeDetails.OrchestratorHttpUrl"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeMasterHttpUrl}" />
+                                 Text="{Binding RuntimeOrchestratorHttpUrl}" />
 
                         <TextBlock Grid.Row="2" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Config file" />
                         <TextBox Grid.Row="2" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.MasterConfigPath"
+                                 AutomationProperties.AutomationId="RuntimeDetails.OrchestratorConfigPath"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeMasterConfigPath}" />
+                                 Text="{Binding RuntimeOrchestratorConfigPath}" />
 
                         <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Launch command" />
                         <TextBox Grid.Row="3" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.MasterCommandLine"
+                                 AutomationProperties.AutomationId="RuntimeDetails.OrchestratorCommandLine"
                                  Style="{StaticResource RuntimeMultilineTextBoxStyle}"
-                                 Text="{Binding RuntimeMasterCommandLine}" />
+                                 Text="{Binding RuntimeOrchestratorCommandLine}" />
 
                         <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Submit queue" />
                         <TextBox Grid.Row="4" Grid.Column="1"
@@ -163,6 +176,12 @@
                                  AutomationProperties.AutomationId="RuntimeDetails.DeepVerificationRoot"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
                                  Text="{Binding RuntimeDeepVerificationRoot}" />
+
+                        <TextBlock Grid.Row="9" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Execution mode" />
+                        <TextBox Grid.Row="9" Grid.Column="1"
+                                 AutomationProperties.AutomationId="RuntimeDetails.ExecutionMode"
+                                 Style="{StaticResource RuntimeTextBoxStyle}"
+                                 Text="{Binding RuntimeExecutionMode}" />
                     </Grid>
                 </GroupBox>
 
@@ -179,18 +198,13 @@
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
                             <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
-                            <RowDefinition Height="Auto" />
                         </Grid.RowDefinitions>
 
-                        <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Master id" />
+                        <TextBlock Grid.Row="0" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Orchestrator id" />
                         <TextBox Grid.Row="0" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.MasterId"
+                                 AutomationProperties.AutomationId="RuntimeDetails.OrchestratorId"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeMasterServer}" />
+                                 Text="{Binding RuntimeOrchestratorServer}" />
 
                         <TextBlock Grid.Row="1" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Endpoint id" />
                         <TextBox Grid.Row="1" Grid.Column="1"
@@ -204,11 +218,11 @@
                                  Style="{StaticResource RuntimeTextBoxStyle}"
                                  Text="{Binding RuntimePairingKey}" />
 
-                        <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Jobs root" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Root map" />
                         <TextBox Grid.Row="3" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.EndpointJobsPath"
-                                 Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeEndpointJobsFolder}" />
+                                 AutomationProperties.AutomationId="RuntimeDetails.EndpointJobRoots"
+                                 Style="{StaticResource RuntimeMultilineTextBoxStyle}"
+                                 Text="{Binding RuntimeEndpointJobRoots}" />
 
                         <TextBlock Grid.Row="4" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Equivalent launch" />
                         <TextBox Grid.Row="4" Grid.Column="1"
@@ -216,38 +230,8 @@
                                  Style="{StaticResource RuntimeMultilineTextBoxStyle}"
                                  Text="{Binding RuntimeEndpointEquivalentCommandLine}" />
 
-                        <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Incoming" />
+                        <TextBlock Grid.Row="5" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Staging root" />
                         <TextBox Grid.Row="5" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.EndpointIncoming"
-                                 Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeEndpointIncomingFolder}" />
-
-                        <TextBlock Grid.Row="6" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Working" />
-                        <TextBox Grid.Row="6" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.EndpointWorking"
-                                 Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeEndpointWorkingFolder}" />
-
-                        <TextBlock Grid.Row="7" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Completed" />
-                        <TextBox Grid.Row="7" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.EndpointCompleted"
-                                 Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeEndpointCompletedFolder}" />
-
-                        <TextBlock Grid.Row="8" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Failed" />
-                        <TextBox Grid.Row="8" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.EndpointFailed"
-                                 Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeEndpointFailedFolder}" />
-
-                        <TextBlock Grid.Row="9" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Abandoned" />
-                        <TextBox Grid.Row="9" Grid.Column="1"
-                                 AutomationProperties.AutomationId="RuntimeDetails.EndpointAbandoned"
-                                 Style="{StaticResource RuntimeTextBoxStyle}"
-                                 Text="{Binding RuntimeEndpointAbandonedFolder}" />
-
-                        <TextBlock Grid.Row="10" Grid.Column="0" Style="{StaticResource FieldLabelStyle}" Text="Staging root" />
-                        <TextBox Grid.Row="10" Grid.Column="1"
                                  AutomationProperties.AutomationId="RuntimeDetails.DestinationStagingRoot"
                                  Style="{StaticResource RuntimeTextBoxStyle}"
                                  Text="{Binding RuntimeDestinationStagingRoot}" />

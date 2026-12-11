@@ -14,6 +14,13 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine($"- **Compare mode**: {report.CompareMode}");
         sb.AppendLine($"- **Left root**: `{report.LeftRoot}`");
         sb.AppendLine($"- **Right root**: `{report.RightRoot}`");
+        if (report.Topology is not null)
+        {
+            sb.AppendLine($"- **Coordinator**: {Escape(report.Topology.CoordinatorRole)}");
+            sb.AppendLine($"- **Execution model**: {Escape(report.Topology.ExecutionModel)}");
+            sb.AppendLine($"- **Source endpoints**: {DisplayEndpointList(report.Topology.SourceEndpointIds)}");
+            sb.AppendLine($"- **Destination endpoints**: {DisplayEndpointList(report.Topology.DestinationEndpointIds)}");
+        }
         sb.AppendLine();
         sb.AppendLine("## Summary");
         sb.AppendLine();
@@ -23,8 +30,14 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine($"Skipped: {report.Summary.Skipped}");
         sb.AppendLine($"Failed: {report.Summary.Failed}");
         sb.AppendLine($"Verification failed: {report.Summary.VerificationFailed}");
-        sb.AppendLine($"Abandoned: {report.Summary.Abandoned}");
         sb.AppendLine();
+
+        if (report.Performance is not null)
+        {
+            AppendPerformanceSummary(sb, report.Performance);
+            sb.AppendLine();
+        }
+
         sb.AppendLine("## Actions");
         sb.AppendLine();
         sb.AppendLine("| Time | File | State | Message | Expected hash | Actual hash | Action |");
@@ -48,23 +61,33 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
             }
         }
 
-        var abandoned = report.Actions.Where(a => a.AbandonReason is not null).ToList();
-        if (abandoned.Count > 0)
+        return sb.ToString();
+    }
+
+    private static void AppendPerformanceSummary(StringBuilder sb, RunReportPerformanceSummary performance)
+    {
+        sb.AppendLine("## Performance Summary");
+        sb.AppendLine();
+        sb.AppendLine($"Total elapsed: {FormatElapsed(performance.TotalElapsedSeconds)}");
+        sb.AppendLine($"Copy bytes: {FormatBytes(performance.CopyBytes)}");
+        sb.AppendLine($"Verified bytes: {FormatBytes(performance.VerifiedBytes)}");
+        sb.AppendLine($"Average copy throughput: {FormatThroughput(performance.AverageCopyThroughputBytesPerSecond)}");
+        sb.AppendLine($"Average endpoint verification throughput: {FormatThroughput(performance.AverageEndpointVerificationThroughputBytesPerSecond)}");
+        sb.AppendLine($"Files completed: {performance.FilesCompleted}");
+        if (performance.AverageActionOverheadSeconds is > 0)
+            sb.AppendLine($"Average action overhead: {performance.AverageActionOverheadSeconds.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)} s/file");
+        if (performance.AverageFinalizationOverheadSeconds is > 0)
+            sb.AppendLine($"Average finalization overhead: {performance.AverageFinalizationOverheadSeconds.Value.ToString("F2", System.Globalization.CultureInfo.InvariantCulture)} s/file");
+        if (!string.IsNullOrWhiteSpace(performance.EtaConfidenceAtMidpoint))
+            sb.AppendLine($"ETA confidence at midpoint: {Escape(performance.EtaConfidenceAtMidpoint)}");
+        if (performance.HistoricalComparison is not null)
+            sb.AppendLine($"Historical comparison: {FormatHistoricalComparison(performance.HistoricalComparison)}");
+        if (performance.IsAnomalous)
         {
             sb.AppendLine();
-            sb.AppendLine("## Abandoned");
-            sb.AppendLine();
-            foreach (var group in abandoned.GroupBy(a => a.AbandonReason!.Value))
-            {
-                sb.AppendLine($"### {group.Key} ({group.Count()})");
-                sb.AppendLine();
-                foreach (var a in group)
-                    sb.AppendLine($"- `{a.ActionId}` ({a.RelativePath})");
-                sb.AppendLine();
-            }
+            sb.AppendLine("Performance note: This run was significantly different from historical performance for this folder pair.");
+            sb.AppendLine("Possible causes include disk contention, network contention, antivirus scanning, or endpoint throttling.");
         }
-
-        return sb.ToString();
     }
 
     public string Render(DeepVerificationReport report)
@@ -131,6 +154,62 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
 
     private static string DisplayHash(string? hex) =>
         string.IsNullOrWhiteSpace(hex) ? "" : $"`{Escape(hex)}`";
+
+    private static string FormatElapsed(double seconds) =>
+        TimeSpan.FromSeconds(Math.Max(0, seconds)).ToString(@"hh\:mm\:ss", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static string FormatThroughput(double? bytesPerSecond) =>
+        bytesPerSecond is > 0
+            ? $"{(bytesPerSecond.Value / (1024d * 1024d)).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} MiB/s"
+            : "not available";
+
+    private static string FormatBytes(long bytes)
+    {
+        var value = Math.Max(0, bytes);
+        const double kib = 1024d;
+        const double mib = kib * 1024d;
+        const double gib = mib * 1024d;
+        if (value >= gib)
+            return $"{(value / gib).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} GiB";
+        if (value >= mib)
+            return $"{(value / mib).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} MiB";
+        if (value >= kib)
+            return $"{(value / kib).ToString("F1", System.Globalization.CultureInfo.InvariantCulture)} KiB";
+        return $"{value} bytes";
+    }
+
+    private static string FormatHistoricalComparison(RunReportPerformanceHistoricalComparison comparison)
+    {
+        var parts = new List<string>();
+        if (comparison.CopyThroughputDeltaPercent is { } copy)
+            parts.Add($"copy {FormatDelta(copy)}");
+        if (comparison.VerifyThroughputDeltaPercent is { } verify)
+            parts.Add($"verify {FormatDelta(verify)}");
+        if (comparison.ActionOverheadDeltaPercent is { } actionOverhead)
+            parts.Add($"action overhead {FormatOverheadDelta(actionOverhead)}");
+        if (comparison.FinalizationOverheadDeltaPercent is { } finalizationOverhead)
+            parts.Add($"finalization overhead {FormatOverheadDelta(finalizationOverhead)}");
+
+        var summary = parts.Count == 0
+            ? "no comparable metrics changed"
+            : string.Join(", ", parts);
+        return $"{summary} versus previous baseline ({comparison.PriorSampleCount} sample(s))";
+    }
+
+    private static string FormatDelta(double percent) =>
+        percent < 0
+            ? $"{Math.Abs(percent).ToString("F0", System.Globalization.CultureInfo.InvariantCulture)}% slower"
+            : $"{percent.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)}% faster";
+
+    private static string FormatOverheadDelta(double percent) =>
+        percent < 0
+            ? $"{Math.Abs(percent).ToString("F0", System.Globalization.CultureInfo.InvariantCulture)}% lower"
+            : $"{percent.ToString("F0", System.Globalization.CultureInfo.InvariantCulture)}% higher";
+
+    private static string DisplayEndpointList(IReadOnlyList<string> endpointIds) =>
+        endpointIds.Count == 0
+            ? ""
+            : string.Join(", ", endpointIds.Select(id => $"`{Escape(id)}`"));
 
     private static string DisplayState(ActionState state) =>
         state switch

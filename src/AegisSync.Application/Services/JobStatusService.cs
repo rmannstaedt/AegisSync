@@ -22,12 +22,23 @@ public sealed class JobStatusService
         foreach (var summary in summaries.OrderByDescending(s => s.CreatedAt))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var job = await _jobStore.LoadJobAsync(summary.RunId, cancellationToken);
-            snapshots.Add(await BuildSnapshotAsync(job, cancellationToken));
+            try
+            {
+                var job = await _jobStore.LoadJobAsync(summary.RunId, cancellationToken);
+                snapshots.Add(await BuildSnapshotAsync(job, cancellationToken));
+            }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex))
+            {
+                // A listed job can still be in the narrow publication window where its
+                // folder or marker files are not visible yet. The next status poll can pick it up.
+            }
         }
 
         return snapshots;
     }
+
+    private static bool IsJobArtifactNotMaterialized(Exception ex) =>
+        ex is DirectoryNotFoundException or FileNotFoundException;
 
     private static async Task<JobStatusSnapshot> BuildSnapshotAsync(
         JobHandle job,
@@ -45,6 +56,7 @@ public sealed class JobStatusService
             CopyingToStaging = Count(states, ActionState.CopyingToStaging)
                 + Count(states, ActionState.CopiedToStaging),
             DestinationVerifying = Count(states, ActionState.DestinationVerifying),
+            Finalizing = Count(states, ActionState.Finalizing),
             Finalized = Count(states, ActionState.Finalized),
             Skipped = Count(states, ActionState.Skipped),
             Failed = Count(states, ActionState.Failed),

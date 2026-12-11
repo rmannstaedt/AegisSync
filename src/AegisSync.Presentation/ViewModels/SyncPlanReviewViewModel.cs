@@ -1,3 +1,5 @@
+using System.ComponentModel;
+
 namespace AegisSync.Presentation;
 
 public enum SyncPlanRowKind
@@ -26,6 +28,8 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual string FolderPathLabel => "";
     public virtual string ReviewFolderPathText => "";
     public virtual string ReviewRightFolderPathText => "";
+    public virtual string FullReviewFolderPathText => "";
+    public virtual string FullReviewRightFolderPathText => "";
     public virtual string ContainingFolderDisplayName => "";
     public virtual string HoverInfoText => "";
     public virtual bool IsFolderMissingOnRight => false;
@@ -48,8 +52,17 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     public virtual bool UseCompactPathRow => false;
     public virtual string ReasonLabel => "";
     public virtual string ReasonHoverInfoText => "";
+    public virtual string StateLabel => "";
+    public virtual string StateHoverInfoText => "";
     public virtual string OperationLabel => "";
     public virtual string OperationToolTip => "";
+    public virtual bool HasExecutionState => Action?.HasExecutionState ?? false;
+    public virtual ActionState? ExecutionState => Action?.ExecutionState;
+    public virtual string ExecutionStateText => Action?.ExecutionStateText ?? "";
+    public virtual string ExecutionStateTone => Action?.ExecutionStateTone ?? "";
+    public virtual string ExecutionToolTip => Action?.ExecutionToolTip ?? "";
+    public virtual bool ShowStateProgressBar => Action?.ShowStateProgressBar ?? false;
+    public virtual double StateProgressPercent => Action?.StateProgressPercent ?? 0;
 
     public virtual bool IsIncluded
     {
@@ -66,15 +79,17 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     private string BuildMissingRightFolderHoverInfo()
     {
         var folderName = string.IsNullOrWhiteSpace(FolderDisplayName) ? "Folder" : FolderDisplayName;
-        var source = string.IsNullOrWhiteSpace(ReviewFolderPathText) ? "<unknown>" : ReviewFolderPathText;
-        var target = string.IsNullOrWhiteSpace(ReviewRightFolderPathText) ? "<unknown>" : ReviewRightFolderPathText;
+        var source = string.IsNullOrWhiteSpace(FullReviewFolderPathText) ? "<unknown>" : FullReviewFolderPathText;
+        var target = string.IsNullOrWhiteSpace(FullReviewRightFolderPathText) ? "<unknown>" : FullReviewRightFolderPathText;
 
         return
             $"{folderName}{Environment.NewLine}" +
             "No matching folder or files were found on the right/destination side." +
             $"{Environment.NewLine}{Environment.NewLine}" +
             $"Source folder: {source}{Environment.NewLine}" +
-            $"Target folder: {target}{Environment.NewLine}{Environment.NewLine}" +
+            $"Target folder: {target}{Environment.NewLine}" +
+            "Target status: not present" +
+            $"{Environment.NewLine}{Environment.NewLine}" +
             "AegisSync will create the target folder if this run copies included files into it.";
     }
 }
@@ -157,6 +172,8 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         string folderContextText,
         string reviewFolderPathText,
         string reviewRightFolderPathText,
+        string fullReviewFolderPathText,
+        string fullReviewRightFolderPathText,
         int depth,
         bool isExpanded,
         FolderSummary summary,
@@ -168,6 +185,8 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         FolderContextText = folderContextText;
         ReviewFolderPathText = reviewFolderPathText;
         ReviewRightFolderPathText = reviewRightFolderPathText;
+        FullReviewFolderPathText = fullReviewFolderPathText;
+        FullReviewRightFolderPathText = fullReviewRightFolderPathText;
         Depth = depth;
         IsExpanded = isExpanded;
         Summary = summary;
@@ -187,8 +206,23 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
     public override string FolderPathLabel => FolderContextText;
     public override string ReviewFolderPathText { get; }
     public override string ReviewRightFolderPathText { get; }
+    public override string FullReviewFolderPathText { get; }
+    public override string FullReviewRightFolderPathText { get; }
     public override string GroupSummaryText => Summary.ToDisplayText();
     public override string ReasonLabel => GroupSummaryText;
+    public override string Type => "CopyNew";
+    public override string OperationToolTip =>
+        "Apply this decision to every planned action currently shown in this folder.";
+    public override bool IsIncluded
+    {
+        get => Summary.TotalFiles > 0 && Summary.IncludedFiles == Summary.TotalFiles;
+        set { }
+    }
+    public override bool IsSkipped
+    {
+        get => Summary.TotalFiles > 0 && Summary.SkippedFiles == Summary.TotalFiles;
+        set { }
+    }
     public override bool IsFolderMissingOnRight => Summary.TotalFiles > 0 && !Summary.HasRightSideEntries;
     public override string TreePrefix => BuildTreePrefix(Depth);
     public override string TreeToggleGlyph => IsExpanded ? "v" : ">";
@@ -211,6 +245,7 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
         ContainingFolderDisplayName = containingFolderDisplayName;
         Depth = depth;
         UseCompactPathRow = useCompactPathRow;
+        Action.PropertyChanged += OnActionPropertyChanged;
     }
 
     public override SyncPlanRowKind Kind => SyncPlanRowKind.File;
@@ -236,9 +271,18 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     public override bool UseCompactPathRow { get; }
     public override string ReasonLabel => Action.ReasonLabel;
     public override string ReasonHoverInfoText => Action.ReasonHoverInfoText;
+    public override string StateLabel => Action.StateLabel;
+    public override string StateHoverInfoText => Action.StateHoverInfoText;
     public override string OperationLabel => Action.OperationLabel;
     public override string OperationToolTip => Action.OperationToolTip;
     public override string HoverInfoText => Action.BuildHoverInfoText(ContainingFolderDisplayName);
+    public override bool HasExecutionState => Action.HasExecutionState;
+    public override ActionState? ExecutionState => Action.ExecutionState;
+    public override string ExecutionStateText => Action.ExecutionStateText;
+    public override string ExecutionStateTone => Action.ExecutionStateTone;
+    public override string ExecutionToolTip => Action.ExecutionToolTip;
+    public override bool ShowStateProgressBar => Action.ShowStateProgressBar;
+    public override double StateProgressPercent => Action.StateProgressPercent;
 
     public override bool IsIncluded
     {
@@ -265,6 +309,35 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
         OnPropertyChanged(nameof(IsIncluded));
         OnPropertyChanged(nameof(IsSkipped));
         OnPropertyChanged(nameof(ReasonLabel));
+        OnPropertyChanged(nameof(StateLabel));
+    }
+
+    private void OnActionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(PlanActionReviewViewModel.ExecutionState)
+            or nameof(PlanActionReviewViewModel.ExecutionMessage)
+            or nameof(PlanActionReviewViewModel.ExecutionRelativePath)
+            or nameof(PlanActionReviewViewModel.HasExecutionState)
+            or nameof(PlanActionReviewViewModel.ExecutionStateText)
+            or nameof(PlanActionReviewViewModel.ExecutionStateTone)
+            or nameof(PlanActionReviewViewModel.ExecutionToolTip)
+            or nameof(PlanActionReviewViewModel.ShowStateProgressBar)
+            or nameof(PlanActionReviewViewModel.StateProgressPercent)
+            or nameof(PlanActionReviewViewModel.StateLabel)
+            or nameof(PlanActionReviewViewModel.StateHoverInfoText))
+        {
+            OnPropertyChanged(nameof(HasExecutionState));
+            OnPropertyChanged(nameof(ExecutionState));
+            OnPropertyChanged(nameof(ExecutionStateText));
+            OnPropertyChanged(nameof(ExecutionStateTone));
+            OnPropertyChanged(nameof(ExecutionToolTip));
+            OnPropertyChanged(nameof(ShowStateProgressBar));
+            OnPropertyChanged(nameof(StateProgressPercent));
+            OnPropertyChanged(nameof(StateLabel));
+            OnPropertyChanged(nameof(StateHoverInfoText));
+            OnPropertyChanged(nameof(OperationToolTip));
+            OnPropertyChanged(nameof(HoverInfoText));
+        }
     }
 }
 
@@ -569,7 +642,10 @@ public sealed class SyncDecisionDetailsViewModel
         string reasonText,
         string contextText,
         string sourceText,
-        string targetText)
+        string targetText,
+        string leftMetadataText,
+        string rightMetadataText,
+        string differenceText)
     {
         Title = title;
         DecisionText = decisionText;
@@ -578,6 +654,9 @@ public sealed class SyncDecisionDetailsViewModel
         ContextText = contextText;
         SourceText = sourceText;
         TargetText = targetText;
+        LeftMetadataText = leftMetadataText;
+        RightMetadataText = rightMetadataText;
+        DifferenceText = differenceText;
     }
 
     public string Title { get; }
@@ -587,8 +666,14 @@ public sealed class SyncDecisionDetailsViewModel
     public string ContextText { get; }
     public string SourceText { get; }
     public string TargetText { get; }
+    public string LeftMetadataText { get; }
+    public string RightMetadataText { get; }
+    public string DifferenceText { get; }
     public bool HasSourceTarget =>
         !string.IsNullOrWhiteSpace(SourceText) || !string.IsNullOrWhiteSpace(TargetText);
+    public bool HasMetadata =>
+        !string.IsNullOrWhiteSpace(LeftMetadataText) || !string.IsNullOrWhiteSpace(RightMetadataText);
+    public bool HasDifferenceText => !string.IsNullOrWhiteSpace(DifferenceText);
 
     public static SyncDecisionDetailsViewModel? FromRow(SyncPlanRowViewModel? row)
     {
@@ -606,8 +691,11 @@ public sealed class SyncDecisionDetailsViewModel
                 string.IsNullOrWhiteSpace(fileRow.ContainingFolderDisplayName)
                     ? (string.IsNullOrWhiteSpace(action.ParentPath) ? "Root folder" : action.ParentPath)
                     : fileRow.ContainingFolderDisplayName,
-                action.LeftFullPath,
-                action.RightFullPath);
+                FormatDecisionPath(action.PlannedLeftFullPath, action.LeftFileExists),
+                FormatDecisionPath(action.PlannedRightFullPath, action.RightFileExists),
+                action.LeftMetadataText,
+                action.RightMetadataText,
+                action.DifferenceText);
         }
 
         var title = string.IsNullOrWhiteSpace(row.FolderDisplayName)
@@ -620,10 +708,16 @@ public sealed class SyncDecisionDetailsViewModel
         return new SyncDecisionDetailsViewModel(
             title,
             "Folder-level review",
-            "Folder-level review",
+            "",
             row.GroupSummaryText,
             context,
             "",
+            "",
+            "",
+            "",
             "");
     }
+
+    private static string FormatDecisionPath(string plannedPath, bool exists) =>
+        exists ? plannedPath : $"{plannedPath} (not present)";
 }

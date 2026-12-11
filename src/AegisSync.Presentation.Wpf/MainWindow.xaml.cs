@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using AegisSync.Presentation;
@@ -25,13 +24,23 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             if (DataContext is MainWindowViewModel vm)
-            {
-                await vm.ServiceStatus.RefreshAsync();
-                await vm.NewJob.InitializeFreshDefinitionAsync();
-                await vm.JobsList.RefreshAsync();
-            }
+                await vm.InitializeStartupAsync();
         };
-        Closing += (_, _) => SaveWindowLayout();
+        Closing += OnClosing;
+    }
+
+    private async void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        SaveWindowLayout();
+
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        if (!vm.ShouldNavigateToJobsForWindowClose)
+            return;
+
+        e.Cancel = true;
+        await vm.TryNavigateToJobsForWindowCloseAsync();
     }
 
     private void ApplySavedWindowLayout()
@@ -102,20 +111,9 @@ public partial class MainWindow : Window
 
     private void AboutAegisSync_Click(object sender, RoutedEventArgs e)
     {
-        MessageBox.Show(
-            this,
-            $"AegisSync\nVersion {DisplayVersion}\nAuthor: Ruben Mannstaedt\n(C) 2026 Ruben Mannstaedt\nvisualtech.dk",
-            "About AegisSync",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
+        var window = new AboutWindow { Owner = this };
+        window.ShowDialog();
     }
-
-    private static string DisplayVersion =>
-        typeof(MainWindow).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion
-        ?? typeof(MainWindow).Assembly.GetName().Version?.ToString()
-        ?? "0.0.0";
 
     private void Setup_Click(object sender, RoutedEventArgs e)
     {
@@ -143,4 +141,16 @@ public partial class MainWindow : Window
         window.ShowDialog();
     }
 
+    private void Configuration_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainWindowViewModel vm)
+            return;
+
+        var window = new ConfigurationWindow
+        {
+            Owner = this,
+            DataContext = vm.Settings
+        };
+        window.ShowDialog();
+    }
 }

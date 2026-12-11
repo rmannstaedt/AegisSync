@@ -63,9 +63,9 @@ public sealed class OneWayLeftToRightPlanGenerator
     private static SyncAction? MapOneWay(DiffEntry entry) => entry.Kind switch
     {
         DiffKind.Same => null, // matching files generate no action by default
-        DiffKind.OnlyInLeft => CopyFromLeft(entry, SyncActionType.CopyNew, ActionReason.OnlyInLeft),
-        DiffKind.Different => CopyFromLeft(entry, SyncActionType.CopyOverwrite, ActionReason.Different),
-        DiffKind.OnlyInRight => ReportFromRight(entry, ActionReason.OnlyInRight),
+        DiffKind.OnlyInLeft => CopyFromLeft(entry, SyncActionType.CopyNew, ActionReason.MissingRight),
+        DiffKind.Different => CopyFromLeft(entry, SyncActionType.CopyOverwrite, ReasonForDifferent(entry)),
+        DiffKind.OnlyInRight => ReportFromRight(entry, ActionReason.MissingLeft),
         DiffKind.Unstable => UnstableReport(entry),
         DiffKind.NameConflict => NameConflictReport(entry),
         _ => null
@@ -74,9 +74,9 @@ public sealed class OneWayLeftToRightPlanGenerator
     private static SyncAction? MapVerifyOnly(DiffEntry entry) => entry.Kind switch
     {
         DiffKind.Same => null, // VerifyOnly with default scope ignores matching files
-        DiffKind.OnlyInLeft => ReportFromLeft(entry, ActionReason.OnlyInLeft),
-        DiffKind.OnlyInRight => ReportFromRight(entry, ActionReason.OnlyInRight),
-        DiffKind.Different => ReportFromLeft(entry, ActionReason.Different),
+        DiffKind.OnlyInLeft => ReportFromLeft(entry, ActionReason.MissingRight),
+        DiffKind.OnlyInRight => ReportFromRight(entry, ActionReason.MissingLeft),
+        DiffKind.Different => ReportFromLeft(entry, ReasonForDifferent(entry)),
         DiffKind.Unstable => UnstableReport(entry),
         DiffKind.NameConflict => NameConflictReport(entry),
         _ => null
@@ -84,6 +84,35 @@ public sealed class OneWayLeftToRightPlanGenerator
 
     // Placeholder ActionId — final IDs are assigned during the foreach loop in Generate().
     private const string PlaceholderId = "";
+
+    private static ActionReason ReasonForDifferent(DiffEntry entry)
+    {
+        var left = entry.Left;
+        var right = entry.Right;
+        if (left is null)
+            return ActionReason.MissingLeft;
+        if (right is null)
+            return ActionReason.MissingRight;
+
+        var leftModified = left.LastModifiedUtc.ToUniversalTime();
+        var rightModified = right.LastModifiedUtc.ToUniversalTime();
+        if (leftModified > rightModified)
+            return ActionReason.NewerLeft;
+        if (rightModified > leftModified)
+            return ActionReason.NewerRight;
+
+        if (left.SizeBytes != right.SizeBytes)
+            return ActionReason.SizeDiffers;
+
+        if (!string.IsNullOrWhiteSpace(left.Checksum) &&
+            !string.IsNullOrWhiteSpace(right.Checksum) &&
+            !string.Equals(left.Checksum, right.Checksum, StringComparison.OrdinalIgnoreCase))
+        {
+            return ActionReason.HashDiffers;
+        }
+
+        return ActionReason.HashDiffers;
+    }
 
     private static SyncAction CopyFromLeft(DiffEntry entry, SyncActionType type, ActionReason reason)
     {
@@ -99,7 +128,9 @@ public sealed class OneWayLeftToRightPlanGenerator
             ExpectedChecksum = l.Checksum,
             ExpectedChecksumAlgorithm = l.ChecksumAlgorithm,
             ExpectedDestinationSizeBytes = entry.Right?.SizeBytes,
-            ExpectedDestinationLastModifiedUtc = entry.Right?.LastModifiedUtc
+            ExpectedDestinationLastModifiedUtc = entry.Right?.LastModifiedUtc,
+            ExpectedDestinationChecksum = entry.Right?.Checksum,
+            ExpectedDestinationChecksumAlgorithm = entry.Right?.ChecksumAlgorithm
         };
     }
 

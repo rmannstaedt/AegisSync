@@ -5,8 +5,8 @@ public sealed class WizardTasksViewModelTests
     [Fact]
     public async Task Refresh_LoadsPersistedWizardTasksNewestFirst()
     {
-        var client = new FakeMasterControlClient();
-        var older = Task("task-old", "Scan", "Succeeded", DateTimeOffset.UtcNow.AddMinutes(-10));
+        var client = new FakeOrchestratorControlClient();
+        var older = Task("task-old", "RunPreparation", "Succeeded", DateTimeOffset.UtcNow.AddMinutes(-10));
         var newer = Task("task-new", "Plan", "Running", DateTimeOffset.UtcNow);
         client.WizardTasks.Add(older);
         client.WizardTasks.Add(newer);
@@ -14,6 +14,7 @@ public sealed class WizardTasksViewModelTests
 
         await vm.RefreshAsync();
 
+        Assert.True(vm.HasTasks);
         Assert.Equal(["task-new", "task-old"], vm.Tasks.Select(t => t.TaskId).ToArray());
         Assert.True(vm.Tasks[0].CanCancel);
         Assert.Equal("Plan", vm.Tasks[0].Kind);
@@ -22,8 +23,8 @@ public sealed class WizardTasksViewModelTests
     [Fact]
     public async Task CancelSelected_RequestsCancelAndUpdatesRow()
     {
-        var client = new FakeMasterControlClient();
-        var running = Task("task-running", "Scan", "Running", DateTimeOffset.UtcNow);
+        var client = new FakeOrchestratorControlClient();
+        var running = Task("task-running", "RunPreparation", "Running", DateTimeOffset.UtcNow);
         client.WizardTasks.Add(running);
         var vm = new WizardTasksViewModel(client);
         await vm.RefreshAsync();
@@ -39,7 +40,7 @@ public sealed class WizardTasksViewModelTests
     [Fact]
     public async Task Refresh_DeepVerificationTask_ExposesReportPathAndProblemCount()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         client.WizardTasks.Add(new WizardTaskDto(
             "task-deep",
             "DeepVerification",
@@ -48,7 +49,6 @@ public sealed class WizardTasksViewModelTests
             DateTimeOffset.UtcNow,
             DateTimeOffset.UtcNow,
             new WizardTaskProgressDto("Deep verification complete.", 2, 0, 0, null),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null,
@@ -75,6 +75,21 @@ public sealed class WizardTasksViewModelTests
         Assert.Equal(1, row.DeepVerificationProblems);
     }
 
+    [Fact]
+    public async Task Refresh_NoTasks_ClearsHasTasks()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.WizardTasks.Add(Task("task-old", "RunPreparation", "Succeeded", DateTimeOffset.UtcNow));
+        var vm = new WizardTasksViewModel(client);
+        await vm.RefreshAsync();
+        client.WizardTasks.Clear();
+
+        await vm.RefreshAsync();
+
+        Assert.False(vm.HasTasks);
+        Assert.Empty(vm.Tasks);
+    }
+
     private static WizardTaskDto Task(
         string id,
         string kind,
@@ -88,7 +103,6 @@ public sealed class WizardTasksViewModelTests
             StartedAt: createdAt,
             CompletedAt: status is "Succeeded" or "Failed" or "Cancelled" ? createdAt.AddSeconds(1) : null,
             Progress: new WizardTaskProgressDto($"{kind} {status}", 3, 0, 123, @"dir\file.txt"),
-            ScanResult: kind == "Scan" ? new ScanResultDto("scratch/scan.manifest.jsonl", 3, 0, 123) : null,
             PlanResult: kind == "Plan"
                 ? new PlanResultDto("scratch/plan.json", "L", "R", "OneWayLeftToRight", "Checksum", 0, 0, 0, 0, 0, 0, [])
                 : null,

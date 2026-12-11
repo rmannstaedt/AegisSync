@@ -1,0 +1,12 @@
+{
+  "profiles": {
+    "AegisSync.Endpoint.Aegis": {
+      "commandName": "Project",
+      "launchBrowser": false,
+      "commandLineArgs": "--role endpoint --console --jobs C:\\Tmp\\AegisSync\\AegisEndpointJobs --pairing-key local-dev-pairing-key --orchestrator-id local-orchestrator --endpoint-id aegis --key-id local-dev",
+      "environmentVariables": {
+        "ASPNETCORE_ENVIRONMENT": "Development"
+      }
+    }
+  }
+}

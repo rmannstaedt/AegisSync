@@ -7,7 +7,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task NewViewModel_StartsLoadingUntilFirstRefreshCompletes()
     {
-        var vm = new JobsListViewModel(new FakeMasterControlClient());
+        var vm = new JobsListViewModel(new FakeOrchestratorControlClient());
 
         Assert.True(vm.IsLoading);
 
@@ -19,7 +19,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_EmptyAfterInitialLoad_DoesNotBlinkLoadingOverlay()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
         Assert.Empty(vm.JobDefinitions);
@@ -40,7 +40,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PaintsDefinitionsBeforeRunHistoryCompletes()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -68,9 +68,68 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_StartsRunHistoryBeforeProfileDetailsComplete()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.GetProfileDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.GetProfileRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = new JobsListViewModel(client);
+
+        var refresh = vm.RefreshAsync();
+        await client.GetProfileRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        await client.ListJobsRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        client.GetProfileDelayGate.SetResult();
+        await refresh;
+        Assert.Equal("run-1", vm.SelectedRun?.RunId);
+    }
+
+    [Fact]
+    public async Task Refresh_WritesPhaseTimingsToDiagnosticSink()
+    {
+        var messages = new List<string>();
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client, diagnosticsLog: messages.Add);
+
+        await vm.RefreshAsync();
+
+        Assert.Contains(messages, message => message.Contains("Jobs refresh profiles=1", StringComparison.Ordinal));
+        Assert.Contains(messages, message => message.Contains("Jobs refresh complete", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Refresh_DoesNotEagerLoadTerminalRunStatusHints()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now.AddHours(-2), Now.AddHours(-1), JobStatus.Completed,
+            @"C:\Jobs\run-1", "Photos backup", "photos"));
+        client.Jobs.Add(new JobSummaryDto(
+            "run-2", Now.AddHours(-3), Now.AddHours(-2), JobStatus.Completed,
+            @"C:\Jobs\run-2", "Photos backup", "photos"));
+        client.JobStatusRequestedSignals["run-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["run-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+
+        Assert.False(vm.IsRunsLoading);
+        Assert.Equal(2, vm.SelectedDefinition?.Runs.Count);
+        Assert.False(client.JobStatusRequestedSignals["run-1"].Task.IsCompleted);
+        Assert.False(client.JobStatusRequestedSignals["run-2"].Task.IsCompleted);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsNamedJobDefinitionsWithAggregatedRunState()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now.AddHours(-2), Now.AddHours(-1), JobStatus.Completed,
@@ -85,7 +144,6 @@ public sealed class JobsListViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -103,33 +161,125 @@ public sealed class JobsListViewModelTests
         Assert.Equal("Photos backup", definition.Name);
         Assert.Equal("One-way", definition.Kind);
         Assert.Equal(1, definition.Pairs);
-        Assert.Equal("Running", definition.Status);
         Assert.Equal(2, definition.TotalRuns);
+        Assert.Equal(NamedJobStatus.Running, definition.Status);
+        Assert.Equal("Running", definition.StatusText);
         Assert.Equal("group-1", definition.Runs.First().RunId);
         Assert.Equal(definition, vm.SelectedDefinition);
         Assert.Equal("group-1", vm.SelectedRun?.RunId);
     }
 
     [Fact]
-    public async Task Refresh_ShowsNeverRunDefinitionWithEmptyStatus()
+    public void JobDefinitionRow_ActiveRunStatusIsRunning()
     {
-        var client = new FakeMasterControlClient();
+        var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
+        var run = new JobRunRowViewModel(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+
+        var row = new JobDefinitionRowViewModel(summary, detail: null, [run]);
+
+        Assert.Equal(1, row.TotalRuns);
+        Assert.Equal(NamedJobStatus.Running, row.Status);
+    }
+
+    [Fact]
+    public void JobDefinitionRow_UpdateFromNewToActiveRunChangesStatus()
+    {
+        var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
+        var row = new JobDefinitionRowViewModel(summary, detail: null, []);
+        var run = new JobRunRowViewModel(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+
+        row.Update(summary, detail: null, [run]);
+
+        Assert.Equal(1, row.TotalRuns);
+        Assert.Equal(NamedJobStatus.Running, row.Status);
+    }
+
+    [Fact]
+    public async Task Refresh_ShowsNeverRunDefinitionAsNew()
+    {
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
 
         var definition = Assert.Single(vm.JobDefinitions);
-        Assert.Equal("", definition.Status);
+        Assert.Equal(NamedJobStatus.New, definition.Status);
+        Assert.Equal("New", definition.StatusText);
+        Assert.True(definition.IsReadyToRun);
+        Assert.True(vm.CanRun);
         Assert.Equal(0, definition.TotalRuns);
         Assert.Null(definition.LastRun);
         Assert.Null(vm.SelectedRun);
     }
 
     [Fact]
+    public async Task Refresh_ShowsCancellingRunPreparationAsPreparingAndDisablesRun()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(RunPreparationTask("prep-1", "photos", "Cancelling"));
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal(NamedJobStatus.Preparing, definition.Status);
+        Assert.Equal("Preparing", definition.StatusText);
+        Assert.False(definition.IsReadyToRun);
+        Assert.False(vm.CanRun);
+    }
+
+    [Fact]
+    public async Task RunAsync_DoesNotRaiseRunRequestWhenSelectedJobIsNotReady()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(RunPreparationTask("prep-1", "photos", "Cancelling"));
+        var vm = new JobsListViewModel(client);
+        var runRequested = false;
+        vm.RunRequested += (_, _) => runRequested = true;
+        await vm.RefreshAsync();
+
+        await vm.RunAsync();
+
+        Assert.False(runRequested);
+        Assert.Contains("cannot start yet", vm.CurrentJobActionErrorMessage);
+    }
+
+    [Fact]
+    public async Task Refresh_NeverRunDefinitionAfterInitialLoad_DoesNotBlinkRunsLoadingOverlay()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        Assert.Empty(vm.SelectedDefinition!.Runs);
+        Assert.False(vm.IsRunsLoading);
+
+        client.ListJobsDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var refresh = vm.RefreshAsync();
+        await client.ListJobsRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        Assert.False(vm.IsRunsLoading);
+        Assert.Empty(vm.SelectedDefinition.Runs);
+
+        client.ListJobsDelayGate.SetResult();
+        await refresh;
+
+        Assert.False(vm.IsRunsLoading);
+        Assert.Empty(vm.SelectedDefinition.Runs);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsDeepVerificationTasksAsRunsForDefinition()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.WizardTasks.Add(DeepVerificationTask(
             "verify-1",
@@ -142,7 +292,8 @@ public sealed class JobsListViewModelTests
         await vm.RefreshAsync();
 
         var definition = Assert.Single(vm.JobDefinitions);
-        Assert.Equal("Verified", definition.Status);
+        Assert.Equal(NamedJobStatus.Succeeded, definition.Status);
+        Assert.Equal("Succeeded", definition.StatusText);
         var row = Assert.Single(definition.Runs);
         Assert.Equal("verify-1", row.RunId);
         Assert.Equal("Deep verify", row.Kind);
@@ -155,25 +306,43 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_MarksLatestCompletedRunWithFailedActionsAsFailed()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos"));
-        client.JobStatuses["run-1"] = new JobStatusDto(
-            "run-1", JobStatus.Completed, Now, Now, 3, 3, 0, 0, 2, 0, 1, 0, false, false);
+            "run-1", Now, Now, JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos", FailedActions: 1));
+
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+
+        Assert.Null(vm.ErrorMessage);
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal(NamedJobStatus.Failed, definition.Status);
+        Assert.Equal("Failed", definition.StatusText);
+        Assert.Equal("Failed", Assert.Single(definition.Runs).StatusText);
+    }
+
+    [Fact]
+    public async Task Refresh_ShowsPausedActiveRunAsPaused()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", IsPaused: true));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
 
         var definition = Assert.Single(vm.JobDefinitions);
-        Assert.Equal("Failed", definition.Status);
-        Assert.Equal("Failed", Assert.Single(definition.Runs).StatusText);
+        Assert.Equal(NamedJobStatus.Paused, definition.Status);
+        Assert.Equal("Paused", definition.StatusText);
+        Assert.False(definition.IsReadyToRun);
+        Assert.False(vm.CanRun);
     }
 
     [Fact]
     public async Task SelectingRun_LoadsDetailsViewModel()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -190,39 +359,74 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task CreateDetachedDetails_LoadsSelectedRunWithoutFollowingLaterSelection()
+    public async Task SelectedRun_TerminalDetailsRefresh_RefreshesRunRowStatus()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
-        client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now.AddMinutes(2), Now.AddMinutes(2), JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos"));
-        client.Jobs.Add(new JobSummaryDto(
-            "run-2", Now, Now, JobStatus.Completed, @"C:\Jobs\run-2", "Photos backup", "photos"));
-        client.JobStatuses["run-1"] = new JobStatusDto(
-            "run-1", JobStatus.Completed, Now.AddMinutes(2), Now.AddMinutes(2), 1, 1, 0, 0, 1, 0, 0, 0, false, false);
-        client.JobStatuses["run-2"] = new JobStatusDto(
-            "run-2", JobStatus.Completed, Now, Now, 1, 1, 0, 0, 1, 0, 0, 0, false, false);
-        var mainDetails = new JobDetailsViewModel(client);
-        var vm = new JobsListViewModel(client, mainDetails);
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now,
+            JobStatus.Running,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan.json",
+                    "photos",
+                    "Photos",
+                    JobStatus.Running,
+                    @"C:\Jobs\child-1",
+                    Now)
+            ],
+            DisplayName: "Photos backup",
+            JobDefinitionName: "photos"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Running, Now, Now,
+            TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 0, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
 
         await vm.RefreshAsync();
-        await WaitUntilAsync(() => mainDetails.RunId == "run-1");
+        await WaitUntilAsync(() => details.Status?.Status == JobStatus.Running);
 
-        var detached = await vm.CreateDetachedDetailsAsync();
-        Assert.NotNull(detached);
-        Assert.NotSame(mainDetails, detached);
-        Assert.Equal("run-1", detached!.RunId);
+        client.JobGroups.Clear();
+        client.JobGroups.Add(new JobGroupSummaryDto(
+            "group-1",
+            Now,
+            Now.AddMinutes(1),
+            JobStatus.Failed,
+            @"C:\Jobs\_groups\group-1",
+            [
+                new JobGroupChildDto(
+                    "child-1",
+                    "plan.json",
+                    "photos",
+                    "Photos",
+                    JobStatus.Failed,
+                    @"C:\Jobs\child-1",
+                    Now.AddMinutes(1))
+            ],
+            DisplayName: "Photos backup",
+            JobDefinitionName: "photos"));
+        client.JobStatuses["child-1"] = new JobStatusDto(
+            "child-1", JobStatus.Failed, Now, Now.AddMinutes(1),
+            TotalActions: 1, Approved: 1, CopyingToStaging: 0, DestinationVerifying: 0,
+            Finalized: 0, Skipped: 0, Failed: 1, VerificationFailed: 0,
+            IsPaused: false, IsCancelRequested: false);
 
-        vm.SelectedRun = vm.SelectedDefinition!.Runs.First(r => r.RunId == "run-2");
-        await WaitUntilAsync(() => mainDetails.RunId == "run-2");
+        await details.RefreshAsync();
 
-        Assert.Equal("run-1", detached.RunId);
+        await WaitUntilAsync(() => vm.SelectedRun?.Status == JobStatus.Failed);
+        Assert.Equal(NamedJobStatus.Failed, vm.SelectedDefinition?.Status);
     }
 
     [Fact]
     public async Task FastSelectionChange_CancelsStaleDetailsLoad()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -252,7 +456,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PreservesSelectedDefinitionAndRun()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -282,7 +486,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PreservesSelectedDefinitionObject()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         SeedDefinition(client, "docs", "Docs backup");
         var vm = new JobsListViewModel(client);
@@ -300,7 +504,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PreservesFolderPairRows()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup",
         [
             Pair("photos", "Photos", @"D:\Photos", @"H:\Photos"),
@@ -320,7 +524,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_PreservesRunRows()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
@@ -346,7 +550,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task Refresh_KeepsDefinitionSelectedDuringInFlightRefresh()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         SeedDefinition(client, "zyxel", "Zyxel");
         var vm = new JobsListViewModel(client);
@@ -368,9 +572,33 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_KeepsDefinitionSelectedWhenSelectionChangesAfterProfilesLoad()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        SeedDefinition(client, "zyxel", "Zyxel");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "photos");
+        var zyxel = vm.JobDefinitions.Single(d => d.Key == "zyxel");
+        client.ListJobsDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var refresh = vm.RefreshAsync();
+        await client.ListJobsRequestedSignal.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        vm.SelectedDefinition = zyxel;
+        client.ListJobsDelayGate.SetResult();
+        await refresh;
+
+        Assert.Same(zyxel, vm.SelectedDefinition);
+        Assert.Equal("zyxel", vm.SelectedDefinition?.Key);
+    }
+
+    [Fact]
     public async Task Refresh_ShowsGroupAndHidesGroupedChildRuns()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "child-1", Now, Now, JobStatus.Running,
@@ -388,7 +616,6 @@ public sealed class JobsListViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -411,7 +638,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task SelectingGroup_LoadsChildProgressStreams()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var group = new JobGroupSummaryDto(
             "group-1",
@@ -423,7 +650,6 @@ public sealed class JobsListViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -448,7 +674,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task TrackSubmittedRun_WaitsForRunThenSelectsIt()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "old-run", Now.AddHours(-1), Now.AddMinutes(-45), JobStatus.Completed,
@@ -478,7 +704,6 @@ public sealed class JobsListViewModelTests
                 new JobGroupChildDto(
                     "child-1",
                     "plan.json",
-                    @"H:\Jobs",
                     "photos",
                     "Photos",
                     JobStatus.Running,
@@ -496,24 +721,110 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task OpenSelectedRun_ForNormalRun_RaisesSelectedReviewPlanRequest()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Jobs.Add(new JobSummaryDto(
+            "run-1", Now, Now, JobStatus.Completed,
+            @"C:\Jobs\run-1", "Photos backup", "photos"));
+        var vm = new JobsListViewModel(client);
+        string? requestedRunId = null;
+        vm.ReviewPlanRequested += (_, runId) => requestedRunId = runId;
+
+        await vm.RefreshAsync();
+
+        vm.OpenSelectedRun();
+
+        Assert.Equal("run-1", requestedRunId);
+    }
+
+    [Fact]
     public async Task Run_RaisesSelectedDefinition()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var vm = new JobsListViewModel(client);
         ProfileSummaryDto? requested = null;
         vm.RunRequested += (_, definition) => requested = definition;
 
         await vm.RefreshAsync();
-        vm.Run();
+        await vm.RunAsync();
 
         Assert.Equal("photos", requested?.Name);
     }
 
     [Fact]
-    public async Task PrepareEmptyDefinitionForEditing_WithSelection_StartsEmptyEditor()
+    public async Task Run_SavesInlineFolderPairEditsBeforeRequestingRun()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+        ProfileSummaryDto? requested = null;
+        vm.RunRequested += (_, definition) => requested = definition;
+
+        await vm.RefreshAsync();
+        vm.InlineDefinitionEditor.FolderPairs[0].LeftPath = @"D:\Changed";
+        await vm.RunAsync();
+
+        Assert.Equal("photos", requested?.Name);
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal(@"D:\Changed", Assert.Single(saved.Profile.FolderPairs).LeftPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task Run_WithUnsavableInlineFolderPair_ShowsPersistentCurrentJobActionError()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+        ProfileSummaryDto? requested = null;
+        vm.RunRequested += (_, definition) => requested = definition;
+
+        await vm.RefreshAsync();
+        vm.AddInlineFolderPair();
+
+        await vm.RunAsync();
+
+        Assert.Null(requested);
+        Assert.Empty(client.SaveProfileCalls);
+        Assert.Equal(
+            "Complete the folder-pair edits before continuing, or use Reload to discard them.",
+            vm.CurrentJobActionErrorMessage);
+
+        await vm.RefreshAsync();
+
+        Assert.Equal(
+            "Complete the folder-pair edits before continuing, or use Reload to discard them.",
+            vm.CurrentJobActionErrorMessage);
+    }
+
+    [Fact]
+    public async Task SaveInlineDefinitionEdits_WithUnsavableInlineFolderPair_ClearsStaleSuccessStatus()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        await vm.ReloadInlineDefinitionAsync();
+        Assert.Contains("Reloaded folder pairs", vm.StatusMessage);
+
+        vm.AddInlineFolderPair();
+        var saved = await vm.SaveInlineDefinitionEditsAsync();
+
+        Assert.False(saved);
+        Assert.Null(vm.StatusMessage);
+        Assert.Equal(
+            "Complete the folder-pair edits before continuing, or use Reload to discard them.",
+            vm.CurrentJobActionErrorMessage);
+    }
+
+    [Fact]
+    public async Task PrepareEmptyDefinitionForEditing_WithSelection_StartsWithOneBlankPair()
+    {
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var editor = new ProfileEditorViewModel(client);
         var vm = new JobsListViewModel(client, definitionEditor: editor);
@@ -523,14 +834,21 @@ public sealed class JobsListViewModelTests
 
         Assert.True(prepared);
         Assert.Null(editor.ProfileDisplayName);
-        Assert.Empty(editor.FolderPairs);
+        var pair = Assert.Single(editor.FolderPairs);
+        Assert.Same(pair, editor.SelectedPair);
+        Assert.Equal("pair-1", pair.Id);
+        Assert.Equal("Pair 1", pair.DisplayName);
+        Assert.Equal("OneWayLeftToRight", pair.SyncMode);
+        Assert.Equal("Checksum", pair.CompareMode);
+        Assert.Equal("", pair.LeftPath);
+        Assert.Equal("", pair.RightPath);
         Assert.False(editor.CanSave);
     }
 
     [Fact]
     public async Task PrepareSelectedDefinitionCopyForEditing_WithSelection_LoadsUnsavedCopy()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var editor = new ProfileEditorViewModel(client);
         var vm = new JobsListViewModel(client, definitionEditor: editor);
@@ -547,7 +865,7 @@ public sealed class JobsListViewModelTests
     [Fact]
     public async Task LoadSelectedDefinitionForEditing_LoadsEditor()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var editor = new ProfileEditorViewModel(client);
         var vm = new JobsListViewModel(client, definitionEditor: editor);
@@ -561,9 +879,136 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task Refresh_LoadsSelectedDefinitionIntoInlineEditor()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+
+        Assert.Equal("photos", vm.InlineDefinitionEditor.ProfileName);
+        Assert.Equal("Photos backup", vm.InlineDefinitionEditor.ProfileDisplayName);
+        Assert.Equal(@"D:\Photos", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task SaveInlineDefinition_SavesEditedFolderPairsAndRefreshes()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        var pair = Assert.Single(vm.InlineDefinitionEditor.FolderPairs);
+        pair.RightPath = @"H:\Changed";
+
+        Assert.True(vm.CanSaveInlineDefinition);
+        await vm.SaveInlineDefinitionAsync();
+
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal("photos", saved.Name);
+        Assert.Equal(@"H:\Changed", Assert.Single(saved.Profile.FolderPairs).RightPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+        Assert.Equal(@"H:\Changed", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).RightPath);
+    }
+
+    [Fact]
+    public async Task SaveInlineDefinitionEdits_SavesWithoutForcingARefresh()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        var pair = Assert.Single(vm.InlineDefinitionEditor.FolderPairs);
+        pair.RightPath = @"H:\Changed";
+
+        var saved = await vm.SaveInlineDefinitionEditsAsync();
+
+        Assert.True(saved);
+        var call = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal("photos", call.Name);
+        Assert.Equal("photos", vm.SelectedDefinition?.Key);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+        Assert.Equal(@"H:\Changed", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).RightPath);
+    }
+
+    [Fact]
+    public async Task AbandonInlineDefinitionChanges_AllowsSelectionToReloadDifferentJob()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        SeedDefinition(client, "docs", "Docs backup", [Pair("docs", "Docs", @"D:\Docs", @"H:\Docs")]);
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "photos");
+        await WaitUntilAsync(() => vm.InlineDefinitionEditor.ProfileName == "photos");
+        Assert.Equal("photos", vm.InlineDefinitionEditor.ProfileName);
+        Assert.Equal(@"D:\Photos", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+
+        vm.InlineDefinitionEditor.FolderPairs[0].RightPath = @"H:\Changed";
+        Assert.True(vm.InlineDefinitionEditor.IsDirty);
+
+        vm.AbandonInlineDefinitionChanges();
+        vm.SelectedDefinition = vm.JobDefinitions.Single(d => d.Key == "docs");
+
+        await WaitUntilAsync(() => vm.InlineDefinitionEditor.ProfileName == "docs");
+        Assert.Equal(@"D:\Docs", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task Refresh_DoesNotReloadInlineEditorWhileFolderPickerIsOpen()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var picker = new DelayedFolderPicker(@"D:\Picked");
+        var vm = new JobsListViewModel(client, folderPicker: picker);
+
+        await vm.RefreshAsync();
+        var pair = Assert.Single(vm.InlineDefinitionEditor.FolderPairs);
+        var pick = vm.InlineDefinitionEditor.PickLeftForPairAsync(pair);
+        await picker.Requested.Task.WaitAsync(TimeSpan.FromSeconds(2));
+
+        client.ProfilesByName["photos"] = new ProfileDto(
+            "1",
+            "photos",
+            "Photos backup",
+            [Pair("photos", "Photos", @"D:\Reloaded", @"H:\Photos")],
+            []);
+        await vm.RefreshAsync();
+
+        picker.Complete();
+        await pick;
+
+        Assert.Equal(@"D:\Picked", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+        Assert.True(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
+    public async Task ReloadInlineDefinition_RestoresSavedFolderPairs()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+
+        await vm.RefreshAsync();
+        var pair = Assert.Single(vm.InlineDefinitionEditor.FolderPairs);
+        pair.RightPath = @"H:\Changed";
+
+        await vm.ReloadInlineDefinitionAsync();
+
+        Assert.Equal(@"H:\Photos", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).RightPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+    }
+
+    [Fact]
     public async Task DeleteSelectedDefinition_DeletesProfileAndRefreshes()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         SeedDefinition(client, "docs", "Docs backup");
         var vm = new JobsListViewModel(client);
@@ -581,29 +1026,81 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
-    public async Task StartDeepVerification_QueuesSelectedDefinition()
+    public async Task RunWithDeepVerify_RaisesSelectedDefinitionWithoutQueuingDeepVerificationTask()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         var tasks = new WizardTasksViewModel(client);
         var vm = new JobsListViewModel(client, wizardTasks: tasks);
+        ProfileSummaryDto? requested = null;
+        vm.RunWithDeepVerifyRequested += (_, definition) => requested = definition;
 
         await vm.RefreshAsync();
-        await vm.StartDeepVerificationAsync();
+        await vm.RunWithDeepVerifyAsync();
 
-        var request = Assert.Single(client.DeepVerificationCalls);
-        Assert.Equal("photos", request.ProfileName);
-        Assert.Contains("deep verification", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
-        Assert.Single(tasks.Tasks);
-        var run = Assert.Single(vm.SelectedDefinition!.Runs);
-        Assert.Equal("Deep verify", run.Kind);
-        Assert.Equal(run, vm.SelectedRun);
+        Assert.Equal("photos", requested?.Name);
+        Assert.Empty(client.DeepVerificationCalls);
+        Assert.Empty(tasks.Tasks);
+        Assert.Empty(vm.SelectedDefinition!.Runs);
+    }
+
+    [Fact]
+    public async Task RunWithDeepVerify_SavesInlineFolderPairEditsBeforeRequestingRun()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        var vm = new JobsListViewModel(client);
+        ProfileSummaryDto? requested = null;
+        vm.RunWithDeepVerifyRequested += (_, definition) => requested = definition;
+
+        await vm.RefreshAsync();
+        vm.InlineDefinitionEditor.FolderPairs[0].LeftPath = @"D:\Changed";
+        await vm.RunWithDeepVerifyAsync();
+
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal(@"D:\Changed", Assert.Single(saved.Profile.FolderPairs).LeftPath);
+        Assert.Empty(client.DeepVerificationCalls);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
+        Assert.Equal("photos", requested?.Name);
+    }
+
+    [Fact]
+    public async Task RunDetailsUserRefresh_SavesInlineFolderPairEditsBeforeRefreshing()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.JobStatuses["run-1"] = new JobStatusDto(
+            "run-1",
+            JobStatus.Running,
+            Now,
+            Now,
+            TotalActions: 1,
+            Approved: 1,
+            CopyingToStaging: 0,
+            DestinationVerifying: 0,
+            Finalized: 0,
+            Skipped: 0,
+            Failed: 0,
+            VerificationFailed: 0,
+            IsPaused: false,
+            IsCancelRequested: false);
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details: details);
+
+        await vm.RefreshAsync();
+        await details.LoadAsync("run-1");
+        vm.InlineDefinitionEditor.FolderPairs[0].RightPath = @"H:\Changed";
+        await details.RefreshUserActionAsync();
+
+        var saved = Assert.Single(client.SaveProfileCalls);
+        Assert.Equal(@"H:\Changed", Assert.Single(saved.Profile.FolderPairs).RightPath);
+        Assert.False(vm.InlineDefinitionEditor.IsDirty);
     }
 
     [Fact]
     public async Task SelectingDeepVerification_LoadsTaskDetails()
     {
-        var client = new FakeMasterControlClient();
+        var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.WizardTasks.Add(DeepVerificationTask(
             "verify-1",
@@ -616,7 +1113,8 @@ public sealed class JobsListViewModelTests
 
         await vm.RefreshAsync();
 
-        Assert.Equal("Problems found", vm.SelectedDefinition!.Status);
+        Assert.Equal(NamedJobStatus.Failed, vm.SelectedDefinition!.Status);
+        Assert.Equal("Failed", vm.SelectedDefinition.StatusText);
         await WaitUntilAsync(() => details.IsDeepVerification && details.DeepVerificationTask is not null);
         Assert.Equal("verify-1", details.RunId);
         Assert.Equal("Status: Problems found", details.StatusText);
@@ -625,8 +1123,147 @@ public sealed class JobsListViewModelTests
         Assert.Equal(@"C:\Verify\verify-1\deep-verification.md", details.ReportFilePath);
     }
 
+    [Fact]
+    public async Task SelectingDeepVerification_LoadsDurableActivityRows()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Running",
+            problems: 0,
+            outputFolder: @"C:\Verify\verify-1",
+            activity:
+            [
+                new WizardTaskActivityDto(
+                    Index: 0,
+                    Timestamp: Now,
+                    RelativePath: @"Brugge\photo.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing.")
+            ]));
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+
+        await WaitUntilAsync(() => details.IsDeepVerification && details.LiveFileEvents.Count == 1);
+        var row = Assert.Single(details.LiveFileEvents);
+        Assert.Equal(@"Brugge\photo.jpg", row.DisplayPath);
+        Assert.Equal("Hashing", row.DisplayState);
+        Assert.Contains("Endpoint-local deep verification hashing", row.DisplayMessage);
+    }
+
+    [Fact]
+    public async Task SelectingDeepVerification_ShowsCompletedProblemRows()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Succeeded",
+            problems: 2,
+            outputFolder: @"C:\Verify\verify-1",
+            issues:
+            [
+                new DeepVerificationIssueDto(
+                    Index: 0,
+                    PairId: "photos",
+                    DisplayName: "Photos",
+                    RelativePath: @"Brugge\missing.jpg",
+                    Status: "OnlyInLeft",
+                    Side: "Left",
+                    Message: "File exists only on the left side."),
+                new DeepVerificationIssueDto(
+                    Index: 1,
+                    PairId: "large",
+                    DisplayName: "Large files",
+                    RelativePath: "movie.mkv",
+                    Status: "Mismatched",
+                    Side: "Both",
+                    Message: "File sizes differ.",
+                    LeftSizeBytes: 10,
+                    RightSizeBytes: 12)
+            ]));
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+
+        await WaitUntilAsync(() => details.IsDeepVerification && details.LiveFileEvents.Count == 2);
+        Assert.Equal(
+            [@"Photos: Brugge\missing.jpg", "Large files: movie.mkv"],
+            details.LiveFileEvents.Select(row => row.DisplayPath));
+        Assert.Equal(["Only in left", "Mismatch"], details.LiveFileEvents.Select(row => row.DisplayState));
+        Assert.Contains("File exists only on the left side", details.LiveFileEvents[0].DisplayMessage);
+        Assert.Contains("Left size: 10", details.LiveFileEvents[1].DisplayMessage);
+    }
+
+    [Fact]
+    public async Task SelectingDeepVerification_UpdatesRowsWithoutReordering()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.WizardTasks.Add(DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Running",
+            problems: 0,
+            outputFolder: @"C:\Verify\verify-1",
+            activity:
+            [
+                new WizardTaskActivityDto(
+                    Index: 0,
+                    Timestamp: Now,
+                    RelativePath: @"Brugge\a.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing."),
+                new WizardTaskActivityDto(
+                    Index: 1,
+                    Timestamp: Now,
+                    RelativePath: @"Brugge\b.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing.")
+            ]));
+        var details = new JobDetailsViewModel(client);
+        var vm = new JobsListViewModel(client, details);
+
+        await vm.RefreshAsync();
+        await WaitUntilAsync(() => details.IsDeepVerification && details.LiveFileEvents.Count == 2);
+        Assert.Equal([@"Brugge\a.jpg", @"Brugge\b.jpg"], details.LiveFileEvents.Select(row => row.DisplayPath));
+
+        client.WizardTasks[0] = DeepVerificationTask(
+            "verify-1",
+            "photos",
+            "Running",
+            problems: 0,
+            outputFolder: @"C:\Verify\verify-1",
+            activity:
+            [
+                new WizardTaskActivityDto(
+                    Index: 0,
+                    Timestamp: Now.AddSeconds(1),
+                    RelativePath: @"Brugge\a.jpg",
+                    State: "Checked",
+                    Message: "[aegis right] Endpoint-local deep verification checked."),
+                new WizardTaskActivityDto(
+                    Index: 1,
+                    Timestamp: Now,
+                    RelativePath: @"Brugge\b.jpg",
+                    State: "Hashing",
+                    Message: "[firebird left] Endpoint-local deep verification hashing.")
+            ]);
+
+        await details.RefreshAsync();
+
+        Assert.Equal([@"Brugge\a.jpg", @"Brugge\b.jpg"], details.LiveFileEvents.Select(row => row.DisplayPath));
+        Assert.Equal("OK", details.LiveFileEvents[0].DisplayState);
+    }
+
     private static void SeedDefinition(
-        FakeMasterControlClient client,
+        FakeOrchestratorControlClient client,
         string key,
         string displayName,
         IReadOnlyList<FolderPairDto>? pairs = null)
@@ -653,12 +1290,32 @@ public sealed class JobsListViewModelTests
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
             "ReportOnly", "LeaveUnresolved");
 
+    private sealed class DelayedFolderPicker(string pickedPath) : IFolderPicker
+    {
+        private readonly TaskCompletionSource _complete =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Requested { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<string?> PickFolderAsync(string? title = null, string? initialPath = null)
+        {
+            Requested.TrySetResult();
+            await _complete.Task;
+            return pickedPath;
+        }
+
+        public void Complete() => _complete.TrySetResult();
+    }
+
     private static WizardTaskDto DeepVerificationTask(
         string taskId,
         string jobDefinitionName,
         string status,
         int problems,
-        string outputFolder) =>
+        string outputFolder,
+        IReadOnlyList<WizardTaskActivityDto>? activity = null,
+        IReadOnlyList<DeepVerificationIssueDto>? issues = null) =>
         new(
             TaskId: taskId,
             Kind: "DeepVerification",
@@ -672,7 +1329,6 @@ public sealed class JobsListViewModelTests
                 ErrorCount: 1,
                 BytesProcessed: 4096,
                 CurrentPath: null),
-            ScanResult: null,
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: status == "Failed" ? "Deep verification failed." : null,
@@ -690,8 +1346,32 @@ public sealed class JobsListViewModelTests
                     OnlyInRight: 0,
                     Unstable: 0,
                     Errors: 1,
-                    Problems: problems)
+                    Problems: problems,
+                    Issues: issues)
                 : null,
+            JobDefinitionName: jobDefinitionName,
+            Activity: activity);
+
+    private static WizardTaskDto RunPreparationTask(
+        string taskId,
+        string jobDefinitionName,
+        string status) =>
+        new(
+            TaskId: taskId,
+            Kind: "RunPreparation",
+            Status: status,
+            CreatedAt: Now,
+            StartedAt: Now,
+            CompletedAt: status is "Queued" or "Running" or "Cancelling" ? null : Now.AddMinutes(1),
+            Progress: new WizardTaskProgressDto(
+                status == "Cancelling" ? "Cancelling..." : "Preparing run...",
+                FilesProcessed: 0,
+                ErrorCount: 0,
+                BytesProcessed: 0,
+                CurrentPath: null),
+            PlanResult: null,
+            PreflightResult: null,
+            ErrorMessage: null,
             JobDefinitionName: jobDefinitionName);
 
     private static async Task WaitUntilAsync(Func<bool> condition)

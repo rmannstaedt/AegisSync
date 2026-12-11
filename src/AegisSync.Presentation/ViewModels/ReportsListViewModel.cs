@@ -1,11 +1,11 @@
 namespace AegisSync.Presentation;
 
-// Reports page (UIConcept §7.3). Lists per-job report.json artifacts via the master control
+// Reports page (UIConcept §7.3). Lists per-job report.json artifacts via the orchestrator control
 // channel — there is no separate report-history API surface yet, so we list all jobs and
-// fetch each report. Phase 8.1 wires Open-file / Open-folder.
+// fetch each report. Open-file / Open-folder are handled through IFileOpener.
 public partial class ReportsListViewModel : ObservableObject
 {
-    private readonly IMasterControlClient _client;
+    private readonly IOrchestratorControlClient _client;
     private readonly IFileOpener? _fileOpener;
 
     public ObservableCollection<ReportRowViewModel> Reports { get; } = [];
@@ -19,7 +19,7 @@ public partial class ReportsListViewModel : ObservableObject
     [ObservableProperty]
     private string? _errorMessage;
 
-    public ReportsListViewModel(IMasterControlClient client, IFileOpener? fileOpener = null)
+    public ReportsListViewModel(IOrchestratorControlClient client, IFileOpener? fileOpener = null)
     {
         _client = client;
         _fileOpener = fileOpener;
@@ -92,7 +92,6 @@ public sealed class ReportRowViewModel
     public string RunId => Summary.RunId;
     public int Finalized => Report.Summary.Finalized;
     public int Failed => Report.Summary.Failed;
-    public int Abandoned => Report.Summary.Abandoned;
     public string Outcome =>
         Report.Summary.Failed == 0 && Report.Summary.VerificationFailed == 0
             ? Report.Summary.Skipped > 0 ? "Succeeded (with warnings)" : "Succeeded"
