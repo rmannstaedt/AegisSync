@@ -2,8 +2,9 @@
 
 Read this file before making changes.
 
-AegisSync uses repository documentation under `docs/` as the baseline source of truth. The `.ai/` directory, when present,
-provides additional context, standards, skills, and handoff material for AI-assisted work.
+AegisSync uses repository documentation under `docs/` as the baseline source of truth. The `.agents/` directory contains
+repository skills, context, standards, implementation plans, and handoff material. Codex discovers the repository skills
+under `.agents/skills/`.
 
 ## Read first
 
@@ -37,44 +38,47 @@ Also consider the numbered rule catalogs:
 - `docs/AegisSync-QualityRequirements.md`
 - `docs/AegisSync-UIBehaviour.md`
 
-If `.ai/` exists, read the relevant files there too. Especially consider:
+Read the context and standards under `.agents/` that apply to the task. Start with these files.
 
-- `.ai/context/architecture.md`
-- `.ai/context/decisions.md`
-- `.ai/context/progress.md`
-- `.ai/context/HANDOFF.md`
-- `.ai/standards/architecture-principles.md`
-- `.ai/standards/coding-standards.md`
-- `.ai/skills/*` when the task matches a skill
+- `.agents/context/architecture.md`
+- `.agents/context/decisions.md`
+- `.agents/context/progress.md`
+- `.agents/context/HANDOFF.md`
+- `.agents/standards/architecture-principles.md`
+- `.agents/standards/coding-standards.md`
 
-If referenced `.ai/` files do not exist, do not block. Use the repository docs as the source of truth.
+If referenced `.agents/` files do not exist, do not block. Use the repository docs as the source of truth.
 
 If the task touches WPF profile editing, folder-pair editing, plan-review grids, filtering, action approval/skipping, progress display,
 report viewing, editor bindings, or UI state or transition, also read:
 
-- `.ai/standards/ui-design-standards.md`, if it exists
-- `.ai/standards/ui-mechanics.md`, if it exists
+- `.agents/standards/ui-design-standards.md`, if it exists
+- `.agents/standards/ui-mechanics.md`, if it exists
 - the UI sections of `docs/PROJECT-GUIDE.md`, `docs/AegisSync-Design.md`, `docs/AegisSync-Requirements.md`,
   `docs/AegisSync-UIBehaviour.md`, and `docs/AegisSync-UIConcept.md`
 
 If the task touches services, jobs, endpoint communication, staging, endpoint-work artifacts, verification, finalization, failed payloads,
 endpoint trust, optional restricted-path policy, suspicious-batch guards, or resumability, also read:
 
-- `.ai/standards/service-and-job-design.md`, if it exists
+- `.agents/standards/service-and-job-design.md`, if it exists
 - `docs/AegisSync-SystemArchitecture.md`
 - `docs/AegisSync-ResumeRecoveryDesign.md`
 - the service/job sections of `docs/AegisSync-Design.md` and `docs/AegisSync-SafetyRequirements.md`
 
 ## Skills
 
-Use skill files in `.ai/skills/` when the task matches and the files exist:
+Use the matching skill entry point:
 
-- `.ai/skills/architecture-review.md` — assess architecture, layering, ownership, topology, or drift.
-- `.ai/skills/code-review.md` — review changed code for bugs, regressions, safety issues, and verification gaps.
-- `.ai/skills/documentation-refresh.md` — update docs and context files.
-- `.ai/skills/handoff-generation.md` — prepare continuation context for a later session.
-- `.ai/skills/plan-runner.md` — execute a persistent implementation plan stage by stage.
-- `.ai/skills/refactor-planning.md` — evaluate and plan a refactor before editing.
+- `.agents/skills/architecture-review/SKILL.md` — assess architecture, layering, ownership, topology, or drift.
+- `.agents/skills/code-review/SKILL.md` — review changed code for bugs, regressions, safety issues, and verification gaps.
+- `.agents/skills/documentation-refresh/SKILL.md` — update docs and context files.
+- `.agents/skills/handoff-generation/SKILL.md` — prepare continuation context for a later session.
+- `.agents/skills/implementation-plan/SKILL.md` — write or update a persistent implementation plan.
+- `.agents/skills/plan-runner/SKILL.md` — execute a persistent implementation plan stage by stage.
+- `.agents/skills/refactor-planning/SKILL.md` — evaluate and plan a refactor before editing.
+- `.agents/skills/ui-review/SKILL.md` — review user-facing behavior, layout, accessibility, and MVVM boundaries.
+
+For AegisSync handoffs, consult `docs/PROJECT-GUIDE.md` for current setup and update `.agents/context/HANDOFF.md`.
 
 If the relevant skill file does not exist, follow the repository docs and the user's request directly.
 
@@ -175,15 +179,16 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
 
 ## Implementation Plans
 
-Persistent implementation plans live under `.ai/implementation-plans/`.
+Persistent implementation plans live under `.agents/implementation-plans/`.
 
-Before continuing staged implementation work, inspect `.ai/implementation-plans/active/`.
+Before continuing staged implementation work, inspect `.agents/implementation-plans/active/`.
 
 Use the `plan-runner` skill to execute active plans stage by stage.
 
 Do not run multiple active plans without user approval.
 
-Open questions in implementation plans are decision gates. Ask the user before implementing behavior that depends on them.
+Resolve open questions using recorded decisions and current evidence. Ask the user for any remaining material
+decisions together before implementing the plan, following the plan-runner skill.
 
 ## Service and job safety checklist
 

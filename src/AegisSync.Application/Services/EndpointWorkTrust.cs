@@ -36,33 +36,44 @@ public static class EndpointWorkTrustCanonicalizer
         static string Text(string? value) => value ?? "";
         static string Number(long? value) => value?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
         static string Instant(DateTimeOffset? value) => value?.ToUniversalTime().ToString("O") ?? "";
-        static string StringList(IReadOnlyList<string>? values) =>
-            values is null ? "" : string.Join("\u001F", values);
-        static string Item(EndpointWorkItem item) => string.Join("\u001E",
+        static string Frame(IEnumerable<string> values) => string.Concat(values.Select(value =>
+            value.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + value));
+        static string StringList(IReadOnlyList<string>? values) => values is null ? "" : Frame(values);
+        static string Item(EndpointWorkItem item) => Frame([
             Text(item.ActionId),
             Text(item.RelativePath),
+            item.SourceSide?.ToString() ?? "",
+            item.DestinationSide?.ToString() ?? "",
             Text(item.SourcePath),
             Text(item.DestinationPath),
             Text(item.StagedPayloadPath),
+            Text(item.SourceProofPath),
             Number(item.ExpectedSizeBytes),
             Instant(item.ExpectedLastModifiedUtc),
             Text(item.ExpectedChecksum),
             Text(item.ExpectedChecksumAlgorithm),
             item.FinalizationMode?.ToString() ?? "",
             Number(item.ExpectedDestinationSizeBytes),
-            Instant(item.ExpectedDestinationLastModifiedUtc));
+            Instant(item.ExpectedDestinationLastModifiedUtc)]);
         static string Items(IReadOnlyList<EndpointWorkItem>? values) =>
-            values is null ? "" : string.Join("\u001F", values.Select(Item));
+            values is null ? "" : Frame(values.Select(Item));
 
-        return string.Join("\n",
+        return Frame([
             request.SchemaVersion,
             request.OperationId.Value,
             request.OrchestratorId.Value,
             request.EndpointId.Value,
             request.OperationKind.ToString(),
+            Text(request.RunId),
             request.Side?.ToString() ?? "",
+            Text(request.SourceEndpointId?.Value),
+            Text(request.DestinationEndpointId?.Value),
+            request.SourceSide?.ToString() ?? "",
+            request.DestinationSide?.ToString() ?? "",
             Text(request.FolderPairId),
             Text(request.RootPath),
+            request.ControlMode?.ToString() ?? "",
+            Number(request.ControlRevision),
             request.AllowMissingAsEmpty ? "true" : "false",
             request.ComputeHash ? "true" : "false",
             StringList(request.HashRelativePaths),
@@ -81,6 +92,6 @@ public static class EndpointWorkTrustCanonicalizer
             Text(orchestratorId),
             Text(endpointId),
             Text(keyId),
-            Text(algorithm));
+            Text(algorithm)]);
     }
 }

@@ -124,6 +124,31 @@ public sealed class EndpointWorkProtocolContractsTests
         }).Validate()));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void DestinationOverwriteItem_RequiresBothPreconditions(bool missingSize)
+    {
+        var item = new EndpointWorkItem
+        {
+            ActionId = "act-0001",
+            RelativePath = "file.bin",
+            SourceSide = EndpointSide.Left,
+            DestinationSide = EndpointSide.Right,
+            DestinationPath = @"D:\Final\file.bin",
+            StagedPayloadPath = @"D:\.AegisSyncStaging\file.aegissync-part",
+            ExpectedSizeBytes = 12,
+            ExpectedLastModifiedUtc = Now,
+            ExpectedChecksum = "abc",
+            FinalizationMode = FinalizationMode.Overwrite,
+            ExpectedDestinationSizeBytes = missingSize ? null : 11,
+            ExpectedDestinationLastModifiedUtc = missingSize ? Now : null
+        };
+
+        var error = Assert.Throws<ArgumentException>(() => item.Validate(EndpointOperationKind.DestinationVerifyFinalizeBatch));
+        Assert.Contains("Destination size and timestamp", error.Message);
+    }
+
     [Fact]
     public void Progress_UsesMonotonicSequenceAndStatusWithoutStaleTimeout()
     {

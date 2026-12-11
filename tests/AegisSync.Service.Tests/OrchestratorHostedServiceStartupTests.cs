@@ -27,6 +27,7 @@ public sealed class OrchestratorHostedServiceStartupTests
             submissionService: null!,
             startupRecovery: recovery,
             jobRecovery: null!,
+            workGate: new FileSetupWorkGate(Path.Combine(tmp.Root, "submit")),
             applicationLifetime: lifetime);
 
         using var startCancellation = new CancellationTokenSource();

@@ -1,0 +1,317 @@
+# AegisSync Decision Context
+
+This file records durable decisions that should guide future implementation.
+
+## ADR-001 - UI Controls, Services Execute
+
+Decision: WPF is a control and observation surface. Backend work belongs to the orchestrator and
+endpoint services.
+
+Rationale: Long-running filesystem work must be resumable, auditable, and independent of UI
+lifetime.
+
+Implications:
+
+- ViewModels call Application services or orchestrator control ports.
+- WPF code-behind remains WPF-only.
+- Transfer, hashing, verification, finalization, persistence, and sync-policy decisions do not
+  belong in the UI.
+
+## ADR-002 - Three-Role Runtime Topology
+
+Decision: The durable topology is:
+
+```text
+UI -> Orchestrator -> Endpoint firebird/FIREBIRD
+                 \-> Endpoint aegis/AEGIS
+```
+
+Rationale: Both machines perform endpoint-local work. The policy and presentation responsibilities
+are separate from endpoint execution.
+
+Implications:
+
+- The orchestrator coordinates two endpoint services instead of behaving as a special endpoint.
+- Endpoint roots are addressed by endpoint id.
+- Public service roles are `orchestrator` and `endpoint`.
+
+## ADR-003 - File-Based Endpoint Work
+
+Decision: Endpoint communication uses file-based endpoint-work request, progress, and result
+artifacts rather than HTTP/HTTPS endpoint calls.
+
+Rationale: SMB-visible files are simpler for the current environment and avoid firewall complexity.
+
+Implications:
+
+- Orchestrator startup requires endpoint root mappings for `firebird` and `aegis`.
+- Each endpoint process has one local `--jobs <folder>` root.
+- Endpoint-work artifacts must be durable, inspectable, and safe after restart.
+
+## ADR-004 - Trusted-Orchestrator Authorization
+
+Decision: Endpoint-work requests must be signed by the configured trusted orchestrator and matched
+to the local endpoint id before endpoint-local I/O.
+
+Rationale: Endpoint services must not become general remote execution agents.
+
+Implications:
+
+- Missing, malformed, mismatched, or invalid signatures fail closed.
+- Optional restricted-path policy applies after authorization and before local path access.
+- Endpoint services write durable failure artifacts for rejected work where safe.
+
+## ADR-005 - Plan Before Execution
+
+Decision: Sync plans are first-class artifacts that must be generated and reviewed before execution.
+
+Rationale: Operators need visibility into what will change before any mutation occurs.
+
+Implications:
+
+- Destructive operations require explicit planned actions and approval.
+- Suspicious-plan gates run before runnable work is submitted.
+- CLI and service paths must not bypass plan review semantics.
+
+## ADR-006 - Checksum Proof Before Success
+
+Decision: Copy completion is not success. Destination finalization requires endpoint-local checksum
+verification, and reports must distinguish copy, verification, finalization, and failure.
+
+Rationale: Network copies can complete without proving destination content.
+
+Implications:
+
+- Destination endpoints hash staged payloads locally.
+- Destination preconditions are rechecked before finalization.
+- Failed payloads and failed endpoint operations leave durable evidence.
+
+## ADR-007 - Same-Volume Staging
+
+Decision: Large destination payloads should stage on the same volume as the final destination.
+
+Rationale: Same-volume finalization can use atomic or near-atomic filesystem operations and avoids
+cross-volume move surprises.
+
+Implications:
+
+- Staging path resolution is a neutral Application helper.
+- Staged payloads use AegisSync-reserved names.
+- Plain `.part` semantics are not trusted because real files may use that suffix.
+
+## ADR-008 - Resume Without Time-Based Staleness
+
+Decision: Startup recovery classifies durable artifacts by explicit state and ownership evidence,
+not by age alone.
+
+Rationale: Long transfers may legitimately take a long time, and wall-clock thresholds can create
+false abandonment.
+
+Implications:
+
+- Orchestrator recovery needs durable dispatch proof and endpoint result proof.
+- Endpoint recovery treats claimed endpoint-work artifacts according to ownership and terminal
+  artifacts.
+- Cleanup remains explicit, previewed, and reportable.
+
+## ADR-009 - Fail Closed On Safety-Affecting Artifact Values
+
+Decision: Invalid enum/status/policy values in profiles, plans, jobs, and endpoint-work artifacts are
+errors, not permissive defaults.
+
+Rationale: Silent defaulting can turn corrupt or unfamiliar data into unsafe actions.
+
+Implications:
+
+- Parsers reject unknown safety-affecting values.
+- Reports and failed artifacts preserve diagnostic reason text.
+- Format changes require documentation and tests.
+
+## ADR-010 - Compatibility Is Not Preserved
+
+Decision: The current cleanup does not preserve transitional aliases, old artifact schemas, or
+singular endpoint-root assumptions.
+
+Rationale: There is no production durable history to migrate, and simplifying the topology reduces
+future safety and maintenance risk.
+
+2026-12-11 architecture plan decision. The owner confirmed there are no historical jobs. The
+architecture hardening stages may require current-format job and queue records, with no migration
+or compatibility reader for earlier job data. Retain any existing test evidence.
+
+Implications:
+
+- New docs and tests should describe only the three-role topology.
+- Old compatibility-only tests and commands should not be reintroduced.
+- Future work should build on endpoint-work contracts.
+
+## ADR-011 - Endpoint-Owned Volume Lanes For Preparation Work
+
+Decision: Endpoint services should own endpoint-local scheduling for preparation scan/hash work by
+local volume. Work on the same endpoint-local volume is serialized. Work on different endpoint-local
+volumes may run concurrently.
+
+Rationale: The endpoint has the best local knowledge of its disks and must remain in control of
+endpoint-local resource use. The orchestrator should decide what work is needed, but not micromanage
+local disk concurrency.
+
+Tradeoffs:
+
+- This adds an endpoint-local scheduler and a volume identity abstraction.
+- It may serialize more than strictly necessary when volume identity cannot be resolved.
+- It avoids misleading orchestration-level assumptions about disk locality.
+
+Implications:
+
+- Windows volume identity is the preferred lane key when it can be resolved.
+- Drive root, UNC/share root, or a conservative normalized root key may be used as fallback.
+- Metadata scan work uses a distinct priority lane and does not wait behind content hashing for the
+  same volume.
+- Heavier content-hash, transfer, and verification work remains bounded by endpoint I/O lanes.
+- Application owns the scheduler contract; Infrastructure owns concrete Windows volume identity
+  resolution.
+- Implemented in the endpoint preparation path on 2026-06-07.
+
+## ADR-012 - Preparation Progress Separates Metadata Scan From Content Hash
+
+Decision: Preparation progress should distinguish metadata scanning from content hashing. UI text
+must not label metadata enumeration as file content being read.
+
+Rationale: Fast compare only needs path, size, and modified timestamp metadata. Calling that work
+`Read` suggests payload bytes were read, which is false and confusing. Checksum compare and deep
+verification are the flows that read file content to hash it endpoint-locally.
+
+Implications:
+
+- Fast compare progress should use terms such as `Scanning metadata` and `Scanned metadata`.
+- Checksum compare progress should use terms such as `Hashing content` and `Hashed content`.
+- One preparation ETA should remain, but it should be based on the active preparation work model.
+- The UI must warn about skipped failed folder pairs before `Run` can be used, including when Plan
+  review is automatically revealed after preparation.
+- Implemented in the run-preparation path on 2026-06-07.
+
+## ADR-013 - Checksum Preparation Hashes Only Plan-Relevant Counterparts
+
+Decision: Fast preparation is metadata-only. Checksum preparation and `Run with deep verify` hash
+same-size counterpart files where the hash can affect whether the generated plan contains a copy or
+no-op action. Missing counterparts and size-different counterparts are known mismatches and are not
+hashed during preparation merely to prove that they differ.
+
+Rationale: Hashing missing or size-different pairs cannot change the plan decision and wastes time,
+especially for large files. Same-size counterpart files can still match even when modified
+timestamps differ, so their hashes can affect the plan.
+
+Implications:
+
+- Destination-missing files in checksum roots skip preparation hashing and become copy actions.
+- Size-different counterpart files skip preparation hashing and become copy/overwrite actions.
+- Same-size counterpart files are hashed during checksum preparation, including files where only
+  modified timestamp differs.
+- Run with deep verify uses the same normal plan-review path with checksum compare temporarily
+  applied to every enabled folder pair.
+
+## ADR-014 - Copied Payload Source Proof Is Produced Exactly Once
+
+Decision: Every copied file requires source-side checksum proof and destination-local staged-payload
+verification. Source-side proof is produced exactly once for the copied payload: execution reuses an
+approved preparation checksum when one exists for that source file, otherwise the source endpoint
+hashes while staging. The destination endpoint always verifies the staged payload locally before
+finalization.
+
+Rationale: Source rehashing after checksum preparation provides no additional proof for the same
+approved source content and can be expensive. Destination-local verification is still required
+because copy completion alone is not proof.
+
+Implications:
+
+- Plans/actions must carry enough checksum evidence for execution to reuse approved source hashes.
+- Destination verification remains mandatory for copied payloads.
+- Source proof reuse must not weaken source-drift checks around approved preparation evidence.
+
+## ADR-015 - Endpoint Execution Batches Are Endpoint-Owned
+
+Decision: The orchestrator submits approved execution work in endpoint-owned batches, usually by
+folder pair. Endpoints own local ordering and resource scheduling within approved batches. The
+orchestrator observes progress and reconciles terminal evidence instead of submitting one file at a
+time.
+
+Rationale: Endpoints have the local disk/resource context and should be able to optimize work
+without the orchestrator micromanaging file order. This preserves the topology while improving
+throughput and responsiveness.
+
+Implications:
+
+- Orchestrator remains policy owner: plan generation, approval, safety gates, and terminal
+  reconciliation stay orchestrator-side.
+- Endpoint progress/result artifacts need item-level state so the UI can show what the endpoint is
+  currently processing.
+- Future endpoint scheduling changes should stay inside endpoint-owned execution boundaries.
+
+## ADR-016 - Review Plan Is The Primary Run Inspection Surface
+
+Decision: Normal sync execution stays on the retained Review plan surface before, during, and after
+submission. The planned Action column remains stable. The State column shows plan reasons before
+submission and execution state after submission.
+
+Rationale: Users need to see both what was planned and what happened without switching to a
+separate run details screen that loses plan context.
+
+Implications:
+
+- Per-action execution states should map onto retained plan rows.
+- Long copy/verify states may show State-cell progress bars; short operations should remain text
+  only.
+- Technical artifact commands belong behind secondary actions such as `More`, not in the primary
+  inspection path.
+
+## ADR-017 - Endpoints Execute Authorized Buckets Autonomously
+
+Decision: After the user approves and runs a plan, the orchestrator signs and publishes all source
+and destination endpoint-work buckets needed for the approved folder-pair/root work up front.
+Endpoints execute and recover those already-authorized buckets autonomously. Destination buckets wait
+for matching source proof/payload before verification and finalization.
+
+Rationale: The orchestrator is a policy, dispatch, observation, reconciliation, and reporting role.
+It should not have to remain live for already-approved endpoint-local work to continue. This also
+supports future multi-endpoint topology where endpoints may be scattered across different machines,
+storage devices, or network locations.
+
+Implications:
+
+- Endpoints do not decide sync policy or create new destination work.
+- Endpoint work remains signed, endpoint-id scoped, and path-policy checked before local I/O.
+- Per-item endpoint state and source proof sidecars are durable recovery artifacts.
+- Completed rows stay completed across restart.
+- Process-down recovery does not count as a row processing failure attempt.
+- Real row processing failures retry twice, for three total attempts, before becoming failed.
+- Orchestrator recovery/reconciliation may synthesize job action events from durable endpoint item
+  state/result proof, but must not invent success without endpoint proof.
+
+## ADR-018 - Pause interrupts active file work
+
+Pause requests immediate interruption of active copy and verification and holds further file work.
+Resume can restart the interrupted stage. Durable completed work is retained, and pausing preserves
+the failure retry budget. The UI distinguishes the request from endpoint acknowledgment.
+See the [accepted pause design](../../docs/AegisSync-ResumeRecoveryDesign.md#operator-pause-and-resume).
+The Orchestrator persists operator intent. The endpoint watcher interrupts scheduled copy or
+hash I/O and acknowledges the same command revision at a durable boundary.
+
+## ADR-019 - Shared Workstation Job Control
+
+Anyone with access to the AegisSync GUI on the workstation can submit, stop, clear, and edit jobs.
+Job creator identity adds no authorization restriction. Plan approval, trusted endpoint work, and
+cleanup safeguards apply to every operator. See [FR-041](../../docs/AegisSync-Requirements.md#fr-041---ui-to-service-control).
+The Windows named pipe enforces the operator group. Shared configuration checks distinct
+service writers. The owner accepted the shared-workstation verification gate for plan closure
+on 2026-12-11. The recorded Windows test used one account.
+
+## ADR-020 - ETA Learns During Normal Sync
+
+Progress estimation learns from normal job execution. It needs no benchmark, calibration run, or
+extra scan of the sync set. The Orchestrator should maintain aggregate progress from worker counters
+and learn separate costs for copy, verification, and file handling. Matching history can seed a
+provisional estimate while fresh samples accumulate. See the
+[adaptive ETA design](../../docs/AegisSync-Performance-Evaluation-Design.md#28-adaptive-eta-from-normal-runs).
+The Orchestrator serves compact progress snapshots and bounded journal pages. The endpoints
+publish monotonic timing for copy and verify in the existing file-size buckets. Only eligible
+normal work seeds the matching route's history. Unproven overlap uses a conservative sum.

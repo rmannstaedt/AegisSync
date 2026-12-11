@@ -2,7 +2,7 @@ using System.Security.Cryptography;
 
 namespace AegisSync.Infrastructure;
 
-public sealed class StreamingSha256HashCalculator : IHashCalculator
+public sealed class StreamingSha256HashCalculator(WindowsEndpointPathPolicy? restrictedPaths = null) : IHashCalculator
 {
     private const int BufferSize = 1024 * 1024; // 1 MiB
 
@@ -13,6 +13,7 @@ public sealed class StreamingSha256HashCalculator : IHashCalculator
         CancellationToken cancellationToken = default,
         IProgress<HashProgress>? progress = null)
     {
+        using var pins = restrictedPaths?.Pin(absolutePath, holdLeaf: true);
         var beforeInfo = new FileInfo(absolutePath);
         var beforeSize = beforeInfo.Length;
         var beforeMtime = beforeInfo.LastWriteTimeUtc;
@@ -20,7 +21,7 @@ public sealed class StreamingSha256HashCalculator : IHashCalculator
 
         using var incremental = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-        await using (var stream = new FileStream(
+        await using (var stream = restrictedPaths?.OpenPayload(absolutePath, write: false, BufferSize) ?? new FileStream(
             absolutePath,
             FileMode.Open,
             FileAccess.Read,

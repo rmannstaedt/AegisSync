@@ -16,8 +16,13 @@ public static class SubmitCommand
 
         var cmd = new Command("submit",
             "Submit an approved plan to the running orchestrator service.");
+        var controlOption = new Option<string?>("--orchestrator-url", [])
+        {
+            Description = "Submit through the authenticated local Windows control channel."
+        };
         cmd.Add(planOption);
         cmd.Add(submitFolderOption);
+        cmd.Add(controlOption);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
@@ -40,6 +45,7 @@ public static class SubmitCommand
             {
                 plan = await planReader.ReadAsync(planFile.FullName, ct);
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 Console.Error.WriteLine($"Could not read plan: {ex.Message}");
@@ -48,13 +54,28 @@ public static class SubmitCommand
 
             var runId = Guid.NewGuid().ToString("N");
 
-            var safety = planSafetyGuard.Assess(plan);
-            if (safety.IsBlocked)
+            if (new PlanExecutionAdmission(planSafetyGuard).CheckExplicitPlan(plan, endpointExecution: true) is { } rejection)
             {
-                Console.Error.WriteLine("Plan blocked by suspicious-batch guard:");
-                foreach (var finding in safety.Findings)
-                    Console.Error.WriteLine($"  {finding.Code}: {finding.Message}");
+                Console.Error.WriteLine(rejection.Message);
                 return 2;
+            }
+
+            if (pr.GetValue(controlOption) is { } address)
+            {
+                try
+                {
+                    using var client = new HttpOrchestratorControlClient(WindowsLocalControlChannel.LocalAddress(address));
+                    var result = await client.SubmitAsync(new SubmitDto(planFile.FullName,
+                        PlanRevision: PlanRevision.Compute(plan)), ct);
+                    Console.WriteLine($"Run id:        {result.RunId}");
+                    Console.WriteLine($"Plan:          {planFile.FullName}");
+                    return 0;
+                }
+                catch (Exception ex) when (ex is HttpRequestException or ArgumentException)
+                {
+                    Console.Error.WriteLine($"Could not submit to the Orchestrator: {ex.Message}");
+                    return 1;
+                }
             }
 
             var request = new SubmitRequest
@@ -66,7 +87,9 @@ public static class SubmitCommand
 
             try
             {
-                await SubmitProtocol.WriteAsync(request, submitFolder, ct);
+                await using var lease = await new FileSetupWorkGate(submitFolder).EnterAsync(ct);
+                var sealedRequest = await SubmitProtocol.SealPlanAsync(request, plan, submitFolder, ct);
+                await SubmitProtocol.WriteAsync(sealedRequest, submitFolder, ct);
             }
             catch (IOException ex)
             {

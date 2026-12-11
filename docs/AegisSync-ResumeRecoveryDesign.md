@@ -18,6 +18,7 @@ Orchestrator durable state:
 - job metadata/current state;
 - action event logs;
 - dispatch proof for endpoint-work operations;
+- both pre-publication signed requests in the job's `endpoint-dispatch` directory;
 - reports.
 
 Endpoint durable state:
@@ -28,6 +29,8 @@ Endpoint durable state:
 - `working/*.endpoint-activity.jsonl`;
 - `working/*.<actionId>.endpoint-item-state.json`;
 - `working/*.<actionId>.endpoint-source-proof.json`;
+- `working/<operationId>/<actionId>.finalization-intent.json` destination commit evidence
+  (single-file operations use `_single.finalization-intent.json`);
 - `completed/<operationId>/result.json`;
 - `failed/<operationId>/failure.json`;
 - `failed/<operationId>/payload.aegissync-failed` when payload evidence is preserved.
@@ -62,6 +65,20 @@ Process-down recovery does not count as an item failure attempt. Malformed, unsi
 wrong-endpoint, wrong-policy, or unsafe claimed work still fails closed with durable evidence where
 safe.
 
+### Destination rename recovery
+
+After local checksum verification, AEGIS flushes a finalization intent before renaming the staged file.
+The intent identifies the verified file object, the prior destination object for an overwrite, the signed
+operation and attempt, the approved destination preconditions, and the expected payload and timestamp.
+The rename cannot fall back to a cross-volume copy.
+
+If staging still exists after an interruption, AEGIS checks both identities and the destination preconditions
+and re-verifies the staged checksum before retrying. If staging is gone, it can recover the completed rename
+only when the final file has the staged file's identity and expected size and checksum. It sets the approved
+timestamp on that file object and then publishes the normal endpoint outcome. An outcome already published
+is preserved on further restarts. A changed or unattributable destination is preserved and reported with
+`FinalizationAmbiguous` for inspection. Keep the intent with the request and outcome when investigating.
+
 ## 5. Orchestrator recovery
 
 On startup, the orchestrator:
@@ -75,27 +92,67 @@ On startup, the orchestrator:
 6. Keeps jobs running when endpoint buckets are still active.
 7. Records failures when endpoint evidence proves real retry-exhausted or unrecoverable failure.
 
-The initial observation window gives the submit queue a chance to advance while a large batch
-continues. When it elapses, the Orchestrator keeps the run open and checks the deferred job for
-the source and destination batch results. Startup recovery restores tracking from non-terminal
-job records. An unavailable endpoint share can delay observation until the artifacts are readable.
+The Orchestrator makes an initial observation after delivering a batch, then releases the dispatch
+worker while endpoint work remains pending. Background recovery restores tracking from nonterminal
+job records. Local control and admission start independently of the remote exchange roots. Each
+root has a separate readiness probe and retries after a connection outage. The local health
+response includes endpoint reachability alongside the Orchestrator's local recovery state.
 
-When endpoint work is terminal, the Orchestrator applies the durable results, writes current
-action state and the final Markdown and JSON reports, and then records terminal job status.
-This completion path runs with the UI closed. Review shows `Run succeeded.` when its next status
-refresh observes a successful terminal run.
+The Orchestrator signs and saves both endpoint requests before either is delivered. Recovery checks
+the saved requests against the approved work, then delivers any missing request with the original
+operation ID and signature. A temporarily inaccessible spool leaves delivery pending. AEGIS uses
+terminal source item evidence from the same authorized operation to finish failed or cancelled rows
+without committing a payload for those rows. Successful rows still require a matching source proof
+and local checksum verification.
+
+The Orchestrator reconciles endpoint evidence independently of status and event reads. The
+writer for each run records a pending completion once the required action outcomes are known
+or a failure or cancellation is terminal. It writes current action state and both final reports
+for that revision, then publishes the revision and terminal status together in job metadata.
+Recovery retries the pending revision if a report write fails. This runs with the UI closed.
+
+The progress checkpoint is a read model. It records a journal byte position and the latest
+accepted worker timing generation and sequence. A replaced or truncated cursor starts a bounded
+replay from zero. The Orchestrator can rebuild progress from its journal and current worker
+snapshots. Final verification, outcomes, and report revisions use durable evidence.
+Review shows `Run succeeded.` when its next status refresh observes a successful terminal run.
 
 The orchestrator must not mark an action successful without durable endpoint proof. Destination
 finalization success requires endpoint evidence that checksum verification and finalization
 completed; source proof alone is not success.
 
+### Operator pause and resume
+
+The Orchestrator records ordered control intent under `.aegissync-control/intents.json`,
+gates new dispatch, and sends signed control tickets independently of progress observation.
+The control path is `control/<operationId>.endpoint-work.json` in each endpoint spool.
+On receipt, each endpoint stops starting files
+and signals cancellation of its in-flight copy or verification immediately. This control path is
+independent of progress polling. The UI shows the request as pending while an endpoint is
+unreachable or an in-flight operation is unwinding. The Orchestrator records the run as paused
+once the affected workers have acknowledged that their work is stopped.
+
+An interrupted copy cannot publish source proof or become eligible for finalization. Completed
+stages remain usable on Resume when their durable evidence still passes the normal checks.
+An interrupted stage can restart from the beginning. An operator pause preserves the file's
+failure retry budget and survives service restart. If the final file move was already in its
+commit step when Pause arrived, let that step settle and record its outcome before acknowledging
+the pause.
+
+The UI shows **Pausing**, **Resuming**, or **Cancelling** while the corresponding request is
+pending. Cancellation settles the endpoint operations before the Orchestrator writes final reports
+and publishes the cancelled run state. The latest control revision survives restart. Start both
+roles and the Orchestrator from the same build because the signing format covers the new controls.
+
 ## 6. Failed submissions
 
-If a submit claim cannot safely become a job, the orchestrator moves it to
-`failed-submissions/<timestamp-safe-id>/` with `failure.json` and the original claimed artifact where
-available.
+If a submit claim cannot safely become a job, the Orchestrator publishes
+`failed-submissions/<runId>/` with `failure.json` and a copy of the claimed artifact. It removes the
+active claim after publication. Startup recognizes a previously published failure and can safely
+release a claim left behind during that transition.
 
-Failed submissions are inactive evidence, not pending work.
+Failed submissions are inactive evidence. A failed submission for a committed group child appears
+as a failed child even when its job folder was never published.
 
 ## 7. No time-based stale classification
 
@@ -107,4 +164,4 @@ evidence.
 
 - `docs/AegisSync-SystemArchitecture.md`
 - `docs/AegisSync-SafetyRequirements.md`
-- `.ai/standards/service-and-job-design.md`
+- `.agents/standards/service-and-job-design.md`

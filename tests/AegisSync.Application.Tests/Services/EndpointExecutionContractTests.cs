@@ -168,8 +168,10 @@ public sealed class EndpointExecutionContractTests
         Assert.Equal(
         [
             "CancelExecutionAsync",
+            "DeliverCopyBatchAsync",
             "GetExecutionStatusAsync",
             "GetSourceProofPath",
+            "NeedsCopyBatchDelivery",
             "SubmitDestinationVerifyFinalizeAsync",
             "SubmitDestinationVerifyFinalizeBatchAsync",
             "SubmitSourcePushAsync",

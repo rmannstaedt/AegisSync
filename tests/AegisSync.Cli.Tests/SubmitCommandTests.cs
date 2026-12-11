@@ -26,6 +26,11 @@ public sealed class SubmitCommandTests : IDisposable
         Assert.NotNull(submit);
         Assert.NotEqual("plan-candidate", submit!.RunId);
         Assert.Matches("^[a-f0-9]{32}$", submit.RunId);
+        Assert.Equal(SubmitProtocol.ApprovedSchemaVersion, submit.SchemaVersion);
+        Assert.Equal(SubmitProtocol.ApprovedPlanPath(_dir.Root, submit.RunId), submit.PlanPath);
+        var sealedPlan = await new JsonSyncPlanReader().ReadAsync(submit.PlanPath);
+        Assert.Equal(PlanRevision.Compute(EmptyPlan("plan-candidate")), submit.PlanRevision);
+        Assert.Equal(submit.PlanRevision, PlanRevision.Compute(sealedPlan));
     }
 
     private static SyncPlan EmptyPlan(string runIdCandidate) => new()

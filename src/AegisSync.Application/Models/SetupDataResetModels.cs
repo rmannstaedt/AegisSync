@@ -1,12 +1,11 @@
 namespace AegisSync.Application;
 
-public sealed record SetupDataResetRequest(IReadOnlyList<SetupDataResetTarget> Targets);
+public sealed record SetupDataResetRequest(IReadOnlyList<SetupDataResetTarget> Targets, string? PreviewRevision = null);
 
 public sealed record SetupDataResetTarget(
     string Name,
     string Path,
-    SetupDataResetTargetKind Kind,
-    bool IsKnownOwnedRoot = false);
+    SetupDataResetTargetKind Kind);
 
 public sealed record SetupDataOwnershipMarker(
     string SchemaVersion,
@@ -92,11 +91,14 @@ public sealed record SetupDataResetPreviewItem(
     string Path,
     SetupDataResetPreviewItemKind Kind);
 
+public sealed record SetupDataResetEntrySnapshot(SetupDataResetPreviewItem Entry, string Identity);
+
 public sealed record SetupDataResetCleanupPreview(
     bool WasPresent,
     IReadOnlyList<SetupDataResetPreviewItem> Entries,
     SetupDataResetPreviewPathStatus Status,
-    string? Reason = null);
+    string? Reason = null,
+    IReadOnlyList<SetupDataResetEntrySnapshot>? Snapshot = null);
 
 public sealed record SetupDataResetPathResult(
     string Name,
@@ -112,7 +114,8 @@ public sealed record SetupDataResetResult(
     string? ErrorCode,
     IReadOnlyList<string> ActiveRunIds,
     IReadOnlyList<string> ActiveWizardTaskIds,
-    IReadOnlyList<SetupDataResetPathResult> Paths)
+    IReadOnlyList<SetupDataResetPathResult> Paths,
+    Guid? OperationId = null)
 {
     public bool Succeeded => ErrorCode is null;
 }
@@ -131,7 +134,17 @@ public sealed record SetupDataResetPreviewResult(
     string? ErrorCode,
     IReadOnlyList<string> ActiveRunIds,
     IReadOnlyList<string> ActiveWizardTaskIds,
-    IReadOnlyList<SetupDataResetPathPreview> Paths)
+    IReadOnlyList<SetupDataResetPathPreview> Paths,
+    string? Revision = null)
 {
     public bool Succeeded => ErrorCode is null;
 }
+
+public enum SetupDataCleanupState { InProgress, Completed, Interrupted }
+
+public sealed record SetupDataCleanupAttempt(
+    Guid OperationId,
+    string PreviewRevision,
+    SetupDataCleanupState State,
+    IReadOnlyList<string> Scope,
+    IReadOnlyList<SetupDataResetPathResult> Results);

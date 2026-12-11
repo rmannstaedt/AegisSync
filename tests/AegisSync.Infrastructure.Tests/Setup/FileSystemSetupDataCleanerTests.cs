@@ -7,7 +7,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
-    public async Task CleanAsync_OwnedRootContents_ClearsContentsButKeepsRoot()
+    public async Task CleanAsync_OwnedRootContents_RequiresOwnershipMarker()
     {
         var root = Path.Combine(_dir.Root, "owned-root");
         Directory.CreateDirectory(Path.Combine(root, "child"));
@@ -15,17 +15,17 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(root, "child", "nested.txt"), "delete me");
         var cleaner = new FileSystemSetupDataCleaner();
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Jobs",
             root,
             SetupDataResetTargetKind.JobsRoot,
             SetupDataResetCleanupMode.OwnedRootContents));
 
-        Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
+        Assert.Equal(SetupDataResetPathStatus.Rejected, result.Status);
         Assert.True(result.WasPresent);
-        Assert.Equal(2, result.DeletedEntries);
-        Assert.True(Directory.Exists(root));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+        Assert.Equal(0, result.DeletedEntries);
+        Assert.True(File.Exists(Path.Combine(root, "file.txt")));
+        Assert.True(File.Exists(Path.Combine(root, "child", "nested.txt")));
     }
 
     [Fact]
@@ -48,7 +48,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
 
         Assert.Contains(preview.Entries, e => e.Path == root && e.Kind == SetupDataResetPreviewItemKind.Directory);
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Submit queue",
             root,
             SetupDataResetTargetKind.SubmitQueue,
@@ -75,7 +75,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         await File.WriteAllTextAsync(keep, "keep");
         var cleaner = new FileSystemSetupDataCleaner();
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Jobs",
             root,
             SetupDataResetTargetKind.JobsRoot,
@@ -89,7 +89,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.Equal("Owned root contains unrecognized entries; the root folder will be kept.", result.Reason);
 
         File.Delete(keep);
-        var secondResult = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var secondResult = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Jobs",
             root,
             SetupDataResetTargetKind.JobsRoot,
@@ -113,7 +113,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(failed, "failure.json"), "{}");
         var cleaner = new FileSystemSetupDataCleaner();
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Submit queue",
             root,
             SetupDataResetTargetKind.SubmitQueue,
@@ -125,7 +125,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.False(File.Exists(Path.Combine(root, "claimed.processing.json")));
         Assert.False(Directory.Exists(Path.Combine(root, "failed-submissions")));
         Assert.True(File.Exists(Path.Combine(root, "keep.txt")));
-        Assert.Equal(3, result.DeletedEntries);
+        Assert.Equal(5, result.DeletedEntries);
     }
 
     [Fact]
@@ -140,7 +140,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(unrelated, "notes.txt"), "keep");
         var cleaner = new FileSystemSetupDataCleaner();
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Jobs",
             root,
             SetupDataResetTargetKind.JobsRoot,
@@ -149,7 +149,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
         Assert.False(Directory.Exists(job));
         Assert.True(File.Exists(Path.Combine(unrelated, "notes.txt")));
-        Assert.Equal(1, result.DeletedEntries);
+        Assert.Equal(2, result.DeletedEntries);
     }
 
     [Fact]
@@ -166,7 +166,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(root, "keep.txt"), "keep");
         var cleaner = new FileSystemSetupDataCleaner();
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Scratch",
             root,
             SetupDataResetTargetKind.WizardScratch,
@@ -193,7 +193,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(child, "keep.txt"), "keep");
         var cleaner = new FileSystemSetupDataCleaner();
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Scratch",
             root,
             SetupDataResetTargetKind.WizardScratch,
@@ -216,15 +216,14 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(root, SetupDataOwnershipMarker.FileName), "{}");
         var cleaner = new FileSystemSetupDataCleaner();
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Scratch",
             root,
             SetupDataResetTargetKind.WizardScratch,
             SetupDataResetCleanupMode.OwnedRootContents));
 
-        Assert.Equal(SetupDataResetPathStatus.Cleared, result.Status);
-        Assert.True(Directory.Exists(root));
-        Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+        Assert.Equal(SetupDataResetPathStatus.Rejected, result.Status);
+        Assert.True(File.Exists(Path.Combine(root, SetupDataOwnershipMarker.FileName)));
         Assert.False(await cleaner.HasValidOwnershipMarkerAsync(root, SetupDataResetTargetKind.WizardScratch));
     }
 
@@ -265,7 +264,7 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         var root = Path.Combine(_dir.Root, "missing");
         var cleaner = new FileSystemSetupDataCleaner();
 
-        var result = await cleaner.CleanAsync(new SetupDataResetCleanupTarget(
+        var result = await CleanConfirmedAsync(cleaner, new SetupDataResetCleanupTarget(
             "Profiles",
             root,
             SetupDataResetTargetKind.Profiles,
@@ -276,4 +275,28 @@ public sealed class FileSystemSetupDataCleanerTests : IDisposable
         Assert.Equal(0, result.DeletedEntries);
         Assert.False(Directory.Exists(root));
     }
+
+    [Fact]
+    public async Task CleanAsync_AFileAddedAfterConfirmationSurvivesDirectoryCleanup()
+    {
+        var job = Path.Combine(_dir.Root, "run-1");
+        Directory.CreateDirectory(job);
+        await File.WriteAllTextAsync(Path.Combine(job, "job.json"), "{}");
+        var cleaner = new FileSystemSetupDataCleaner();
+        var target = new SetupDataResetCleanupTarget(
+            "Jobs", _dir.Root, SetupDataResetTargetKind.JobsRoot, SetupDataResetCleanupMode.OwnedArtifactsOnly);
+        var preview = await cleaner.PreviewAsync(target);
+        var newFile = Path.Combine(job, "new.txt");
+        await File.WriteAllTextAsync(newFile, "keep");
+
+        var result = await cleaner.CleanAsync(target, preview);
+
+        Assert.Equal(SetupDataResetPathStatus.Rejected, result.Status);
+        Assert.Equal(1, result.DeletedEntries);
+        Assert.Equal("keep", await File.ReadAllTextAsync(newFile));
+    }
+
+    private static async Task<SetupDataResetCleanupResult> CleanConfirmedAsync(
+        FileSystemSetupDataCleaner cleaner, SetupDataResetCleanupTarget target) =>
+        await cleaner.CleanAsync(target, await cleaner.PreviewAsync(target));
 }

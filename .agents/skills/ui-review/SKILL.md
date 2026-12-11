@@ -48,10 +48,10 @@ Read the relevant subset of:
 
 - `AGENTS.md`;
 - `README.md`;
-- `.ai/project-profile.md`, if present;
+- `.agents/project-profile.md`, if present;
 - `references/project-guidance.md`, if present and applicable;
 - relevant UI docs under `docs/`;
-- relevant project standards under `.ai/standards/`, if present;
+- relevant project standards under `.agents/standards/`, if present;
 - relevant Views, ViewModels, commands, services, display models, resources, converters, styles, tests, and docs;
 - current git diff/status when available.
 

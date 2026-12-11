@@ -94,72 +94,59 @@
     <File Path=".agents/skills/ui-review/references/project-guidance.md" />
   </Folder>
 
-  <Folder Name="/Project Guidance/.ai/" />
-
-  <Folder Name="/Project Guidance/.ai/context/">
-    <File Path=".ai/context/architecture.md" />
-    <File Path=".ai/context/decisions.md" />
-    <File Path=".ai/context/HANDOFF.md" />
-    <File Path=".ai/context/progress.md" />
+  <Folder Name="/Project Guidance/.agents/context/">
+    <File Path=".agents/context/architecture.md" />
+    <File Path=".agents/context/decisions.md" />
+    <File Path=".agents/context/HANDOFF.md" />
+    <File Path=".agents/context/progress.md" />
   </Folder>
-  <Folder Name="/Project Guidance/.ai/archive/" />
+  <Folder Name="/Project Guidance/.agents/archive/" />
 
-  <Folder Name="/Project Guidance/.ai/archive/phase-notes/">
-    <File Path=".ai/archive/phase-notes/phase7-resume-design.md" />
-    <File Path=".ai/archive/phase-notes/phase8-ui-control-channel-design.md" />
-    <File Path=".ai/archive/phase-notes/phase9.1-architecture-review.md" />
+  <Folder Name="/Project Guidance/.agents/archive/phase-notes/">
+    <File Path=".agents/archive/phase-notes/phase7-resume-design.md" />
+    <File Path=".agents/archive/phase-notes/phase8-ui-control-channel-design.md" />
+    <File Path=".agents/archive/phase-notes/phase9.1-architecture-review.md" />
   </Folder>
 
-  <Folder Name="/Project Guidance/.ai/implementation-plans/">
-    <File Path=".ai/implementation-plans/README.md" />
-    <File Path=".ai/implementation-plans/template.md" />
+  <Folder Name="/Project Guidance/.agents/implementation-plans/">
+    <File Path=".agents/implementation-plans/README.md" />
+    <File Path=".agents/implementation-plans/template.md" />
   </Folder>
 
-  <Folder Name="/Project Guidance/.ai/implementation-plans/active/">
-    <File Path=".ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md" />
+  <Folder Name="/Project Guidance/.agents/implementation-plans/active/">
+    <File Path=".agents/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md" />
   </Folder>
 
-  <Folder Name="/Project Guidance/.ai/implementation-plans/completed/">
-    <File Path=".ai/implementation-plans/completed/2026-12-11-beta-evaluation-license.md" />
-    <File Path=".ai/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md" />
-    <File Path=".ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md" />
-    <File Path=".ai/implementation-plans/completed/2026-05-31-plan-review-presentation-decomposition-plan.md" />
-    <File Path=".ai/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md" />
-    <File Path=".ai/implementation-plans/completed/2026-05-31-staged-execution-scheduling-boundaries-plan.md" />
-    <File Path=".ai/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md" />
-    <File Path=".ai/implementation-plans/completed/2026-06-04-orchestrator-endpoint-topology-cleanup-plan.md" />
-    <File Path=".ai/implementation-plans/completed/2026-06-04-orchestrator-two-endpoint-topology-plan.md" />
-    <File Path=".ai/implementation-plans/completed/2026-06-13-complete-performance-progress-and-eta-plan.md" />
+  <Folder Name="/Project Guidance/.agents/implementation-plans/completed/">
+    <File Path=".agents/implementation-plans/completed/2026-12-11-architecture-hardening-and-adaptive-progress.md" />
+    <File Path=".agents/implementation-plans/completed/2026-12-11-beta-evaluation-license.md" />
+    <File Path=".agents/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md" />
+    <File Path=".agents/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md" />
+    <File Path=".agents/implementation-plans/completed/2026-05-31-plan-review-presentation-decomposition-plan.md" />
+    <File Path=".agents/implementation-plans/completed/2026-05-31-setup-data-reset-ownership-plan.updated-v2.md" />
+    <File Path=".agents/implementation-plans/completed/2026-05-31-staged-execution-scheduling-boundaries-plan.md" />
+    <File Path=".agents/implementation-plans/completed/2026-06-04-endpoint-symmetric-execution-primary-path-plan.md" />
+    <File Path=".agents/implementation-plans/completed/2026-06-04-orchestrator-endpoint-topology-cleanup-plan.md" />
+    <File Path=".agents/implementation-plans/completed/2026-06-04-orchestrator-two-endpoint-topology-plan.md" />
+    <File Path=".agents/implementation-plans/completed/2026-06-13-complete-performance-progress-and-eta-plan.md" />
   </Folder>
 
-  <Folder Name="/Project Guidance/.ai/implementation-plans/superseded/">
-    <File Path=".ai/implementation-plans/superseded/2026-06-03-master-endpoint-preparation-parallelization-plan.md" />
-    <File Path=".ai/implementation-plans/superseded/2026-05-31-live-progress-projection-plan.md" />
+  <Folder Name="/Project Guidance/.agents/implementation-plans/superseded/">
+    <File Path=".agents/implementation-plans/superseded/2026-06-03-master-endpoint-preparation-parallelization-plan.md" />
+    <File Path=".agents/implementation-plans/superseded/2026-05-31-live-progress-projection-plan.md" />
   </Folder>
 
-  <Folder Name="/Project Guidance/.ai/prompts/">
-    <File Path=".ai/prompts/onboarding.md" />
+  <Folder Name="/Project Guidance/.agents/prompts/">
+    <File Path=".agents/prompts/onboarding.md" />
   </Folder>
 
-  <Folder Name="/Project Guidance/.ai/skills/">
-    <File Path=".ai/skills/architecture-review.md" />
-    <File Path=".ai/skills/code-review.md" />
-    <File Path=".ai/skills/documentation-refresh.md" />
-    <File Path=".ai/skills/handoff-generation.md" />
-    <File Path=".ai/skills/refactor-planning.md" />
-    <File Path=".ai/skills/plan-runner.md" />
-  </Folder>
-  <Folder Name="/Project Guidance/.ai/skills/references/">
-    <File Path=".ai/skills/references/code-review-checks.md" />
-  </Folder>
-
-  <Folder Name="/Project Guidance/.ai/standards/">
-    <File Path=".ai/standards/architecture-principles.md" />
-    <File Path=".ai/standards/coding-standards.md" />
-    <File Path=".ai/standards/persistence-and-artifacts.md" />
-    <File Path=".ai/standards/service-and-job-design.md" />
-    <File Path=".ai/standards/ui-design-standards.md" />
-    <File Path=".ai/standards/ui-mechanics.md" />
+  <Folder Name="/Project Guidance/.agents/standards/">
+    <File Path=".agents/standards/architecture-principles.md" />
+    <File Path=".agents/standards/coding-standards.md" />
+    <File Path=".agents/standards/persistence-and-artifacts.md" />
+    <File Path=".agents/standards/service-and-job-design.md" />
+    <File Path=".agents/standards/ui-design-standards.md" />
+    <File Path=".agents/standards/ui-mechanics.md" />
   </Folder>
   <Project Path="src/AegisSync.Application/AegisSync.Application.csproj" />
   <Project Path="src/AegisSync.Cli/AegisSync.Cli.csproj" />

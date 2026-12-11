@@ -2,6 +2,16 @@ namespace AegisSync.Application;
 
 public interface IEndpointExecutionWorkClient
 {
+    async Task DeliverCopyBatchAsync(
+        string jobFolder, EndpointSourceTransferBatchRequest source,
+        EndpointDestinationVerifyFinalizeBatchRequest destination, CancellationToken cancellationToken)
+    {
+        await SubmitSourceTransferBatchAsync(source, cancellationToken);
+        await SubmitDestinationVerifyFinalizeBatchAsync(destination, cancellationToken);
+    }
+
+    bool NeedsCopyBatchDelivery(string runId) => false;
+
     Task<EndpointOperationSubmission> SubmitSourcePushAsync(
         EndpointSourcePushRequest request,
         CancellationToken cancellationToken = default);

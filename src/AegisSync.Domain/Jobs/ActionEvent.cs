@@ -5,6 +5,7 @@ namespace AegisSync.Domain;
 public sealed record ActionEvent
 {
     public required string ActionId { get; init; }
+    public string? RelativePath { get; init; }
     public required DateTimeOffset Timestamp { get; init; }
     public required ActionState FromState { get; init; }
     public required ActionState ToState { get; init; }

@@ -6,7 +6,7 @@ public static class StatusCommand
     {
         var jobsRootOption = new Option<string?>("--jobs-root", [])
         {
-            Description = $"Orchestrator job root. Defaults to {FileSystemJobStore.DefaultRoot}."
+            Description = "Read only this job root. Without it, search the Orchestrator and local diagnostic roots."
         };
         var jobOption = new Option<string?>("--job", [])
         {
@@ -18,14 +18,15 @@ public static class StatusCommand
             DefaultValueFactory = _ => "text"
         };
 
-        var cmd = new Command("status", "Print an orchestrator job status snapshot.");
+        var cmd = new Command("status", "Print a job status snapshot.");
         cmd.Add(jobsRootOption);
         cmd.Add(jobOption);
         cmd.Add(formatOption);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
-            var jobsRoot = pr.GetValue(jobsRootOption) ?? FileSystemJobStore.DefaultRoot;
+            var requestedRoot = pr.GetValue(jobsRootOption);
+            string[] roots = requestedRoot is null ? [FileSystemJobStore.DefaultRoot, FileSystemJobStore.DefaultDiagnosticRoot] : [requestedRoot];
             var job = pr.GetValue(jobOption);
             var format = (pr.GetValue(formatOption) ?? "text").Trim().ToLowerInvariant();
 
@@ -37,7 +38,7 @@ public static class StatusCommand
 
             try
             {
-                jobsRoot = DirectoryPathInput.Normalize(jobsRoot);
+                roots = roots.Select(DirectoryPathInput.Normalize).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             }
             catch (ArgumentException ex)
             {
@@ -45,13 +46,23 @@ public static class StatusCommand
                 return 1;
             }
 
-            var store = new FileSystemJobStore(jobsRoot, clock);
-            var service = new JobStatusService(store);
-
-            IReadOnlyList<JobStatusSnapshot> snapshots;
+            var snapshots = new List<JobStatusSnapshot>();
             try
             {
-                snapshots = await service.GetSnapshotsAsync(job, ct);
+                for (var index = 0; index < roots.Length; index++)
+                {
+                    try
+                    {
+                        var service = new JobStatusService(new FileSystemJobStore(roots[index], clock));
+                        snapshots.AddRange(await service.GetSnapshotsAsync(job, ct));
+                        if (job is not null && snapshots.Count != 0)
+                            break;
+                    }
+                    catch (Exception ex) when (index < roots.Length - 1 && ex is DirectoryNotFoundException or FileNotFoundException)
+                    {
+                        // A run absent from the service root may exist in the diagnostic root.
+                    }
+                }
             }
             catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException or InvalidDataException)
             {
@@ -72,7 +83,7 @@ public static class StatusCommand
 
             if (snapshots.Count == 0)
             {
-                Console.WriteLine($"No jobs found under {jobsRoot}.");
+                Console.WriteLine($"No jobs found under {string.Join(" or ", roots)}.");
                 return 0;
             }
 

@@ -21,7 +21,13 @@ public sealed record JobExecutionProgressDto(
     ProgressEstimateSource EtaEstimateSource = ProgressEstimateSource.None,
     int? HistoricalSampleCount = null,
     double? CautiousCopyEtaSeconds = null,
-    double? CautiousVerifyEtaSeconds = null);
+    double? CautiousVerifyEtaSeconds = null,
+    bool UsesAdaptiveEta = false,
+    long RemainingCopyFiles = 0,
+    long RemainingVerifyFiles = 0,
+    bool IsWritingFinalReports = false,
+    ProgressEstimateSource CopyEstimateSource = ProgressEstimateSource.None,
+    ProgressEstimateSource VerifyEstimateSource = ProgressEstimateSource.None);
 
 public enum EstimateConfidence
 {

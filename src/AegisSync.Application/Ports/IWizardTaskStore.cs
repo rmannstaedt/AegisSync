@@ -8,3 +8,8 @@ public interface IWizardTaskStore
     bool Delete(string taskId);
     int DeleteAll();
 }
+
+public interface IWizardTaskActivity
+{
+    IReadOnlyList<string> ListActiveTaskIds();
+}

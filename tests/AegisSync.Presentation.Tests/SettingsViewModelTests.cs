@@ -20,7 +20,7 @@ public sealed class SettingsViewModelTests
                         new ClearDataPreviewEntryDto(@"C:\submit\queued.submit.json", "File"),
                         new ClearDataPreviewEntryDto(@"C:\submit\failed-submissions", "Directory")
                     ])
-            ])
+            ], "reviewed-preview")
         };
         var vm = new SettingsViewModel(client);
 
@@ -60,7 +60,7 @@ public sealed class SettingsViewModelTests
                     "WouldDelete",
                     WasPresent: true,
                     [new ClearDataPreviewEntryDto(@"C:\profiles\photos.profile.json", "File")])
-            ])
+            ], "reviewed-preview")
         };
         var vm = new SettingsViewModel(client);
 
@@ -97,17 +97,35 @@ public sealed class SettingsViewModelTests
                     "WouldDelete",
                     WasPresent: true,
                     [new ClearDataPreviewEntryDto(@"C:\profiles\photos.profile.json", "File")])
-            ])
+            ], "reviewed-preview")
         };
         var vm = new SettingsViewModel(client);
 
-        await vm.ClearSelectedAsync(["Profiles"]);
+        await vm.RefreshSelectedClearPreviewAsync(["Profiles"]);
+        await vm.ClearConfirmedAsync(["Profiles"], vm.ClearPreviewRevision);
 
         Assert.Equal(1, client.ClearAllDataCalls);
         Assert.Equal(["Profiles"], Assert.Single(client.ClearAllDataTargetKindCalls));
-        Assert.Equal(1, client.PreviewClearAllDataCalls);
-        Assert.Empty(client.PreviewClearAllDataTargetKindCalls);
+        Assert.Equal(2, client.PreviewClearAllDataCalls);
+        Assert.Equal(["Profiles"], Assert.Single(client.PreviewClearAllDataTargetKindCalls));
+        Assert.Equal("reviewed-preview", Assert.Single(client.ClearPreviewRevisions));
         Assert.Contains("Removed 1 setup-data item", vm.StatusMessage);
+    }
+
+    [Fact]
+    public async Task Confirmation_UsesTheShownRevisionWhenAPreviewRefreshes()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var vm = new SettingsViewModel(client);
+        await vm.RefreshClearAllPreviewAsync();
+        var displayedRevision = vm.ClearPreviewRevision;
+        client.ClearAllDataPreview = client.ClearAllDataPreview with { Revision = "new-revision" };
+        await vm.RefreshClearAllPreviewAsync();
+
+        await vm.ClearConfirmedAsync([], displayedRevision);
+
+        Assert.Equal(0, client.ClearAllDataCalls);
+        Assert.Contains("Refresh the preview", vm.ErrorMessage);
     }
 
     [Fact]
@@ -142,6 +160,7 @@ public sealed class SettingsViewModelTests
         };
         var vm = new SettingsViewModel(client);
 
+        await vm.RefreshClearAllPreviewAsync();
         await vm.ClearAllAsync();
 
         Assert.Contains("Removed 2 setup-data items", vm.StatusMessage);
@@ -278,10 +297,11 @@ public sealed class SettingsViewModelTests
         var cleared = false;
         vm.DataCleared += (_, _) => cleared = true;
 
+        await vm.RefreshClearAllPreviewAsync();
         await vm.ClearAllAsync();
 
         Assert.Equal(1, client.ClearAllDataCalls);
-        Assert.Equal(1, client.PreviewClearAllDataCalls);
+        Assert.Equal(2, client.PreviewClearAllDataCalls);
         Assert.True(cleared);
         Assert.Contains("Clear complete", vm.StatusMessage);
         Assert.Null(vm.ErrorMessage);
@@ -295,7 +315,7 @@ public sealed class SettingsViewModelTests
             Health = new OrchestratorHealth(
                 Status: "ok",
                 Role: "orchestrator",
-                Version: "0.91 beta",
+                Version: "0.92 beta",
                 OrchestratorId: "local-orchestrator",
                 EndpointId: "local-endpoint",
                 KeyId: "local-dev",

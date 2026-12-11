@@ -28,6 +28,52 @@ public sealed class JobDetailsViewModelTests
     }
 
     [Fact]
+    public async Task SelectionChangeDiscardsAStatusResponseThatArrivesAfterCancellation()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Completed);
+        client.JobStatuses["run-2"] = Status(JobStatus.Running) with { RunId = "run-2" };
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals["run-1"] = requested;
+        client.JobStatusDelayGates["run-1"] = gate;
+        client.JobStatusRequestsIgnoringCancellation.Add("run-1");
+        var view = new JobDetailsViewModel(client);
+
+        var previous = view.LoadAsync("run-1");
+        await requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await view.LoadAsync("run-2");
+        gate.SetResult();
+        await previous;
+
+        Assert.Equal("run-2", view.Status?.RunId);
+        Assert.Equal(JobStatus.Running, view.Status?.Status);
+        Assert.False(view.IsLoading);
+    }
+
+    [Fact]
+    public async Task Refresh_DistinguishesRequestedPauseFromAcknowledgedPause()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var active = Status(JobStatus.Running);
+        client.JobStatuses["run-1"] = active with { IsPaused = true, ControlPhase = "Pausing" };
+        var view = new JobDetailsViewModel(client);
+
+        await view.LoadAsync("run-1");
+        Assert.Equal("Status: Pausing", view.StatusText);
+        Assert.True(view.CanResume);
+        Assert.False(view.CanPause);
+
+        client.JobStatuses["run-1"] = active with { IsPaused = true, ControlPhase = "Paused" };
+        await view.RefreshAsync();
+        Assert.Equal("Status: Paused", view.StatusText);
+
+        client.JobStatuses["run-1"] = active with { IsCancelRequested = true, ControlPhase = "Cancelling" };
+        await view.RefreshAsync();
+        Assert.Equal("Status: Cancelling", view.StatusText);
+    }
+
+    [Fact]
     public async Task Load_SkipsEvents_WhenStatusIsNotYetAvailable()
     {
         var client = new FakeOrchestratorControlClient();

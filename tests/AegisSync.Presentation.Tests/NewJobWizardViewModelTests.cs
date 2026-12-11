@@ -735,13 +735,16 @@ public sealed class NewJobWizardViewModelTests
             CurrentStep = WizardStep.PlanReview,
             JobName = "Photos"
         };
+        vm.PlanReviewStep.ConfigurePlanSafety(new PlanSafetyGuardOptions { MinimumActionCountForNewExtensionWave = 1 });
         vm.PlanReviewStep.Load(new PlanResultDto(
             PlanPath: @"C:\scratch\reviewed.plan.json",
             LeftRoot: "L", RightRoot: "R",
             SyncMode: "OneWayLeftToRight", CompareMode: "Checksum",
             TotalActions: 1, CopyNew: 1, CopyOverwrite: 0, Verify: 0, Report: 0,
             TotalCopyBytes: 10,
-            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)]));
+            Actions: [new PlanActionDto("act-0001", "a.bin", "CopyNew", "MissingRight", 10)],
+            PlanRevision: "reviewed-revision"));
+        var assessment = Assert.Single(vm.PlanReviewStep.ReviewedSafetyAssessments).Value;
         SubmittedRunEventArgs? submitted = null;
         vm.RunSubmitted += (_, run) => submitted = run;
 
@@ -750,6 +753,9 @@ public sealed class NewJobWizardViewModelTests
         var sent = Assert.Single(client.Submissions);
         Assert.Equal(@"C:\scratch\reviewed.plan.json", sent.PlanPath);
         Assert.True(sent.SafetyOverrideApproved);
+        Assert.Equal(assessment, sent.SafetyAssessmentRevision);
+        Assert.Equal("reviewed-revision", sent.PlanRevision);
+        Assert.Equal("reviewed-revision", Assert.Single(client.PlanApprovalCalls).PlanRevision);
         Assert.Equal(WizardStep.PlanReview, vm.CurrentStep);
         Assert.False(vm.ShowRunButton);
         Assert.False(vm.CanSubmit);
@@ -1090,7 +1096,7 @@ public sealed class NewJobWizardViewModelTests
             Health = new OrchestratorHealth(
                 "ok",
                 "orchestrator",
-                "0.91 beta")
+                "0.92 beta")
         };
 
         var vm = new NewJobWizardViewModel(client);
@@ -1107,7 +1113,7 @@ public sealed class NewJobWizardViewModelTests
             Health = new OrchestratorHealth(
                 "ok",
                 "orchestrator",
-                "0.91 beta",
+                "0.92 beta",
                 Configuration: new RuntimeConfigurationDto
                 {
                     PlanSafety = new PlanSafetyGuardOptions
@@ -1508,8 +1514,10 @@ public sealed class NewJobWizardViewModelTests
         Assert.True(vm.CanGoNext);
     }
 
-    [Fact]
-    public async Task MultiPairProfile_ReviewsCombinedPlan_AndSubmitsAllPlans()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MultiPairProfile_ReviewsCombinedPlan_AndSubmitsAllPlans(bool dropFirstReply)
     {
         var client = new FakeOrchestratorControlClient
         {
@@ -1563,16 +1571,36 @@ public sealed class NewJobWizardViewModelTests
         SubmittedRunEventArgs? submitted = null;
         vm.RunSubmitted += (_, run) => submitted = run;
 
+        client.DropNextGroupReply = dropFirstReply;
+        if (dropFirstReply)
+        {
+            client.SavePlanApprovalRevision = plan => plan with
+            {
+                PlanPath = plan.PlanPath.Replace(".plan.json", ".approved.plan.json", StringComparison.Ordinal),
+                PlanRevision = "new-approved-revision"
+            };
+        }
+
         await vm.SubmitAsync();
+        if (dropFirstReply)
+        {
+            Assert.Null(vm.LastSubmittedRunId);
+            Assert.Contains("Could not confirm group submission", vm.SubmitMessage);
+            var originalRequest = Assert.Single(client.GroupSubmissions);
+            Assert.All(originalRequest.Plans, plan => Assert.EndsWith(".approved.plan.json", plan.PlanPath));
+            await vm.SubmitAsync();
+            Assert.Equal(2, client.GroupSubmissions.Count);
+            Assert.Same(originalRequest, client.GroupSubmissions[1]);
+        }
 
         Assert.Equal(2, client.PlanApprovalCalls.Count);
         Assert.Equal("Ignore", client.PlanApprovalCalls[0].Actions.Single().Approval);
         Assert.Empty(client.Submissions);
-        var group = Assert.Single(client.GroupSubmissions);
+        var group = client.GroupSubmissions[^1];
         Assert.Equal(2, group.Plans.Count);
         Assert.Equal("photos", group.Plans[0].FolderPairId);
         Assert.Equal("Docs", group.Plans[1].DisplayName);
-        Assert.All(group.Plans, plan => Assert.True(plan.SafetyOverrideApproved));
+        Assert.All(group.Plans, plan => Assert.False(plan.SafetyOverrideApproved));
         Assert.All(group.Plans, plan => Assert.Equal("backup", plan.JobDefinitionName));
         Assert.All(group.Plans, plan => Assert.Equal("Backup", plan.JobName));
         Assert.StartsWith("group-", vm.LastSubmittedRunId);
@@ -1726,6 +1754,48 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains("durable endpoint progress", vm.WizardStatusText);
         Assert.Contains("reconstructed live execution state", vm.SubmitMessage);
         Assert.Contains("will not submit another run", vm.SubmitMessage);
+    }
+
+    [Fact]
+    public async Task OldRetainedPollCannotPaintANewDraftOrChangeAnotherObserversCursor()
+    {
+        var client = new FakeOrchestratorControlClient();
+        const string runId = "retained-1";
+        SeedReviewPlan(client, runId);
+        var now = DateTimeOffset.UtcNow;
+        var running = new JobStatusDto(runId, JobStatus.Running, now, now, 1, 0, 1, 0, 0, 0, 0, 0, false, false);
+        client.JobStatuses[runId] = running;
+        var first = new NewJobWizardViewModel(client);
+        var second = new NewJobWizardViewModel(client);
+        await first.LoadReviewedRunAsync(runId);
+        await second.LoadReviewedRunAsync(runId);
+
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals[runId] = requested;
+        client.JobStatusDelayGates[runId] = gate;
+        client.JobStatusRequestsIgnoringCancellation.Add(runId);
+        client.EventsByRun[runId] =
+        [
+            new(0, "act-0001", now, ActionState.CopyingToStaging, ActionState.Finalized, "done", "photo.jpg")
+        ];
+        var stale = first.RefreshReviewedRunExecutionAsync();
+        await requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        first.BeginFreshDefinition();
+        first.JobName = "New draft";
+        client.JobStatuses[runId] = running with { Status = JobStatus.Completed, Finalized = 1 };
+        gate.SetResult();
+        await stale;
+
+        Assert.Equal("New draft", first.JobName);
+        Assert.Equal(WizardStep.Pairs, first.CurrentStep);
+        Assert.Null(first.SubmitMessage);
+        Assert.Empty(first.PlanReviewStep.Actions);
+        await second.RefreshReviewedRunExecutionAsync();
+        Assert.Equal("Run succeeded.", second.SubmitMessage);
+        Assert.Equal(ActionState.Finalized, Assert.Single(second.PlanReviewStep.Actions).ExecutionState);
+        Assert.False(second.CanSubmit);
     }
 
     [Fact]

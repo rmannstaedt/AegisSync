@@ -18,11 +18,11 @@ For AegisSync UI review, consider:
 - `docs/AegisSync-Design.md`
 - `docs/AegisSync-Requirements.md`
 - `docs/AegisSync-SafetyRequirements.md` and `docs/AegisSync-SystemArchitecture.md` when trust, endpoint, service, runtime, or permission scope is visible
-- `.ai/standards/ui-design-standards.md`
-- `.ai/standards/ui-mechanics.md`
-- `.ai/standards/coding-standards.md`
-- `.ai/standards/architecture-principles.md`
-- `.ai/standards/service-and-job-design.md` when UI controls or observes service, job, endpoint, scheduler, or background work
+- `.agents/standards/ui-design-standards.md`
+- `.agents/standards/ui-mechanics.md`
+- `.agents/standards/coding-standards.md`
+- `.agents/standards/architecture-principles.md`
+- `.agents/standards/service-and-job-design.md` when UI controls or observes service, job, endpoint, scheduler, or background work
 
 ## AegisSync UI Lens
 

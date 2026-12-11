@@ -2,9 +2,15 @@ namespace AegisSync.Application;
 
 public interface IJobGroupStore
 {
-    Task<JobGroupRecord> CreateAsync(
+    Task<JobGroupAdmission?> FindAdmissionAsync(string groupId, CancellationToken cancellationToken = default);
+
+    Task<JobGroupRecord> PrepareAdmissionAsync(
+        string groupId,
+        string fingerprint,
         IReadOnlyList<JobGroupChildRecord> children,
         CancellationToken cancellationToken = default);
+
+    Task CommitAdmissionAsync(string groupId, CancellationToken cancellationToken = default);
 
     Task<JobGroupRecord> LoadAsync(
         string groupId,
@@ -18,14 +24,32 @@ public sealed record JobGroupRecord(
     DateTimeOffset CreatedAt,
     DateTimeOffset? LastUpdatedAt,
     string GroupFolder,
-    IReadOnlyList<JobGroupChildRecord> Children);
+    IReadOnlyList<JobGroupChildRecord> Children,
+    string AdmissionFingerprint);
+
+public sealed record JobGroupAdmission(JobGroupRecord Group, bool IsCommitted);
 
 public sealed record JobGroupChildRecord(
     string RunId,
     string PlanPath,
     string? FolderPairId,
     string? DisplayName,
-    string? JobDefinitionName = null);
+    string? JobDefinitionName,
+    string? JobName,
+    string PlanRevision,
+    string? SafetyAssessmentRevision,
+    QueuedJobProgress? QueuedProgress = null);
+
+public sealed record QueuedJobProgress(PhaseBacklog Backlog, PerformanceHistoryKey? HistoryKey)
+{
+    public JobExecutionProgressDto ToProgress(DateTimeOffset now, PerformanceHistoryRecord? history)
+    {
+        var phase = new JobPhaseCheckpoint(Backlog.Bytes, 0, 0, null, Backlog: Backlog);
+        return new JobProgressCheckpoint(JobProgressCheckpoint.CurrentVersion, 0, 0, [], "",
+            phase, phase, LastSampleAt: null, UseAdaptiveEta: history is null || history.AdaptiveTiming is not null)
+            .ToProgress(now, history);
+    }
+}
 
 public static class JobGroupStatus
 {

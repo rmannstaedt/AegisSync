@@ -9,6 +9,21 @@ public interface IJobPauseController
     void Pause(string runId);
     void Resume(string runId);
     void RequestCancel(string runId);
+    JobControlIntent? CurrentIntent(string runId) => null;
+    string? ControlPhase(string runId) => CurrentIntent(runId)?.Phase;
+
+    void ApplyGroup(IReadOnlyList<string> runIds, JobControlMode mode)
+    {
+        foreach (var runId in runIds)
+        {
+            switch (mode)
+            {
+                case JobControlMode.Pause: Pause(runId); break;
+                case JobControlMode.Resume: Resume(runId); break;
+                case JobControlMode.Cancel: RequestCancel(runId); break;
+            }
+        }
+    }
 
     // Returns immediately if not paused; otherwise awaits until Resume or cancellation.
     // Throws OperationCanceledException when ct fires.

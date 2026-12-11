@@ -31,7 +31,10 @@ public partial class ServiceStatusViewModel : ObservableObject
                     : string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase)
                     ? OrchestratorConnectionState.Ok
                     : OrchestratorConnectionState.Degraded;
-            var endpoints = health.EndpointJobRoots is { Count: > 0 }
+            var endpoints = health.EndpointReachability is { Count: > 0 } reachability
+                ? $"endpoints {string.Join(", ", reachability.OrderBy(pair => pair.Key).Select(pair =>
+                    pair.Value == "reachable" ? pair.Key : $"{pair.Key} ({pair.Value})"))}"
+                : health.EndpointJobRoots is { Count: > 0 }
                 ? $"endpoints {string.Join(", ", health.EndpointJobRoots.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))}"
                 : "endpoints not reported";
             var recovery = string.IsNullOrWhiteSpace(health.RecoveryMessage)

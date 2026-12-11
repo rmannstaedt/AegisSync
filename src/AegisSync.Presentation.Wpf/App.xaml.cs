@@ -21,9 +21,7 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
-        // Composition root. The HTTP base address is configurable via --orchestrator-url;
-        // default points at 127.0.0.1:9444.
-        // ADR-014: loopback only.
+        // The URL selects the workstation's Windows control pipe.
         var orchestratorUrl = "http://127.0.0.1:9444";
         for (var i = 0; i < e.Args.Length - 1; i++)
         {
@@ -33,6 +31,7 @@ public partial class App : System.Windows.Application
             }
         }
 
+        orchestratorUrl = WindowsLocalControlChannel.LocalAddress(orchestratorUrl);
         var runtimeLog = new UiRuntimeLog();
         var services = new ServiceCollection();
         services.AddSingleton<IClock>(new SystemClock());

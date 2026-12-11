@@ -84,6 +84,10 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal("Succeeded", completed.Status);
         Assert.NotNull(completed.RunPreparationResult);
         var result = completed.RunPreparationResult!;
+        Assert.True(result.Snapshot.Status == "Succeeded",
+            $"Preparation ended as {result.Snapshot.Status}. " +
+            string.Join(" ", result.Preflight.Issues.Select(issue => issue.Message)
+                .Concat(result.PairResults.Select(pair => pair.FailureMessage))));
         var plan = Assert.Single(result.Plans);
         Assert.True(File.Exists(plan.PlanPath));
         var pairResult = Assert.Single(result.PairResults);
@@ -368,11 +372,37 @@ public sealed class OrchestratorEngineHttpContractTests
 
         var updated = await client.SavePlanApprovalsAsync(new PlanApprovalRequestDto(
             plan.PlanPath,
-            [new PlanActionApprovalDto(plan.Actions[0].ActionId, "Ignore")]));
+            [new PlanActionApprovalDto(plan.Actions[0].ActionId, "Ignore")],
+            plan.PlanRevision));
 
         Assert.Equal("Ignore", Assert.Single(updated.Actions).Approval);
-        var reloaded = await new JsonSyncPlanReader().ReadAsync(plan.PlanPath);
+        Assert.NotEqual(plan.PlanPath, updated.PlanPath);
+        Assert.NotEqual(plan.PlanRevision, updated.PlanRevision);
+        var reloaded = await new JsonSyncPlanReader().ReadAsync(updated.PlanPath);
         Assert.Equal(PlanActionApproval.Ignore, Assert.Single(reloaded.Actions).Approval);
+        var reviewed = await new JsonSyncPlanReader().ReadAsync(plan.PlanPath);
+        Assert.Equal(PlanActionApproval.Process, Assert.Single(reviewed.Actions).Approval);
+    }
+
+    [Fact]
+    public async Task PlanApprovals_RejectsChoicesAgainstAnOlderRevision()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var left = await WriteManifestAsync(Path.Combine(host.ScratchFolder, "left.manifest.jsonl"),
+            "ApprovalLeft", ("a.txt", "alpha"));
+        var right = await WriteManifestAsync(Path.Combine(host.ScratchFolder, "right.manifest.jsonl"), "ApprovalRight");
+        var plan = await client.PlanAsync(new PlanRequestDto(left, right, "OneWayLeftToRight", "Checksum"));
+        var reader = new JsonSyncPlanReader();
+        var changed = (await reader.ReadAsync(plan.PlanPath)) with { RightRoot = @"C:\Other" };
+        await new JsonSyncPlanWriter().WriteAsync(changed, plan.PlanPath);
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.SavePlanApprovalsAsync(
+            new PlanApprovalRequestDto(plan.PlanPath,
+                [new PlanActionApprovalDto(plan.Actions[0].ActionId, "Ignore")], plan.PlanRevision)));
+
+        Assert.Contains("plan-revision-changed", error.Message);
+        Assert.Equal(PlanActionApproval.Process, Assert.Single((await reader.ReadAsync(plan.PlanPath)).Actions).Approval);
     }
 
     [Fact]
@@ -619,7 +649,7 @@ public sealed class OrchestratorEngineHttpContractTests
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
-        await File.WriteAllTextAsync(Path.Combine(host.SubmitFolder, "queued.submit.json"), "{}");
+        await File.WriteAllTextAsync(Path.Combine(host.SubmitFolder, "abandoned.approved-plan.json"), "{}");
         var aegisJobsRoot = host.EndpointJobRoots["aegis"];
         Directory.CreateDirectory(Path.Combine(aegisJobsRoot, "incoming"));
         await File.WriteAllTextAsync(Path.Combine(aegisJobsRoot, "incoming", "job.endpoint-work.json"), "{}");
@@ -642,10 +672,13 @@ public sealed class OrchestratorEngineHttpContractTests
         });
         await host.JobStore.UpdateStatusAsync(job, JobStatus.Completed);
 
-        var result = await client.ClearAllDataAsync();
+        var preview = await client.PreviewClearAllDataAsync();
+        var result = await client.ClearAllDataAsync(preview.Revision);
 
         Assert.Contains(result.Paths, p => p.Name == "Jobs" && p.DeletedEntries > 0);
-        Assert.Empty(Directory.EnumerateFileSystemEntries(host.SubmitFolder));
+        Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder));
+        var journal = Path.Combine(host.SubmitFolder, ".aegissync-maintenance", "cleanup", $"{result.OperationId:N}.json");
+        Assert.Contains("Completed", await File.ReadAllTextAsync(journal));
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.JobsRoot));
         Assert.Empty(Directory.EnumerateFiles(aegisJobsRoot, "*", SearchOption.AllDirectories));
         Assert.Empty(Directory.EnumerateFileSystemEntries(host.ProfilesFolder));
@@ -659,7 +692,7 @@ public sealed class OrchestratorEngineHttpContractTests
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
-        var queued = Path.Combine(host.SubmitFolder, "queued.submit.json");
+        var queued = Path.Combine(host.SubmitFolder, "abandoned.approved-plan.json");
         var profile = Path.Combine(host.ProfilesFolder, "photos.profile.json");
         var firebirdIncoming = Path.Combine(host.EndpointJobRoots["firebird"], "incoming", "source.endpoint-work.json");
         await File.WriteAllTextAsync(queued, "{}");
@@ -686,7 +719,7 @@ public sealed class OrchestratorEngineHttpContractTests
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
 
-        var queued = Path.Combine(host.SubmitFolder, "queued.submit.json");
+        var queued = Path.Combine(host.SubmitFolder, "abandoned.approved-plan.json");
         var profile = Path.Combine(host.ProfilesFolder, "photos.profile.json");
         await File.WriteAllTextAsync(queued, "{}");
         await File.WriteAllTextAsync(profile, "{}");
@@ -698,11 +731,181 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal(profile, Assert.Single(previewPath.Entries).Path);
         Assert.True(File.Exists(queued));
 
-        var result = await client.ClearAllDataAsync(["Profiles"]);
+        var result = await client.ClearAllDataAsync(["Profiles"], preview.Revision);
 
         Assert.Contains(result.Paths, p => p.Name == "Profiles" && p.DeletedEntries == 1);
         Assert.True(File.Exists(queued));
         Assert.False(File.Exists(profile));
+    }
+
+    [Fact]
+    public async Task Setup_Clear_RejectsAnEditedDirectoryAndAReusedPreview()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var source = Path.Combine(host.JobsRoot, "source");
+        var destination = Path.Combine(host.JobsRoot, "destination");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(destination);
+        var sourceFile = Path.Combine(source, "source.bin");
+        var destinationFile = Path.Combine(destination, "destination.bin");
+        await File.WriteAllTextAsync(sourceFile, "source");
+        await File.WriteAllTextAsync(destinationFile, "destination");
+        var job = await host.JobStore.CreateJobAsync(new SyncPlan
+        {
+            RunIdCandidate = "completed-run",
+            LeftRoot = source,
+            RightRoot = destination,
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        });
+        await host.JobStore.UpdateStatusAsync(job, JobStatus.Completed);
+        var original = await client.PreviewClearAllDataAsync(["JobsRoot"]);
+        var lateReport = Path.Combine(job.JobFolder, "reports", "late.md");
+        await File.WriteAllTextAsync(lateReport, "new report inside a listed directory");
+
+        var stale = await Assert.ThrowsAsync<HttpRequestException>(
+            () => client.ClearAllDataAsync(["JobsRoot"], original.Revision));
+
+        Assert.Contains("stale-clear-preview", stale.Message);
+        Assert.True(File.Exists(lateReport));
+        Assert.True(File.Exists(Path.Combine(job.JobFolder, "job.json")));
+        var current = await client.PreviewClearAllDataAsync(["JobsRoot"]);
+        Assert.Equal(Assert.Single(original.Paths).Entries, Assert.Single(current.Paths).Entries);
+        Assert.NotEqual(original.Revision, current.Revision);
+
+        await client.ClearAllDataAsync(["JobsRoot"], current.Revision);
+        var replay = await Assert.ThrowsAsync<HttpRequestException>(
+            () => client.ClearAllDataAsync(["JobsRoot"], current.Revision));
+
+        Assert.Contains("stale-clear-preview", replay.Message);
+        Assert.False(Directory.Exists(job.JobFolder));
+        Assert.Equal("source", await File.ReadAllTextAsync(sourceFile));
+        Assert.Equal("destination", await File.ReadAllTextAsync(destinationFile));
+    }
+
+    [Fact]
+    public async Task Setup_Clear_AnAcceptedClaimPreventsDeletionBeforeJobCreation()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var path = Path.Combine(host.ScratchFolder, "approved.plan.json");
+        await new JsonSyncPlanWriter().WriteAsync(new SyncPlan
+        {
+            RunIdCandidate = "draft-run",
+            LeftRoot = Path.Combine(host.ProfilesFolder, "left"),
+            RightRoot = Path.Combine(host.ProfilesFolder, "right"),
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        }, path);
+        var preview = await client.PreviewClearAllDataAsync();
+        var accepted = await client.SubmitReviewedAsync(new SubmitDto(path));
+        var queue = new FileSubmitQueue(host.SubmitFolder);
+        Assert.Equal([accepted.RunId], await queue.ListAcceptedRunIdsAsync());
+        var pendingPreview = await Assert.ThrowsAsync<HttpRequestException>(() => client.PreviewClearAllDataAsync());
+        Assert.Contains("accepted-work-present", pendingPreview.Message);
+
+        var gate = new FileSetupWorkGate(host.SubmitFolder);
+        Task<ClearAllDataResultDto> clear;
+        ClaimedSubmitRequest claim;
+        await using (await gate.EnterAsync())
+        {
+            clear = client.ClearAllDataAsync(preview.Revision);
+            claim = Assert.IsType<ClaimedSubmitRequest>(await queue.TryClaimAsync(accepted.SubmitFile));
+        }
+
+        var conflict = await Assert.ThrowsAsync<HttpRequestException>(() => clear);
+        Assert.Contains("accepted-work-present", conflict.Message);
+        Assert.Empty(await host.JobStore.ListJobsAsync());
+        Assert.True(File.Exists(claim.ProcessingPath));
+        Assert.True(File.Exists(claim.Request.PlanPath));
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task Setup_Clear_SerializesAdmissionBehindTheConfirmedDeletion()
+    {
+        var journal = new BlockingCleanupJournal();
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(cleanupJournal: journal);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var path = Path.Combine(host.ScratchFolder, "approved.plan.json");
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "draft-run",
+            LeftRoot = Path.Combine(host.ProfilesFolder, "left"),
+            RightRoot = Path.Combine(host.ProfilesFolder, "right"),
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = DateTimeOffset.UtcNow,
+            Actions = []
+        };
+        await new JsonSyncPlanWriter().WriteAsync(plan, path);
+        var preview = await client.PreviewClearAllDataAsync(["WizardScratch"]);
+
+        var clear = client.ClearAllDataAsync(["WizardScratch"], preview.Revision);
+        Task<SubmitResultDto> submit;
+        try
+        {
+            await journal.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            submit = client.SubmitAsync(new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan)));
+            Assert.NotSame(submit, await Task.WhenAny(submit, Task.Delay(100)));
+        }
+        finally
+        {
+            journal.Release.TrySetResult();
+        }
+
+        await clear;
+        var rejected = await Assert.ThrowsAsync<HttpRequestException>(() => submit);
+
+        Assert.Contains("plan-read-failed", rejected.Message);
+        Assert.False(File.Exists(path));
+        Assert.Empty(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles());
+    }
+
+    [Fact]
+    public async Task Setup_Clear_RecordsPartialDeletionWhenAFileIsLocked()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var locked = Path.Combine(host.ProfilesFolder, "b.profile.json");
+        var cleared = Path.Combine(host.ProfilesFolder, "longer-name.profile.json");
+        await File.WriteAllTextAsync(locked, "locked");
+        await File.WriteAllTextAsync(cleared, "clear this first");
+        var preview = await client.PreviewClearAllDataAsync(["Profiles"]);
+        await using var file = new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.Read);
+
+        var interrupted = await Assert.ThrowsAsync<HttpRequestException>(
+            () => client.ClearAllDataAsync(["Profiles"], preview.Revision));
+
+        Assert.Contains("clear-interrupted", interrupted.Message);
+        Assert.True(File.Exists(locked));
+        Assert.False(File.Exists(cleared));
+        var folder = Path.Combine(host.SubmitFolder, ".aegissync-maintenance", "cleanup");
+        using var record = System.Text.Json.JsonDocument.Parse(
+            await File.ReadAllTextAsync(Assert.Single(Directory.GetFiles(folder, "*.json"))));
+        Assert.Equal("Interrupted", record.RootElement.GetProperty("State").GetString());
+        var result = Assert.Single(record.RootElement.GetProperty("Results").EnumerateArray());
+        Assert.Equal(1, result.GetProperty("DeletedEntries").GetInt32());
+    }
+
+    private sealed class BlockingCleanupJournal : ISetupDataCleanupJournal
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task SaveAsync(SetupDataCleanupAttempt attempt, CancellationToken cancellationToken = default)
+        {
+            if (attempt.State == SetupDataCleanupState.InProgress && attempt.Results.Count == 0)
+            {
+                Started.TrySetResult();
+                await Release.Task.WaitAsync(cancellationToken);
+            }
+        }
     }
 
     [Fact]
@@ -722,7 +925,7 @@ public sealed class OrchestratorEngineHttpContractTests
             Actions = []
         });
 
-        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.ClearAllDataAsync());
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.ClearAllDataAsync("preview-before-work"));
 
         Assert.Contains("active-jobs-present", ex.Message);
         Assert.True(Directory.Exists(Path.Combine(host.JobsRoot, "active-job")));
@@ -746,7 +949,7 @@ public sealed class OrchestratorEngineHttpContractTests
             PreflightResult: null,
             ErrorMessage: null));
 
-        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.ClearAllDataAsync());
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.ClearAllDataAsync("preview-before-work"));
 
         Assert.Contains("active-wizard-tasks-present", ex.Message);
         Assert.NotNull(host.WizardTaskStore.Read("wiz-running"));

@@ -82,6 +82,51 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.False(File.Exists(path));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CopyBatchDelivery_RestartWithOneUnavailableSpoolKeepsTheOriginalSignatures(bool blockSource)
+    {
+        var runFolder = Path.Combine(_dir.Root, "local-run");
+        var source = SourceBatchRequest() with { OperationId = EndpointCopyBatchOperations.SourceFor("run-1") };
+        var destination = DestinationBatchRequest() with { OperationId = EndpointCopyBatchOperations.DestinationFor("run-1") };
+        var sourceName = EndpointJobLayout.EndpointWorkRequestFileName(source.OperationId.Value);
+        var destinationName = EndpointJobLayout.EndpointWorkRequestFileName(destination.OperationId.Value);
+        var blockedRoot = blockSource ? FirebirdRoot : AegisRoot;
+        Directory.CreateDirectory(blockedRoot);
+        var blockedIncoming = EndpointJobLayout.Incoming(blockedRoot);
+        await File.WriteAllTextAsync(blockedIncoming, "temporarily unavailable");
+
+        await Assert.ThrowsAsync<EndpointWorkStillRunningException>(() =>
+            BuildClient().DeliverCopyBatchAsync(runFolder, source, destination, CancellationToken.None));
+        var savedSource = await _store.ReadRequestAsync(Path.Combine(runFolder, "endpoint-dispatch", sourceName));
+        var savedDestination = await _store.ReadRequestAsync(Path.Combine(runFolder, "endpoint-dispatch", destinationName));
+
+        var sourceIncoming = Path.Combine(EndpointJobLayout.Incoming(FirebirdRoot), sourceName);
+        var sourceWorking = Path.Combine(EndpointJobLayout.Working(FirebirdRoot), sourceName);
+        if (!blockSource)
+        {
+            Directory.CreateDirectory(EndpointJobLayout.Working(FirebirdRoot));
+            File.Move(sourceIncoming, sourceWorking);
+        }
+
+        File.Delete(blockedIncoming);
+        var restarted = BuildClient(now: Now.AddDays(21));
+        Assert.True(restarted.NeedsCopyBatchDelivery(source.RunId));
+        await restarted.DeliverCopyBatchAsync(runFolder, source, destination, CancellationToken.None);
+        await restarted.DeliverCopyBatchAsync(runFolder, source with { Items = [source.Items[1]] },
+            destination with { Items = [destination.Items[1]] }, CancellationToken.None);
+
+        Assert.False(restarted.NeedsCopyBatchDelivery(source.RunId));
+        if (!blockSource)
+            Assert.False(File.Exists(sourceIncoming));
+        var deliveredSource = await _store.ReadRequestAsync(blockSource ? sourceIncoming : sourceWorking);
+        var deliveredDestination = await _store.ReadRequestAsync(Path.Combine(EndpointJobLayout.Incoming(AegisRoot), destinationName));
+        Assert.Equal(savedSource.Authorization, deliveredSource.Authorization);
+        Assert.Equal(savedDestination.Authorization, deliveredDestination.Authorization);
+        Assert.Equal(Now, deliveredDestination.RequestedAt);
+    }
+
     [Fact]
     public async Task SubmitSourcePushAsync_MissingEndpointRootFailsBeforeWriting()
     {
@@ -391,6 +436,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                     ActionId = "act-0001",
                     RelativePath = "a.bin",
                     Status = EndpointOperationStatus.Succeeded,
+                    AttemptCount = 0,
                     StagedPayloadPath = @"H:\.AegisSyncStaging\a.bin",
                     DestinationPath = @"H:\Right\a.bin",
                     ExpectedChecksum = "abc",
@@ -504,7 +550,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     private string FirebirdRoot => Path.Combine(_dir.Root, "firebird");
     private string AegisRoot => Path.Combine(_dir.Root, "aegis");
 
-    private FileEndpointExecutionWorkClient BuildClient(EndpointJobRootMap? map = null) =>
+    private FileEndpointExecutionWorkClient BuildClient(EndpointJobRootMap? map = null, DateTimeOffset? now = null) =>
         new(
             map ?? EndpointJobRootMap.FromDictionary(
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -514,7 +560,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 }),
             _store,
             new HmacEndpointWorkTrustService("orchestrator", "firebird", "k1", "shared-secret"),
-            new FakeClock(Now),
+            new FakeClock(now ?? Now),
             OrchestratorIdentity.Parse("orchestrator"));
 
     private static EndpointSourcePushRequest SourceRequest() => new(

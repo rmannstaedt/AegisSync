@@ -3,7 +3,7 @@
 AegisSync is a Windows-based verified file synchronization system for controlled synchronization
 between local and networked machines.
 
-Current application version: **0.91 beta**. Package and assembly metadata are maintained in
+Current application version: **0.92 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 Its purpose is not merely to copy files. AegisSync creates visible, reviewable, resumable, and
@@ -16,7 +16,7 @@ large multi-terabyte file sets where ordinary network-based verification is too 
 
 AegisSync is proprietary software. Individuals may use authorized beta builds for personal,
 noncommercial evaluation. Commercial use and redistribution require written permission from
-Ruben Mannstaedt. [Read the beta evaluation license](LICENSE).
+Franz Ruben Mannstaedt. [Read the beta evaluation license](LICENSE).
 
 ## Core idea
 
@@ -120,13 +120,20 @@ docs/
   AegisSync-UIBehaviour.md
   AegisSync-UIConcept.md
 
-.ai/
+.agents/
+  archive/
   context/
   implementation-plans/
   prompts/
   skills/
+    <skill>/SKILL.md
+    <skill>/references/
   standards/
 ```
+
+Codex discovers the repository's skills under `.agents/skills/`. Edit the skill's `SKILL.md`
+or its companion references there. AegisSync-specific skill guidance lives with the relevant skill
+in `references/project-guidance.md`.
 
 The exact project layout may evolve, but the dependency direction should remain stable.
 
@@ -224,7 +231,7 @@ dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
 ## Use the current solution
 
 The current runnable surface is the CLI, the console-runnable service host, and the WPF control
-surface. The WPF app observes the orchestrator through loopback HTTP, drives durable
+surface. The WPF app observes the Orchestrator through the Windows local control pipe, drives durable
 scan/preflight/plan wizard tasks, supports named-job editing and combined multi-pair plan review,
 starts approved runs through the orchestrator, and shows job status, events, reports, and
 pause/resume/cancel controls. Live execution progress and cautious ETA are produced by
@@ -290,8 +297,8 @@ Implemented for the current product surface:
 Two-way synchronization, delete/quarantine/rename action phases, and bounded concurrent execution
 are future product slices.
 
-Active implementation plans, when present, live under `.ai/implementation-plans/active/`.
-See `.ai/context/progress.md` for the up-to-date breakdown and current limitations.
+Active implementation plans, when present, live under `.agents/implementation-plans/active/`.
+See `.agents/context/progress.md` for the up-to-date breakdown and current limitations.
 
 ## Documentation
 

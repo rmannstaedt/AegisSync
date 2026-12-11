@@ -18,18 +18,17 @@ public static class PerformanceHistoryKeyBuilder
         }
 
         var (sourceRoot, destinationRoot) = SourceAndDestinationRoots(plan);
+        var mode = string.IsNullOrWhiteSpace(transferMode) ? DefaultTransferMode : transferMode.Trim();
         return new PerformanceHistoryKey(
             ProfileId: profileId.Trim(),
             FolderPairId: folderPairId.Trim(),
             SyncDirection: plan.SyncMode.ToString(),
-            SourceEndpointId: null,
-            DestinationEndpointId: null,
+            SourceEndpointId: mode == DefaultTransferMode ? "firebird" : null,
+            DestinationEndpointId: mode == DefaultTransferMode ? "aegis" : null,
             SourceRootIdentity: NormalizeRootIdentity(sourceRoot),
             DestinationRootIdentity: NormalizeRootIdentity(destinationRoot),
             HashAlgorithm: HashAlgorithmFor(plan.Actions),
-            TransferMode: string.IsNullOrWhiteSpace(transferMode)
-                ? DefaultTransferMode
-                : transferMode.Trim());
+            TransferMode: mode);
     }
 
     public static PerformanceHistoryDescription Description(SyncPlan plan)

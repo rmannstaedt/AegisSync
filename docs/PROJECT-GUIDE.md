@@ -2,7 +2,7 @@
 
 This guide is the practical entry point for the current AegisSync solution.
 
-Current application version: **0.91 beta**. Package and assembly metadata are maintained in
+Current application version: **0.92 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 AegisSync permits personal, noncommercial evaluation of authorized beta builds. The complete terms
@@ -181,10 +181,91 @@ AegisSync.Service --role orchestrator --console --submit-folder "C:\Tmp\AegisDem
 Then use:
 
 ```powershell
-aegissync submit --plan "C:\Tmp\plan.json" --submit-folder "C:\Tmp\AegisDemo\Submit"
+aegissync submit --plan "C:\Tmp\plan.json" --orchestrator-url "aegissync://localhost:9444"
 aegissync status --jobs-root "C:\Tmp\AegisDemo\OrchestratorJobs"
-AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
+AegisSync.Presentation.Wpf --orchestrator-url "aegissync://localhost:9444"
 ```
+
+### Isolated two-pair acceptance on H:
+
+Run this in PowerShell from the repository. It starts all three service consoles and the WPF app
+with matching .NET 11 builds. Keep the PowerShell session open to restart the exact test processes.
+The dated root holds the submit queue, job records, profiles, staging, and inputs for this run.
+
+```powershell
+Set-Location -LiteralPath 'D:\Visual Studio\AegisSync'
+$repo = (Get-Location).Path
+dotnet build AegisSync.slnx -nodeReuse:false
+if ($LASTEXITCODE -ne 0) { throw 'AegisSync build failed.' }
+
+$testRoot = 'H:\AegisSync-Architecture-Acceptance-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+foreach ($directory in @('Left-A', 'Right-A', 'Left-B', 'Right-B', 'Submit',
+        'Jobs', 'Profiles', 'Scratch', 'Firebird', 'Aegis', 'Staging')) {
+    New-Item -ItemType Directory -Path (Join-Path $testRoot $directory) | Out-Null
+}
+$testConfig = Join-Path $testRoot 'service.json'
+Set-Content -LiteralPath $testConfig -Value '{}' -Encoding UTF8
+$service = Join-Path $repo 'src\AegisSync.Service\bin\Debug\net11.0\AegisSync.Service.exe'
+$wpf = Join-Path $repo 'src\AegisSync.Presentation.Wpf\bin\Debug\net11.0-windows\AegisSync.Presentation.Wpf.exe'
+$selector = 51428
+$address = "aegissync://localhost:$selector"
+$testKey = [Guid]::NewGuid().ToString('N')
+$roleCommon = "--console --config `"$testConfig`" --orchestrator-id acceptance --pairing-key $testKey --destination-staging-root `"$testRoot\Staging`""
+$roleArguments = @{
+    Firebird = "--role endpoint --endpoint-id firebird --jobs `"$testRoot\Firebird`" $roleCommon"
+    Aegis = "--role endpoint --endpoint-id aegis --jobs `"$testRoot\Aegis`" $roleCommon"
+    Orchestrator = "--role orchestrator --http-port $selector --submit-folder `"$testRoot\Submit`" --jobs-root `"$testRoot\Jobs`" --profiles-folder `"$testRoot\Profiles`" --scratch-folder `"$testRoot\Scratch`" --endpoint-job-root `"firebird=$testRoot\Firebird`" --endpoint-job-root `"aegis=$testRoot\Aegis`" $roleCommon"
+}
+$acceptanceProcesses = @{}
+
+function Start-AcceptanceService([string] $roleName) {
+    $previousLogRoot = $env:AEGISSYNC_DIAGNOSTIC_LOG_ROOT
+    try {
+        $env:AEGISSYNC_DIAGNOSTIC_LOG_ROOT = Join-Path $testRoot "Logs\$roleName"
+        $acceptanceProcesses[$roleName] = Start-Process -FilePath $service `
+            -WorkingDirectory $repo -ArgumentList $roleArguments[$roleName] -WindowStyle Normal -PassThru
+    }
+    finally {
+        $env:AEGISSYNC_DIAGNOSTIC_LOG_ROOT = $previousLogRoot
+    }
+}
+
+function Restart-AcceptanceService([string] $roleName) {
+    $testProcess = $acceptanceProcesses[$roleName]
+    if ($testProcess -and !$testProcess.HasExited) {
+        Stop-Process -Id $testProcess.Id -Force
+        if (!$testProcess.WaitForExit(15000)) { throw "$roleName did not exit." }
+    }
+    Start-AcceptanceService $roleName
+}
+
+Start-AcceptanceService Firebird
+Start-AcceptanceService Aegis
+Start-AcceptanceService Orchestrator
+Start-Process -FilePath $wpf -WorkingDirectory $repo -ArgumentList "--orchestrator-url $address"
+$testRoot
+```
+
+Wait for the Orchestrator status to read **Ok**. Place the disposable data in `Left-A` and
+`Left-B` and select the corresponding right folders. In the retained Review, call
+`Restart-AcceptanceService Firebird` during copy or `Restart-AcceptanceService Aegis` during
+verification. To test Orchestrator recovery, call `Restart-AcceptanceService Orchestrator`.
+Use an unused selector if another Orchestrator is already using 51428. Keep the dated root and
+its logs until the run IDs, hashes, and report outcomes are recorded.
+
+### Shared-workstation control
+
+Set `OperatorGroup` in the Orchestrator service JSON to the Windows group entitled to use the
+GUI. Set `EndpointWriterPrincipals` to a map with the distinct `firebird` and `aegis` Windows
+service accounts. The Orchestrator runs as a third service account. Ordinary operators receive
+the same job actions through the named pipe, including actions on jobs created by another operator.
+
+Pre-create the dedicated submit, job, profile, and scratch roots with the Orchestrator as their
+writer. On each endpoint spool, grant only the respective endpoint and the Orchestrator the
+rights required for intake and results. The `control` folder has the Orchestrator as writer and
+is readable by its endpoint. The destination endpoint also reads FIREBIRD's source proofs.
+Pairing keys and spool write privileges belong to the service identities. Shared mode verifies
+configured directory owners and writers before admitting work on that root.
 
 ## Endpoint-work artifacts
 
@@ -221,6 +302,9 @@ pair, sync direction, source/destination root identity, hash algorithm, and tran
 different roots and storage backends do not contaminate each other's estimates. Historical
 performance can seed early ETA text and report comparisons, but live execution progress remains the
 primary truth source and safety/verification decisions do not depend on performance history.
+Worker timing summaries use a versioned history format. Compatible runs seed separate copy and
+verification costs for tiny, small, and large files. A clean first run learns from the work it
+already performs.
 
 ## Setup cleanup
 
@@ -233,8 +317,10 @@ The UI can preview and clear owned setup data:
 - scratch/wizard artifacts;
 - endpoint-work roots.
 
-Cleanup must be previewed, conservative, and reportable. It must not delete source or destination
-roots.
+Review the owned setup artifacts in the preview and confirm the selected scope. Cleanup is available
+once accepted jobs and active wizard tasks have settled. If a scope or listed directory changes,
+generate and confirm a fresh preview. Cleanup records are stored in the submit folder under
+`.aegissync-maintenance/cleanup`. Source and destination data are outside the cleanup scope.
 
 ## Current limitations
 
@@ -245,5 +331,5 @@ roots.
   pair-level orchestration, and separate metadata-scan/content-hash progress. Metadata enumeration
   uses a distinct priority lane and does not wait behind same-volume content hashing.
 - The endpoint-preparation implementation plan has been archived under
-  `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
+  `.agents/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
 - Windows service installation/operator packaging is future work.

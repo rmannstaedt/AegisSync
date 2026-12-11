@@ -19,7 +19,7 @@ public static class OrchestratorSetupEndpoints
                 return SetupConflict(result.ErrorCode, result.ActiveRunIds, result.ActiveWizardTaskIds, result.Paths);
 
             return Results.Ok(new ClearAllDataPreviewDto(
-                result.Paths.Select(ToPreviewDto).ToArray()));
+                result.Paths.Select(ToPreviewDto).ToArray(), result.Revision!));
         });
 
         app.MapDelete("/setup/data", async (
@@ -30,7 +30,9 @@ public static class OrchestratorSetupEndpoints
             CancellationToken ct) =>
         {
             var result = await resetService.ResetAsync(
-                new SetupDataResetRequest(BuildClearTargets(options, workspace, ReadRequestedTargetKinds(request))),
+                new SetupDataResetRequest(
+                    BuildClearTargets(options, workspace, ReadRequestedTargetKinds(request)),
+                    request.Headers[ClearAllDataPreviewDto.RevisionHeader].ToString()),
                 ct);
 
             if (!result.Succeeded)
@@ -38,20 +40,16 @@ public static class OrchestratorSetupEndpoints
                 return Results.Conflict(new
                 {
                     error = result.ErrorCode,
+                    detail = ClearErrorDetail(result.ErrorCode, result.OperationId),
                     runIds = result.ActiveRunIds,
                     taskIds = result.ActiveWizardTaskIds,
-                    paths = result.Paths.Select(p => new
-                    {
-                        p.Name,
-                        p.Path,
-                        status = p.Status.ToString(),
-                        p.Reason
-                    }).ToArray()
+                    result.OperationId,
+                    paths = result.Paths.Select(ToDto).ToArray()
                 });
             }
 
             return Results.Ok(new ClearAllDataResultDto(
-                result.Paths.Select(ToDto).ToArray()));
+                result.Paths.Select(ToDto).ToArray(), result.OperationId));
         });
     }
 
@@ -62,50 +60,34 @@ public static class OrchestratorSetupEndpoints
     {
         var targets = new List<SetupDataResetTarget>
         {
-            Target(
-                "Submit queue",
-                options.SubmitFolder,
-                SetupDataResetTargetKind.SubmitQueue,
-                SubmitProtocol.DefaultSubmitFolder),
-            Target(
-                "Jobs",
-                options.JobsRoot,
-                SetupDataResetTargetKind.JobsRoot,
-                FileSystemJobStore.DefaultRoot),
-            Target(
-                "Scratch",
-                workspace.ResolveScratchFolder(),
-                SetupDataResetTargetKind.WizardScratch,
-                Path.Combine(FileSystemJobStore.DefaultRoot, "WizardScratch"),
-                ProgramDataAegisSyncRoot("WizardScratch"))
+            new("Submit queue", options.SubmitFolder, SetupDataResetTargetKind.SubmitQueue),
+            new("Jobs", options.JobsRoot, SetupDataResetTargetKind.JobsRoot),
+            new("Scratch", workspace.ResolveScratchFolder(), SetupDataResetTargetKind.WizardScratch)
         };
 
         foreach (var root in options.EndpointJobRoots.RootsByEndpointId
             .OrderBy(r => r.Key, StringComparer.OrdinalIgnoreCase))
         {
-            targets.Add(Target(
+            targets.Add(new SetupDataResetTarget(
                 $"Endpoint work ({root.Key})",
                 root.Value,
-                SetupDataResetTargetKind.EndpointJobsRoot,
-                ProgramDataAegisSyncRoot("EndpointJobs")));
+                SetupDataResetTargetKind.EndpointJobsRoot));
         }
 
         if (!string.IsNullOrWhiteSpace(options.ProfilesFolder))
         {
-            targets.Add(Target(
+            targets.Add(new SetupDataResetTarget(
                 "Profiles",
                 options.ProfilesFolder,
-                SetupDataResetTargetKind.Profiles,
-                ProgramDataAegisSyncRoot("Profiles")));
+                SetupDataResetTargetKind.Profiles));
         }
 
         if (!string.IsNullOrWhiteSpace(workspace.DeepVerificationRoot))
         {
-            targets.Add(Target(
+            targets.Add(new SetupDataResetTarget(
                 "Deep verification reports",
                 workspace.ResolveDeepVerificationRoot(),
-                SetupDataResetTargetKind.DeepVerificationReports,
-                ProgramDataAegisSyncRoot("DeepVerification")));
+                SetupDataResetTargetKind.DeepVerificationReports));
         }
 
         var filtered = requestedTargetKinds.Count == 0
@@ -116,8 +98,6 @@ public static class OrchestratorSetupEndpoints
 
         return filtered
             .Where(r => !string.IsNullOrWhiteSpace(r.Path))
-            .GroupBy(r => r.Path, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
             .ToArray();
     }
 
@@ -128,32 +108,6 @@ public static class OrchestratorSetupEndpoints
                 .Select(v => v!)
                 .ToHashSet(StringComparer.OrdinalIgnoreCase)
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-    private static SetupDataResetTarget Target(
-        string name,
-        string path,
-        SetupDataResetTargetKind kind,
-        params string[] knownOwnedRoots) =>
-        new(
-            name,
-            Path.GetFullPath(path),
-            kind,
-            knownOwnedRoots.Any(root => PathsEqual(path, root)));
-
-    private static string ProgramDataAegisSyncRoot(string child) =>
-        Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-            "AegisSync",
-            child);
-
-    private static bool PathsEqual(string left, string right) =>
-        string.Equals(
-            TrimSeparators(Path.GetFullPath(left)),
-            TrimSeparators(Path.GetFullPath(right)),
-            StringComparison.OrdinalIgnoreCase);
-
-    private static string TrimSeparators(string path) =>
-        path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
     private static ClearDataPathResultDto ToDto(SetupDataResetPathResult result) =>
         new(
@@ -185,6 +139,7 @@ public static class OrchestratorSetupEndpoints
         Results.Conflict(new
         {
             error = errorCode,
+            detail = ClearErrorDetail(errorCode, null),
             runIds,
             taskIds,
             paths = paths.Select(p => new
@@ -195,4 +150,13 @@ public static class OrchestratorSetupEndpoints
                 p.Reason
             }).ToArray()
         });
+
+    private static string? ClearErrorDetail(string? error, Guid? operationId) => error switch
+    {
+        "accepted-work-present" => "Wait for the accepted jobs to finish before clearing setup.",
+        "clear-preview-required" or "stale-clear-preview" => "Refresh and confirm the current clear preview.",
+        "clear-journal-unavailable" => "The cleanup record could not be saved.",
+        "clear-interrupted" => $"Cleanup stopped before completion. Review cleanup record {operationId:N} and refresh the preview.",
+        _ => null
+    };
 }

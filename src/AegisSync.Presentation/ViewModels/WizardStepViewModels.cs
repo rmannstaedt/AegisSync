@@ -660,6 +660,9 @@ public partial class CompareStepViewModel : ObservableObject
         try
         {
             var task = await _client.StartRunPreparationTaskAsync(request, ct);
+            ct.ThrowIfCancellationRequested();
+            if (!IsCurrentRunPreparationSession(sessionId))
+                throw new OperationCanceledException("Run preparation was superseded.");
             _currentRunPreparationTaskId = task.TaskId;
             OnPropertyChanged(nameof(CanCancel));
             CancelCommand.NotifyCanExecuteChanged();
@@ -682,14 +685,20 @@ public partial class CompareStepViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            StatusMessage = "Cancelled.";
-            ErrorMessage = null;
+            if (IsCurrentRunPreparationSession(sessionId))
+            {
+                StatusMessage = "Cancelled.";
+                ErrorMessage = null;
+            }
             throw;
         }
         catch (Exception ex)
         {
-            ErrorMessage = ex.Message;
-            StatusMessage = null;
+            if (IsCurrentRunPreparationSession(sessionId))
+            {
+                ErrorMessage = ex.Message;
+                StatusMessage = null;
+            }
             throw;
         }
         finally
@@ -780,6 +789,7 @@ public partial class CompareStepViewModel : ObservableObject
                 await Task.Delay(TimeSpan.FromMilliseconds(300), ct);
                 task = await _client.GetWizardTaskAsync(task.TaskId, ct)
                     ?? throw new InvalidOperationException($"Wizard task '{task.TaskId}' was not found.");
+                ct.ThrowIfCancellationRequested();
                 UpdateFromTaskForSession(task, fallbackStage, sessionId);
             }
 
@@ -1795,6 +1805,8 @@ public partial class CompareStepViewModel : ObservableObject
     public void Reset()
     {
         BeginRunPreparationSession();
+        IsRunning = false;
+        _currentRunPreparationTaskId = null;
         PlanResult = null;
         PreparationResult = null;
         StatusMessage = null;
@@ -1823,6 +1835,8 @@ public partial class CompareStepViewModel : ObservableObject
 public partial class PlanReviewStepViewModel : ObservableObject
 {
     private IPlanSafetyGuard _safetyGuard = new SuspiciousBatchPlanSafetyGuard();
+    public IReadOnlyDictionary<string, string> ReviewedSafetyAssessments { get; private set; } =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private bool _suspendActionFilterRefresh;
     private readonly Dictionary<string, PlanActionReviewViewModel> _actionsByExecutionKey = new(StringComparer.Ordinal);
 
@@ -1887,7 +1901,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
     {
         _safetyGuard = new SuspiciousBatchPlanSafetyGuard(options);
         if (Review.HasPlan)
-            SafetyWarningText = PlanReviewSafetyWarningProjector.Project(CurrentReviewSources(), _safetyGuard);
+            RefreshSafetyWarning();
     }
 
     public void Load(PlanResultDto plan)
@@ -1908,7 +1922,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         TypeFilter = "All";
         ApprovalFilter = "All";
         ReasonFilter = "All";
-        SafetyWarningText = PlanReviewSafetyWarningProjector.Project(sources, _safetyGuard);
+        RefreshSafetyWarning();
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
@@ -1934,6 +1948,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ApprovalFilter = null;
         ReasonFilter = null;
         SafetyWarningText = null;
+        ReviewedSafetyAssessments = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
@@ -1961,6 +1976,12 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
         action.ApplyExecutionEvent(ev);
         return true;
+    }
+
+    public void ResetExecutionForPlan(int planIndex)
+    {
+        foreach (var action in Actions.Where(action => action.PlanIndex == planIndex))
+            action.ClearExecution();
     }
 
     public int ReconcileSuccessfulExecutionCompletion()
@@ -2023,7 +2044,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
         ? null
         : new PlanApprovalRequestDto(
             Plan.PlanPath,
-            Actions.Select(a => new PlanActionApprovalDto(a.ActionId, a.Approval)).ToArray());
+            Actions.Select(a => new PlanActionApprovalDto(a.ActionId, a.Approval)).ToArray(),
+            Plan.PlanRevision);
 
     public IReadOnlyList<PlanApprovalRequestDto> ToApprovalRequests() => Review.HasPlan
         ? Review.ToApprovalRequests()
@@ -2310,12 +2332,12 @@ public partial class PlanReviewStepViewModel : ObservableObject
     }
 
     private IReadOnlyList<SyncPlanReviewSource> CurrentReviewSources() =>
-        Review.Plans
-            .Select(p => new SyncPlanReviewSource(
-                p.PlanIndex,
-                p.FolderPairId,
-                p.FolderPairDisplayName,
-                p.Plan))
+        Review.ToPlanResults()
+            .Select((plan, index) => new SyncPlanReviewSource(
+                Review.Plans[index].PlanIndex,
+                Review.Plans[index].FolderPairId,
+                Review.Plans[index].FolderPairDisplayName,
+                plan))
             .ToArray();
 
     private void AddAction(PlanActionReviewViewModel action)
@@ -2344,8 +2366,16 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     private void NotifyApprovalsChanged()
     {
+        RefreshSafetyWarning();
         _approvalRevision++;
         OnPropertyChanged(nameof(ApprovalRevision));
+    }
+
+    private void RefreshSafetyWarning()
+    {
+        var (warning, assessments) = PlanReviewSafetyWarningProjector.Project(CurrentReviewSources(), _safetyGuard);
+        ReviewedSafetyAssessments = assessments;
+        SafetyWarningText = warning;
     }
 
     private void ReloadReasonFilters()
@@ -2865,6 +2895,14 @@ public partial class PlanActionReviewViewModel : ObservableObject
         ExecutionState = ev.ToState;
         ExecutionMessage = ev.Message;
         ExecutionRelativePath = ev.RelativePath;
+    }
+
+    public void ClearExecution()
+    {
+        ResetStateProgress();
+        ExecutionState = null;
+        ExecutionMessage = null;
+        ExecutionRelativePath = null;
     }
 
     private void ApplyStateProgress(ActionEventDto ev)

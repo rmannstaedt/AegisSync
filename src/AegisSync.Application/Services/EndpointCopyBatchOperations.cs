@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-internal static class EndpointCopyBatchOperations
+public static class EndpointCopyBatchOperations
 {
     public const string SourceSuffix = "-copy-batch-source";
     public const string DestinationSuffix = "-copy-batch-destination";

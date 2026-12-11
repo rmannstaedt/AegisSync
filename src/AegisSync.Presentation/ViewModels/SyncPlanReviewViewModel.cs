@@ -586,7 +586,8 @@ public partial class SyncPlanReviewViewModel : ObservableObject
                 Actions
                     .Where(action => string.Equals(action.PlanPath, plan.PlanPath, StringComparison.OrdinalIgnoreCase))
                     .Select(action => new PlanActionApprovalDto(action.ActionId, action.Approval))
-                    .ToArray()))
+                    .ToArray(),
+                plan.Plan.PlanRevision))
             .Where(request => request.Actions.Count > 0)
             .ToArray();
 

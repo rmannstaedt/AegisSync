@@ -12,6 +12,10 @@ commands and complete finished-solution user/admin documentation are deferred to
 `docs/AegisSync-ImplementationPlan.md`. Pipelined ETA remains future work and should not be enabled
 until Phase 9.3 introduces bounded concurrent staged execution.
 
+The [adaptive ETA design](#28-adaptive-eta-from-normal-runs) specifies the planned successor to
+the current journal-based progress calculation. It learns from normal runs and keeps periodic
+progress work independent of the number of files in the plan.
+
 ## 1. Purpose
 
 This paper describes a proposed design for AegisSync performance evaluation, progress estimation, and time-to-completion prediction.
@@ -1038,3 +1042,113 @@ Later versions can add:
 - complete finished-solution user/admin documentation.
 
 The first version should stay simple and honest. It should already outperform naive Explorer-style estimates by separating file count, copy bytes, verification bytes, phase state, and live-versus-historical evidence, while avoiding the temptation to overbuild diagnostics before live measurement works.
+
+## 28. Adaptive ETA from normal runs
+
+Endpoint-coordinated runs use actual copy and verification work as the source of new performance
+observations. The first run can begin with progress counts and `Estimating…`.
+Planning and execution require no calibration run, extra filesystem enumeration, or sample file read.
+
+### 28.1 Account for the whole plan once
+
+Accumulate 64-bit file counts and byte totals by folder pair, phase, and the existing Tiny, Small,
+and Large size buckets while the approved plan is already being read or written. Count only the
+work the approved actions actually require. Source transfer includes the normal staging write and
+any inline source hashing. Destination verification has its own counters. Retire a stage from the
+remaining totals once durable evidence establishes its outcome. Keep failed or skipped outcomes
+separate from completed work. A retry leaves the file in the backlog until its outcome is known.
+
+Track in-flight bytes separately from durable progress. Only credit those bytes against remaining
+work while that attempt's progress is still usable. If an attempt restarts from zero, its pending
+work returns to the estimate. Its earlier transfer still counts as I/O performed, and any stages
+already completed with durable proof retain their credit.
+
+### 28.2 Measure work where it happens
+
+Copy and verification workers add to operation-local counters at the existing stream progress and
+file transitions. Record elapsed time with the worker's monotonic clock. For Tiny files, accumulate
+total active file processing time and completed file count. For Small and Large files, accumulate
+streaming bytes and time separately from file handling time. Take timestamps at the start and end
+of each phase and reuse existing chunk progress callbacks for active bytes. File handling includes
+open/close, metadata checks, and final file handling for the phase. This gives a rate for a large
+file while it is still running and a per-file cost for small or zero-byte files.
+
+Keep the counters in memory and include them in a coalesced progress snapshot per operation.
+Publish changed snapshots about every 2 seconds during active work as an initial tuning value.
+Keep availability heartbeats separate from rate samples. Use the operation ID, a worker generation,
+and a sequence number so the Orchestrator can ignore duplicate or superseded snapshots and
+rebaseline a worker after restart. Persist the aggregate with existing progress checkpoints where
+practical. Continue writing authoritative item outcomes on their own durability schedule.
+
+### 28.3 Update estimates from new observations
+
+Evaluate the deltas in successive snapshots from the same worker generation. Divide elapsed time
+by the units that advanced. Tiny files use seconds per file, including their streaming time.
+Small and Large files use seconds of handling per file plus streaming seconds per byte. For the
+relevant bucket, calculate remaining phase time as follows.
+
+```text
+remaining_seconds = remaining_files × handling_seconds_per_file
+                  + remaining_bytes × streaming_seconds_per_byte
+```
+
+For Tiny files, the first term covers the whole phase. For active work, use the unprocessed byte
+count and include only handling that is still outstanding. Estimate copy and verification
+independently. Sum work that must execute in sequence. Account for overlap only where the actual
+schedule and resource assignments support it. When a shared disk or unknown overlap makes the
+overall estimate weak, use the supported phase estimates until the scheduling evidence improves.
+
+Smooth each cost with an exponential moving average with an initial half-life of 30 seconds of
+observed active work. For a cost sample covering `t` active seconds, weight it by
+`1 - 2^(-t / 30)`. Start a provisional live rate after two advancing byte windows or five
+completed file samples for the corresponding cost. A sustained slowdown raises the estimate.
+Prefer sufficiently supported live costs, then compatible recent history from real runs. A
+missing bucket can provisionally borrow a live cost from the same phase and route if it measures
+the same work. For example, Small can use the Large streaming rate while it learns its own.
+If a required stage still lacks a defensible estimate, show the supported phase estimate
+separately and keep the overall ETA in `Estimating…`. Treat those thresholds as starting
+values to tune against observed runs.
+
+Explicit pauses, idle lanes, waiting for source proof, and unobservable endpoint gaps supply no
+rate sample. An observable attempt that is still working slowly contributes its active time when
+its next valid progress arrives. Stop presenting a live countdown when progress is stale and
+resume estimation from fresh worker measurements when the endpoint returns. Show finalization
+or report writing as the actual stage when the transfer and verify counters are exhausted.
+
+Persist bounded statistics for compatible folder-pair, phase, route, and bucket keys in the
+existing performance history mechanism. Use eligible completed work, apply the existing policy
+for excluding failure-dominated runs, and commit a run's contribution idempotently. Keep temporary
+in-flight timing out of long-term history until its outcome is known. A different endpoint, root,
+transfer mode, hash algorithm, or incompatible timing schema starts with fresh live data.
+History schema 2 retains a bounded window of run IDs and a retirement boundary for older observations.
+A replayed contribution cannot change the matching route's sample twice.
+
+### 28.4 Serve a cached projection
+
+The Orchestrator updates a compact, read-only run/group snapshot when worker or durable state
+revisions change. Each observation reads one progress summary per active operation and backs off
+when the share is unavailable. Update each group from changed child contributions. A UI refresh reads that
+snapshot without reopening the plan, scanning endpoint item files, or replaying the action journal.
+Rebuild from a checkpoint and its newer events only when a projection needs recovery. Keep row
+inspection available through bounded pages or event deltas with a cursor. The ETA uses counters
+covering the whole approved plan, regardless of which rows the UI requests.
+
+Start at a 2-second UI refresh interval for a visible, active run. Back off to 5, 10, and then
+30 seconds during repeated unchanged, paused, or disconnected observations. Return to the active
+interval on new progress and request an immediate update on operator interaction. Close the UI
+refresh when the view is hidden. Background reconciliation and prompt command delivery have their
+own service cadence. These intervals are implementation defaults to tune, independent of file count.
+
+The reporting budget is constant-size in-memory updates on the normal work path. Publishing and
+estimating scale with active operations and the fixed number of buckets, and UI reads scale with
+the visible runs or rows. At 500,000 approved files, verify that periodic aggregate requests issue
+zero payload file opens and zero full plan or journal reads. Validate elapsed overhead and
+responsiveness with many tiny files, a single large file, and mixed batches. Include a sustained
+speed change, an endpoint gap, pause/resume, a duplicated snapshot, and restart/recovery of progress.
+
+The automated fixture in `LargePlanProgressProjectionTests` locks both the plan and journal while
+issuing whole-run HTTP snapshots. It records response bytes, elapsed time, and process allocations
+with the adaptive estimator on and off. `OrdinaryWorkProducesCompatibleHistoryForBothPhases` uses
+the normal workers and disposable data. Set `AEGISSYNC_RUN_DISK_TIMING_TEST=1` for its 2 GiB variant.
+These fixtures measure local work. Share performance and the physical H: acceptance use the
+[acceptance steps](PROJECT-GUIDE.md#isolated-two-pair-acceptance-on-h).

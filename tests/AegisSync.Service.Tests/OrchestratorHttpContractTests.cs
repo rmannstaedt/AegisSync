@@ -8,6 +8,188 @@ namespace AegisSync.Service.Tests;
 public sealed class OrchestratorHttpContractTests
 {
     [Fact]
+    public async Task StatusAndEventReads_LeaveEndpointEvidenceForTheRunWriter()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        const string runId = "read-only";
+        const string operation = "read-only-copy-batch-destination";
+        var plan = CopyPlan(runId, "file.bin", 10);
+        var job = await host.JobStore.CreateJobAsync(plan, dispatchProof: new JobExecutionDispatchProof
+        {
+            ProofId = "read-only-proof",
+            CreatedAt = plan.GeneratedAt,
+            PlanRevision = PlanRevision.Compute(plan),
+            DestinationSpaceProofSatisfied = true,
+            PlanSafetyProofSatisfied = true,
+            EndpointOperationIds = [operation]
+        });
+        var artifact = new EndpointWorkItemState
+        {
+            OperationId = EndpointOperationId.Parse(operation),
+            EndpointId = EndpointIdentity.Parse("aegis"),
+            RunId = runId,
+            ActionId = plan.Actions[0].ActionId,
+            RelativePath = "file.bin",
+            SourceSide = EndpointSide.Left,
+            DestinationSide = EndpointSide.Right,
+            Status = EndpointWorkItemStatus.Succeeded,
+            FinalDestinationPath = Path.Combine(plan.RightRoot, "file.bin"),
+            ExpectedChecksum = "abc",
+            ActualChecksum = "abc",
+            ChecksumAlgorithm = "SHA-256",
+            FinalSizeBytes = 10,
+            UpdatedAt = plan.GeneratedAt
+        };
+        await new JsonEndpointWorkArtifactStore().WriteItemStateAsync(artifact,
+            EndpointJobLayout.EndpointWorkItemStatePath(host.EndpointJobRoots["aegis"], operation, artifact.ActionId));
+
+        using var http = new HttpClient { BaseAddress = new Uri(host.BaseAddress) };
+        for (var index = 0; index < 2; index++)
+        {
+            using var status = await http.GetAsync($"/jobs/{runId}");
+            status.EnsureSuccessStatusCode();
+            using var events = await http.GetAsync($"/jobs/{runId}/events");
+            events.EnsureSuccessStatusCode();
+            Assert.Equal("[]", await events.Content.ReadAsStringAsync());
+        }
+
+        Assert.Empty(await File.ReadAllTextAsync(Path.Combine(job.JobFolder, "action-events.jsonl")));
+    }
+
+    [Theory]
+    [InlineData("intent", 0)]
+    [InlineData("second-plan", 1)]
+    [InlineData("second-envelope", 1)]
+    [InlineData("commit", 2)]
+    public async Task SubmitGroup_PublicationCanRetryWithoutExposingAPartialGroup(string fault, int stagedCount)
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var request = await CreateGroupRequestAsync(host);
+        var groupId = $"group-{request.RequestId:N}";
+        var groupFolder = Path.Combine(host.JobsRoot, "_groups", groupId);
+        var queue = new FileSubmitQueue(host.SubmitFolder, new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()));
+        var secondId = PlanRevision.GroupChildRunId(groupId, 1);
+        var obstruction = fault switch
+        {
+            "intent" => Path.Combine(groupFolder, "group.preparing.json"),
+            "second-plan" => queue.ApprovedPlanPath(secondId),
+            "second-envelope" => queue.SubmitPath(secondId, groupChild: true),
+            "commit" => Path.Combine(groupFolder, "group.json"),
+            _ => throw new ArgumentOutOfRangeException(nameof(fault))
+        };
+        Directory.CreateDirectory(obstruction);
+
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitGroupAsync(request));
+
+        Assert.Contains("submit-write-failed", failure.Message);
+        Assert.Empty(await client.ListJobGroupsAsync());
+        Assert.Empty(await queue.ListAcceptedRunIdsAsync());
+        var staged = queue.ListPendingSubmitFiles();
+        Assert.Equal(stagedCount, staged.Count);
+        foreach (var path in staged)
+            Assert.Null(await queue.TryClaimAsync(path));
+        Assert.Empty(queue.ListOrphanedProcessingFiles());
+
+        Directory.Delete(obstruction);
+        var receipt = await client.SubmitGroupAsync(request);
+        Assert.Equal(groupId, receipt.GroupId);
+        Assert.Equal(2, receipt.Children.Count);
+        Assert.Single(await client.ListJobGroupsAsync());
+        Assert.Equal(2, (await queue.ListAcceptedRunIdsAsync()).Count);
+
+        var accepted = receipt.Children[0];
+        var claim = Assert.IsType<ClaimedSubmitRequest>(await queue.TryClaimAsync(accepted.SubmitFile));
+        var restartedQueue = new FileSubmitQueue(
+            host.SubmitFolder, new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()));
+        var recovered = Assert.IsType<ClaimedSubmitRequest>(
+            await restartedQueue.ReadClaimAsync(claim.ProcessingPath, CancellationToken.None));
+        Assert.Equal(accepted.RunId, recovered.Request.RunId);
+        Assert.Null(await restartedQueue.TryFailUnreadableClaimAsync(accepted.SubmitFile, "Another worker saw an old listing."));
+        Assert.True(restartedQueue.TryRequeue(recovered, out var requeued));
+        Assert.Equal(accepted.SubmitFile, requeued);
+        Assert.Equal(2, restartedQueue.ListPendingSubmitFiles().Count);
+    }
+
+    [Fact]
+    public async Task SubmitGroup_LostResponseCanRetryFromTheReceiptAndRejectsChangedContent()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        var request = await CreateGroupRequestAsync(host);
+        using var http = new HttpClient(new DropFirstResponseHandler()) { BaseAddress = new Uri(host.BaseAddress) };
+        using var client = new HttpOrchestratorControlClient(http);
+
+        var dropped = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitGroupAsync(request));
+        Assert.Contains("Test dropped the accepted reply", dropped.Message);
+        var accepted = Assert.Single(await client.ListJobGroupsAsync());
+        foreach (var plan in request.Plans)
+            File.Delete(plan.PlanPath);
+
+        var receipt = await client.SubmitGroupAsync(request);
+        Assert.Equal(accepted.GroupId, receipt.GroupId);
+        Assert.Equal(accepted.Children.Select(c => c.RunId), receipt.Children.Select(c => c.RunId));
+        Assert.Equal(2, Directory.GetFiles(host.SubmitFolder, "*.staged-submit.json").Length);
+
+        var changed = request with { Plans = [request.Plans[0] with { FolderPairId = "changed" }, request.Plans[1]] };
+        var conflict = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitGroupAsync(changed));
+        Assert.Contains("request-content-changed", conflict.Message);
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Single(await client.ListJobGroupsAsync());
+    }
+
+    [Fact]
+    public async Task Group_ChildWithRecordedSubmissionFailureIsFailed()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var receipt = await client.SubmitGroupAsync(await CreateGroupRequestAsync(host));
+        var queue = new FileSubmitQueue(host.SubmitFolder, new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()));
+        var claim = Assert.IsType<ClaimedSubmitRequest>(await queue.TryClaimAsync(receipt.Children[0].SubmitFile));
+        var failure = await queue.FailAsync(claim, "The sealed payload could not be opened.");
+
+        var group = Assert.IsType<JobGroupSummaryDto>(await client.GetJobGroupAsync(receipt.GroupId));
+
+        Assert.Equal(JobStatus.Failed, group.Children[0].Status);
+        Assert.Equal(JobStatus.Created, group.Children[1].Status);
+        Assert.True(File.Exists(Path.Combine(failure, "failure.json")));
+        Assert.True(File.Exists(claim.Request.PlanPath));
+    }
+
+    private static async Task<SubmitGroupDto> CreateGroupRequestAsync(OrchestratorHttpHostFixture host)
+    {
+        var writer = new JsonSyncPlanWriter();
+        var children = new List<SubmitGroupPlanDto>();
+        foreach (var pair in new[] { "photos", "documents" })
+        {
+            var path = Path.Combine(host.ScratchFolder, $"{pair}.plan.json");
+            var plan = CopyPlan($"review-{pair}", $"{pair}.bin", 10);
+            await writer.WriteAsync(plan, path);
+            children.Add(new SubmitGroupPlanDto(path, pair, pair, PlanRevision: PlanRevision.Compute(plan)));
+        }
+
+        return new SubmitGroupDto(children, Guid.NewGuid());
+    }
+
+    private sealed class DropFirstResponseHandler() : DelegatingHandler(new HttpClientHandler())
+    {
+        private bool _drop = true;
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (_drop && response.IsSuccessStatusCode)
+            {
+                _drop = false;
+                response.Dispose();
+                throw new HttpRequestException("Test dropped the accepted reply.");
+            }
+
+            return response;
+        }
+    }
+
+    [Fact]
     public async Task Health_ReportsOkAndOrchestratorRole()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
@@ -119,15 +301,15 @@ public sealed class OrchestratorHttpContractTests
         await new JsonSyncPlanWriter().WriteAsync(new SyncPlan
         {
             RunIdCandidate = "run-from-plan",
-            LeftRoot = "L",
-            RightRoot = "R",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
             SyncMode = SyncMode.OneWayLeftToRight,
             CompareMode = CompareMode.Checksum,
             GeneratedAt = DateTimeOffset.UtcNow,
             Actions = []
         }, planPath);
 
-        var result = await client.SubmitAsync(new SubmitDto(
+        var result = await client.SubmitReviewedAsync(new SubmitDto(
             PlanPath: planPath));
 
         Assert.NotEqual("run-from-plan", result.RunId);
@@ -137,6 +319,31 @@ public sealed class OrchestratorHttpContractTests
         var submit = await SubmitProtocol.TryReadAsync(result.SubmitFile);
         Assert.NotNull(submit);
         Assert.Equal(result.RunId, submit.RunId);
+        Assert.Equal(SubmitProtocol.ApprovedPlanPath(host.SubmitFolder, result.RunId), submit.PlanPath);
+        var reader = new JsonSyncPlanReader();
+        var reviewed = await reader.ReadAsync(planPath);
+        await new JsonSyncPlanWriter().WriteAsync(reviewed with { RightRoot = @"C:\Different" }, planPath);
+        var queued = await reader.ReadAsync(submit.PlanPath);
+        Assert.Equal(reviewed.RightRoot, queued.RightRoot);
+        Assert.Equal(submit.PlanRevision, PlanRevision.Compute(queued));
+    }
+
+    [Fact]
+    public async Task Submit_WhenReviewedPlanChanges_RejectsInsteadOfQueuingCurrentFile()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var path = Path.Combine(host.JobsRoot, "reviewed.plan.json");
+        await WritePlanAsync(path, "reviewed");
+        var reviewed = await new JsonSyncPlanReader().ReadAsync(path);
+        var request = new SubmitDto(path, PlanRevision: PlanRevision.Compute(reviewed));
+        await new JsonSyncPlanWriter().WriteAsync(reviewed with { RightRoot = @"C:\Different" }, path);
+
+        var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(request));
+
+        Assert.Contains("plan-revision-changed", error.Message);
+        Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder, "*.submit.json"));
+        Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder, "*.approved-plan.json"));
     }
 
     [Fact]
@@ -147,7 +354,7 @@ public sealed class OrchestratorHttpContractTests
         var planPath = Path.Combine(host.JobsRoot, "suspicious.plan.json");
         await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
 
-        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(new SubmitDto(
+        var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitReviewedAsync(new SubmitDto(
             PlanPath: planPath)));
 
         Assert.Contains("suspicious-plan", ex.Message);
@@ -163,7 +370,7 @@ public sealed class OrchestratorHttpContractTests
         var planPath = Path.Combine(host.JobsRoot, "reviewed-suspicious.plan.json");
         await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
 
-        var result = await client.SubmitAsync(new SubmitDto(
+        var result = await client.SubmitReviewedAsync(new SubmitDto(
             PlanPath: planPath,
             SafetyOverrideApproved: true));
 
@@ -195,7 +402,7 @@ public sealed class OrchestratorHttpContractTests
         var planPath = Path.Combine(host.JobsRoot, "new-extension-under-custom-threshold.plan.json");
         await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);
 
-        var result = await client.SubmitAsync(new SubmitDto(
+        var result = await client.SubmitReviewedAsync(new SubmitDto(
             PlanPath: planPath));
 
         Assert.True(File.Exists(result.SubmitFile));
@@ -211,11 +418,11 @@ public sealed class OrchestratorHttpContractTests
         await WritePlanAsync(firstPlan, "run-pair-1");
         await WritePlanAsync(secondPlan, "run-pair-2");
 
-        var result = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var result = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
             new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
-        ]));
+        ], Guid.NewGuid()));
 
         Assert.StartsWith("group-", result.GroupId);
         Assert.Equal(2, result.Children.Count);
@@ -243,11 +450,11 @@ public sealed class OrchestratorHttpContractTests
         await WriteCopyPlanAsync(secondPlan, "space-pair-2", Path.Combine(host.JobsRoot, "dest-b"), perPlanBytes);
 
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            client.SubmitGroupAsync(new SubmitGroupDto(
+            client.SubmitReviewedGroupAsync(new SubmitGroupDto(
             [
                 new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
                 new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
-            ])));
+            ], Guid.NewGuid())));
 
         Assert.Contains("destination-space", ex.Message);
         Assert.Empty(Directory.EnumerateFiles(host.SubmitFolder));
@@ -266,11 +473,11 @@ public sealed class OrchestratorHttpContractTests
         await WritePlanAsync(secondPlan, "plan-pair-2");
         var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
 
-        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var submit = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
             new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
-        ]));
+        ], Guid.NewGuid()));
 
         var firstJob = await host.JobStore.CreateJobAsync(
             CopyPlan(submit.Children[0].RunId, "a.bin", 50 * mib),
@@ -306,6 +513,8 @@ public sealed class OrchestratorHttpContractTests
             }
         });
 
+        await firstJob.EventLog.FlushAsync();
+        await secondJob.EventLog.FlushAsync();
         var defaultGroup = await client.GetJobGroupAsync(submit.GroupId);
         Assert.NotNull(defaultGroup);
         Assert.Null(defaultGroup!.ExecutionProgress);
@@ -339,11 +548,11 @@ public sealed class OrchestratorHttpContractTests
         await WriteCopyPlanAsync(queuedPlan, "queued-pair", Path.Combine(host.JobsRoot, "dest-b"), 100 * mib);
         var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
 
-        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var submit = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(activePlan, "photos", "Photos"),
             new SubmitGroupPlanDto(queuedPlan, "movies", "Movies")
-        ]));
+        ], Guid.NewGuid()));
 
         var activeJob = await host.JobStore.CreateJobAsync(
             CopyPlan(submit.Children[0].RunId, "a.bin", 50 * mib),
@@ -372,6 +581,9 @@ public sealed class OrchestratorHttpContractTests
             }
         });
 
+        await activeJob.EventLog.FlushAsync();
+        using var queuedPlanGuard = File.Open(Path.Combine(host.SubmitFolder,
+            $"{submit.Children[1].RunId}.approved-plan.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
         using var http = new HttpClient { BaseAddress = new Uri(host.BaseAddress) };
         var group = await http.GetFromJsonAsync<JobGroupSummaryDto>(
             $"job-groups/{submit.GroupId}?includeExecutionProgress=true");
@@ -392,10 +604,10 @@ public sealed class OrchestratorHttpContractTests
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
         var planPath = Path.Combine(host.JobsRoot, "materializing-child.plan.json");
         await WritePlanAsync(planPath, "materializing-child-plan");
-        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var submit = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(planPath, "photos", "Photos")
-        ]));
+        ], Guid.NewGuid()));
         Directory.CreateDirectory(Path.Combine(host.JobsRoot, submit.Children[0].RunId));
 
         var group = await client.GetJobGroupAsync(submit.GroupId);
@@ -414,10 +626,10 @@ public sealed class OrchestratorHttpContractTests
         var planPath = Path.Combine(host.JobsRoot, "metadata-only-child.plan.json");
         await WritePlanAsync(planPath, "metadata-only-child");
 
-        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var submit = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(planPath, "photos", "Photos")
-        ]));
+        ], Guid.NewGuid()));
 
         var job = await host.JobStore.CreateJobAsync(
             CopyPlan(submit.Children[0].RunId, "a.bin", 1),
@@ -444,10 +656,10 @@ public sealed class OrchestratorHttpContractTests
         await WritePlanAsync(planPath, "list-progress-pair");
         var copiedAt = DateTimeOffset.UtcNow.AddSeconds(-2);
 
-        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var submit = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(planPath, "photos", "Photos")
-        ]));
+        ], Guid.NewGuid()));
 
         var job = await host.JobStore.CreateJobAsync(
             CopyPlan(submit.Children[0].RunId, "a.bin", 50 * mib),
@@ -495,11 +707,11 @@ public sealed class OrchestratorHttpContractTests
         await WriteCopyPlanAsync(firstPlan, "review-pair-1", Path.Combine(host.JobsRoot, "dest-a"), 10);
         await WriteCopyPlanAsync(secondPlan, "review-pair-2", Path.Combine(host.JobsRoot, "dest-b"), 20);
 
-        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var submit = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
             new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
-        ]));
+        ], Guid.NewGuid()));
         Directory.CreateDirectory(Path.Combine(host.JobsRoot, submit.Children[0].RunId));
 
         var review = await client.GetReviewPlansAsync(submit.GroupId);
@@ -508,7 +720,8 @@ public sealed class OrchestratorHttpContractTests
         Assert.Equal(submit.GroupId, review!.RunId);
         Assert.Equal(["photos", "docs"], review.Plans.Select(p => p.FolderPairId ?? "").ToArray());
         Assert.Equal(["Photos", "Docs"], review.Plans.Select(p => p.FolderPairDisplayName).ToArray());
-        Assert.Equal([firstPlan, secondPlan], review.Plans.Select(p => p.Plan.PlanPath).ToArray());
+        Assert.Equal(submit.Children.Select(child => SubmitProtocol.ApprovedPlanPath(host.SubmitFolder, child.RunId)),
+            review.Plans.Select(p => p.Plan.PlanPath));
         Assert.All(review.Plans, p => Assert.Single(p.Plan.Actions));
     }
 
@@ -522,11 +735,11 @@ public sealed class OrchestratorHttpContractTests
         await WritePlanAsync(firstPlan, "control-pair-1");
         await WritePlanAsync(secondPlan, "control-pair-2");
 
-        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var submit = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(firstPlan, "photos", "Photos"),
             new SubmitGroupPlanDto(secondPlan, "docs", "Docs")
-        ]));
+        ], Guid.NewGuid()));
         var claimedRunId = submit.Children[0].RunId;
         var unclaimedRunId = submit.Children[1].RunId;
         var claimedJob = await host.JobStore.CreateJobAsync(
@@ -740,6 +953,7 @@ public sealed class OrchestratorHttpContractTests
             Message = "Endpoint finalized."
         });
 
+        await job.EventLog.FlushAsync();
         var status = await client.GetJobAsync("run-progress");
 
         Assert.NotNull(status?.ExecutionProgress);
@@ -817,10 +1031,10 @@ public sealed class OrchestratorHttpContractTests
         await historyStore.SaveObservationAsync(
             Observation(HistoryKey("backup", "photos", plan), copyBytes: bytes, copySeconds: 10, verifySeconds: 20),
             CancellationToken.None);
-        var submit = await client.SubmitGroupAsync(new SubmitGroupDto(
+        var submit = await client.SubmitReviewedGroupAsync(new SubmitGroupDto(
         [
             new SubmitGroupPlanDto(planPath, "photos", "Photos", JobDefinitionName: "backup")
-        ]));
+        ], Guid.NewGuid()));
 
         var group = await client.GetJobGroupAsync(
             submit.GroupId,
@@ -995,8 +1209,8 @@ public sealed class OrchestratorHttpContractTests
         new JsonSyncPlanWriter().WriteAsync(new SyncPlan
         {
             RunIdCandidate = runId,
-            LeftRoot = "L",
-            RightRoot = "R",
+            LeftRoot = @"C:\L",
+            RightRoot = @"C:\R",
             SyncMode = SyncMode.OneWayLeftToRight,
             CompareMode = CompareMode.Checksum,
             GeneratedAt = DateTimeOffset.UtcNow,
@@ -1024,7 +1238,8 @@ public sealed class OrchestratorHttpContractTests
                     RelativePath = RelativeFilePath.Parse("payload.bin"),
                     Type = SyncActionType.CopyNew,
                     Reason = ActionReason.MissingRight,
-                    ExpectedSizeBytes = bytes
+                    ExpectedSizeBytes = bytes,
+                    ExpectedLastModifiedUtc = DateTimeOffset.UtcNow
                 }
             ]
         }, path);
@@ -1045,7 +1260,8 @@ public sealed class OrchestratorHttpContractTests
                 RelativePath = RelativeFilePath.Parse(relativePath),
                 Type = SyncActionType.CopyNew,
                 Reason = ActionReason.MissingRight,
-                ExpectedSizeBytes = bytes
+                ExpectedSizeBytes = bytes,
+                ExpectedLastModifiedUtc = DateTimeOffset.UtcNow
             }
         ]
     };
@@ -1108,8 +1324,8 @@ public sealed class OrchestratorHttpContractTests
             ProfileId: profileId,
             FolderPairId: folderPairId,
             SyncDirection: plan.SyncMode.ToString(),
-            SourceEndpointId: null,
-            DestinationEndpointId: null,
+            SourceEndpointId: "firebird",
+            DestinationEndpointId: "aegis",
             SourceRootIdentity: plan.LeftRoot.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
             DestinationRootIdentity: plan.RightRoot.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
             HashAlgorithm: "SHA-256",
@@ -1139,8 +1355,8 @@ public sealed class OrchestratorHttpContractTests
     private static SyncPlan SuspiciousNewExtensionPlan() => new()
     {
         RunIdCandidate = "run-suspicious",
-        LeftRoot = "L",
-        RightRoot = "R",
+        LeftRoot = @"C:\L",
+        RightRoot = @"C:\R",
         SyncMode = SyncMode.OneWayLeftToRight,
         CompareMode = CompareMode.Checksum,
         GeneratedAt = DateTimeOffset.UtcNow,
@@ -1150,7 +1366,8 @@ public sealed class OrchestratorHttpContractTests
             RelativePath = RelativeFilePath.Parse($"photo-{i:0000}.jpg"),
             Type = SyncActionType.CopyNew,
             Reason = ActionReason.MissingRight,
-            ExpectedSizeBytes = 100
+            ExpectedSizeBytes = 100,
+            ExpectedLastModifiedUtc = DateTimeOffset.UtcNow
         }).ToArray()
     };
 }

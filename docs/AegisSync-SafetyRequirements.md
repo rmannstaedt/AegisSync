@@ -108,7 +108,8 @@ actions are allowed.
 ### SR-ENDPOINT-004 - Finalization revalidates destination preconditions
 
 Destination endpoint work must revalidate destination preconditions immediately before
-finalization.
+finalization. An overwrite requires both the planned destination size and the planned
+destination modification timestamp.
 
 ### SR-ENDPOINT-005 - Result artifacts are durable
 
@@ -206,3 +207,7 @@ Do not edit generated build output as source.
 ### SR-OPS-005 - Setup-data cleanup is previewed and conservative
 
 Setup cleanup must preview the exact owned areas and must not remove source or destination roots.
+
+The Orchestrator must serialize cleanup with admission and claims and check for accepted and active
+work. Deletion requires a current preview revision. Cleanup must check ownership, scope, and entry
+identity before removing entries and preserve an inspectable outcome if cleanup stops partway.

@@ -2,21 +2,49 @@ namespace AegisSync.Application;
 
 public interface IJobStore
 {
+    Task<JobProgressCheckpoint?> ReadProgressAsync(string runId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<JobProgressCheckpoint?>(null);
+
+    Task ObserveEndpointTimingAsync(
+        string runId, EndpointWorkerTiming? copy, EndpointWorkerTiming? verify, CancellationToken cancellationToken) =>
+        Task.CompletedTask;
+
+    async Task<ActionEventPage> ReadEventPageAsync(
+        string runId, long position, int limit, CancellationToken cancellationToken = default)
+    {
+        var job = await LoadJobAsync(runId, cancellationToken);
+        return await job.EventLog.ReadPageAsync(position, limit, cancellationToken);
+    }
+
     Task<JobHandle> CreateJobAsync(
         SyncPlan plan,
         string? profileId = null,
         string? displayName = null,
         CancellationToken cancellationToken = default,
-        string? folderPairId = null);
+        string? folderPairId = null,
+        JobExecutionDispatchProof? dispatchProof = null);
 
     Task<JobHandle> LoadJobAsync(
         string runId,
         CancellationToken cancellationToken = default);
 
+    async Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
+        (await LoadJobAsync(runId, cancellationToken)).Metadata;
+
     Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default);
 
     // Only jobs whose Status is not terminal. Used by orchestrator startup recovery.
     Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default);
+
+    Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Orchestrator execution requires a durable run writer.");
+
+    Task WriteCompletionAsync(
+        JobHandle job,
+        JobCompletion completion,
+        JobActionFailureSummary? publishedOutcome,
+        CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Orchestrator execution requires durable completion.");
 
     // Persist a lifecycle transition. Updates LastUpdatedAt as a side effect.
     Task UpdateStatusAsync(
@@ -40,6 +68,10 @@ public interface IJobStore
         JobHandle job,
         IReadOnlyList<ActionCurrentState> states,
         CancellationToken cancellationToken = default);
+
+    Task WriteCurrentStateAsync(
+        JobHandle job, IReadOnlyList<ActionCurrentState> states, Guid? revision, CancellationToken cancellationToken) =>
+        WriteCurrentStateAsync(job, states, cancellationToken);
 
     Task WriteReportAsync(
         JobHandle job,
@@ -66,7 +98,8 @@ public sealed record JobSummary(
     string? DisplayName = null,
     string? JobDefinitionName = null,
     int FailedActions = 0,
-    int VerificationFailedActions = 0);
+    int VerificationFailedActions = 0,
+    JobOwner Owner = JobOwner.Orchestrator);
 
 public sealed record JobActionFailureSummary(
     int FailedActions,

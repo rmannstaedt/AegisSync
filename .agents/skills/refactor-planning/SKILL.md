@@ -9,7 +9,7 @@ Use this skill before making structural changes, moving responsibilities, splitt
 
 This skill is for diagnosis and planning. It should not edit source code unless the user explicitly asks for implementation after the plan.
 
-For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, UI behavior changes, database/persistence changes, or work likely to continue across sessions, create or update a persistent implementation plan under `.ai/implementation-plans/active/`.
+For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, UI behavior changes, database/persistence changes, or work likely to continue across sessions, create or update a persistent implementation plan under `.agents/implementation-plans/active/`.
 
 ## Goal
 
@@ -51,7 +51,7 @@ In planning mode:
 - do not run broad automated rewrites;
 - produce a clear plan the user can approve, reject, split, or execute later.
 
-Creating or updating a plan file under `.ai/implementation-plans/active/` is allowed when a persistent plan is warranted. That file is a planning artifact, not source code and not authoritative architecture documentation.
+Creating or updating a plan file under `.agents/implementation-plans/active/` is allowed when a persistent plan is warranted. That file is a planning artifact, not source code and not authoritative architecture documentation.
 
 Only enter implementation mode if the user explicitly asks for the plan to be implemented.
 
@@ -59,7 +59,7 @@ Only enter implementation mode if the user explicitly asks for the plan to be im
 
 Move toward automation without skipping safety gates.
 
-When refactoring is justified and the work is non-trivial, cross-layer, safety-sensitive, multi-stage, or likely to continue across sessions, automatically create or update a persistent implementation plan under `.ai/implementation-plans/active/`. Do not ask for a separate confirmation merely to create the plan file unless the requested planning scope is ambiguous or creating the file would overwrite unrelated existing work.
+When refactoring is justified and the work is non-trivial, cross-layer, safety-sensitive, multi-stage, or likely to continue across sessions, automatically create or update a persistent implementation plan under `.agents/implementation-plans/active/`. Do not ask for a separate confirmation merely to create the plan file unless the requested planning scope is ambiguous or creating the file would overwrite unrelated existing work.
 
 The persistent implementation plan is the main automation artifact produced by this skill. It should be executable by Codex in later runs without relying on chat memory. Each stage should be suitable for one focused implementation run and include verification and stop criteria.
 
@@ -81,18 +81,18 @@ Read the relevant subset of:
 
 - `AGENTS.md`;
 - `README.md`;
-- `.ai/project-profile.md`, if present;
+- `.agents/project-profile.md`, if present;
 - `references/project-guidance.md`, if present and applicable;
 - relevant architecture, design, requirements, business-rule, safety-rule, quality-rule, UI, CLI, and implementation-plan documents under `docs/`;
 - relevant numbered rule catalogs under `docs/`;
-- relevant project context under `.ai/context/`, if present;
-- relevant project standards under `.ai/standards/`, if present;
+- relevant project context under `.agents/context/`, if present;
+- relevant project standards under `.agents/standards/`, if present;
 - the plan's verification strategy when tests or verification are involved;
 - relevant source and test files;
 - current git status and diff when available;
-- existing active implementation plans under `.ai/implementation-plans/active/` when work may overlap.
+- existing active implementation plans under `.agents/implementation-plans/active/` when work may overlap.
 
-If a referenced `.ai/` file does not exist, do not block. Use the repository docs and existing project-equivalent standards. Do not read every document mechanically; read what is relevant to the refactor question and state scope limits.
+If a referenced `.agents/` file does not exist, do not block. Use the repository docs and existing project-equivalent standards. Do not read every document mechanically; read what is relevant to the refactor question and state scope limits.
 
 ## First Question: Is Refactoring Justified?
 
@@ -214,7 +214,7 @@ If required behavior is unclear, ask or mark uncertainty before planning risky c
 
 ## Persistent Implementation Plans
 
-For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, or work likely to continue across sessions, create or update a plan under `.ai/implementation-plans/active/`.
+For non-trivial refactors, multi-stage changes, safety-sensitive work, cross-layer changes, or work likely to continue across sessions, create or update a plan under `.agents/implementation-plans/active/`.
 
 Use a dated, descriptive filename such as `YYYY-MM-DD-short-topic.md`.
 
@@ -240,9 +240,9 @@ Persistent plans must include:
 
 Use the project-approved implementation-plan template when available.
 
-Before continuing work from an existing implementation plan, verify that its assumptions still match current code, tests, documentation, and git status. If the plan is stale, update it before using it or recommend moving it to `.ai/implementation-plans/superseded/`.
+Before continuing work from an existing implementation plan, verify that its assumptions still match current code, tests, documentation, and git status. If the plan is stale, update it before using it or recommend moving it to `.agents/implementation-plans/superseded/`.
 
-When work is completed, recommend moving the plan to `.ai/implementation-plans/completed/`. If the plan is abandoned or replaced, recommend moving it to `.ai/implementation-plans/superseded/`.
+When work is completed, recommend moving the plan to `.agents/implementation-plans/completed/`. If the plan is abandoned or replaced, recommend moving it to `.agents/implementation-plans/superseded/`.
 
 Do not treat implementation plans as authoritative architecture. They are execution guidance.
 
@@ -275,13 +275,13 @@ Identify documentation that may need refresh after implementation:
 
 - `README.md`;
 - `AGENTS.md`;
-- `.ai/project-profile.md`, if present;
+- `.agents/project-profile.md`, if present;
 - formal docs under `docs/`;
-- `.ai/context/architecture.md`;
-- `.ai/context/decisions.md`;
-- `.ai/context/progress.md`;
-- `.ai/context/HANDOFF.md`;
-- relevant `.ai/standards/*` if project rules changed.
+- `.agents/context/architecture.md`;
+- `.agents/context/decisions.md`;
+- `.agents/context/progress.md`;
+- `.agents/context/HANDOFF.md`;
+- relevant `.agents/standards/*` if project rules changed.
 
 Do not update docs during planning unless explicitly asked, except for the persistent plan produced by this skill.
 

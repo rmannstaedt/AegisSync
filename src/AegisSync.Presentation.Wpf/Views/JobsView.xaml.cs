@@ -1,6 +1,7 @@
 using System;
 using System.ComponentModel;
 using System.Media;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -21,8 +22,10 @@ public partial class JobsView : UserControl
     private static readonly string[] DefaultJobDefinitionColumnOrder =
         ["Name", "Kind", "Pairs", "Status", "LastRun", "TotalRuns"];
     private readonly DispatcherTimer _timer;
+    private readonly ProgressPollCadence _progressCadence = new();
     private bool _layoutApplied;
     private bool _isRefreshing;
+    private CancellationTokenSource? _activeDetailsPoll;
     private Window? _ownerWindow;
     private JobDetailsViewModel? _subscribedRunDetails;
     private JobsListViewModel? _subscribedJobsList;
@@ -40,11 +43,12 @@ public partial class JobsView : UserControl
         InitializeComponent();
         // Poll only live run details. The job list/editor refresh is user-triggered so editing
         // controls, drop-downs, and context menus keep ownership of their interaction state.
-        _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _timer.Tick += OnTimerTick;
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += (_, _) => UpdateDetailsPolling();
     }
 
     private async void OnLoaded(object sender, RoutedEventArgs e)
@@ -54,13 +58,14 @@ public partial class JobsView : UserControl
         SubscribeToRunDetails();
         SubscribeToJobsList(DataContext as JobsListViewModel);
         ResetFolderPairsPaneHeight();
-        _timer.Start();
+        UpdateDetailsPolling();
         await RefreshJobsViewAsync();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         _timer.Stop();
+        CancelDetailsPoll();
         SaveLayout();
         if (_ownerWindow is not null)
         {
@@ -73,8 +78,10 @@ public partial class JobsView : UserControl
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        CancelDetailsPoll();
         SubscribeToRunDetails();
         SubscribeToJobsList(DataContext as JobsListViewModel);
+        UpdateDetailsPolling();
     }
 
     private void AttachOwnerWindow()
@@ -660,7 +667,7 @@ public partial class JobsView : UserControl
 
     private async void OnTimerTick(object? sender, EventArgs e)
     {
-        if (ShouldDeferAutoRefresh())
+        if (!IsVisible || ShouldDeferAutoRefresh())
             return;
 
         await RefreshLiveRunDetailsAsync();
@@ -672,16 +679,19 @@ public partial class JobsView : UserControl
 
     private async Task RefreshLiveRunDetailsAsync()
     {
-        if (_isRefreshing)
+        if (_isRefreshing || _activeDetailsPoll is not null)
             return;
 
-        if (DataContext is not JobsListViewModel { Details: { IsRunning: true } details })
+        if (DataContext is not JobsListViewModel { Details: { IsRunning: true, IsLoading: false } details })
             return;
 
-        _isRefreshing = true;
+        using var request = new CancellationTokenSource();
+        _activeDetailsPoll = request;
+        var previousStatus = details.Status;
+        var previousEvents = details.Events.Count;
         try
         {
-            await details.RefreshAsync();
+            await details.RefreshAsync(request.Token);
         }
         catch
         {
@@ -689,8 +699,32 @@ public partial class JobsView : UserControl
         }
         finally
         {
-            _isRefreshing = false;
+            if (ReferenceEquals(_activeDetailsPoll, request))
+            {
+                _activeDetailsPoll = null;
+                _timer.Interval = _progressCadence.Observe(
+                    details.Status != previousStatus || details.Events.Count != previousEvents);
+            }
         }
+    }
+
+    private void UpdateDetailsPolling()
+    {
+        if (!IsLoaded || !IsVisible)
+        {
+            _timer.Stop();
+            CancelDetailsPoll();
+            return;
+        }
+
+        _timer.Interval = _progressCadence.Observe(changed: true);
+        _timer.Start();
+    }
+
+    private void CancelDetailsPoll()
+    {
+        _activeDetailsPoll?.Cancel();
+        _activeDetailsPoll = null;
     }
 
     private async Task RefreshJobsViewAsync()

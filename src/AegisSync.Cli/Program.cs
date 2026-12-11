@@ -15,6 +15,7 @@ var deepVerificationService = new DeepVerificationService(
     clock);
 var jobRoot = FileSystemJobStore.DefaultRoot;
 var jobStore = new FileSystemJobStore(jobRoot, clock);
+var diagnosticStore = new FileSystemJobStore(FileSystemJobStore.DefaultDiagnosticRoot, clock, JobOwner.Diagnostic);
 var localExecutor = new LocalSyncExecutor(fs, hashCalculator, clock);
 var reportBuilder = new ReportBuilder(clock);
 var mdReportWriter = new MarkdownReportWriter();
@@ -37,14 +38,14 @@ rootCommand.Add(PreflightCommand.Build(profileRepo, planReader, preflightService
 rootCommand.Add(VerifyCommand.Build(profileRepo, deepVerificationService, mdReportWriter, jsonReportWriter));
 rootCommand.Add(ExecuteCommand.Build(
     planReader,
-    jobStore,
+    diagnosticStore,
     localExecutor,
     reportBuilder,
     mdReportWriter,
     jsonReportWriter,
     planSafetyGuard,
-    destinationSpaceScheduler));
-rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter));
+    destinationSpaceScheduler, clock));
+rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter, clock, diagnosticStore));
 rootCommand.Add(SubmitCommand.Build(planReader, planSafetyGuard));
 rootCommand.Add(StatusCommand.Build(clock));
 rootCommand.Add(PairingCommand.Build());

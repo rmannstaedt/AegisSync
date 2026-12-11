@@ -49,6 +49,16 @@ public sealed class SubmitProtocolTests : IDisposable
     }
 
     [Fact]
+    public async Task TryReadAsync_RejectsRetiredQueueSchema()
+    {
+        var path = Path.Combine(_dir.Root, "old.submit.json");
+        await File.WriteAllTextAsync(path, """{"schemaVersion":"1","runId":"old","planPath":"reviewed.plan.json"}""");
+
+        Assert.Null(await SubmitProtocol.TryReadAsync(path));
+    }
+
+
+    [Fact]
     public async Task WriteAsync_ExistingSubmitFile_ThrowsInsteadOfOverwriting()
     {
         var request = new SubmitRequest
@@ -80,7 +90,7 @@ public sealed class SubmitProtocolTests : IDisposable
             PlanPath = @"C:\tmp\plan.json",
             SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
         };
-        await SubmitProtocol.WriteAsync(request, _dir.Root);
+        request = await SealAndWriteAsync(request);
         var queue = new FileSubmitQueue(_dir.Root);
         var claim = await queue.TryClaimAsync(Assert.Single(queue.ListPendingSubmitFiles()));
         Assert.NotNull(claim);
@@ -102,7 +112,7 @@ public sealed class SubmitProtocolTests : IDisposable
             PlanPath = @"C:\tmp\plan.json",
             SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
         };
-        await SubmitProtocol.WriteAsync(request, _dir.Root);
+        request = await SealAndWriteAsync(request);
 
         var queue = new FileSubmitQueue(_dir.Root);
         var pending = Assert.Single(queue.ListPendingSubmitFiles());
@@ -128,13 +138,13 @@ public sealed class SubmitProtocolTests : IDisposable
             PlanPath = @"C:\tmp\plan.json",
             SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
         };
-        await SubmitProtocol.WriteAsync(request, _dir.Root);
+        request = await SealAndWriteAsync(request);
 
         var queue = new FileSubmitQueue(_dir.Root);
         var claim = await queue.TryClaimAsync(Assert.Single(queue.ListPendingSubmitFiles()));
         Assert.NotNull(claim);
 
-        var requeued = queue.TryRequeueProcessingFile(claim.ProcessingPath, out var submitPath);
+        var requeued = queue.TryRequeue(claim, out var submitPath);
 
         Assert.True(requeued);
         Assert.True(File.Exists(submitPath));
@@ -151,7 +161,7 @@ public sealed class SubmitProtocolTests : IDisposable
             PlanPath = @"C:\tmp\missing-plan.json",
             SubmittedAt = new DateTimeOffset(2026, 5, 19, 12, 0, 0, TimeSpan.Zero)
         };
-        await SubmitProtocol.WriteAsync(request, _dir.Root);
+        request = await SealAndWriteAsync(request);
 
         var queue = new FileSubmitQueue(_dir.Root);
         var claim = await queue.TryClaimAsync(Assert.Single(queue.ListPendingSubmitFiles()));
@@ -198,5 +208,21 @@ public sealed class SubmitProtocolTests : IDisposable
     public void SubmitFileName_RejectsUnsafeRunId()
     {
         Assert.Throws<InvalidDataException>(() => SubmitProtocol.SubmitFileName(@"..\escape"));
+    }
+    private async Task<SubmitRequest> SealAndWriteAsync(SubmitRequest request)
+    {
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = request.RunId,
+            LeftRoot = Path.Combine(_dir.Root, "left"),
+            RightRoot = Path.Combine(_dir.Root, "right"),
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = request.SubmittedAt,
+            Actions = []
+        };
+        var sealedRequest = await SubmitProtocol.SealPlanAsync(request, plan, _dir.Root);
+        await SubmitProtocol.WriteAsync(sealedRequest, _dir.Root);
+        return sealedRequest;
     }
 }

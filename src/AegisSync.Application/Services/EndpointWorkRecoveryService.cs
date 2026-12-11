@@ -99,7 +99,7 @@ public sealed class EndpointWorkRecoveryService
             items.Add(new RecoveredEndpointWorkItem(
                 operationId.Value,
                 EndpointWorkRecoveryOutcome.RecoveredClaimedRequest,
-                "Endpoint restarted with valid claimed endpoint-work request; request recovered for normal processing."));
+                "Endpoint restarted with a claimed request. Normal processing revalidates authorization and reconciles any finalization intent."));
         }
 
         return new EndpointWorkRecoveryReport(items);

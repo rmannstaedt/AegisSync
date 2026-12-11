@@ -20,7 +20,12 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
 
     public HttpOrchestratorControlClient(string baseAddress, Action<string>? diagnosticsLog = null)
     {
-        _http = new HttpClient { BaseAddress = new Uri(baseAddress.TrimEnd('/') + "/") };
+        var address = new Uri(baseAddress.TrimEnd('/') + "/");
+        _http = address.Scheme == "aegissync"
+            ? OperatingSystem.IsWindows()
+                ? WindowsLocalControlChannel.CreateClient(new Uri(WindowsLocalControlChannel.LocalAddress(baseAddress)).Port)
+                : throw new PlatformNotSupportedException("Local Orchestrator control requires Windows.")
+            : new HttpClient { BaseAddress = address };
         _ownsHttp = true;
         _diagnosticsLog = diagnosticsLog;
     }
@@ -120,6 +125,15 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return (await response.Content.ReadFromJsonAsync<ActionEventDto[]>(JsonOptions, cancellationToken)) ?? [];
     }
 
+    public async Task<ActionEventPageDto> GetEventPageAsync(
+        string runId, long position, int limit, CancellationToken cancellationToken = default)
+    {
+        using var response = await GetAsync(
+            $"jobs/{Uri.EscapeDataString(runId)}/event-page?position={position}&limit={limit}", cancellationToken);
+        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<ActionEventPageDto>(JsonOptions, cancellationToken))!;
+    }
+
     public async Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default)
     {
         var response = await GetAsync($"jobs/{Uri.EscapeDataString(runId)}/report", cancellationToken);
@@ -192,18 +206,18 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return (await response.Content.ReadFromJsonAsync<ClearAllDataPreviewDto>(JsonOptions, cancellationToken))!;
     }
 
-    public async Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
-    {
-        var response = await DeleteAsync(BuildSetupDataPath(preview: false, []), cancellationToken);
-        await EnsureSuccessStatusCodeAsync(response, cancellationToken);
-        return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
-    }
+    public Task<ClearAllDataResultDto> ClearAllDataAsync(
+        string previewRevision, CancellationToken cancellationToken = default) =>
+        ClearAllDataAsync([], previewRevision, cancellationToken);
 
     public async Task<ClearAllDataResultDto> ClearAllDataAsync(
         IReadOnlyList<string> targetKinds,
+        string previewRevision,
         CancellationToken cancellationToken = default)
     {
-        var response = await DeleteAsync(BuildSetupDataPath(preview: false, targetKinds), cancellationToken);
+        using var request = new HttpRequestMessage(HttpMethod.Delete, BuildSetupDataPath(preview: false, targetKinds));
+        request.Headers.Add(ClearAllDataPreviewDto.RevisionHeader, previewRevision);
+        using var response = await SendAsync(request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
         return (await response.Content.ReadFromJsonAsync<ClearAllDataResultDto>(JsonOptions, cancellationToken))!;
     }
@@ -427,13 +441,17 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         HttpContent? content,
         CancellationToken cancellationToken)
     {
+        using var request = new HttpRequestMessage(method, path) { Content = content };
+        return await SendAsync(request, cancellationToken);
+    }
+
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+    {
+        var method = request.Method;
+        var path = request.RequestUri;
         var elapsed = Stopwatch.StartNew();
         try
         {
-            using var request = new HttpRequestMessage(method, path)
-            {
-                Content = content
-            };
             var response = await _http.SendAsync(request, cancellationToken);
             LogDiagnostic(
                 $"[AegisSync.HTTP] {method.Method} {path} -> {(int)response.StatusCode} in {elapsed.ElapsedMilliseconds} ms");

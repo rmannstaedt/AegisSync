@@ -152,7 +152,9 @@ public class LocalSyncExecutorTests
             Reason = ActionReason.NewerLeft,
             ExpectedSizeBytes = newBytes.Length,
             ExpectedLastModifiedUtc = T1,
-            ExpectedChecksum = hash
+            ExpectedChecksum = hash,
+            ExpectedDestinationSizeBytes = oldBytes.Length,
+            ExpectedDestinationLastModifiedUtc = T1
         };
 
         var (executor, fs, _, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
@@ -196,6 +198,44 @@ public class LocalSyncExecutorTests
         var last = log.Events[^1];
         Assert.Equal(ActionState.Failed, last.ToState);
         Assert.Contains("Destination changed", last.Message);
+    }
+
+    [Fact]
+    public async Task Execute_CopyOverwrite_RechecksDestinationAfterStagedVerification()
+    {
+        const string destination = @"C:\Right\a.txt";
+        var original = "old"u8.ToArray();
+        var replacement = "new"u8.ToArray();
+        var changed = "external edit"u8.ToArray();
+        var hash = ExpectedSha(replacement);
+        var action = new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("a.txt"),
+            Type = SyncActionType.CopyOverwrite,
+            Reason = ActionReason.NewerLeft,
+            ExpectedSizeBytes = replacement.Length,
+            ExpectedLastModifiedUtc = T1,
+            ExpectedChecksum = hash,
+            ExpectedDestinationSizeBytes = original.Length,
+            ExpectedDestinationLastModifiedUtc = T1
+        };
+        var (_, fs, log, job, _) = Build(PlanOf(SyncMode.OneWayLeftToRight, action), seed =>
+        {
+            seed.AddFile(@"C:\Left\a.txt", replacement, T1);
+            seed.AddFile(destination, original, T1);
+        });
+        var hasher = new FakeHashCalculator(_ =>
+        {
+            fs.AddFile(destination, changed, T1.AddSeconds(1));
+            return new HashOutcome("SHA-256", hash, FileStatus.Ok);
+        });
+
+        await new LocalSyncExecutor(fs, hasher, new FakeClock(T1)).ExecuteAsync(job);
+
+        Assert.Equal(changed, fs.GetContent(destination));
+        Assert.Equal(ActionState.Failed, log.Events[^1].ToState);
+        Assert.DoesNotContain(log.Events, e => e.ToState == ActionState.Finalized);
     }
 
     [Fact]

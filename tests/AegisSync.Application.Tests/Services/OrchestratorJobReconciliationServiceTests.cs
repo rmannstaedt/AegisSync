@@ -35,8 +35,8 @@ public sealed class OrchestratorJobReconciliationServiceTests
         var ev = log.Events[^1];
         Assert.Equal(ActionState.Finalized, ev.ToState);
         Assert.Equal(ActionState.DestinationVerifying, ev.FromState);
-        Assert.Equal("endpoint-work-destination-completed", ev.Details!["source"]);
-        Assert.Equal("run-1-act-0001-destination", ev.Details!["endpointOperationId"]);
+        Assert.Equal("endpoint-work-destination-item-result", ev.Details!["source"]);
+        Assert.Equal("run-1-copy-batch-destination", ev.Details!["endpointOperationId"]);
     }
 
     [Fact]
@@ -46,7 +46,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         await log.AppendAsync(Transition("act-0001", ActionState.Approved, ActionState.DestinationVerifying));
         var artifacts = new FakeEndpointWorkArtifactStore();
         AddResult(artifacts, Jobs, "run-1", "act-0001", "destination", EndpointOperationStatus.Succeeded);
-        var path = EndpointJobLayout.CompletedEndpointWorkResultPath(Jobs, "run-1-act-0001-destination");
+        var path = EndpointJobLayout.CompletedEndpointWorkResultPath(Jobs, "run-1-copy-batch-destination");
         artifacts.Results[path] = artifacts.Results[path] with
         {
             OperationId = EndpointOperationId.Parse("run-1-act-9999-destination")
@@ -75,7 +75,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         Assert.Equal(1, outcome.SynthesizedEventCount);
         var ev = log.Events[^1];
         Assert.Equal(ActionState.Finalized, ev.ToState);
-        Assert.Equal("endpoint-work-destination-completed", ev.Details!["source"]);
+        Assert.Equal("endpoint-work-destination-item-result", ev.Details!["source"]);
         Assert.Equal(SourceEndpointJobs, ev.Details!["endpointJobRoot"]);
     }
 
@@ -99,7 +99,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
 
         Assert.Equal(ActionState.DestinationVerificationFailed, log.Events[^1].ToState);
-        Assert.Equal("endpoint-work-destination-failed", log.Events[^1].Details!["source"]);
+        Assert.Equal("endpoint-work-destination-item-result", log.Events[^1].Details!["source"]);
         Assert.Equal("abc", log.Events[^1].Details!["expectedHash"]);
         Assert.Equal("zzz", log.Events[^1].Details!["actualHash"]);
     }
@@ -116,8 +116,8 @@ public sealed class OrchestratorJobReconciliationServiceTests
         await svc.ReconcileAsync(Job("run-1", log, "act-0001"), Jobs);
 
         Assert.Equal(ActionState.CopiedToStaging, log.Events[^1].ToState);
-        Assert.Equal("endpoint-work-source-completed", log.Events[^1].Details!["source"]);
-        Assert.Equal("run-1-act-0001-source", log.Events[^1].Details!["endpointOperationId"]);
+        Assert.Equal("endpoint-work-source-item-result", log.Events[^1].Details!["source"]);
+        Assert.Equal("run-1-copy-batch-source", log.Events[^1].Details!["endpointOperationId"]);
     }
 
     [Fact]
@@ -231,6 +231,42 @@ public sealed class OrchestratorJobReconciliationServiceTests
         Assert.Equal(3, outcome.SynthesizedEventCount);
         Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
         Assert.Equal("endpoint-work-destination-item-state", log.Events[^1].Details!["source"]);
+    }
+
+    [Theory]
+    [InlineData("run")]
+    [InlineData("endpoint")]
+    [InlineData("destination")]
+    [InlineData("checksum")]
+    [InlineData("algorithm")]
+    [InlineData("size")]
+    [InlineData("attempt")]
+    public async Task Reconcile_DestinationSuccessWithMismatchedEvidence_IsIgnored(string mismatch)
+    {
+        var log = new FakeActionEventLog();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        const string operation = "run-1-copy-batch-destination";
+        const string action = "act-0001";
+        AddItemState(artifacts, Jobs, operation, action, EndpointWorkItemStatus.Succeeded);
+        var path = EndpointJobLayout.EndpointWorkItemStatePath(Jobs, operation, action);
+        var state = artifacts.ItemStates[path];
+        artifacts.ItemStates[path] = mismatch switch
+        {
+            "run" => state with { RunId = "different-run" },
+            "endpoint" => state with { EndpointId = EndpointIdentity.Parse("firebird") },
+            "destination" => state with { FinalDestinationPath = @"H:\right\other.bin" },
+            "checksum" => state with { ActualChecksum = "changed" },
+            "algorithm" => state with { ChecksumAlgorithm = "SHA-512" },
+            "size" => state with { FinalSizeBytes = 9 },
+            "attempt" => state with { AttemptCount = 3 },
+            _ => throw new ArgumentOutOfRangeException(nameof(mismatch))
+        };
+        var service = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
+
+        var outcome = await service.ReconcileAsync(BatchJob("run-1", log, action), Jobs);
+
+        Assert.Equal(0, outcome.SynthesizedEventCount);
+        Assert.Empty(log.Events);
     }
 
     [Fact]
@@ -372,21 +408,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         bool failed = false,
         string actualChecksum = "abc")
     {
-        var operationId = EndpointOperationId.Parse($"{runId}-{actionId}-{suffix}");
-        var path = failed
-            ? EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value)
-            : EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value);
-        artifacts.Results[path] = new EndpointWorkResult
-        {
-            OperationId = operationId,
-            EndpointId = EndpointIdentity.Parse(suffix == "source" ? "firebird" : "aegis"),
-            Status = status,
-            CompletedAt = Now,
-            FailureKind = failed ? EndpointFailureKind.EndpointReturnedError : null,
-            ExpectedChecksum = "abc",
-            ActualChecksum = actualChecksum,
-            FinalSizeBytes = 10
-        };
+        AddBatchResultItem(artifacts, root, $"{runId}-copy-batch-{suffix}", actionId, status, failed, actualChecksum);
     }
 
     private static void AddBatchResultItem(
@@ -395,7 +417,8 @@ public sealed class OrchestratorJobReconciliationServiceTests
         string operationId,
         string actionId,
         EndpointOperationStatus status,
-        bool failed = false)
+        bool failed = false,
+        string actualChecksum = "abc")
     {
         var parsedOperationId = EndpointOperationId.Parse(operationId);
         var path = failed
@@ -414,8 +437,10 @@ public sealed class OrchestratorJobReconciliationServiceTests
                     ActionId = actionId,
                     RelativePath = $"{actionId}.bin",
                     Status = status,
+                    AttemptCount = 0,
+                    DestinationPath = $@"H:\right\{actionId}.bin",
                     ExpectedChecksum = "abc",
-                    ActualChecksum = "abc",
+                    ActualChecksum = actualChecksum,
                     ChecksumAlgorithm = "SHA-256",
                     FinalSizeBytes = 10
                 }
@@ -440,6 +465,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             RunId = "run-1",
             ActionId = actionId,
             RelativePath = $"{actionId}.bin",
+            FinalDestinationPath = $@"H:\right\{actionId}.bin",
             SourceSide = EndpointSide.Left,
             DestinationSide = EndpointSide.Right,
             Status = status,
@@ -466,7 +492,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         Job(runId, log, DispatchProof(runId), actionIds);
 
     private static JobHandle Job(string runId, IActionEventLog log, params string[] actionIds) =>
-        Job(runId, log, dispatchProof: null, actionIds);
+        BatchJob(runId, log, actionIds);
 
     private static JobHandle Job(
         string runId,
@@ -496,6 +522,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
                 ActionId = id,
                 RelativePath = RelativeFilePath.Parse($"{id}.bin"),
                 Type = SyncActionType.CopyNew,
+                ExpectedSizeBytes = 10,
                 Reason = ActionReason.MissingRight
             }).ToArray()
         },

@@ -26,7 +26,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         DestinationStagingRoot = _temp.PathFor("DestinationStaging");
         Profiles = _temp.PathFor("Profiles");
         Port = GetFreeTcpPort();
-        OrchestratorUrl = $"http://127.0.0.1:{Port}";
+        OrchestratorUrl = $"aegissync://localhost:{Port}";
     }
 
     public string Left { get; }
@@ -173,7 +173,7 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
 
     private async Task WaitForOrchestratorAsync(CancellationToken cancellationToken)
     {
-        using var http = new HttpClient { BaseAddress = new Uri(OrchestratorUrl) };
+        using var http = WindowsLocalControlChannel.CreateClient(Port);
         try
         {
             await WaitUntilAsync(async () =>

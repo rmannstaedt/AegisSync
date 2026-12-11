@@ -22,7 +22,7 @@ public static class CurrentStateReplay
 
         await foreach (var ev in eventLog.ReadAllAsync(cancellationToken))
         {
-            if (IsLegacyStillRunningFailureArtifact(ev))
+            if (!IsReplayable(ev))
                 continue;
 
             if (byId.TryGetValue(ev.ActionId, out var current))
@@ -38,6 +38,8 @@ public static class CurrentStateReplay
 
         return [.. byId.Values];
     }
+
+    internal static bool IsReplayable(ActionEvent ev) => !IsLegacyStillRunningFailureArtifact(ev);
 
     private static bool IsLegacyStillRunningFailureArtifact(ActionEvent ev)
     {

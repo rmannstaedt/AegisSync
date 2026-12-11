@@ -7,10 +7,20 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
         WriteIndented = true
     };
 
-    public async Task WriteAsync(
+    public Task WriteAsync(
         SyncPlan plan,
         string outputPath,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        WriteAsync(plan, outputPath, overwrite: true, cancellationToken);
+
+    internal Task WriteNewAsync(SyncPlan plan, string outputPath, CancellationToken cancellationToken) =>
+        WriteAsync(plan, outputPath, overwrite: false, cancellationToken);
+
+    private static async Task WriteAsync(
+        SyncPlan plan,
+        string outputPath,
+        bool overwrite,
+        CancellationToken cancellationToken)
     {
         var dto = new
         {
@@ -59,9 +69,11 @@ public sealed class JsonSyncPlanWriter : ISyncPlanWriter
             {
                 await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
                 await stream.FlushAsync(cancellationToken);
+                if (!overwrite)
+                    stream.Flush(flushToDisk: true);
             }
 
-            if (File.Exists(fullOutputPath))
+            if (overwrite && File.Exists(fullOutputPath))
                 File.Replace(tempPath, fullOutputPath, destinationBackupFileName: null);
             else
                 File.Move(tempPath, fullOutputPath);

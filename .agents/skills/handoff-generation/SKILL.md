@@ -1,6 +1,6 @@
 ---
 name: handoff-generation
-description: Prepare concise continuation context for a future Codex session after meaningful work, partial progress, blocked work, or before switching tasks. Use to update .ai/context/HANDOFF.md or the project-approved handoff location.
+description: Prepare concise continuation context for a future Codex session after meaningful work, partial progress, blocked work, or before switching tasks. Use to update .agents/context/HANDOFF.md or the project-approved handoff location.
 ---
 
 # Handoff Generation
@@ -27,16 +27,16 @@ Read the relevant subset of:
 
 - `README.md`;
 - `AGENTS.md`;
-- `.ai/project-profile.md`, if present;
-- `.ai/context/architecture.md`, `.ai/context/decisions.md`, `.ai/context/progress.md`, and existing `.ai/context/HANDOFF.md`, if present;
-- active implementation plans under `.ai/implementation-plans/active/` when related;
+- `.agents/project-profile.md`, if present;
+- `.agents/context/architecture.md`, `.agents/context/decisions.md`, `.agents/context/progress.md`, and existing `.agents/context/HANDOFF.md`, if present;
+- active implementation plans under `.agents/implementation-plans/active/` when related;
 - current git status and diff when available;
 - files changed or central to the current task;
 - verification logs or command output from the current session.
 
 ## Handoff Contents
 
-Update `.ai/context/HANDOFF.md` or the project-approved handoff location with:
+Update `.agents/context/HANDOFF.md` or the project-approved handoff location with:
 
 - current project state;
 - current goal and what prompted the work;

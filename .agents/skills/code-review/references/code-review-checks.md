@@ -61,30 +61,7 @@ Check for:
 - unbounded `ToList()`, `ReadAllText`, `ReadAllBytes`, buffering, or materialization of user-supplied/large data;
 - incorrect DI lifetimes, especially singleton services capturing scoped services or mutable per-operation state;
 - overly broad NuGet dependencies for a small task;
-- public XML docs that promise behavior the implementation does not provide.
-
-## C#/.NET-Specific Checks
-
-Check for:
-
-- nullable annotations that do not match runtime behavior;
-- `default` values for enums/structs becoming valid business state accidentally;
-- inappropriate `async void` outside event handlers;
-- `.Result`, `.Wait()`, or synchronous blocking on async work;
-- missing `ConfigureAwait` discipline in general-purpose libraries where the project expects it;
-- hidden deferred execution or repeated enumeration of expensive `IEnumerable<T>` sequences;
-- LINQ queries that re-run I/O, database, or expensive computation unexpectedly;
-- mutable `static` state or singleton state that leaks between operations/tests/users;
-- incorrect `IDisposable`/`IAsyncDisposable` ownership;
-- event subscriptions that retain ViewModels, services, controls, or background objects longer than intended;
-- `CancellationToken` accepted but not passed through;
-- `Task.Run` used to hide blocking I/O or CPU work in the wrong layer;
-- culture-sensitive string or number behavior in machine-readable paths, tokens, JSON, IDs, or durable formats;
-- `DateTime.Now` or local time used as durable workflow state where UTC/`DateTimeOffset` is required;
-- unbounded `ToList()`, `ReadAllText`, `ReadAllBytes`, buffering, or materialization of user-supplied/large data;
-- incorrect DI lifetimes, especially singleton services capturing scoped services or mutable per-operation state;
-- overly broad NuGet dependencies for a small task;
-- public XML docs that promise behavior the implementation does not provide.
+- public XML documentation and comments that misstate the implementation, describe stale data flow, or depart from repository commenting standards.
 
 ## Timing, Ordering, Scheduling, and Machine-Speed Checks
 
@@ -150,6 +127,7 @@ Check whether:
 - boolean return values hide important result states;
 - optional parameters, default values, overloads, or mode flags can accidentally select unsafe behavior;
 - returned streams, buffers, contexts, handles, entities, or disposable objects have clear ownership/lifetime;
+- mutable return values allow callers to violate later invariants;
 - returned collections are live views, snapshots, ordered, unordered, distinct, mutable, immutable, or caller-owned as promised;
 - async methods do not hide fire-and-forget work behind a completed task;
 - API boundaries do not leak lower-layer concerns into higher layers;
@@ -248,9 +226,11 @@ Check whether:
 - inheritance represents a real stable "is-a" relationship;
 - composition would be safer, clearer, or more flexible than inheritance;
 - base classes do not hide important control flow, state, or lifecycle assumptions;
+- shared helpers preserve domain meaning and avoid combining unrelated use cases;
 - boolean flags, optional parameters, or mode arguments are causing one method to perform several jobs;
 - public methods require hidden call order;
 - side effects are explicit and occur at the expected layer;
+- queries and commands have clear responsibilities and result models stay focused on their contract;
 - duplicated logic encodes subtly different rules in multiple places;
 - local design makes the next likely change safer and easier.
 
@@ -271,7 +251,7 @@ Check whether:
 - paths, URIs, resource identifiers, allowlists, symlinks, junctions, reparse points, casing, and relative paths are handled safely;
 - large or unbounded payloads are streamed or batched;
 - destructive behaviors are guarded by explicit approval and correct scope display;
-- per-item/per-action failures are recorded and visible;
+- per-item/per-action failures are recorded and visible in durable outputs;
 - retry, resume, cancellation, timeout, and crash recovery preserve truthful state.
 
 ## Security, Tenant, Account, Workspace, or Privilege-Sensitive Code

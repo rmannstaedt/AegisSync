@@ -9,7 +9,10 @@ internal static class ExecutionProgressDisplayFormatter
          progress.RemainingCopyBytes > 0 ||
          progress.TotalVerifyBytes > 0 ||
          progress.VerifiedBytes > 0 ||
-         progress.RemainingVerifyBytes > 0);
+         progress.RemainingVerifyBytes > 0 ||
+         progress.RemainingCopyFiles > 0 ||
+         progress.RemainingVerifyFiles > 0 ||
+         progress.IsWritingFinalReports);
 
     public static double? HashProofProgressPercent(JobExecutionProgressDto? progress)
     {
@@ -29,38 +32,46 @@ internal static class ExecutionProgressDisplayFormatter
 
     public static string FormatCompactProgress(JobExecutionProgressDto progress)
     {
-        return $"Overall {HashProofProgressPercent(progress).GetValueOrDefault():N0}%";
+        return progress.IsWritingFinalReports && progress.RemainingCopyFiles == 0 && progress.RemainingVerifyFiles == 0
+            ? "Writing final reports"
+            : $"Overall {HashProofProgressPercent(progress).GetValueOrDefault():N0}%";
     }
 
     public static string FormatCompactCopyProgress(JobExecutionProgressDto progress)
     {
         var parts = new List<string>
         {
-            $"Copy {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)}"
+            progress.TotalCopyBytes == 0 && progress.RemainingCopyFiles > 0
+                ? $"Copy {progress.RemainingCopyFiles:N0} files remaining"
+                : $"Copy {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)}"
         };
 
         if (FormatCompactCopyRates(progress) is { Length: > 0 } rates)
             parts.Add(rates);
 
-        parts.Add($"ETA {FormatPhaseEta(progress, ProgressPhase.Copy, isPaused: false)}");
+        var eta = FormatPhaseEta(progress, ProgressPhase.Copy, isPaused: false);
+        parts.Add(progress.UsesAdaptiveEta && progress.CautiousCopyEtaSeconds is not > 0 ? eta : $"ETA {eta}");
         return string.Join(" · ", parts);
     }
 
     public static string FormatCompactVerifyProgress(JobExecutionProgressDto progress)
     {
-        if (progress.TotalVerifyBytes <= 0)
+        if (progress.TotalVerifyBytes <= 0 && progress.RemainingVerifyFiles == 0)
             return "";
 
         var parts = new List<string>
         {
-            $"Verify {FormatDisplayBytes(progress.VerifiedBytes)} of {FormatDisplayBytes(progress.TotalVerifyBytes)}"
+            progress.TotalVerifyBytes == 0 && progress.RemainingVerifyFiles > 0
+                ? $"Verify {progress.RemainingVerifyFiles:N0} files remaining"
+                : $"Verify {FormatDisplayBytes(progress.VerifiedBytes)} of {FormatDisplayBytes(progress.TotalVerifyBytes)}"
         };
 
         if (FormatCompactVerifyRates(progress) is { Length: > 0 } rates)
             parts.Add(rates);
 
         var etaText = FormatPhaseEta(progress, ProgressPhase.Verify, isPaused: false);
-        parts.Add(IsVerifyAwaitingCopy(progress) ? etaText : $"ETA {etaText}");
+        parts.Add(IsVerifyAwaitingCopy(progress) ||
+            progress.UsesAdaptiveEta && progress.CautiousVerifyEtaSeconds is not > 0 ? etaText : $"ETA {etaText}");
         return string.Join(" · ", parts);
     }
 
@@ -78,10 +89,12 @@ internal static class ExecutionProgressDisplayFormatter
 
     private static string FormatCompactCopyRates(JobExecutionProgressDto progress)
     {
+        if (progress.UsesAdaptiveEta && progress.OneMinuteAverageMegabytesPerSecond is > 0)
+            return $"{FormatRate(progress.OneMinuteAverageMegabytesPerSecond)} smoothed";
         if (progress.CurrentMegabytesPerSecond is > 0 || progress.OneMinuteAverageMegabytesPerSecond is > 0)
         {
             return $"{FormatRate(progress.CurrentMegabytesPerSecond)} now, " +
-                $"{FormatRate(progress.OneMinuteAverageMegabytesPerSecond)} last minute";
+                $"{FormatRate(progress.OneMinuteAverageMegabytesPerSecond)} {(progress.UsesAdaptiveEta ? "smoothed" : "last minute")}";
         }
 
         return "";
@@ -89,12 +102,14 @@ internal static class ExecutionProgressDisplayFormatter
 
     private static string FormatCompactVerifyRates(JobExecutionProgressDto progress)
     {
+        if (progress.UsesAdaptiveEta && progress.OneMinuteVerifyMegabytesPerSecond is > 0)
+            return $"{FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)} smoothed";
         if (progress.TotalVerifyBytes > 0 &&
             (progress.CurrentVerifyMegabytesPerSecond is > 0 ||
              progress.OneMinuteVerifyMegabytesPerSecond is > 0))
         {
             return $"{FormatRate(progress.CurrentVerifyMegabytesPerSecond)} now, " +
-                $"{FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)} last minute";
+                $"{FormatRate(progress.OneMinuteVerifyMegabytesPerSecond)} {(progress.UsesAdaptiveEta ? "smoothed" : "last minute")}";
         }
 
         return "";
@@ -128,6 +143,23 @@ internal static class ExecutionProgressDisplayFormatter
 
     private static string FormatEta(JobExecutionProgressDto progress, bool isPaused)
     {
+        if (progress.IsWritingFinalReports && progress.RemainingCopyFiles == 0 && progress.RemainingVerifyFiles == 0)
+            return "Writing final reports";
+        if (progress.UsesAdaptiveEta)
+        {
+            if (isPaused)
+                return "Paused";
+            if (progress.IsProgressStale)
+                return "Waiting for endpoint progress";
+            if (progress.CautiousEtaSeconds is null)
+                return "Estimating…";
+            if (progress.CautiousEtaSeconds <= 0 &&
+                (progress.RemainingCopyFiles > 0 || progress.RemainingVerifyFiles > 0))
+                return "Finalizing";
+            if (progress.EtaEstimateSource == ProgressEstimateSource.Historical)
+                return $"about {FormatEtaDuration(progress.CautiousEtaSeconds.Value)} (from previous runs)";
+        }
+
         if (progress.IsProgressStale && progress.RemainingCopyBytes > 0 && !isPaused)
             return "unknown";
 
@@ -153,6 +185,29 @@ internal static class ExecutionProgressDisplayFormatter
 
     private static string FormatPhaseEta(JobExecutionProgressDto progress, ProgressPhase phase, bool isPaused)
     {
+        if (progress.UsesAdaptiveEta)
+        {
+            var files = phase == ProgressPhase.Copy ? progress.RemainingCopyFiles : progress.RemainingVerifyFiles;
+            var estimate = phase == ProgressPhase.Copy ? progress.CautiousCopyEtaSeconds : progress.CautiousVerifyEtaSeconds;
+            if (isPaused)
+                return "Paused";
+            if (files == 0)
+                return "complete";
+            if (estimate is > 0)
+            {
+                var source = phase == ProgressPhase.Copy ? progress.CopyEstimateSource : progress.VerifyEstimateSource;
+                var history = source == ProgressEstimateSource.Historical ? " (from previous runs)" : "";
+                return $"about {FormatEtaDuration(estimate.Value)}{history}";
+            }
+            if (progress.IsProgressStale)
+                return "Waiting for endpoint progress";
+            if (phase == ProgressPhase.Verify && IsVerifyAwaitingCopy(progress))
+                return "Awaiting copy…";
+            if (estimate == 0)
+                return "Finalizing";
+            return "Estimating…";
+        }
+
         if (phase == ProgressPhase.Verify && IsVerifyAwaitingCopy(progress))
             return isPaused ? "Awaiting copy completion... (paused)" : "Awaiting copy...";
 
@@ -338,6 +393,12 @@ internal static class ExecutionProgressDisplayFormatter
             return $"{Math.Ceiling(value):N0} sec";
         if (value < 3600)
             return $"{Math.Ceiling(value / 60):N0} min";
+
+        if (value >= 86400)
+        {
+            var roundedHours = Math.Ceiling(value / 3600);
+            return $"{Math.Floor(roundedHours / 24):N0} d {roundedHours % 24:N0} h";
+        }
 
         var hours = Math.Floor(value / 3600);
         var minutes = Math.Ceiling((value - hours * 3600) / 60);

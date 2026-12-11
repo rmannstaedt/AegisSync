@@ -10,9 +10,22 @@ public sealed record JobMetadata
     public string? DisplayName { get; init; }
     public string? FolderPairId { get; init; }
     public JobStatus Status { get; init; } = JobStatus.Created;
+    public JobOwner Owner { get; init; } = JobOwner.Orchestrator;
     public DateTimeOffset? LastUpdatedAt { get; init; }
     public int FailedActions { get; init; }
     public int VerificationFailedActions { get; init; }
+    public int PlannedActions { get; init; }
     public JobExecutionDispatchProof? ExecutionDispatchProof { get; init; }
+    public JobCompletion? PendingCompletion { get; init; }
+    public Guid? CompletionRevision { get; init; }
     public string SchemaVersion { get; init; } = "2";
+}
+
+public sealed record JobCompletion(Guid Revision, JobStatus Status, DateTimeOffset RecordedAt);
+
+public enum JobOwner
+{
+    Unspecified,
+    Orchestrator,
+    Diagnostic
 }

@@ -24,7 +24,8 @@ public sealed class OrchestratorServiceOptions
     public string OrchestratorId { get; init; } = "orchestrator";
     public string EndpointId { get; init; } = "endpoint";
     public string KeyId { get; init; } = "default";
-    public TimeSpan DeferredCompletionPollInterval { get; init; } = TimeSpan.FromSeconds(10);
+    public TimeSpan DeferredCompletionPollInterval { get; init; } = TimeSpan.FromSeconds(2);
+    public EndpointSpoolAvailability? EndpointAvailability { get; init; }
 }
 
 /// <summary>
@@ -39,9 +40,9 @@ public sealed class OrchestratorHostedService : BackgroundService
     private readonly OrchestratorPlanSubmissionService _submissionService;
     private readonly IOrchestratorStartupRecovery _startupRecovery;
     private readonly OrchestratorJobRecoveryService _jobRecovery;
+    private readonly ISetupWorkGate _workGate;
     private readonly IHostApplicationLifetime _applicationLifetime;
-    private readonly HashSet<string> _deferredRunIds = new(StringComparer.Ordinal);
-    private long _lastDeferredCompletionCheck;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, byte> _deferredRunIds = new(StringComparer.Ordinal);
 
     public OrchestratorHostedService(
         OrchestratorServiceOptions options,
@@ -49,6 +50,7 @@ public sealed class OrchestratorHostedService : BackgroundService
         OrchestratorPlanSubmissionService submissionService,
         IOrchestratorStartupRecovery startupRecovery,
         OrchestratorJobRecoveryService jobRecovery,
+        ISetupWorkGate workGate,
         IHostApplicationLifetime applicationLifetime)
     {
         _options = options;
@@ -56,6 +58,7 @@ public sealed class OrchestratorHostedService : BackgroundService
         _submissionService = submissionService;
         _startupRecovery = startupRecovery;
         _jobRecovery = jobRecovery;
+        _workGate = workGate;
         _applicationLifetime = applicationLifetime;
     }
 
@@ -69,55 +72,89 @@ public sealed class OrchestratorHostedService : BackgroundService
             Console.WriteLine($"Endpoint work ({root.Key}): {root.Value}");
 
         await WaitForApplicationStartedAsync(stoppingToken);
-        _deferredRunIds.UnionWith(await _startupRecovery.RunAsync(stoppingToken));
+        await using var workerLease = await _submitQueue.EnterWorkerAsync(stoppingToken);
+        foreach (var runId in await _startupRecovery.RunAsync(stoppingToken))
+            _deferredRunIds.TryAdd(runId, 0);
         var endpointRoots = _options.EndpointJobRoots.RootsByEndpointId.Values
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
         Console.WriteLine("Waiting for submit requests ... (Ctrl+C to stop)");
 
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        using var loops = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
         try
         {
-            while (await timer.WaitForNextTickAsync(stoppingToken))
-            {
-                await CompleteDeferredJobsIfDueAsync(endpointRoots, stoppingToken);
-                foreach (var file in _submitQueue.ListPendingSubmitFiles())
-                {
-                    if (stoppingToken.IsCancellationRequested) break;
-                    await ProcessSubmitFileAsync(file, stoppingToken);
-                    await CompleteDeferredJobsIfDueAsync(endpointRoots, stoppingToken);
-                }
-            }
+            var submissions = WatchSubmissionsAsync(loops.Token);
+            var completion = ObserveDeferredJobsAsync(endpointRoots, loops.Token);
+            await Task.WhenAny(submissions, completion);
+            await loops.CancelAsync();
+            await Task.WhenAll(submissions, completion);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
-            // Normal shutdown via stoppingToken.
+            // Normal service shutdown.
         }
 
         Console.WriteLine("Orchestrator service stopped.");
     }
 
-    private async Task CompleteDeferredJobsIfDueAsync(IReadOnlyList<string> endpointRoots, CancellationToken ct)
+    private async Task WatchSubmissionsAsync(CancellationToken stoppingToken)
     {
-        if (_deferredRunIds.Count == 0 ||
-            TimeProvider.System.GetElapsedTime(_lastDeferredCompletionCheck) < _options.DeferredCompletionPollInterval)
-            return;
-
-        _lastDeferredCompletionCheck = TimeProvider.System.GetTimestamp();
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        var active = new Dictionary<string, Task>(StringComparer.OrdinalIgnoreCase);
         try
         {
-            var report = await _jobRecovery.CompleteDeferredJobsAsync(_deferredRunIds, endpointRoots, ct);
+            while (await timer.WaitForNextTickAsync(stoppingToken))
+            {
+                foreach (var (file, work) in active.Where(pair => pair.Value.IsCompleted).ToArray())
+                {
+                    await work;
+                    active.Remove(file);
+                }
+                foreach (var file in _submitQueue.ListPendingSubmitFiles().Where(file => !active.ContainsKey(file))
+                    .Take(4 - active.Count))
+                {
+                    active.Add(file, Task.Run(() => TryProcessSubmitFileAsync(file, stoppingToken), stoppingToken));
+                }
+            }
+        }
+        finally
+        {
+            await Task.WhenAll(active.Values);
+        }
+    }
+
+    private async Task TryProcessSubmitFileAsync(string path, CancellationToken stoppingToken)
+    {
+        try
+        {
+            await ProcessSubmitFileAsync(path, stoppingToken);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            Console.Error.WriteLine($"[orchestrator] Could not process submit file {path}: {ex.Message}");
+        }
+    }
+
+    private async Task ObserveDeferredJobsAsync(IReadOnlyList<string> endpointRoots, CancellationToken ct)
+    {
+        var interval = _options.DeferredCompletionPollInterval > TimeSpan.Zero
+            ? _options.DeferredCompletionPollInterval
+            : TimeSpan.FromMilliseconds(50);
+        using var timer = new PeriodicTimer(interval);
+        while (await timer.WaitForNextTickAsync(ct))
+        {
+            if (_deferredRunIds.IsEmpty)
+                continue;
+
+            var report = await _jobRecovery.CompleteDeferredJobsAsync(_deferredRunIds.Keys.ToArray(), endpointRoots, ct);
             foreach (var job in report.Jobs)
             {
                 Console.WriteLine($"[orchestrator] Deferred runId={job.RunId} outcome={job.Outcome}: {job.Message}");
-                if (job.Outcome is RecoveryOutcome.Completed or RecoveryOutcome.Cancelled or RecoveryOutcome.ExecuteFailed)
-                    _deferredRunIds.Remove(job.RunId);
+                if (job.Outcome is RecoveryOutcome.Completed or RecoveryOutcome.Cancelled or RecoveryOutcome.ExecuteFailed or
+                    RecoveryOutcome.SkippedOwnership)
+                    _deferredRunIds.TryRemove(job.RunId, out _);
             }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Console.Error.WriteLine($"[orchestrator] Deferred job completion will retry: {ex.Message}");
         }
     }
 
@@ -139,18 +176,26 @@ public sealed class OrchestratorHostedService : BackgroundService
 
     private async Task ProcessSubmitFileAsync(string submitFilePath, CancellationToken ct)
     {
-        var claim = await _submitQueue.TryClaimAsync(submitFilePath, ct);
-        if (claim is null)
+        ClaimedSubmitRequest? claim;
+        await using (await _workGate.EnterAsync(ct))
         {
-            var failureFolder = await _submitQueue.TryFailUnreadableClaimAsync(
-                submitFilePath,
-                "Submit file could not be read after the orchestrator claimed it.",
-                ct);
-            if (failureFolder is null)
-                Console.Error.WriteLine($"[orchestrator] Could not claim submit file: {submitFilePath}");
-            else
-                Console.Error.WriteLine($"[orchestrator] Moved unreadable submit claim to failed submissions: {failureFolder}");
-            return;
+            claim = await _submitQueue.TryClaimAsync(submitFilePath, ct);
+            if (claim is null)
+            {
+                var failureFolder = await _submitQueue.TryFailUnreadableClaimAsync(
+                    submitFilePath,
+                    "Submit file could not be read after the orchestrator claimed it.",
+                    ct);
+                if (failureFolder is not null)
+                    Console.Error.WriteLine($"[orchestrator] Moved unreadable submit claim to failed submissions: {failureFolder}");
+                return;
+            }
+
+            if (_submitQueue.HasFailedSubmission(claim.Request.RunId))
+            {
+                _submitQueue.AcknowledgeFailedClaim(claim);
+                return;
+            }
         }
 
         var request = new OrchestratorPlanSubmissionRequest
@@ -159,9 +204,12 @@ public sealed class OrchestratorHostedService : BackgroundService
             PlanPath = claim.Request.PlanPath,
             SubmittedAt = claim.Request.SubmittedAt,
             SafetyOverrideApproved = claim.Request.SafetyOverrideApproved,
+            PlanRevision = claim.Request.PlanRevision,
+            SafetyAssessmentRevision = claim.Request.SafetyAssessmentRevision,
             JobDefinitionName = claim.Request.JobDefinitionName,
             JobName = claim.Request.JobName,
-            FolderPairId = claim.Request.FolderPairId
+            FolderPairId = claim.Request.FolderPairId,
+            GroupId = claim.Request.GroupId
         };
 
         Console.WriteLine($"[orchestrator] Processing submit: runId={request.RunId}");
@@ -169,6 +217,7 @@ public sealed class OrchestratorHostedService : BackgroundService
         try
         {
             var result = await _submissionService.ProcessAsync(request, ct);
+            await using var lease = await _workGate.EnterAsync(ct);
 
             if (!result.Succeeded)
             {
@@ -190,7 +239,7 @@ public sealed class OrchestratorHostedService : BackgroundService
 
             if (result.IsDeferred)
             {
-                _deferredRunIds.Add(result.RunId);
+                _deferredRunIds.TryAdd(result.RunId, 0);
                 Console.WriteLine($"[orchestrator] Job still running: runId={result.RunId} {result.Message}");
             }
             else
@@ -209,6 +258,7 @@ public sealed class OrchestratorHostedService : BackgroundService
             // User cancelled this job via the control channel. Complete the submit file after
             // the submission service has persisted the Cancelled job status.
             Console.WriteLine($"[orchestrator] Job cancelled by user: runId={request.RunId}");
+            await using var lease = await _workGate.EnterAsync(ct);
             _submitQueue.Complete(claim);
         }
         catch (OperationCanceledException)
