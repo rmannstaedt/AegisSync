@@ -8,6 +8,7 @@
 
   <Folder Name="/Project Guidance/Root Docs/">
     <File Path="AGENTS.md" />
+    <File Path="LICENSE" />
     <File Path="README.md" />
   </Folder>
 
@@ -119,6 +120,7 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.ai/implementation-plans/completed/">
+    <File Path=".ai/implementation-plans/completed/2026-12-11-beta-evaluation-license.md" />
     <File Path=".ai/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md" />
     <File Path=".ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md" />
     <File Path=".ai/implementation-plans/completed/2026-05-31-plan-review-presentation-decomposition-plan.md" />

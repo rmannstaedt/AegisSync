@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using AegisSync.Presentation;
@@ -112,20 +111,9 @@ public partial class MainWindow : Window
 
     private void AboutAegisSync_Click(object sender, RoutedEventArgs e)
     {
-        MessageBox.Show(
-            this,
-            $"AegisSync\nVersion {DisplayVersion}\nAuthor: Ruben Mannstaedt\n(C) 2026 Ruben Mannstaedt\nvisualtech.dk",
-            "About AegisSync",
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
+        var window = new AboutWindow { Owner = this };
+        window.ShowDialog();
     }
-
-    private static string DisplayVersion =>
-        typeof(MainWindow).Assembly
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion
-        ?? typeof(MainWindow).Assembly.GetName().Version?.ToString()
-        ?? "0.0.0";
 
     private void Setup_Click(object sender, RoutedEventArgs e)
     {

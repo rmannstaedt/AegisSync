@@ -5,6 +5,9 @@ This guide is the practical entry point for the current AegisSync solution.
 Current application version: **0.91 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
+AegisSync permits personal, noncommercial evaluation of authorized beta builds. The complete terms
+are available from **About AegisSync → View license** and accompany published builds. [Read the license](../LICENSE).
+
 ## Product purpose
 
 AegisSync is a verified synchronization system for controlled Windows folder synchronization between

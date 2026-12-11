@@ -12,6 +12,12 @@ verifiable synchronization jobs so copied files can be trusted after transfer.
 The first real-world target is synchronization between **FIREBIRD** and **AEGIS**, especially for
 large multi-terabyte file sets where ordinary network-based verification is too slow or unreliable.
 
+## License
+
+AegisSync is proprietary software. Individuals may use authorized beta builds for personal,
+noncommercial evaluation. Commercial use and redistribution require written permission from
+Ruben Mannstaedt. [Read the beta evaluation license](LICENSE).
+
 ## Core idea
 
 AegisSync uses a staged workflow:
