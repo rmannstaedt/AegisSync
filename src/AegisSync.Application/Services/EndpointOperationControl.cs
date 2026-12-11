@@ -35,8 +35,9 @@ internal sealed class EndpointOperationControl(
             : null;
     }
 
-    public static bool StopsWork(EndpointWorkRequest? request) =>
-        request?.ControlMode is JobControlMode.Pause or JobControlMode.Cancel;
+    public static bool StopsWork(EndpointWorkRequest? control, EndpointWorkRequest work) =>
+        control?.ControlMode == JobControlMode.Cancel ||
+        (control?.ControlMode == JobControlMode.Pause && work.OperationKind != EndpointOperationKind.EnumerateAndHash);
 
     public async Task WatchAsync(
         string jobsRoot, EndpointWorkRequest request, Action<EndpointWorkRequest> stop, CancellationToken cancellationToken)
@@ -47,7 +48,7 @@ internal sealed class EndpointOperationControl(
             while (await timer.WaitForNextTickAsync(cancellationToken))
             {
                 var control = await ObserveAsync(jobsRoot, request, cancellationToken);
-                if (control is null || !StopsWork(control))
+                if (control is null || !StopsWork(control, request))
                     continue;
 
                 stop(control);

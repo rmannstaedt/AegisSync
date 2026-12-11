@@ -38,6 +38,11 @@ Implemented for the current product surface:
 
 ## Recent implementation progress
 
+- The four [run coordination and endpoint recovery fixes](../implementation-plans/completed/2026-12-11-run-coordination-and-endpoint-recovery.md)
+  are complete. Dispatch reserves paths across runs. Interrupted source staging waits and
+  retries. Preparation cancellation settles endpoint work, and control delivery proceeds per
+  endpoint. The build, 1,119 default tests, and an isolated preparation smoke test passed.
+
 - The eight architecture review fixes are complete. The [follow-up plan](../implementation-plans/completed/2026-12-11-architecture-review-follow-up.md)
   records group conflict protection, endpoint transition and activity changes, revision-checked job
   editing, durable command replies, bounded UI activity, and the sole Orchestrator batch copy path.
@@ -124,6 +129,9 @@ Implemented for the current product surface:
 
 ## Known future work
 
+- Backlog test for a 500,000-action run. Measure time to open Review and peak WPF memory.
+  With WPF closed, measure Orchestrator peak memory and the time from the final verified action
+  to publication of both final reports and terminal status.
 - delete, quarantine, rename-incoming, and other non-copy action phases;
 - two-way sync with baseline state and conflict handling;
 - Windows service installation/operator documentation;

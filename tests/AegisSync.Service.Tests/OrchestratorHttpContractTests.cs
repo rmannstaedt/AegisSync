@@ -189,6 +189,74 @@ public sealed class OrchestratorHttpContractTests
         Assert.Empty(await queue.ListAcceptedRunIdsAsync());
     }
 
+    [Fact]
+    public async Task SeparateSubmissions_CannotDispatchOverlappingWorkAndRecoverTheReservationFromDisk()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        var clock = new SystemClock();
+        var scope = host.ScratchFolder;
+        var executor = new DeferredReservationTestExecutor();
+        var firstStore = new FileSystemJobStore(host.JobsRoot, clock);
+        var secondStore = new FileSystemJobStore(host.JobsRoot, clock);
+
+        var first = await CreateRequestAsync("first", "a", "b");
+        var second = await CreateRequestAsync("second", "b", "c");
+        var outcomes = await Task.WhenAll(
+            Processor(firstStore).ProcessAsync(first), Processor(secondStore).ProcessAsync(second));
+        var admitted = Assert.Single(outcomes, outcome => outcome.IsDeferred);
+        var rejected = Assert.Single(outcomes, outcome => !outcome.Succeeded);
+        Assert.Contains("conflicting path reservation", rejected.Message);
+        Assert.Equal(1, executor.DispatchCount);
+
+        var reopenedStore = new FileSystemJobStore(host.JobsRoot, clock);
+        var conflicting = admitted.RunId == "first"
+            ? await CreateRequestAsync("conflicting", "b", "c")
+            : await CreateRequestAsync("conflicting", "a", "b");
+        var afterRestart = await Processor(reopenedStore).ProcessAsync(conflicting);
+        Assert.False(afterRestart.Succeeded);
+        Assert.Contains(admitted.RunId, afterRestart.Message);
+
+        var independent = await CreateRequestAsync("independent", "d", "e");
+        Assert.True((await Processor(reopenedStore).ProcessAsync(independent)).IsDeferred);
+
+        var settled = await reopenedStore.LoadJobAsync(admitted.RunId);
+        await reopenedStore.UpdateStatusAsync(settled, JobStatus.Completed);
+        var released = admitted.RunId == "first"
+            ? await CreateRequestAsync("released", "b", "c")
+            : await CreateRequestAsync("released", "a", "b");
+        Assert.True((await Processor(reopenedStore).ProcessAsync(released)).IsDeferred);
+        Assert.Equal(3, executor.DispatchCount);
+
+        OrchestratorPlanSubmissionService Processor(IJobStore store) => new(
+            store, new JsonSyncPlanReader(), executor, new ReportBuilder(clock),
+            new MarkdownReportWriter(), new JsonReportWriter(),
+            new DestinationSpaceScheduler(new SystemFileSystem()), clock, new FileSetupWorkGate(host.SubmitFolder));
+
+        async Task<OrchestratorPlanSubmissionRequest> CreateRequestAsync(string id, string left, string right)
+        {
+            var plan = CopyPlan(id, "payload.bin", 10) with
+            {
+                LeftRoot = Path.Combine(scope, left),
+                RightRoot = Path.Combine(scope, right)
+            };
+            var path = Path.Combine(scope, id + ".plan.json");
+            await new JsonSyncPlanWriter().WriteAsync(plan, path);
+            return new() { RunId = id, PlanPath = path, PlanRevision = PlanRevision.Compute(plan), SubmittedAt = clock.UtcNow };
+        }
+    }
+
+    private sealed class DeferredReservationTestExecutor : IStagedPlanExecutor
+    {
+        public int DispatchCount => _dispatched;
+        private int _dispatched;
+
+        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _dispatched);
+            throw new EndpointWorkStillRunningException("Endpoint work remains active.");
+        }
+    }
+
     private static async Task<SubmitGroupDto> CreateGroupRequestAsync(OrchestratorHttpHostFixture host)
     {
         var writer = new JsonSyncPlanWriter();

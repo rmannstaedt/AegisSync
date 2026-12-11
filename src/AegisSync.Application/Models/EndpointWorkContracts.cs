@@ -29,6 +29,7 @@ public sealed record EndpointRunPreparationRequest(
     IReadOnlyList<EndpointPreparationRoot> Roots,
     bool Hash)
 {
+    public string? WizardTaskId { get; init; }
     public EndpointOperationKind OperationKind => EndpointOperationKind.EnumerateAndHash;
 
     public EndpointRunPreparationRequest Validate()

@@ -36,5 +36,28 @@ public sealed class DurableJobControlTests : IDisposable
         Assert.True(reopened.IsCancelRequested("queued-second"));
     }
 
+    [Fact]
+    public void EndpointAcknowledgmentsPersistAcrossRestartAndMustMatchTheCurrentRevision()
+    {
+        var store = new FileSystemJobControlIntentStore(_directory.Root);
+        var controller = new DurableJobPauseController(store, new SystemClock());
+        controller.Pause("run");
+        var pause = Assert.IsType<JobControlIntent>(controller.CurrentIntent("run"));
+        controller.Acknowledge(pause, EndpointSide.Left);
+
+        var restarted = new DurableJobPauseController(store, new SystemClock());
+        Assert.True(restarted.CurrentIntent("run")!.SourceAcknowledged);
+        Assert.False(restarted.CurrentIntent("run")!.Acknowledged);
+        restarted.RequestCancel("run");
+        restarted.Acknowledge(pause, EndpointSide.Right);
+
+        var cancel = Assert.IsType<JobControlIntent>(restarted.CurrentIntent("run"));
+        Assert.False(cancel.DestinationAcknowledged);
+        restarted.Acknowledge(cancel, EndpointSide.Right);
+        Assert.False(restarted.CurrentIntent("run")!.Acknowledged);
+        restarted.Acknowledge(cancel, EndpointSide.Left);
+        Assert.True(restarted.CurrentIntent("run")!.Acknowledged);
+    }
+
     public void Dispose() => _directory.Dispose();
 }

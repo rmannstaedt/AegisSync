@@ -39,7 +39,7 @@ public sealed class EndpointDeepVerificationService
         var scratch = workspace.ResolveScratchFolder();
         var endpointRequests = BuildEndpointRequests(effectiveRunId, "metadata", pairs, scratch, hashPathsByPairId: null);
         var endpointResults = await Task.WhenAll(endpointRequests.Select(request =>
-            RunEndpointHashAsync(request, progress, cancellationToken)));
+            RunEndpointHashAsync(request with { WizardTaskId = runId }, progress, cancellationToken)));
         var manifests = new Dictionary<ManifestKey, ManifestDocument>(
             await ImportAndReadManifestsAsync(endpointResults, cancellationToken));
         var hashPathsByPairId = SelectEqualSizeCounterpartPaths(pairs, manifests);
@@ -47,7 +47,7 @@ public sealed class EndpointDeepVerificationService
         {
             var hashRequests = BuildEndpointRequests(effectiveRunId, "hash", pairs, scratch, hashPathsByPairId);
             var hashResults = await Task.WhenAll(hashRequests.Select(request =>
-                RunEndpointHashAsync(request, progress, cancellationToken)));
+                RunEndpointHashAsync(request with { WizardTaskId = runId }, progress, cancellationToken)));
             foreach (var manifest in await ImportAndReadManifestsAsync(hashResults, cancellationToken))
                 manifests[manifest.Key] = manifest.Value;
         }

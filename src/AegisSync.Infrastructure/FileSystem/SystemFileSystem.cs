@@ -112,12 +112,19 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
 
     public void EnsureEndpointPayloadDirectory(string filePath)
     {
-        if (restrictedPaths is null)
+        try
         {
-            EnsureDirectoryFor(filePath);
-            return;
+            if (restrictedPaths is null)
+            {
+                EnsureDirectoryFor(filePath);
+                return;
+            }
+            using var pins = restrictedPaths.Pin(filePath, holdLeaf: false, createParents: true);
         }
-        using var pins = restrictedPaths.Pin(filePath, holdLeaf: false, createParents: true);
+        catch (IOException ex) when (IsStorageUnavailable(ex, filePath))
+        {
+            throw new FileStorageUnavailableException(ex);
+        }
     }
 
     public void PreserveFailedEndpointPayload(string fromPath, string toPath)
@@ -175,14 +182,44 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
         string destinationStagingPath,
         CancellationToken cancellationToken = default,
         IProgress<CopyProgress>? progress = null) =>
-        await CopyCoreAsync(sourcePath, destinationStagingPath, hashContent: true, cancellationToken, progress);
+        await CopyWithStorageClassificationAsync(sourcePath, destinationStagingPath, hashContent: true, cancellationToken, progress);
 
     public async Task<CopyOutcome> CopyAsync(
         string sourcePath,
         string destinationStagingPath,
         CancellationToken cancellationToken = default,
         IProgress<CopyProgress>? progress = null) =>
-        await CopyCoreAsync(sourcePath, destinationStagingPath, hashContent: false, cancellationToken, progress);
+        await CopyWithStorageClassificationAsync(sourcePath, destinationStagingPath, hashContent: false, cancellationToken, progress);
+
+    private async Task<CopyOutcome> CopyWithStorageClassificationAsync(
+        string sourcePath, string destinationPath, bool hashContent, CancellationToken cancellationToken,
+        IProgress<CopyProgress>? progress)
+    {
+        try
+        {
+            return await CopyCoreAsync(sourcePath, destinationPath, hashContent, cancellationToken, progress);
+        }
+        catch (IOException ex) when (IsStorageUnavailable(ex, destinationPath) || IsStorageUnavailable(ex, sourcePath))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            throw new FileStorageUnavailableException(ex);
+        }
+    }
+
+    private static bool IsStorageUnavailable(IOException error, string path)
+    {
+        // A missing child path alone can mean a real source change. A missing volume/share can recover.
+        if (error is DirectoryNotFoundException && Path.GetPathRoot(path) is { Length: > 0 } root &&
+            !Directory.Exists(root))
+            return true;
+
+        var code = error.InnerException is Win32Exception native
+            ? native.NativeErrorCode
+            : (uint)error.HResult >> 16 == 0x8007 ? error.HResult & 0xffff : 0;
+        // Device not ready, network path or connection lost, or the storage operation timed out.
+        return code is 21 or 53 or 54 or 55 or 59 or 64 or 67 or 121 or 1167 or
+            1226 or 1229 or 1231 or 1232 or 1236 or 1237;
+    }
 
     private async Task<CopyOutcome> CopyCoreAsync(
         string sourcePath,

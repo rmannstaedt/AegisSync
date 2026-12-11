@@ -188,6 +188,140 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.StartsWith(host.DeepVerificationRoot, completed.DeepVerificationResult.OutputFolder, StringComparison.OrdinalIgnoreCase);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WizardTask_CancellingWaitsForActiveEndpointHashToStop(bool deepVerification)
+    {
+        var hash = new CancellationGatedHashCalculator();
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, enablePreparationControls: true, endpointHash: hash);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "CancelLeft"));
+        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "CancelRight"));
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        await File.WriteAllTextAsync(Path.Combine(left, "same.txt"), "same", timeout.Token);
+        await File.WriteAllTextAsync(Path.Combine(right, "same.txt"), "same", timeout.Token);
+        await SaveProfileAsync(client, "cancel-profile", "Cancel profile", left, right);
+
+        try
+        {
+            var started = deepVerification
+                ? await client.StartDeepVerificationTaskAsync(new DeepVerificationRequestDto("cancel-profile"), timeout.Token)
+                : await client.StartRunPreparationTaskAsync(new RunPreparationRequestDto(
+                    JobName: "Cancel profile",
+                    FolderPairs:
+                    [
+                        new RunPreparationFolderPairDto(
+                            "pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Checksum")
+                    ],
+                    JobDefinitionName: "cancel-profile"), timeout.Token);
+
+            await hash.Started.Task.WaitAsync(timeout.Token);
+            Assert.Equal("Cancelling", (await client.CancelWizardTaskAsync(started.TaskId, timeout.Token)).Status);
+            await hash.CancellationObserved.Task.WaitAsync(timeout.Token);
+            Assert.Equal("Cancelling", (await client.GetWizardTaskAsync(started.TaskId, timeout.Token))?.Status);
+
+            hash.AllowExit.TrySetResult();
+            var completed = await WaitForWizardTaskAsync(client, started.TaskId);
+
+            Assert.Equal("Cancelled", completed.Status);
+            Assert.Null(completed.RunPreparationResult);
+            Assert.Null(completed.DeepVerificationResult);
+        }
+        finally
+        {
+            hash.AllowExit.TrySetResult();
+        }
+    }
+
+    [Fact]
+    public async Task WizardTask_CancelStopsReachableEndpointWhilePeerReconnects()
+    {
+        var startEndpoints = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, endpointStartGate: startEndpoints.Task,
+            startWithAegisUnavailable: true, enablePreparationControls: true);
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "ReconnectLeft"));
+        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "ReconnectRight"));
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(right);
+        await SaveProfileAsync(client, "reconnect-profile", "Reconnect profile", left, right);
+
+        try
+        {
+            var started = await client.StartDeepVerificationTaskAsync(
+                new DeepVerificationRequestDto("reconnect-profile"), token);
+            var store = Assert.IsAssignableFrom<IPreparationControlStore>(host.WizardTaskStore);
+            var firebirdRoot = host.EndpointJobRoots["firebird"];
+            string sourceOperationId;
+            while (true)
+            {
+                var operations = store.ReadPreparationControls().SingleOrDefault(task => task.TaskId == started.TaskId);
+                if (operations is { Targets.Count: 2 })
+                {
+                    sourceOperationId = Assert.Single(operations.Targets, target => target.EndpointId == "firebird").OperationId;
+                    var queued = Path.Combine(EndpointJobLayout.Incoming(firebirdRoot),
+                        EndpointJobLayout.EndpointWorkRequestFileName(sourceOperationId));
+                    if (File.Exists(queued))
+                        break;
+                }
+                await Task.Delay(20, token);
+            }
+
+            Assert.Equal("Cancelling", (await client.CancelWizardTaskAsync(started.TaskId, token)).Status);
+            var controlPath = EndpointJobLayout.ControlRequestPath(firebirdRoot, sourceOperationId);
+            while (!File.Exists(controlPath))
+                await Task.Delay(20, token);
+            startEndpoints.TrySetResult();
+
+            var stopped = EndpointJobLayout.CompletedEndpointWorkResultPath(firebirdRoot, sourceOperationId);
+            while (!File.Exists(stopped))
+                await Task.Delay(20, token);
+            Assert.Equal(EndpointOperationStatus.Cancelled, (await new JsonEndpointWorkArtifactStore().ReadResultAsync(stopped, token)).Status);
+            Assert.Equal("Cancelling", (await client.GetWizardTaskAsync(started.TaskId, token))?.Status);
+
+            File.Delete(host.EndpointJobRoots["aegis"]);
+            var completed = await WaitForWizardTaskAsync(client, started.TaskId);
+            Assert.Equal("Cancelled", completed.Status);
+        }
+        finally
+        {
+            startEndpoints.TrySetResult();
+        }
+    }
+
+    private sealed class CancellationGatedHashCalculator : IHashCalculator
+    {
+        public string AlgorithmName => "SHA-256";
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource CancellationObserved { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource AllowExit { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<HashOutcome> ComputeAsync(
+            string absolutePath, CancellationToken cancellationToken = default, IProgress<HashProgress>? progress = null)
+        {
+            Started.TrySetResult();
+            try
+            {
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+                throw new InvalidOperationException("The hash gate completed without cancellation.");
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                CancellationObserved.TrySetResult();
+                await AllowExit.Task;
+                throw;
+            }
+        }
+    }
+
     [Fact]
     public async Task WizardTask_ClearCompleted_RemovesTerminalRecordsOnly()
     {

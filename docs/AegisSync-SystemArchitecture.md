@@ -233,6 +233,13 @@ envelope before atomically publishing `Jobs/_groups/<groupId>/group.json`. The w
 that commit record before it claims a child. Retry with the same request ID and approved content
 returns the original group and child run IDs. Each admitted child has its own execution outcome.
 
+All Orchestrator submissions share the execution admission check, including separately submitted
+runs. Under the setup work gate, the first dispatch publishes a durable job and dispatch proof
+that reserve its configured source roots and approved write targets. A conflicting run becomes a
+failed job before it can dispatch endpoint work. Shared reads can proceed when the approved
+writes are disjoint and stay outside the other runs' source roots. The reservation survives pause,
+deferment, and restart and ends when the job reaches a terminal state.
+
 One worker owns recovery and claim processing for a submit folder at a time. A claimed job is
 published with its plan and dispatch proof together. If the worker exits before the job is
 published, startup can requeue the original claim. An uncommitted group remains available for

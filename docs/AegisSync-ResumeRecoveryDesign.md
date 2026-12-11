@@ -105,6 +105,12 @@ terminal source item evidence from the same authorized operation to finish faile
 without committing a payload for those rows. Successful rows still require a matching source proof
 and local checksum verification.
 
+If FIREBIRD loses access to destination staging during a copy, the source item records
+`WaitingForStorage` and its next retry time. It retries the interrupted copy with a delay that
+grows from one to 32 seconds. The retry time, remaining file-failure attempts, and proofs from
+completed rows survive a service restart. Source changes and permanent processing failures follow
+the normal rejection or retry rules.
+
 The Orchestrator reconciles endpoint evidence independently of status and event reads. The
 writer for each run records a pending completion once the required action outcomes are known
 or a failure or cancellation is terminal. It writes current action state and both final reports
@@ -128,6 +134,9 @@ completed; source proof alone is not success.
 The Orchestrator records ordered control intent under `.aegissync-control/intents.json`,
 gates new dispatch, and sends signed control tickets independently of progress observation.
 The control path is `control/<operationId>.endpoint-work.json` in each endpoint spool.
+Each endpoint receives controls independently. A reachable endpoint can act on a newer request
+while its peer is unavailable. The Orchestrator persists the acknowledgments for each revision
+and records the overall acknowledgment once both sides have settled it.
 On receipt, each endpoint stops starting files
 and signals cancellation of its in-flight copy or verification immediately. This control path is
 independent of progress polling. The UI shows the request as pending while an endpoint is
@@ -146,6 +155,16 @@ pending. Cancellation settles the endpoint operations before the Orchestrator wr
 and publishes the cancelled run state. A later Pause or Resume receives the effective Cancel intent
 and its revision. The latest control revision survives restart. Start both
 roles and the Orchestrator from the same build because the signing format covers the new controls.
+
+### Cancelling preparation and deep verification
+
+The Orchestrator records each endpoint scan or hash operation in `preparation-controls.json`
+under the wizard task root before publishing it. Cancelling the task records durable intent,
+stops further publication, and sends a signed stop to each registered endpoint operation.
+An endpoint checks the stop before starting queued work and during active scans and hashes.
+The task remains **Cancelling** until local work has stopped and every registered operation has
+settled. Pending intent and acknowledgments survive Orchestrator restart and are retried when
+an endpoint reconnects.
 
 ## 6. Failed submissions
 
