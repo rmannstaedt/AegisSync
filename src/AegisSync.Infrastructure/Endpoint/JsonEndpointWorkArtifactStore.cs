@@ -2,8 +2,6 @@ namespace AegisSync.Infrastructure;
 
 public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 {
-    private readonly object _activityGate = new();
-
     private static readonly JsonSerializerOptions Options = new()
     {
         WriteIndented = true,
@@ -118,96 +116,64 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         }
     }
 
-    public Task AppendActivityAsync(
-        EndpointWorkActivity activity,
+    public async Task AppendActivityAsync(
+        IReadOnlyList<EndpointWorkActivity> activities,
         string path,
         CancellationToken cancellationToken = default)
     {
-        activity = activity.Validate();
+        if (activities.Count == 0)
+            return;
+
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var json = JsonSerializer.Serialize(ActivityDto(activity), ActivityLineOptions);
-        lock (_activityGate)
+        await using var stream = new FileStream(
+            path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096, useAsync: true);
+        await using var writer = new StreamWriter(stream, Encodings.Utf8NoBom);
+        foreach (var activity in activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            using var stream = new FileStream(
-                path,
-                FileMode.Append,
-                FileAccess.Write,
-                FileShare.ReadWrite | FileShare.Delete,
-                bufferSize: 4096,
-                useAsync: true);
-            using var writer = new StreamWriter(stream);
-            writer.WriteLine(json);
-            writer.Flush();
+            var json = JsonSerializer.Serialize(ActivityDto(activity.Validate()), ActivityLineOptions);
+            await writer.WriteLineAsync(json.AsMemory(), cancellationToken);
         }
-
-        return Task.CompletedTask;
+        await writer.FlushAsync(cancellationToken);
     }
 
-    public Task<IReadOnlyList<EndpointWorkActivity>> ReadActivityAsync(
-        string path,
-        long afterSequenceNumber,
-        CancellationToken cancellationToken = default)
+    public async Task<(IReadOnlyList<EndpointWorkActivity> Rows, long NextPosition, bool HasMore, bool ResetRequired)>
+        ReadActivityPageAsync(string path, long position, int limit, CancellationToken cancellationToken = default)
     {
-        lock (_activityGate)
+        if (!File.Exists(path))
+            return ([], position, false, false);
+
+        await using var stream = new FileStream(
+            path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 4096, useAsync: true);
+        return await JsonlPageReader.ReadAsync(stream, position, limit, ReadActivity, cancellationToken);
+    }
+
+    private static EndpointWorkActivity? ReadActivity(ReadOnlyMemory<byte> line, int _)
+    {
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (!File.Exists(path))
-                return Task.FromResult<IReadOnlyList<EndpointWorkActivity>>([]);
-
-            var rows = new List<EndpointWorkActivity>();
-            using var stream = new FileStream(
-                path,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.ReadWrite | FileShare.Delete,
-                bufferSize: 4096,
-                useAsync: true);
-            using var reader = new StreamReader(stream);
-            var lines = new List<string>();
-            while (reader.ReadLine() is { } line)
-                lines.Add(line);
-
-            for (var index = 0; index < lines.Count; index++)
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            EnsureSchema(root, "Endpoint work activity");
+            return new EndpointWorkActivity
             {
-                var line = lines[index];
-                if (string.IsNullOrWhiteSpace(line))
-                    continue;
-
-                JsonDocument doc;
-                try
-                {
-                    doc = JsonDocument.Parse(line);
-                }
-                catch (JsonException) when (index == lines.Count - 1)
-                {
-                    continue;
-                }
-
-                using (doc)
-                {
-                    var root = doc.RootElement;
-                    EnsureSchema(root, "Endpoint work activity");
-                    var sequence = root.GetProperty("sequenceNumber").GetInt64();
-                    if (sequence <= afterSequenceNumber)
-                        continue;
-
-                    rows.Add(new EndpointWorkActivity
-                    {
-                        SchemaVersion = ReadSchema(root),
-                        OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
-                        EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
-                        SequenceNumber = sequence,
-                        RelativePath = root.GetProperty("relativePath").GetString()!,
-                        State = root.GetProperty("state").GetString()!,
-                        Message = ReadNullableString(root, "message"),
-                        Timestamp = root.GetProperty("timestamp").GetDateTimeOffset()
-                    }.Validate());
-                }
-            }
-
-            return Task.FromResult<IReadOnlyList<EndpointWorkActivity>>(
-                rows.OrderBy(row => row.SequenceNumber).ToArray());
+                SchemaVersion = ReadSchema(root),
+                OperationId = EndpointOperationId.Parse(root.GetProperty("operationId").GetString()!),
+                EndpointId = EndpointIdentity.Parse(root.GetProperty("endpointId").GetString()!),
+                SequenceNumber = root.GetProperty("sequenceNumber").GetInt64(),
+                RelativePath = root.GetProperty("relativePath").GetString()!,
+                State = root.GetProperty("state").GetString()!,
+                Message = ReadNullableString(root, "message"),
+                Timestamp = root.GetProperty("timestamp").GetDateTimeOffset()
+            }.Validate();
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException or
+                                   InvalidOperationException or FormatException or KeyNotFoundException or NotSupportedException)
+        {
+            // Optional activity can skip a damaged row and continue observing the result and valid rows.
+            return null;
         }
     }
 

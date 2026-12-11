@@ -268,7 +268,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
     }
 
     [Fact]
-    public async Task ReadActivityAsync_AllowsConcurrentAppendHandle()
+    public async Task ReadActivityPageAsync_AllowsConcurrentAppendHandle()
     {
         var path = Path.Combine(_dir.Root, "op-1.endpoint-activity.jsonl");
         var first = new EndpointWorkActivity
@@ -280,7 +280,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
             State = "Hashing",
             Timestamp = Now
         };
-        await _store.AppendActivityAsync(first, path);
+        await _store.AppendActivityAsync([first], path);
 
         await using var appendHandle = new FileStream(
             path,
@@ -288,11 +288,51 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
             FileAccess.Write,
             FileShare.ReadWrite | FileShare.Delete);
 
-        var rows = await _store.ReadActivityAsync(path, afterSequenceNumber: 0);
+        var page = await _store.ReadActivityPageAsync(path, 0, 128);
 
-        var row = Assert.Single(rows);
+        var row = Assert.Single(page.Rows);
         Assert.Equal("a.txt", row.RelativePath);
         Assert.Equal("Hashing", row.State);
+    }
+
+    [Fact]
+    public async Task ReadActivityPageAsync_SeeksAndWaitsForIncompleteAppend()
+    {
+        var path = Path.Combine(_dir.Root, "large.endpoint-activity.jsonl");
+        const long prefixBytes = 128L * 1024 * 1024;
+        using (var prefix = File.Create(path))
+        {
+            prefix.Position = prefixBytes - 1;
+            prefix.WriteByte((byte)'\n');
+        }
+
+        var activity = new EndpointWorkActivity
+        {
+            OperationId = EndpointOperationId.Parse("op-1"),
+            EndpointId = EndpointIdentity.Parse("firebird"),
+            SequenceNumber = 1,
+            RelativePath = "a.txt",
+            State = "Hashing",
+            Timestamp = Now
+        };
+        await _store.AppendActivityAsync([activity, activity with { SequenceNumber = 2, State = "Checked" }], path);
+        var first = await _store.ReadActivityPageAsync(path, prefixBytes, 1);
+        Assert.Equal(1, Assert.Single(first.Rows).SequenceNumber);
+        Assert.True(first.HasMore);
+        var second = await _store.ReadActivityPageAsync(path, first.NextPosition, 1);
+        Assert.Equal(2, Assert.Single(second.Rows).SequenceNumber);
+        Assert.False(second.HasMore);
+
+        var tail = """{"schemaVersion":"1","operationId":"op-1","endpointId":"firebird","sequenceNumber":3,"relativePath":"b.txt","state":"Checked","timestamp":"2026-06-01T00:00:00Z"}""";
+        await File.AppendAllTextAsync(path, tail[..40]);
+        var partial = await _store.ReadActivityPageAsync(path, second.NextPosition, 1);
+        Assert.Empty(partial.Rows);
+        Assert.Equal(second.NextPosition, partial.NextPosition);
+
+        await File.AppendAllTextAsync(path, tail[40..] + "\n");
+        var finished = await _store.ReadActivityPageAsync(path, partial.NextPosition, 1);
+        Assert.Equal(3, Assert.Single(finished.Rows).SequenceNumber);
+        Assert.False(finished.HasMore);
     }
 
     [Fact]

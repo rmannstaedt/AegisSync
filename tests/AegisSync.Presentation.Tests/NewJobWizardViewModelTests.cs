@@ -1757,6 +1757,38 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task RetainedReviewReadsFailureEventPublishedDuringTerminalStatusRequest()
+    {
+        var client = new FakeOrchestratorControlClient();
+        const string runId = "retained-failure";
+        SeedReviewPlan(client, runId);
+        var now = DateTimeOffset.UtcNow;
+        var running = new JobStatusDto(runId, JobStatus.Running, now, now, 1, 0, 1, 0, 0, 0, 0, 0, false, false);
+        client.JobStatuses[runId] = running;
+        var vm = new NewJobWizardViewModel(client);
+        await vm.LoadReviewedRunAsync(runId);
+
+        var requested = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.JobStatusRequestedSignals[runId] = requested;
+        client.JobStatusDelayGates[runId] = gate;
+        var refreshing = vm.RefreshReviewedRunExecutionAsync();
+        await requested.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        client.EventsByRun[runId] =
+        [
+            new(0, "act-0001", now, ActionState.CopyingToStaging, ActionState.Failed, "Failed copy.", "photo.jpg")
+        ];
+        client.JobStatuses[runId] = running with { Status = JobStatus.Failed, CopyingToStaging = 0, Failed = 1 };
+        gate.SetResult();
+        await refreshing;
+
+        Assert.Contains("Run failed", vm.SubmitMessage);
+        Assert.Equal(ActionState.Failed, Assert.Single(vm.PlanReviewStep.Actions).ExecutionState);
+        Assert.False(vm.CanRefreshReviewedRunExecution);
+    }
+
+    [Fact]
     public async Task OldRetainedPollCannotPaintANewDraftOrChangeAnotherObserversCursor()
     {
         var client = new FakeOrchestratorControlClient();

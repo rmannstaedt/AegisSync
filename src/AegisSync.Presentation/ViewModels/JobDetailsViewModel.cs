@@ -5,6 +5,7 @@ namespace AegisSync.Presentation;
 // model by the WPF view.
 public partial class JobDetailsViewModel : ObservableObject
 {
+    private const int LiveActivityLimit = 256;
     private readonly IOrchestratorControlClient _client;
     private readonly IFileOpener? _fileOpener;
     private readonly Dictionary<string, long> _groupLastEventIndexes = new(StringComparer.Ordinal);
@@ -223,12 +224,15 @@ public partial class JobDetailsViewModel : ObservableObject
             var newEvents = page.Events;
             foreach (var ev in newEvents)
             {
-                Events.Add(ev);
+                AddRecentEvent(ev);
                 UpsertLiveFileEvent(runId, ev);
             }
             LastEventIndex += newEvents.Count;
             if (newEvents.Count > 0)
+            {
+                LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
                 NotifyStatusProjectionChanged();
+            }
 
             if (Status is not null && JobStatuses.IsTerminal(Status.Status))
             {
@@ -316,8 +320,9 @@ public partial class JobDetailsViewModel : ObservableObject
     [ObservableProperty]
     private bool _isDeepVerification;
 
-    public bool CanPause => !IsDeepVerification && Status is { } s && !JobStatuses.IsTerminal(s.Status) && !s.IsPaused;
-    public bool CanResume => !IsDeepVerification && Status is { IsPaused: true };
+    public bool CanPause => !IsDeepVerification && Status is { IsPaused: false, ControlPhase: not "Cancelling" } s &&
+        !JobStatuses.IsTerminal(s.Status);
+    public bool CanResume => !IsDeepVerification && Status is { IsPaused: true, ControlPhase: not "Cancelling" };
     public bool CanCancel => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" or "Running" or "Cancelling" }
         : Status is { } s && !JobStatuses.IsTerminal(s.Status);
@@ -569,12 +574,14 @@ public partial class JobDetailsViewModel : ObservableObject
         if (task.DeepVerificationResult?.Issues is { Count: > 0 } issues)
         {
             ClearLiveFileEvents();
-            foreach (var issue in issues)
+            foreach (var issue in issues.Take(LiveActivityLimit))
                 UpsertDeepVerificationIssue(task, issue);
+            LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
             return;
         }
 
-        foreach (var activity in task.Activity ?? [])
+        var activities = task.Activity ?? [];
+        foreach (var activity in activities.TakeLast(LiveActivityLimit))
         {
             var ev = new ActionEventDto(
                 activity.Index,
@@ -590,6 +597,8 @@ public partial class JobDetailsViewModel : ObservableObject
                 displayStateOverride: DeepVerificationActivityDisplayState(activity.State),
                 moveUpdatedRowToTail: false);
         }
+        if (activities.Count > 0)
+            LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void UpsertDeepVerificationIssue(WizardTaskDto task, DeepVerificationIssueDto issue)
@@ -850,7 +859,7 @@ public partial class JobDetailsViewModel : ObservableObject
         CancellationToken ct)
     {
         var statuses = new List<JobStatusDto>(group.Children.Count);
-        var hasNewEvents = false;
+        var nextEventIndex = LastEventIndex;
         var requests = group.Children
             .Select(child => (Child: child, Since: _groupLastEventIndexes.GetValueOrDefault(child.RunId)))
             .ToArray();
@@ -869,22 +878,22 @@ public partial class JobDetailsViewModel : ObservableObject
             _groupLastEventIndexes[refresh.Child.RunId] = refresh.NextPosition;
             foreach (var ev in refresh.NewEvents)
             {
-                var rowEvent = new ActionEventDto(
-                    Events.Count,
-                    ev.ActionId,
-                    ev.Timestamp,
-                    ev.FromState,
-                    ev.ToState,
-                    PrefixGroupEventMessage(refresh.Child, ev.Message),
-                    RelativePath: ev.RelativePath);
-                Events.Add(rowEvent);
+                var rowEvent = ev with
+                {
+                    Index = nextEventIndex++,
+                    Message = PrefixGroupEventMessage(refresh.Child, ev.Message)
+                };
+                AddRecentEvent(rowEvent);
                 UpsertLiveFileEvent(refresh.Child.RunId, rowEvent, DisplayGroupEventLabel(refresh.Child));
-                hasNewEvents = true;
             }
         }
 
-        if (hasNewEvents)
+        if (nextEventIndex != LastEventIndex)
+        {
+            LastEventIndex = nextEventIndex;
+            LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
             NotifyStatusProjectionChanged();
+        }
 
         return statuses;
 
@@ -969,6 +978,13 @@ public partial class JobDetailsViewModel : ObservableObject
         LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
     }
 
+    private void AddRecentEvent(ActionEventDto ev)
+    {
+        if (Events.Count == LiveActivityLimit)
+            Events.RemoveAt(0);
+        Events.Add(ev);
+    }
+
     private void UpsertLiveFileEvent(
         string runId,
         ActionEventDto ev,
@@ -976,9 +992,16 @@ public partial class JobDetailsViewModel : ObservableObject
         string? displayStateOverride = null,
         bool moveUpdatedRowToTail = true)
     {
-        var key = BuildLiveFileEventKey(runId, ev);
+        var key = BuildLiveFileEventKey(runId, ev.RelativePath, ev.ActionId, ev.Index);
         if (!_liveFileEventsByKey.TryGetValue(key, out var row))
         {
+            if (LiveFileEvents.Count == LiveActivityLimit)
+            {
+                var oldest = LiveFileEvents[0];
+                _liveFileEventsByKey.Remove(BuildLiveFileEventKey(oldest.RunId, oldest.RelativePath, oldest.ActionId, oldest.Index));
+                LiveFileEvents.RemoveAt(0);
+            }
+
             row = new RunActionEventRowViewModel(runId, scope, ev, displayStateOverride);
             _liveFileEventsByKey[key] = row;
             LiveFileEvents.Add(row);
@@ -986,21 +1009,18 @@ public partial class JobDetailsViewModel : ObservableObject
         else
         {
             row.Update(scope, ev, displayStateOverride);
-            var currentIndex = LiveFileEvents.IndexOf(row);
-            if (moveUpdatedRowToTail && currentIndex >= 0 && currentIndex < LiveFileEvents.Count - 1)
-                LiveFileEvents.Move(currentIndex, LiveFileEvents.Count - 1);
+            if (moveUpdatedRowToTail && LiveFileEvents[^1] != row)
+                LiveFileEvents.Move(LiveFileEvents.IndexOf(row), LiveFileEvents.Count - 1);
         }
-
-        LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private static string BuildLiveFileEventKey(string runId, ActionEventDto ev)
+    private static string BuildLiveFileEventKey(string runId, string? relativePath, string actionId, int index)
     {
-        var actionKey = !string.IsNullOrWhiteSpace(ev.RelativePath)
-            ? ev.RelativePath
-            : !string.IsNullOrWhiteSpace(ev.ActionId)
-                ? ev.ActionId
-                : ev.Index.ToString("D8");
+        var actionKey = !string.IsNullOrWhiteSpace(relativePath)
+            ? relativePath
+            : !string.IsNullOrWhiteSpace(actionId)
+                ? actionId
+                : index.ToString("D8");
         return $"{runId}\u001F{actionKey}";
     }
 

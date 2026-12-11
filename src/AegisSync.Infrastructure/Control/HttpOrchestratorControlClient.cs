@@ -402,15 +402,19 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return await response.Content.ReadFromJsonAsync<ProfileDto>(JsonOptions, cancellationToken);
     }
 
-    public async Task SaveProfileAsync(SaveProfileRequestDto request, CancellationToken cancellationToken = default)
+    public async Task<SaveProfileResultDto> SaveProfileAsync(
+        SaveProfileRequestDto request, CancellationToken cancellationToken = default)
     {
-        var response = await PostJsonAsync("profiles", request, cancellationToken);
+        using var response = await PostJsonAsync("profiles", request, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
+        return (await response.Content.ReadFromJsonAsync<SaveProfileResultDto>(JsonOptions, cancellationToken))!;
     }
 
-    public async Task DeleteProfileAsync(string name, CancellationToken cancellationToken = default)
+    public async Task DeleteProfileAsync(
+        string name, string? expectedRevision, CancellationToken cancellationToken = default)
     {
-        var response = await DeleteAsync($"profiles/{Uri.EscapeDataString(name)}", cancellationToken);
+        var path = $"profiles/{Uri.EscapeDataString(name)}?expectedRevision={Uri.EscapeDataString(expectedRevision ?? "")}";
+        using var response = await DeleteAsync(path, cancellationToken);
         await EnsureSuccessStatusCodeAsync(response, cancellationToken);
     }
 

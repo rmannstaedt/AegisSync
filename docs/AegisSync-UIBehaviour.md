@@ -33,6 +33,8 @@ separate "create profile" workflow. Users create a named job, then run it zero o
 ### UI-JOBDEF-003 — Unsaved definition changes are visible
 
 The UI should make unsaved named-job/folder-pair changes visible and should not discard them silently.
+If another operator saves or deletes the definition while it is open, a stale save leaves the
+editor's changes available. Reload the current definition before applying the edits again.
 
 ### UI-JOBDEF-004 — New named jobs and copies are explicit
 
@@ -265,6 +267,8 @@ For large jobs, users should be able to inspect per-action status.
 The Jobs details pane should also summarize live progress with completed/active/pending counts,
 latest activity, and last update time so users do not need to read console output to understand
 whether a job is moving.
+The live window keeps up to 256 file rows. Review Plan and the final reports provide further
+detail. Deep verification shows up to 256 issues in Jobs and records the full list in its reports.
 
 ### UI-STATUS-003 — Endpoint status is visible
 

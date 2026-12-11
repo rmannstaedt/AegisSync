@@ -566,12 +566,54 @@ public sealed class OrchestratorEngineHttpContractTests
             ],
             Endpoints: []);
 
-        await client.SaveProfileAsync(new SaveProfileRequestDto("delete-me", dto));
-        await client.DeleteProfileAsync("delete-me");
+        var saved = await client.SaveProfileAsync(new SaveProfileRequestDto("delete-me", dto));
+        await client.DeleteProfileAsync("delete-me", saved.Revision);
 
         Assert.Null(await client.GetProfileAsync("delete-me"));
         Assert.DoesNotContain(await client.ListProfilesAsync(), p => p.Name == "delete-me");
         Assert.False(File.Exists(Path.Combine(host.ProfilesFolder, "delete-me.profile.json")));
+    }
+
+    [Fact]
+    public async Task Profiles_ConcurrentEditorsCannotOverwriteOrDeleteTheWinningRevision()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var first = new HttpOrchestratorControlClient(host.BaseAddress);
+        using var second = new HttpOrchestratorControlClient(host.BaseAddress);
+        const string name = "shared-job";
+        await SaveProfileAsync(first, name, "Original", @"C:\Source", @"H:\Dest");
+        var firstDraft = Assert.IsType<ProfileDto>(await first.GetProfileAsync(name));
+        var secondDraft = Assert.IsType<ProfileDto>(await second.GetProfileAsync(name));
+        Assert.NotEmpty(firstDraft.Revision!);
+        Assert.Equal(firstDraft.Revision, secondDraft.Revision);
+
+        var results = await Task.WhenAll(
+            TrySaveAsync(first, firstDraft with { Name = "First edit" }),
+            TrySaveAsync(second, secondDraft with { Name = "Second edit" }));
+        var winner = Assert.Single(results.OfType<SaveProfileResultDto>());
+        Assert.Single(results, result => result is null);
+
+        var conflict = await Assert.ThrowsAsync<HttpRequestException>(
+            () => second.DeleteProfileAsync(name, secondDraft.Revision));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
+
+        var current = Assert.IsType<ProfileDto>(await first.GetProfileAsync(name));
+        Assert.Equal(winner.Revision, current.Revision);
+        Assert.Contains(current.Name, new[] { "First edit", "Second edit" });
+        Assert.Equal(current.Revision, Assert.Single(await first.ListProfilesAsync()).Revision);
+
+        await second.DeleteProfileAsync(name, current.Revision);
+        Assert.Null(await first.GetProfileAsync(name));
+        var staleSave = await Assert.ThrowsAsync<HttpRequestException>(
+            () => first.SaveProfileAsync(new(name, current, current.Revision)));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, staleSave.StatusCode);
+        Assert.Null(await first.GetProfileAsync(name));
+
+        static async Task<SaveProfileResultDto?> TrySaveAsync(HttpOrchestratorControlClient client, ProfileDto draft)
+        {
+            try { return await client.SaveProfileAsync(new(name, draft, draft.Revision)); }
+            catch (HttpRequestException ex) when (ex.StatusCode == System.Net.HttpStatusCode.Conflict) { return null; }
+        }
     }
 
     [Fact]

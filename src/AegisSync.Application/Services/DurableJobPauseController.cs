@@ -36,8 +36,11 @@ public sealed class DurableJobPauseController(IJobControlIntentStore store, IClo
     public void Resume(string runId) => ApplyGroup([runId], JobControlMode.Resume);
     public void RequestCancel(string runId) => ApplyGroup([runId], JobControlMode.Cancel);
 
-    public void ApplyGroup(IReadOnlyList<string> runIds, JobControlMode mode)
+    public IReadOnlyList<JobControlEffect> ApplyGroup(IReadOnlyList<string> runIds, JobControlMode mode)
     {
+        if (!Enum.IsDefined(mode))
+            throw new ArgumentOutOfRangeException(nameof(mode));
+
         lock (_gate)
         {
             var next = new Dictionary<string, JobControlIntent>(_intents, StringComparer.Ordinal);
@@ -54,6 +57,12 @@ public sealed class DurableJobPauseController(IJobControlIntentStore store, IClo
             }
             if (changed)
                 Commit(next);
+
+            return runIds.Select(runId =>
+            {
+                var intent = _intents.GetValueOrDefault(runId);
+                return new JobControlEffect(runId, intent?.Mode, intent?.Revision, intent?.Acknowledged ?? true);
+            }).ToArray();
         }
     }
 

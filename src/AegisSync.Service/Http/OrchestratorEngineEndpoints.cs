@@ -297,7 +297,8 @@ public static class OrchestratorEngineEndpoints
                         Path: path,
                         Id: profile.Id,
                         DisplayName: profile.Name,
-                        FolderPairCount: profile.FolderPairs.Count));
+                        FolderPairCount: profile.FolderPairs.Count,
+                        Revision: ProfileRevision(ProfileToDto(profile))));
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -323,13 +324,14 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "unsafe-profile-name", name });
 
             var path = Path.Combine(options.ProfilesFolder, name + ".profile.json");
-            if (!File.Exists(path))
-                return Results.NotFound(new { error = "profile-not-found", name });
-
             try
             {
-                var profile = await profileRepo.ReadAsync(path, ct);
-                return Results.Ok(ProfileToDto(profile));
+                var profile = await ReadProfileIfPresentAsync(profileRepo, path, ct);
+                if (profile is null)
+                    return Results.NotFound(new { error = "profile-not-found", name });
+
+                var dto = ProfileToDto(profile);
+                return Results.Ok(dto with { Revision = ProfileRevision(dto) });
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -337,9 +339,11 @@ public static class OrchestratorEngineEndpoints
             }
         });
 
-        app.MapDelete("/profiles/{name}", (
+        app.MapDelete("/profiles/{name}", async (
             string name,
+            string? expectedRevision,
             OrchestratorServiceOptions options,
+            IProfileRepository profileRepo,
             CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(options.ProfilesFolder))
@@ -348,8 +352,11 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "unsafe-profile-name", name });
 
             var path = Path.Combine(options.ProfilesFolder, name + ".profile.json");
-            if (!File.Exists(path))
+            var profile = await ReadProfileIfPresentAsync(profileRepo, path, ct);
+            if (profile is null)
                 return Results.NotFound(new { error = "profile-not-found", name });
+            if (!string.Equals(expectedRevision, ProfileRevision(ProfileToDto(profile)), StringComparison.Ordinal))
+                return ProfileChanged(name);
 
             ct.ThrowIfCancellationRequested();
             File.Delete(path);
@@ -368,12 +375,6 @@ public static class OrchestratorEngineEndpoints
             if (!IsSafeProfileName(request.Name))
                 return Results.BadRequest(new { error = "unsafe-profile-name", name = request.Name });
 
-            FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
-                options.ProfilesFolder,
-                SetupDataResetTargetKind.Profiles,
-                "Saved sync profile root.",
-                clock.UtcNow);
-            Directory.CreateDirectory(options.ProfilesFolder);
             var path = Path.Combine(options.ProfilesFolder, request.Name + ".profile.json");
             SyncProfile profile;
             try
@@ -408,8 +409,20 @@ public static class OrchestratorEngineEndpoints
                     }).ToArray()
                 });
             }
+            var existing = await ReadProfileIfPresentAsync(profileRepo, path, ct);
+            var currentRevision = existing is null ? null : ProfileRevision(ProfileToDto(existing));
+            if (!string.Equals(request.ExpectedRevision, currentRevision, StringComparison.Ordinal))
+                return ProfileChanged(request.Name);
+
+            var revision = ProfileRevision(ProfileToDto(profile));
+            FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+                options.ProfilesFolder,
+                SetupDataResetTargetKind.Profiles,
+                "Saved sync profile root.",
+                clock.UtcNow);
+            Directory.CreateDirectory(options.ProfilesFolder);
             await profileRepo.WriteAsync(profile, path, ct);
-            return Results.Ok(new { name = request.Name, path });
+            return Results.Ok(new SaveProfileResultDto(request.Name, path, revision));
         }).AddEndpointFilter(WithSetupWorkGateAsync);
     }
 
@@ -473,6 +486,23 @@ public static class OrchestratorEngineEndpoints
         return !name.Contains(Path.DirectorySeparatorChar)
             && !name.Contains(Path.AltDirectorySeparatorChar);
     }
+
+    private static async Task<SyncProfile?> ReadProfileIfPresentAsync(
+        IProfileRepository profiles, string path, CancellationToken cancellationToken)
+    {
+        try { return await profiles.ReadAsync(path, cancellationToken); }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { return null; }
+    }
+
+    private static string ProfileRevision(ProfileDto profile) =>
+        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(profile)));
+
+    private static IResult ProfileChanged(string name) => Results.Conflict(new
+    {
+        error = "profile-revision-conflict",
+        name,
+        detail = "The saved job already exists or has changed. Reload the job before editing or deleting it."
+    });
 
     private static ProfileDto ProfileToDto(SyncProfile profile) => new(
         SchemaVersion: profile.SchemaVersion,

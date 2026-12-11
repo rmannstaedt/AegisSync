@@ -197,6 +197,11 @@ Orchestrator, FIREBIRD, and AEGIS writer principals. The operator group has the 
 for every creator. Endpoint pairing and spool permissions authorize service work independently.
 See the [shared-workstation setup](PROJECT-GUIDE.md#shared-workstation-control).
 
+Saved job edits and deletes carry the revision read by the operator. The Orchestrator checks
+that revision under the setup work gate and publishes a complete replacement profile atomically.
+A stale edit or delete returns a conflict. Endpoint control replies include the effective intent
+and its revision for each affected run.
+
 ### Progress observation
 
 The action journal and endpoint results support recovery and the final reports. The run writer
@@ -208,12 +213,22 @@ building the active run's lookup. Final reconciliation uses the full durable evi
 
 Visible Review and Jobs consume the same status queries. Opening a retained Review creates an
 observer tied to that run ID. The draft's approval and preparation lifecycle stays independent.
+Review reads terminal status before deciding a page is the last one. Jobs keeps a bounded live
+window. The run journal and reports preserve the complete history.
 Worker timing supports [adaptive ETA](AegisSync-Performance-Evaluation-Design.md#28-adaptive-eta-from-normal-runs).
+
+Preparation treats transient endpoint reads and request-marker transitions as unknown until
+durable completion is visible. Deep verification batches activity appends, coalesces progress
+snapshots, and reads activity in bounded byte-cursor pages. The task snapshot retains recent
+activity and a bounded issue preview. Manifests and full reports remain the verification evidence.
 
 ### Submit admission
 
 The Orchestrator admits grouped work as a unit. The client supplies a request ID and the reviewed
-revisions for the ordered children. The Orchestrator stages each child's approved plan and submit
+revisions for the ordered children. Before staging, the Orchestrator checks normalized approved
+copy targets against other pairs' source roots and rejects conflicting targets, including a file
+that would occupy another target's parent directory. Shared read-only sources and disjoint
+targets can be admitted together. The Orchestrator stages each child's approved plan and submit
 envelope before atomically publishing `Jobs/_groups/<groupId>/group.json`. The worker requires
 that commit record before it claims a child. Retry with the same request ID and approved content
 returns the original group and child run IDs. Each admitted child has its own execution outcome.

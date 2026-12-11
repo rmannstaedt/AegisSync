@@ -406,11 +406,14 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                         endpointJobsFolder,
                         request,
                         _artifacts,
-                        _clock);
+                        _clock,
+                        _time,
+                        scheduledToken);
                     summary = await _scanService.ScanAsync(
                         ScanRequestFor(request, manifestPath),
                         scheduledToken,
                         progress);
+                    progress.Complete();
                 }
 
                 await RecordResultAsync(
@@ -2188,31 +2191,41 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 
     private sealed class ScanToEndpointWorkProgressAdapter : IProgress<ScanProgress>
     {
-        private const long MinimumMetadataFileDelta = 64;
-        private const long MinimumMetadataByteDelta = 64L * 1024L * 1024L;
-        private readonly string _endpointJobsFolder;
+        private const int ActivityBatchSize = 128;
+        private static readonly TimeSpan PublishInterval = TimeSpan.FromMilliseconds(500);
+        private readonly object _gate = new();
         private readonly EndpointWorkRequest _request;
         private readonly IEndpointWorkArtifactStore _artifacts;
         private readonly IClock _clock;
+        private readonly TimeProvider _time;
+        private readonly CancellationToken _cancellationToken;
+        private readonly string _progressPath;
+        private readonly string _activityPath;
         private readonly HashSet<string>? _hashRelativePaths;
+        private readonly List<EndpointWorkActivity> _pendingActivity = new(ActivityBatchSize);
         private long _sequence = 1;
         private long _activitySequence;
         private string? _currentPath;
-        private long _lastProgressFilesDiscovered;
-        private long _lastProgressBytesProcessed;
-        private bool _hasWrittenScanProgress;
-        private readonly HashSet<string> _checkedPaths = new(StringComparer.OrdinalIgnoreCase);
+        private int _lastCheckedFileCount;
+        private long? _lastPublish;
+        private ScanProgress? _latest;
 
         public ScanToEndpointWorkProgressAdapter(
             string endpointJobsFolder,
             EndpointWorkRequest request,
             IEndpointWorkArtifactStore artifacts,
-            IClock clock)
+            IClock clock,
+            TimeProvider time,
+            CancellationToken cancellationToken)
         {
-            _endpointJobsFolder = endpointJobsFolder;
             _request = request;
             _artifacts = artifacts;
             _clock = clock;
+            _time = time;
+            _cancellationToken = cancellationToken;
+            var working = EndpointJobLayout.Working(endpointJobsFolder);
+            _progressPath = Path.Combine(working, EndpointJobLayout.EndpointWorkProgressFileName(request.OperationId.Value));
+            _activityPath = Path.Combine(working, EndpointJobLayout.EndpointWorkActivityFileName(request.OperationId.Value));
             _hashRelativePaths = request.HashRelativePaths is null
                 ? null
                 : new HashSet<string>(request.HashRelativePaths, StringComparer.OrdinalIgnoreCase);
@@ -2220,13 +2233,48 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 
         public void Report(ScanProgress value)
         {
-            if (!ShouldWriteProgress(value))
+            lock (_gate)
+            {
+                // A concurrent metadata estimate can arrive after a newer scan callback.
+                if (value.FilesProcessed < _latest?.FilesProcessed)
+                    return;
+
+                _latest = value;
+                if (value.CurrentPath is { Length: > 0 } path &&
+                    (_request.ComputeHash || _hashRelativePaths?.Contains(path) == true))
+                {
+                    if (!string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _currentPath = path;
+                        AddActivity(path, "Hashing", "Endpoint-local deep verification hashing.");
+                    }
+
+                    if (value.CurrentItemBytesProcessed == 0 && value.CurrentItemTotalBytes is null &&
+                        value.FilesProcessed > _lastCheckedFileCount)
+                    {
+                        _lastCheckedFileCount = value.FilesProcessed;
+                        AddActivity(path, "Checked", "Endpoint-local deep verification checked.");
+                    }
+                }
+
+                if (_lastPublish is null || _time.GetElapsedTime(_lastPublish.Value) >= PublishInterval)
+                    Publish();
+            }
+        }
+
+        public void Complete()
+        {
+            lock (_gate)
+                Publish();
+        }
+
+        private void Publish()
+        {
+            _lastPublish = _time.GetTimestamp();
+            FlushActivity();
+            if (_latest is not { } value)
                 return;
 
-            var sequence = Interlocked.Increment(ref _sequence);
-            var path = Path.Combine(
-                EndpointJobLayout.Working(_endpointJobsFolder),
-                EndpointJobLayout.EndpointWorkProgressFileName(_request.OperationId.Value));
             try
             {
                 _artifacts.WriteProgressAsync(new EndpointWorkProgress
@@ -2234,7 +2282,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     OperationId = _request.OperationId,
                     EndpointId = _request.EndpointId,
                     Status = EndpointOperationStatus.Running,
-                    SequenceNumber = sequence,
+                    SequenceNumber = ++_sequence,
                     FilesDiscovered = value.TotalFilesExpected ?? value.FilesProcessed,
                     FilesProcessed = value.FilesProcessed,
                     BytesProcessed = value.BytesProcessed,
@@ -2242,83 +2290,47 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     CurrentPath = value.CurrentPath,
                     Message = value.Stage,
                     UpdatedAt = _clock.UtcNow
-                }, path).GetAwaiter().GetResult();
-                RememberProgress(value);
-                if (ShouldWriteHashActivity(value))
-                    WriteActivity(value);
+                }, _progressPath, _cancellationToken).GetAwaiter().GetResult();
             }
             catch (Exception ex) when (IsProgressArtifactAccessError(ex))
             {
-                // Progress artifacts are observational only; terminal result artifacts remain authoritative.
+                // Terminal results and manifests remain authoritative.
             }
         }
 
-        private bool ShouldWriteProgress(ScanProgress value)
+        private void AddActivity(string path, string state, string message)
         {
-            if (value.TotalFilesExpected is not null || value.TotalBytesExpected is not null)
-                return true;
-
-            if (ShouldWriteHashActivity(value))
-                return true;
-
-            if (!_hasWrittenScanProgress)
-                return true;
-
-            return value.FilesProcessed - _lastProgressFilesDiscovered >= MinimumMetadataFileDelta ||
-                   value.BytesProcessed - _lastProgressBytesProcessed >= MinimumMetadataByteDelta;
-        }
-
-        private void RememberProgress(ScanProgress value)
-        {
-            _hasWrittenScanProgress = true;
-            _lastProgressFilesDiscovered = value.TotalFilesExpected ?? value.FilesProcessed;
-            _lastProgressBytesProcessed = value.BytesProcessed;
-        }
-
-        private bool ShouldWriteHashActivity(ScanProgress value)
-        {
-            if (string.IsNullOrWhiteSpace(value.CurrentPath))
-                return false;
-
-            if (_request.ComputeHash)
-                return true;
-
-            return _hashRelativePaths?.Contains(value.CurrentPath) == true;
-        }
-
-        private void WriteActivity(ScanProgress value)
-        {
-            if (string.IsNullOrWhiteSpace(value.CurrentPath))
-                return;
-
-            if (!string.Equals(_currentPath, value.CurrentPath, StringComparison.OrdinalIgnoreCase))
-            {
-                _currentPath = value.CurrentPath;
-                AppendActivity(value.CurrentPath!, "Hashing", "Endpoint-local deep verification hashing.");
-            }
-
-            var itemCompleted = value.CurrentItemBytesProcessed == 0 &&
-                                value.CurrentItemTotalBytes is null &&
-                                value.FilesProcessed > 0;
-            if (itemCompleted && _checkedPaths.Add(value.CurrentPath!))
-                AppendActivity(value.CurrentPath!, "Checked", "Endpoint-local deep verification checked.");
-        }
-
-        private void AppendActivity(string relativePath, string state, string message)
-        {
-            var path = Path.Combine(
-                EndpointJobLayout.Working(_endpointJobsFolder),
-                EndpointJobLayout.EndpointWorkActivityFileName(_request.OperationId.Value));
-            _artifacts.AppendActivityAsync(new EndpointWorkActivity
+            _pendingActivity.Add(new EndpointWorkActivity
             {
                 OperationId = _request.OperationId,
                 EndpointId = _request.EndpointId,
-                SequenceNumber = Interlocked.Increment(ref _activitySequence),
-                RelativePath = relativePath,
+                SequenceNumber = ++_activitySequence,
+                RelativePath = path,
                 State = state,
                 Message = message,
                 Timestamp = _clock.UtcNow
-            }, path).GetAwaiter().GetResult();
+            });
+            if (_pendingActivity.Count == ActivityBatchSize)
+                FlushActivity();
+        }
+
+        private void FlushActivity()
+        {
+            if (_pendingActivity.Count == 0)
+                return;
+
+            try
+            {
+                _artifacts.AppendActivityAsync(_pendingActivity, _activityPath, _cancellationToken).GetAwaiter().GetResult();
+            }
+            catch (Exception ex) when (IsProgressArtifactAccessError(ex))
+            {
+                // Activity is best-effort. Keep hashing when the journal cannot be written.
+            }
+            finally
+            {
+                _pendingActivity.Clear();
+            }
         }
     }
 

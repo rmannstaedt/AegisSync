@@ -307,13 +307,19 @@ The HTTP surface is intended for WPF/control use and tests. Important routes inc
 | Method | Route | Purpose |
 | --- | --- | --- |
 | GET | `/health` | Orchestrator status, runtime configuration, endpoint root map, execution mode, and version. |
-| GET/POST | profile routes | Profile listing, loading, saving, and validation. |
+| GET/POST/DELETE | profile routes | List, load, save, and delete named jobs with profile revisions. |
 | POST | preparation task routes | Preflight, scan, compare, and plan preparation tasks. |
 | POST | run routes | Submit approved reviewed work to the orchestrator. |
-| GET | job/report routes | Job status, events, reports, and report history. |
+| GET | job/report routes | Job status, reports, and report history. |
+| GET | `/jobs/{runId}/events?since=<event-index>` | Legacy diagnostic read that loads the plan and scans the journal from the start. Use `event-page` for repeated observation. |
 | GET | `/jobs/{runId}/event-page?position=<cursor>&limit=128` | Bounded action deltas. Use `nextPosition` for the next page, or start at zero when `resetRequired` is true. |
 | GET | `/job-groups/{groupId}?includeExecutionProgress=true` | Compact whole-group progress, including queued folder pairs. |
 | GET/POST | setup cleanup routes | Preview and clear owned setup data. |
+
+Use the `revision` from `GET /profiles/{name}` as `expectedRevision` when saving an existing
+definition. An omitted `expectedRevision` creates a new definition when the name is available.
+The save response includes the resulting revision. Pass `expectedRevision` on
+`DELETE /profiles/{name}?expectedRevision=<revision>`. A stale revision yields HTTP 409.
 
 `/health` reports `role = "orchestrator"`, `executionMode = "EndpointWork"`,
 `orchestratorId`, and `endpointJobRoots`.

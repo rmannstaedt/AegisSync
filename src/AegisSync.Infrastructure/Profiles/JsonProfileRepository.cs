@@ -10,7 +10,9 @@ public sealed class JsonProfileRepository : IProfileRepository
 
     public async Task<SyncProfile> ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
     {
-        await using var stream = File.OpenRead(sourcePath);
+        await using var stream = new FileStream(
+            sourcePath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+            bufferSize: 4096, useAsync: true);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
         var root = doc.RootElement;
 
@@ -91,10 +93,29 @@ public sealed class JsonProfileRepository : IProfileRepository
             endpoints = profile.Endpoints.Select(e => new { id = e.Id, machineName = e.MachineName }).ToArray()
         };
 
-        await using var stream = new FileStream(
-            outputPath, FileMode.Create, FileAccess.Write, FileShare.None,
-            bufferSize: 4096, useAsync: true);
-        await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
+        var tempPath = outputPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await using (var stream = new FileStream(
+                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                bufferSize: 4096, useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+                stream.Flush(flushToDisk: true);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            if (File.Exists(outputPath))
+                File.Replace(tempPath, outputPath, destinationBackupFileName: null);
+            else
+                File.Move(tempPath, outputPath);
+        }
+        finally
+        {
+            if (File.Exists(tempPath))
+                File.Delete(tempPath);
+        }
     }
 
     private static string ReadString(JsonElement el, string name) =>

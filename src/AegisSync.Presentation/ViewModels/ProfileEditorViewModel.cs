@@ -8,6 +8,7 @@ public partial class ProfileEditorViewModel : ObservableObject
     private readonly IOrchestratorControlClient _client;
     private readonly IFolderPicker? _folderPicker;
     private bool _generateIdentityOnSave;
+    private string? _profileRevision;
     private bool _suppressDirtyTracking;
 
     [ObservableProperty]
@@ -89,6 +90,7 @@ public partial class ProfileEditorViewModel : ObservableObject
         {
             _generateIdentityOnSave = false;
             ProfileName = storageName;
+            _profileRevision = profile.Revision;
             ProfileId = profile.Id;
             ProfileDisplayName = profile.Name;
             FolderPairs.Clear();
@@ -286,8 +288,10 @@ public partial class ProfileEditorViewModel : ObservableObject
                 Name: displayName,
                 FolderPairs: FolderPairs.Select(p => p.ToDto()).ToArray(),
                 Endpoints: []);
-            await _client.SaveProfileAsync(new SaveProfileRequestDto(profileName, dto), ct);
+            var expectedRevision = ProfileName is null ? null : _profileRevision;
+            var saved = await _client.SaveProfileAsync(new SaveProfileRequestDto(profileName, dto, expectedRevision), ct);
             ProfileName = profileName;
+            _profileRevision = saved.Revision;
             ProfileId = profileId;
             _generateIdentityOnSave = false;
             IsDirty = false;

@@ -56,7 +56,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         await _executionScheduler.ExecuteAsync(
             job,
             nonBatchActions,
-            (action, ct) => ExecuteActionWithFailureBoundaryAsync(job, action, dispatchPreconditions, ct),
+            (action, ct) => ExecuteActionWithFailureBoundaryAsync(job, action, ct),
             cancellationToken);
     }
 
@@ -368,14 +368,13 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
     private async Task ExecuteActionWithFailureBoundaryAsync(
         JobHandle job,
         SyncAction action,
-        EndpointExecutionDispatchPreconditions dispatchPreconditions,
         CancellationToken cancellationToken)
     {
         var last = ActionState.Approved;
 
         try
         {
-            await ExecuteSingleAsync(job, action, dispatchPreconditions, s => last = s, cancellationToken);
+            await ExecuteNonBatchActionAsync(job, action, s => last = s, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -394,10 +393,9 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         }
     }
 
-    private async Task ExecuteSingleAsync(
+    private async Task ExecuteNonBatchActionAsync(
         JobHandle job,
         SyncAction action,
-        EndpointExecutionDispatchPreconditions dispatchPreconditions,
         Action<ActionState> recordState,
         CancellationToken cancellationToken)
     {
@@ -417,11 +415,6 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
 
         switch (action.Type)
         {
-            case SyncActionType.CopyNew:
-            case SyncActionType.CopyOverwrite:
-                await ExecuteCopyAsync(job, action, dispatchPreconditions, recordState, cancellationToken);
-                break;
-
             case SyncActionType.Verify:
                 await EmitAndTrackAsync(
                     job,
@@ -448,306 +441,11 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         }
     }
 
-    private async Task ExecuteCopyAsync(
-        JobHandle job,
-        SyncAction action,
-        EndpointExecutionDispatchPreconditions dispatchPreconditions,
-        Action<ActionState> recordState,
-        CancellationToken cancellationToken)
-    {
-        dispatchPreconditions.Validate();
-
-        var sourcePath = CombineUnderRoot(job.Plan.LeftRoot, action.RelativePath);
-        var finalDestinationPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);
-        var stagedPayloadPath = Path.Combine(
-            DestinationVolumeStagingPaths.ResolveStagingRoot(finalDestinationPath, _options.DestinationStagingRoot),
-            "incoming",
-            StagedPayloadName.Generate(job.RunId, action.ActionId, action.RelativePath));
-
-        if (action.ExpectedSizeBytes is null || action.ExpectedLastModifiedUtc is null)
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.Approved,
-                ActionState.Failed,
-                "Source metadata proof is missing from the approved plan.",
-                null,
-                recordState,
-                cancellationToken);
-            return;
-        }
-
-        var finalizationMode = action.Type == SyncActionType.CopyOverwrite
-            ? FinalizationMode.Overwrite
-            : FinalizationMode.CreateNew;
-
-        await EmitAndTrackAsync(
-            job,
-            action,
-            ActionState.Approved,
-            ActionState.CopyingToStaging,
-            "Source endpoint proving and staging payload.",
-            new Dictionary<string, string>
-            {
-                ["sourceEndpointId"] = _options.SourceEndpointId.Value,
-                ["destinationEndpointId"] = _options.DestinationEndpointId.Value
-            },
-            recordState,
-            cancellationToken);
-
-        var sourceOperationId = OperationId(job.RunId, action.ActionId, "source");
-        var sourceRequest = new EndpointSourcePushRequest(
-            sourceOperationId,
-            _options.SourceEndpointId,
-            _options.DestinationEndpointId,
-            job.RunId,
-            action.ActionId,
-            action.RelativePath,
-            EndpointSide.Left,
-            EndpointSide.Right,
-            sourcePath,
-            stagedPayloadPath,
-            finalDestinationPath,
-            finalizationMode,
-            new EndpointSourcePlanProof(
-                action.ExpectedSizeBytes.Value,
-                action.ExpectedLastModifiedUtc.Value,
-                action.ExpectedChecksum,
-                action.ExpectedChecksumAlgorithm),
-            dispatchPreconditions);
-
-        await _endpointClient.SubmitSourcePushAsync(sourceRequest, cancellationToken);
-        EndpointExecutionStatusSnapshot? sourceStatus;
-        try
-        {
-            sourceStatus = await AwaitTerminalStatusAsync(
-                sourceOperationId,
-                status => EmitSourceProgressAsync(job, action, status, cancellationToken),
-                cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            await EmitCancellationRequestedAsync(
-                job,
-                action,
-                ActionState.CopyingToStaging,
-                sourceOperationId);
-            throw;
-        }
-
-        if (sourceStatus is null)
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.CopyingToStaging,
-                ActionState.Failed,
-                "Source endpoint did not return a valid execution status.",
-                null,
-                recordState,
-                cancellationToken);
-            return;
-        }
-
-        if (sourceStatus.Status == EndpointExecutionStatus.Cancelled)
-            throw new OperationCanceledException(sourceStatus.Failure?.Message ?? "Source endpoint execution cancelled.");
-
-        if (sourceStatus.Status != EndpointExecutionStatus.Succeeded)
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.CopyingToStaging,
-                ActionState.Failed,
-                $"Source endpoint failed: {sourceStatus.Failure?.Message ?? sourceStatus.Status.ToString()}.",
-                FailureDetails(sourceStatus),
-                recordState,
-                cancellationToken);
-            return;
-        }
-
-        var sourceChecksum = string.IsNullOrWhiteSpace(sourceStatus.ActualChecksum)
-            ? action.ExpectedChecksum
-            : sourceStatus.ActualChecksum;
-        var checksumAlgorithm = sourceStatus.ChecksumAlgorithm ?? action.ExpectedChecksumAlgorithm;
-        if (string.IsNullOrWhiteSpace(sourceChecksum) || string.IsNullOrWhiteSpace(checksumAlgorithm))
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.CopyingToStaging,
-                ActionState.Failed,
-                "Source endpoint returned no checksum proof.",
-                FailureDetails(sourceStatus),
-                recordState,
-                cancellationToken);
-            return;
-        }
-
-        if (!string.IsNullOrWhiteSpace(action.ExpectedChecksum) &&
-            !string.IsNullOrWhiteSpace(sourceStatus.ActualChecksum) &&
-            !string.Equals(action.ExpectedChecksum, sourceChecksum, StringComparison.OrdinalIgnoreCase))
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.CopyingToStaging,
-                ActionState.Failed,
-                "Source endpoint checksum did not match the approved plan.",
-                FailureDetails(sourceStatus),
-                recordState,
-                cancellationToken);
-            return;
-        }
-
-        await EmitAndTrackAsync(
-            job,
-            action,
-            ActionState.CopyingToStaging,
-            ActionState.CopiedToStaging,
-            $"Source endpoint staged {sourceStatus.FinalSizeBytes ?? action.ExpectedSizeBytes.Value} bytes; hash={sourceChecksum}.",
-            new Dictionary<string, string>
-            {
-                ["sourceEndpointId"] = _options.SourceEndpointId.Value,
-                ["destinationEndpointId"] = _options.DestinationEndpointId.Value,
-                ["sourceOperationId"] = sourceOperationId.Value,
-                ["stagingPath"] = sourceStatus.StagedPayloadPath ?? stagedPayloadPath,
-                ["stagingHash"] = sourceChecksum,
-                ["bytes"] = (sourceStatus.FinalSizeBytes ?? action.ExpectedSizeBytes.Value)
-                    .ToString(System.Globalization.CultureInfo.InvariantCulture)
-            },
-            recordState,
-            cancellationToken);
-
-        await EmitAndTrackAsync(
-            job,
-            action,
-            ActionState.CopiedToStaging,
-            ActionState.DestinationVerifying,
-            "Destination endpoint verifying staged payload.",
-            new Dictionary<string, string>
-            {
-                ["destinationEndpointId"] = _options.DestinationEndpointId.Value
-            },
-            recordState,
-            cancellationToken);
-
-        var destinationOperationId = OperationId(job.RunId, action.ActionId, "destination");
-        var destinationRequest = new EndpointDestinationVerifyFinalizeRequest(
-            destinationOperationId,
-            _options.SourceEndpointId,
-            _options.DestinationEndpointId,
-            job.RunId,
-            action.ActionId,
-            action.RelativePath,
-            EndpointSide.Left,
-            EndpointSide.Right,
-            sourceStatus.StagedPayloadPath ?? stagedPayloadPath,
-            finalDestinationPath,
-            sourceStatus.FinalSizeBytes ?? action.ExpectedSizeBytes.Value,
-            sourceChecksum,
-            checksumAlgorithm,
-            finalizationMode,
-            action.ExpectedDestinationSizeBytes,
-            action.ExpectedDestinationLastModifiedUtc,
-            action.ExpectedLastModifiedUtc.Value);
-
-        await _endpointClient.SubmitDestinationVerifyFinalizeAsync(destinationRequest, cancellationToken);
-        EndpointExecutionStatusSnapshot? destinationStatus;
-        try
-        {
-            destinationStatus = await AwaitTerminalStatusAsync(
-                destinationOperationId,
-                status => EmitDestinationProgressAsync(job, action, status, cancellationToken),
-                cancellationToken);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            await EmitCancellationRequestedAsync(
-                job,
-                action,
-                ActionState.DestinationVerifying,
-                destinationOperationId);
-            throw;
-        }
-
-        if (destinationStatus is null)
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.DestinationVerifying,
-                ActionState.Failed,
-                "Destination endpoint did not return a valid execution status.",
-                null,
-                recordState,
-                cancellationToken);
-            return;
-        }
-
-        if (destinationStatus.Status == EndpointExecutionStatus.Cancelled)
-            throw new OperationCanceledException(destinationStatus.Failure?.Message ?? "Destination endpoint execution cancelled.");
-
-        if (destinationStatus.Status == EndpointExecutionStatus.DestinationVerificationFailed)
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.DestinationVerifying,
-                ActionState.DestinationVerificationFailed,
-                $"Destination endpoint verification failed: {destinationStatus.Failure?.Message ?? "checksum mismatch"}.",
-                FailureDetails(destinationStatus),
-                recordState,
-                cancellationToken);
-            return;
-        }
-
-        if (destinationStatus.Status != EndpointExecutionStatus.Succeeded)
-        {
-            await EmitAndTrackAsync(
-                job,
-                action,
-                ActionState.DestinationVerifying,
-                ActionState.Failed,
-                $"Destination endpoint failed: {destinationStatus.Failure?.Message ?? destinationStatus.Status.ToString()}.",
-                FailureDetails(destinationStatus),
-                recordState,
-                cancellationToken);
-            return;
-        }
-
-        await EmitAndTrackAsync(
-            job,
-            action,
-            ActionState.DestinationVerifying,
-            ActionState.Finalizing,
-            "Destination endpoint verified payload and finalized locally.",
-            FailureDetails(destinationStatus),
-            recordState,
-            cancellationToken);
-
-        await EmitAndTrackAsync(
-            job,
-            action,
-            ActionState.Finalizing,
-            ActionState.Finalized,
-            "Endpoint-coordinated copy finalized.",
-            new Dictionary<string, string>
-            {
-                ["actualHash"] = destinationStatus.ActualChecksum ?? "",
-                ["expectedHash"] = destinationStatus.ExpectedChecksum ?? sourceChecksum,
-                ["destinationOperationId"] = destinationOperationId.Value
-            },
-            recordState,
-            cancellationToken);
-    }
-
     private async Task<EndpointExecutionStatusSnapshot?> AwaitTerminalStatusAsync(
         EndpointOperationId operationId,
-        Func<EndpointExecutionStatusSnapshot, Task>? observeProgressAsync,
+        Func<EndpointExecutionStatusSnapshot, Task> observeProgressAsync,
         CancellationToken cancellationToken,
-        string? runId = null)
+        string runId)
     {
         var started = TimeProvider.System.GetTimestamp();
         var lastObservedBytes = 0L;
@@ -756,18 +454,15 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         while (TimeProvider.System.GetElapsedTime(started) < _options.PerActionTimeout)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (runId is not null)
-                RequireRunnable(runId);
+            RequireRunnable(runId);
             var status = await _endpointClient.GetExecutionStatusAsync(operationId, cancellationToken);
             if (status is not null && EndpointExecutionStatusRules.IsTerminal(status.Status))
             {
-                if (observeProgressAsync is not null)
-                    await observeProgressAsync(status);
-
+                await observeProgressAsync(status);
                 return status;
             }
 
-            if (status is not null && observeProgressAsync is not null)
+            if (status is not null)
             {
                 var actionChanged = !string.IsNullOrWhiteSpace(status.CurrentActionId) &&
                                     !string.Equals(status.CurrentActionId, lastObservedActionId, StringComparison.Ordinal);
@@ -785,7 +480,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 }
             }
 
-            if (runId is not null && _options.DeferBatchObservation)
+            if (_options.DeferBatchObservation)
                 break;
             await Task.Delay(_options.PollInterval, cancellationToken);
         }
@@ -964,42 +659,6 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             string.Equals(action.RelativePath.Value, currentPath.Value, StringComparison.OrdinalIgnoreCase));
     }
 
-    private Task EmitSourceProgressAsync(
-        JobHandle job,
-        SyncAction action,
-        EndpointExecutionStatusSnapshot status,
-        CancellationToken cancellationToken) =>
-        EmitAsync(
-            job,
-            action,
-            ActionState.CopyingToStaging,
-            ActionState.CopyingToStaging,
-            "Source endpoint hashed payload while staging.",
-            ProgressDetails(
-                status,
-                bytesKey: "bytesCopied",
-                totalKey: "totalBytes",
-                operationKey: "sourceOperationId"),
-            cancellationToken);
-
-    private Task EmitDestinationProgressAsync(
-        JobHandle job,
-        SyncAction action,
-        EndpointExecutionStatusSnapshot status,
-        CancellationToken cancellationToken) =>
-        EmitAsync(
-            job,
-            action,
-            ActionState.DestinationVerifying,
-            ActionState.DestinationVerifying,
-            "Destination endpoint hashed staged payload for verification.",
-            ProgressDetails(
-                status,
-                bytesKey: "verifyBytes",
-                totalKey: "verifyTotalBytes",
-                operationKey: "destinationOperationId"),
-            cancellationToken);
-
     private static Dictionary<string, string> ProgressDetails(
         EndpointExecutionStatusSnapshot status,
         string bytesKey,
@@ -1032,24 +691,6 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             ["stagingHash"] = proofChecksum,
             ["bytes"] = finalSize.ToString(System.Globalization.CultureInfo.InvariantCulture)
         };
-
-    private Task EmitCancellationRequestedAsync(
-        JobHandle job,
-        SyncAction action,
-        ActionState currentState,
-        EndpointOperationId operationId) =>
-        EmitAsync(
-            job,
-            action,
-            currentState,
-            currentState,
-            "Cancellation requested; endpoint cancellation requested.",
-            new Dictionary<string, string>
-            {
-                ["endpointOperationId"] = operationId.Value,
-                ["cancellation"] = "requested"
-            },
-            CancellationToken.None);
 
     private async Task EmitAndTrackAsync(
         JobHandle job,
@@ -1084,9 +725,6 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             Details = details
         }, cancellationToken);
     }
-
-    private static EndpointOperationId OperationId(string runId, string actionId, string suffix) =>
-        EndpointOperationId.Parse($"{runId}-{actionId}-{suffix}");
 
     private static string CombineUnderRoot(string root, RelativeFilePath relative)
     {

@@ -96,7 +96,7 @@ public sealed class ProfileEditorViewModelTests
     }
 
     [Fact]
-    public async Task Load_EditSave_TracksDirtyState()
+    public async Task Load_EditSave_TracksDirtyStateAndUsesEachCommittedRevision()
     {
         var client = new FakeOrchestratorControlClient();
         client.ProfilesByName["photos"] = new ProfileDto(
@@ -109,7 +109,8 @@ public sealed class ProfileEditorViewModelTests
                 null, null,
                 "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
                 "ReportOnly", "LeaveUnresolved")],
-            []);
+            [],
+            Revision: "loaded-revision");
         var vm = new ProfileEditorViewModel(client);
 
         await vm.LoadAsync("photos");
@@ -125,6 +126,13 @@ public sealed class ProfileEditorViewModelTests
 
         Assert.False(vm.IsDirty);
         Assert.False(vm.CanSaveChanges);
+        Assert.Equal("loaded-revision", Assert.Single(client.SaveProfileCalls).ExpectedRevision);
+        var savedRevision = client.ProfilesByName["photos"].Revision;
+
+        vm.FolderPairs.Single().RightPath = @"H:\ChangedAgain";
+        await vm.SaveAsync();
+
+        Assert.Equal(savedRevision, client.SaveProfileCalls[1].ExpectedRevision);
     }
 
     [Fact]

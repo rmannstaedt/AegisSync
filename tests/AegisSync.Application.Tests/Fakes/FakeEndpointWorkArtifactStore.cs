@@ -40,7 +40,7 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             : Task.FromException<EndpointWorkProgress>(new FileNotFoundException("Progress has not been published.", path));
 
     public Task AppendActivityAsync(
-        EndpointWorkActivity activity,
+        IReadOnlyList<EndpointWorkActivity> activities,
         string path,
         CancellationToken cancellationToken = default)
     {
@@ -50,18 +50,9 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             Activity[path] = rows;
         }
 
-        rows.Add(activity);
+        rows.AddRange(activities);
         return Task.CompletedTask;
     }
-
-    public Task<IReadOnlyList<EndpointWorkActivity>> ReadActivityAsync(
-        string path,
-        long afterSequenceNumber,
-        CancellationToken cancellationToken = default) =>
-        Task.FromResult<IReadOnlyList<EndpointWorkActivity>>(
-            Activity.TryGetValue(path, out var rows)
-                ? rows.Where(row => row.SequenceNumber > afterSequenceNumber).ToArray()
-                : []);
 
     public Task WriteResultAsync(
         EndpointWorkResult result,

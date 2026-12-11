@@ -23,13 +23,8 @@ public interface IEndpointWorkArtifactStore
         CancellationToken cancellationToken = default);
 
     Task AppendActivityAsync(
-        EndpointWorkActivity activity,
+        IReadOnlyList<EndpointWorkActivity> activities,
         string path,
-        CancellationToken cancellationToken = default);
-
-    Task<IReadOnlyList<EndpointWorkActivity>> ReadActivityAsync(
-        string path,
-        long afterSequenceNumber,
         CancellationToken cancellationToken = default);
 
     Task WriteResultAsync(

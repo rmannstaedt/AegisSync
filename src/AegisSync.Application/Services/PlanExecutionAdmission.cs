@@ -95,6 +95,58 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard)
         return null;
     }
 
+    public static PlanAdmissionRejection? CheckGroupPaths(IReadOnlyList<SyncPlan> plans)
+    {
+        var sourceRoots = plans.Select(plan => PathAllowlist.Normalize(plan.LeftRoot)).ToArray();
+        var destinationRoots = plans.Select(plan => PathAllowlist.Normalize(plan.RightRoot)).ToArray();
+        var writes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        for (var index = 0; index < plans.Count; index++)
+        {
+            var destinationRoot = destinationRoots[index];
+            var otherPairs = Enumerable.Range(0, plans.Count).Where(pair => pair != index).ToArray();
+            var overlappingSources = otherPairs.Where(pair => Overlaps(sourceRoots[pair], destinationRoot)).ToArray();
+            var sharedDestination = otherPairs.Any(pair => Overlaps(destinationRoots[pair], destinationRoot));
+            if (overlappingSources.Length == 0 && !sharedDestination)
+                continue;
+
+            foreach (var action in plans[index].Actions.Where(IsApprovedCopy))
+            {
+                var target = PathAllowlist.Normalize(Path.Combine(plans[index].RightRoot, action.RelativePath.Value));
+                foreach (var source in overlappingSources)
+                {
+                    if (Overlaps(sourceRoots[source], target))
+                        return new("group-path-conflict",
+                            $"Folder pair {index + 1} would write '{target}', which overlaps folder pair {source + 1}'s source.");
+                }
+
+                if (sharedDestination && !writes.TryAdd(target, index) && writes[target] != index)
+                    return ConflictingWrites(target, index, writes[target]);
+            }
+        }
+
+        // A file target can also collide with a directory needed by a different pair's target.
+        foreach (var (target, pair) in writes)
+        {
+            for (var parent = Path.GetDirectoryName(target); parent is not null; parent = Path.GetDirectoryName(parent))
+            {
+                if (writes.TryGetValue(parent, out var owner) && owner != pair)
+                    return ConflictingWrites(parent, pair, owner);
+            }
+        }
+
+        return null;
+
+        static bool Overlaps(string left, string right) =>
+            PathAllowlist.Contains(left, right) || PathAllowlist.Contains(right, left);
+
+        static PlanAdmissionRejection ConflictingWrites(string path, int pair, int other) =>
+            new("group-path-conflict", $"Folder pairs {pair + 1} and {other + 1} have conflicting writes at '{path}'.");
+    }
+
+    private static bool IsApprovedCopy(SyncAction action) =>
+        action.Approval != PlanActionApproval.Ignore && action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
+
     private PlanAdmissionRejection? CheckSafety(SyncPlan plan, string? approvedSafetyAssessment)
     {
         var assessment = safetyGuard.Assess(plan);

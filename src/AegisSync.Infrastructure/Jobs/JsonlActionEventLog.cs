@@ -88,47 +88,12 @@ public sealed class JsonlActionEventLog : IActionEventLog
 
         await using var stream = new FileStream(_path, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete, 4096, useAsync: true);
-        if (position < 0 || position > stream.Length ||
-            (position > 0 && !IsLineBoundary(stream, position)))
-            return new([], 0, HasMore: false, ResetRequired: true);
-        stream.Position = position;
-
-        // A byte position points at a record boundary and remains stable while records append.
-        var buffer = new byte[8192];
-        using var line = new MemoryStream();
-        var events = new List<ActionEvent>();
-        var consumed = position;
-        int read;
-        while ((read = await stream.ReadAsync(buffer, cancellationToken)) > 0)
+        var page = await JsonlPageReader.ReadAsync(stream, position, limit, (line, number) =>
         {
-            var start = 0;
-            while (start < read)
-            {
-                var newline = Array.IndexOf(buffer, (byte)'\n', start, read - start);
-                var end = newline < 0 ? read : newline;
-                line.Write(buffer, start, end - start);
-                if (newline < 0)
-                    break;
-
-                consumed += line.Length + 1;
-                if (line.Length > 0 && line.GetBuffer()[0] != (byte)'\r')
-                {
-                    using var document = JsonDocument.Parse(line.GetBuffer().AsMemory(0, checked((int)line.Length)));
-                    events.Add(ReadEvent(document.RootElement, events.Count + 1));
-                    if (events.Count == limit)
-                        return new(events, consumed, HasMore: consumed < stream.Length);
-                }
-                line.SetLength(0);
-                start = newline + 1;
-            }
-        }
-        return new(events, consumed, HasMore: false);
-    }
-
-    private static bool IsLineBoundary(FileStream stream, long position)
-    {
-        stream.Position = position - 1;
-        return stream.ReadByte() == '\n';
+            using var document = JsonDocument.Parse(line);
+            return ReadEvent(document.RootElement, number);
+        }, cancellationToken);
+        return new(page.Rows, page.NextPosition, page.HasMore, page.ResetRequired);
     }
 
     public async IAsyncEnumerable<ActionEvent> ReadAllAsync(

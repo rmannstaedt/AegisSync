@@ -150,7 +150,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         IProgress<EndpointPreparationProgress>? progress,
         CancellationToken cancellationToken)
     {
-        var rootProgress = new ActionProgress<EndpointPreparationProgress>(value =>
+        var rootProgress = progress is null ? null : new ActionProgress<EndpointPreparationProgress>(value =>
         {
             progressAggregator.Update(value);
             progress?.Report(progressAggregator.Build());
@@ -226,8 +226,9 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
             EndpointJobLayout.Incoming(endpointJobsRoot),
             EndpointJobLayout.EndpointWorkRequestFileName(operationId.Value));
         var pickupDeadline = DateTimeOffset.UtcNow + _pickupTimeout;
+        var wasPickedUp = false;
         long lastProgressSequence = -1;
-        long lastActivitySequence = 0;
+        long activityPosition = 0;
         var lastProgress = new EndpointPreparationProgress(
             operationId,
             request.EndpointId,
@@ -243,115 +244,135 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var activity = await ReadNewActivityAsync(activityPath, lastActivitySequence, cancellationToken);
-            if (activity.Count > 0)
+            try
             {
-                lastActivitySequence = activity.Max(row => row.SequenceNumber);
-                progress?.Report(lastProgress with
+                var terminal = await ReadTerminalAsync();
+                await PublishActivityPageAsync();
+                if (terminal is not null)
+                    return terminal;
+
+                var current = await EndpointArtifactReader.ReadIfPresentAsync(
+                    progressPath, _artifactStore.ReadProgressAsync, cancellationToken);
+                if (current is not null)
                 {
-                    Activities = activity,
-                    UpdatedAt = activity.Max(row => row.Timestamp)
-                });
-            }
+                    if (!MatchesRequest(request, current, out var message))
+                        return InvalidResult(request, message);
 
-            if (File.Exists(completedPath))
-            {
-                var result = await _artifactStore.ReadResultAsync(completedPath, cancellationToken);
-                return MatchesRequest(request, result, out var message)
-                    ? result
-                    : InvalidResult(request, message);
-            }
-            if (File.Exists(failedPath))
-            {
-                var result = await _artifactStore.ReadResultAsync(failedPath, cancellationToken);
-                return MatchesRequest(request, result, out var message)
-                    ? result
-                    : InvalidResult(request, message);
-            }
-
-            if (File.Exists(progressPath))
-            {
-                var current = await _artifactStore.ReadProgressAsync(progressPath, cancellationToken);
-                if (!MatchesRequest(request, current, out var message))
-                    return InvalidResult(request, message);
-
-                if (current.SequenceNumber != lastProgressSequence)
+                    wasPickedUp = true;
+                    if (current.SequenceNumber != lastProgressSequence)
+                    {
+                        lastProgressSequence = current.SequenceNumber;
+                        lastProgress = new EndpointPreparationProgress(
+                            operationId,
+                            request.EndpointId,
+                            request.Side!.Value,
+                            current.Status,
+                            current.FilesDiscovered,
+                            current.FilesProcessed,
+                            current.BytesProcessed,
+                            startedAt,
+                            current.UpdatedAt,
+                            BytesDiscovered: current.TotalBytesExpected,
+                            CurrentPath: current.CurrentPath);
+                        progress?.Report(lastProgress);
+                    }
+                }
+                else if (File.Exists(workingPath))
                 {
-                    lastProgressSequence = current.SequenceNumber;
-                    lastProgress = new EndpointPreparationProgress(
-                        operationId,
-                        request.EndpointId,
-                        request.Side!.Value,
-                        current.Status,
-                        current.FilesDiscovered,
-                        current.FilesProcessed,
-                        current.BytesProcessed,
-                        startedAt,
-                        current.UpdatedAt,
-                        BytesDiscovered: current.TotalBytesExpected,
-                        CurrentPath: current.CurrentPath);
-                    progress?.Report(lastProgress);
+                    if (!wasPickedUp)
+                    {
+                        lastProgress = lastProgress with { Status = EndpointOperationStatus.Running, UpdatedAt = _clock.UtcNow };
+                        progress?.Report(lastProgress);
+                    }
+                    wasPickedUp = true;
+                }
+                else if (!File.Exists(incomingPath))
+                {
+                    // The marker can move between probes, and a disconnected share can hide every path.
+                    if (await ReadTerminalAsync() is { } published)
+                    {
+                        await PublishActivityPageAsync();
+                        return published;
+                    }
+                }
+                else if (!wasPickedUp && DateTimeOffset.UtcNow >= pickupDeadline)
+                {
+                    return new EndpointWorkResult
+                    {
+                        OperationId = operationId,
+                        EndpointId = request.EndpointId,
+                        Status = EndpointOperationStatus.Failed,
+                        CompletedAt = _clock.UtcNow,
+                        FailureKind = EndpointFailureKind.EndpointUnavailable,
+                        Message = $"Endpoint '{request.EndpointId.Value}' did not pick up preparation work within {_pickupTimeout}."
+                    };
                 }
             }
-            else if (File.Exists(workingPath))
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                lastProgress = new EndpointPreparationProgress(
-                    operationId,
-                    request.EndpointId,
-                    request.Side!.Value,
-                    EndpointOperationStatus.Running,
-                    0,
-                    0,
-                    0,
-                    startedAt,
-                    _clock.UtcNow);
-                progress?.Report(lastProgress);
-            }
-            else if (!File.Exists(incomingPath))
-            {
-                return new EndpointWorkResult
-                {
-                    OperationId = operationId,
-                    EndpointId = request.EndpointId,
-                    Status = EndpointOperationStatus.Failed,
-                    CompletedAt = _clock.UtcNow,
-                    FailureKind = EndpointFailureKind.InvalidOrUntrustedResponse,
-                    Message = "Endpoint work request disappeared without a terminal result."
-                };
-            }
-            else if (DateTimeOffset.UtcNow >= pickupDeadline)
-            {
-                return new EndpointWorkResult
-                {
-                    OperationId = operationId,
-                    EndpointId = request.EndpointId,
-                    Status = EndpointOperationStatus.Failed,
-                    CompletedAt = _clock.UtcNow,
-                    FailureKind = EndpointFailureKind.EndpointUnavailable,
-                    Message = $"Endpoint '{request.EndpointId.Value}' did not pick up preparation work within {_pickupTimeout}."
-                };
+                // Access failures leave the outcome unknown. The endpoint can still finish.
+                cancellationToken.ThrowIfCancellationRequested();
             }
 
             await Task.Delay(_pollInterval, cancellationToken);
         }
+
+        async Task PublishActivityPageAsync()
+        {
+            if (progress is null)
+                return;
+
+            var (activity, nextPosition) = await ReadNewActivityAsync(
+                activityPath, activityPosition, request, cancellationToken);
+            activityPosition = nextPosition;
+            if (activity.Count > 0)
+            {
+                try
+                {
+                    progress.Report(lastProgress with
+                    {
+                        Activities = activity,
+                        UpdatedAt = activity.Max(row => row.Timestamp)
+                    });
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // A failed activity snapshot must not delay an already available result.
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+        }
+
+        async Task<EndpointWorkResult?> ReadTerminalAsync()
+        {
+            var result = await EndpointArtifactReader.ReadIfPresentAsync(
+                completedPath, _artifactStore.ReadResultAsync, cancellationToken)
+                ?? await EndpointArtifactReader.ReadIfPresentAsync(
+                    failedPath, _artifactStore.ReadResultAsync, cancellationToken);
+            return result is null || MatchesRequest(request, result, out var message)
+                ? result
+                : InvalidResult(request, message);
+        }
     }
 
-    private async Task<IReadOnlyList<EndpointWorkActivity>> ReadNewActivityAsync(
+    private async Task<(IReadOnlyList<EndpointWorkActivity> Rows, long NextPosition)> ReadNewActivityAsync(
         string activityPath,
-        long lastActivitySequence,
+        long position,
+        EndpointWorkRequest request,
         CancellationToken cancellationToken)
     {
         try
         {
-            return await _artifactStore.ReadActivityAsync(activityPath, lastActivitySequence, cancellationToken);
+            var page = await _artifactStore.ReadActivityPageAsync(activityPath, position, 128, cancellationToken);
+            var matching = page.Rows.Where(row =>
+                string.Equals(row.OperationId.Value, request.OperationId.Value, StringComparison.Ordinal) &&
+                string.Equals(row.EndpointId.Value, request.EndpointId.Value, StringComparison.OrdinalIgnoreCase)).ToArray();
+            return (matching, page.NextPosition);
         }
-        catch (FileNotFoundException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return [];
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return [];
+            cancellationToken.ThrowIfCancellationRequested();
+            return ([], position);
         }
     }
 

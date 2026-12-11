@@ -155,6 +155,40 @@ public sealed class OrchestratorHttpContractTests
         Assert.True(File.Exists(claim.Request.PlanPath));
     }
 
+    [Theory]
+    [InlineData(@"C:\Shared\Tree", @"c:\shared\TREE\Originals", @"C:\OtherTarget", "Originals/file.bin", "other.bin")]
+    [InlineData(@"C:\Shared\Tree", @"C:\OtherSource", @"c:\shared\tree", "same.bin", "SAME.BIN")]
+    [InlineData(@"C:\Shared\Tree", @"C:\OtherSource", @"C:\Shared\Tree\Folder", "Folder", "nested.bin")]
+    public async Task SubmitGroup_RejectsCrossPairConflictBeforeStaging(
+        string firstDestination, string secondSource, string secondDestination, string firstPath, string secondPath)
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var plans = new[]
+        {
+            CopyPlan("pair-a", firstPath, 10) with { LeftRoot = @"C:\FirstSource", RightRoot = firstDestination },
+            CopyPlan("pair-b", secondPath, 10) with { LeftRoot = secondSource, RightRoot = secondDestination }
+        };
+        var children = new List<SubmitGroupPlanDto>();
+        var writer = new JsonSyncPlanWriter();
+        foreach (var plan in plans)
+        {
+            var path = Path.Combine(host.ScratchFolder, $"{plan.RunIdCandidate}.plan.json");
+            await writer.WriteAsync(plan, path);
+            children.Add(new(path, plan.RunIdCandidate, plan.RunIdCandidate, PlanRevision: PlanRevision.Compute(plan)));
+        }
+
+        var request = new SubmitGroupDto(children, Guid.NewGuid());
+        var failure = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitGroupAsync(request));
+
+        Assert.Contains("group-path-conflict", failure.Message);
+        Assert.Empty(await client.ListJobGroupsAsync());
+        Assert.False(Directory.Exists(Path.Combine(host.JobsRoot, "_groups", $"group-{request.RequestId:N}")));
+        var queue = new FileSubmitQueue(host.SubmitFolder, new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()));
+        Assert.Empty(queue.ListPendingSubmitFiles());
+        Assert.Empty(await queue.ListAcceptedRunIdsAsync());
+    }
+
     private static async Task<SubmitGroupDto> CreateGroupRequestAsync(OrchestratorHttpHostFixture host)
     {
         var writer = new JsonSyncPlanWriter();
@@ -763,6 +797,12 @@ public sealed class OrchestratorHttpContractTests
         Assert.True(cancel.CancelRequested);
         Assert.True(host.PauseController.IsCancelRequested(claimedRunId));
         Assert.True(host.PauseController.IsCancelRequested(unclaimedRunId));
+
+        var supersededPause = await client.PauseGroupAsync(submit.GroupId);
+        Assert.Equal("group-cancel-requested", supersededPause.Outcome);
+        Assert.True(supersededPause.CancelRequested);
+        Assert.False(supersededPause.Paused);
+        Assert.All(supersededPause.EffectiveControls!, effect => Assert.Equal(JobControlMode.Cancel, effect.Mode));
     }
 
     [Fact]

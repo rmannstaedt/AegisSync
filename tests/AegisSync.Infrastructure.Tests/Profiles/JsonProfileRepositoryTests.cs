@@ -32,6 +32,24 @@ public sealed class JsonProfileRepositoryTests : IDisposable
         Assert.Contains("'1'", ex.Message);
     }
 
+    [Fact]
+    public async Task WriteAsync_CancelledReplacementKeepsTheOriginalAndCleansUpTemporaryFile()
+    {
+        var path = Path.Combine(_dir.Root, "saved.profile.json");
+        var original = ProfileJson(compareMode: "Fast");
+        await File.WriteAllTextAsync(path, original);
+        var repository = new JsonProfileRepository();
+        var profile = await repository.ReadAsync(path);
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => repository.WriteAsync(profile, path, cancellation.Token));
+
+        Assert.Equal(original, await File.ReadAllTextAsync(path));
+        Assert.Empty(Directory.GetFiles(_dir.Root, "*.tmp"));
+    }
+
     private static string ProfileJson(string compareMode) =>
         """
         {
