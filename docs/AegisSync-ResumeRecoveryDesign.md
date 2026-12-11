@@ -75,6 +75,16 @@ On startup, the orchestrator:
 6. Keeps jobs running when endpoint buckets are still active.
 7. Records failures when endpoint evidence proves real retry-exhausted or unrecoverable failure.
 
+The initial observation window gives the submit queue a chance to advance while a large batch
+continues. When it elapses, the Orchestrator keeps the run open and checks the deferred job for
+the source and destination batch results. Startup recovery restores tracking from non-terminal
+job records. An unavailable endpoint share can delay observation until the artifacts are readable.
+
+When endpoint work is terminal, the Orchestrator applies the durable results, writes current
+action state and the final Markdown and JSON reports, and then records terminal job status.
+This completion path runs with the UI closed. Review shows `Run succeeded.` when its next status
+refresh observes a successful terminal run.
+
 The orchestrator must not mark an action successful without durable endpoint proof. Destination
 finalization success requires endpoint evidence that checksum verification and finalization
 completed; source proof alone is not success.

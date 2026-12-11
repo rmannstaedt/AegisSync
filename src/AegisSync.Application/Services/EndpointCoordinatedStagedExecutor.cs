@@ -114,8 +114,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             }
         }
 
-        var sourceOperationId = OperationId(job.RunId, "copy-batch", "source");
-        var destinationOperationId = OperationId(job.RunId, "copy-batch", "destination");
+        var sourceOperationId = EndpointCopyBatchOperations.SourceFor(job.RunId);
+        var destinationOperationId = EndpointCopyBatchOperations.DestinationFor(job.RunId);
         var batchItems = actions.Select(action =>
         {
             var finalDestinationPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);

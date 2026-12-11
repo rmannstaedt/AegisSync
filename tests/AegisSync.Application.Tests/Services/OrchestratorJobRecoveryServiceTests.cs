@@ -201,7 +201,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
     }
 
     [Fact]
-    public async Task RecoverAsync_PreconditionedExecutorStillRunning_KeepsJobRunningAndDoesNotFailRows()
+    public async Task RecoverAsync_DeferredJobCompletesAfterBothBatchesReportTerminalResults()
     {
         var store = new InMemoryJobStore();
         var proof = new JobExecutionDispatchProof
@@ -222,7 +222,8 @@ public sealed class OrchestratorJobRecoveryServiceTests
         {
             ThrowStillRunning = true
         };
-        var svc = BuildRecovery(store, executor);
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var svc = BuildRecovery(store, new ResumableStagedExecutor(executor, new FakeClock(Now)), artifacts);
 
         var report = await svc.RecoverAsync(Jobs);
 
@@ -237,16 +238,48 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.Contains("report.md", store.ReportsFor(job.RunId).Keys);
         Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
         Assert.DoesNotContain(((FakeActionEventLog)job.EventLog).Events, e => e.ToState == ActionState.Failed);
+
+        PublishBatchResult("source", "firebird", SourceEndpointJobs);
+        var waiting = await svc.CompleteDeferredJobsAsync([job.RunId], [SourceEndpointJobs, Jobs]);
+        Assert.Empty(waiting.Jobs);
+        Assert.Equal([JobStatus.Running], store.StatusTransitionsFor(job.RunId));
+
+        PublishBatchResult("destination", "aegis", Jobs);
+        executor.ThrowStillRunning = false;
+        store.FailNextJsonReportWrite = true;
+        var interruptedReport = await svc.CompleteDeferredJobsAsync([job.RunId], [SourceEndpointJobs, Jobs]);
+        Assert.Equal(RecoveryOutcome.Running, Assert.Single(interruptedReport.Jobs).Outcome);
+        Assert.Equal([JobStatus.Running], store.StatusTransitionsFor(job.RunId));
+
+        var completed = await svc.CompleteDeferredJobsAsync([job.RunId], [SourceEndpointJobs, Jobs]);
+
+        Assert.Equal(RecoveryOutcome.Completed, Assert.Single(completed.Jobs).Outcome);
+        Assert.Equal([JobStatus.Running, JobStatus.Completed], store.StatusTransitionsFor(job.RunId));
+        Assert.Equal(ActionState.Finalized, Assert.Single(((FakeActionEventLog)job.EventLog).Events).ToState);
+
+        void PublishBatchResult(string suffix, string endpointId, string root)
+        {
+            var operationId = EndpointOperationId.Parse($"{job.RunId}-copy-batch-{suffix}");
+            artifacts.Results[EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)] =
+                new EndpointWorkResult
+                {
+                    OperationId = operationId,
+                    EndpointId = EndpointIdentity.Parse(endpointId),
+                    Status = EndpointOperationStatus.Succeeded,
+                    CompletedAt = Now
+                };
+        }
     }
 
     private static OrchestratorJobRecoveryService BuildRecovery(
         InMemoryJobStore store,
-        IStagedPlanExecutor executor) =>
+        IStagedPlanExecutor executor,
+        FakeEndpointWorkArtifactStore? artifacts = null) =>
         new(
             store,
             executor,
             new OrchestratorJobReconciliationService(
-                new FakeEndpointWorkArtifactStore(),
+                artifacts ?? new FakeEndpointWorkArtifactStore(),
                 new FakeClock(Now)),
             new FakeClock(Now),
             new ReportBuilder(new FakeClock(Now)),
@@ -336,7 +369,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
             }
         }
 
-        public bool ThrowStillRunning { get; init; }
+        public bool ThrowStillRunning { get; set; }
     }
 
     private sealed class RecoveryFakeMarkdownReportWriter : IMarkdownReportWriter
@@ -355,6 +388,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
         private readonly Dictionary<string, JobHandle> _jobs = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, List<JobStatus>> _transitions = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Dictionary<string, string>> _reports = new(StringComparer.OrdinalIgnoreCase);
+        public bool FailNextJsonReportWrite { get; set; }
 
         public Task<JobHandle> SeedJobAsync(
             string runId,
@@ -462,6 +496,12 @@ public sealed class OrchestratorJobRecoveryServiceTests
 
         public Task WriteReportAsync(JobHandle job, string reportFileName, string content, CancellationToken cancellationToken = default)
         {
+            if (reportFileName == "report.json" && FailNextJsonReportWrite)
+            {
+                FailNextJsonReportWrite = false;
+                throw new IOException("Report temporarily unavailable.");
+            }
+
             if (!_reports.TryGetValue(job.RunId, out var dict))
             {
                 dict = new(StringComparer.OrdinalIgnoreCase);

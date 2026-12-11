@@ -2032,7 +2032,7 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
-    public async Task LoadReviewedRun_ForRunningGroup_AppliesLiveExecutionStatePerFolderPair()
+    public async Task LoadReviewedRun_ForRunningGroup_ShowsSuccessWhenAllPairsBecomeTerminal()
     {
         var client = new FakeOrchestratorControlClient();
         client.ReviewPlans["group-1"] = new JobReviewPlansDto(
@@ -2143,6 +2143,18 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(ActionState.Finalized, photoAction.ExecutionState);
         Assert.Equal("Done", photoAction.ExecutionStateText);
         Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 1);
+        Assert.NotEqual("Run succeeded.", vm.SubmitMessage);
+
+        var runningGroup = Assert.Single(client.JobGroups);
+        client.JobGroups[0] = runningGroup with
+        {
+            Status = JobStatus.Completed,
+            Children = runningGroup.Children.Select(child => child with { Status = JobStatus.Completed }).ToArray()
+        };
+
+        await vm.RefreshReviewedRunExecutionAsync();
+
+        Assert.Equal("Run succeeded.", vm.SubmitMessage);
     }
 
     [Fact]

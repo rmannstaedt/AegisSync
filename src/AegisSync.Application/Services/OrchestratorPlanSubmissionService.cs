@@ -190,11 +190,17 @@ public sealed class OrchestratorPlanSubmissionService
         }
         catch (EndpointWorkStillRunningException ex)
         {
-            var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Running, CancellationToken.None);
-            return OrchestratorPlanSubmissionResult.Running(
-                job,
-                report,
-                $"Endpoint work dispatched and still running: {ex.Message}");
+            var message = $"Endpoint work dispatched and still running: {ex.Message}";
+            try
+            {
+                var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Running, cancellationToken);
+                return OrchestratorPlanSubmissionResult.Running(job, report, message);
+            }
+            catch (Exception reportError) when (reportError is IOException or UnauthorizedAccessException)
+            {
+                return OrchestratorPlanSubmissionResult.Running(
+                    job, null, $"{message} Could not write interim reports: {reportError.Message}");
+            }
         }
         catch (Exception ex)
         {
@@ -278,8 +284,8 @@ public sealed class OrchestratorPlanSubmissionService
 
         return
         [
-            EndpointOperationId.Parse($"{job.RunId}-copy-batch-source").Value,
-            EndpointOperationId.Parse($"{job.RunId}-copy-batch-destination").Value
+            EndpointCopyBatchOperations.SourceFor(job.RunId).Value,
+            EndpointCopyBatchOperations.DestinationFor(job.RunId).Value
         ];
     }
 

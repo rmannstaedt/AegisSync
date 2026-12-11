@@ -191,6 +191,8 @@ Orchestrator recovery:
 - inspects dispatch proof, endpoint item state, source proof sidecars, and endpoint-work terminal
   artifacts;
 - treats still-running endpoint buckets as running rather than failed;
+- continues checking deferred source and destination batches while the service runs;
+- writes the final reports before recording terminal status for the control surface;
 - never invents success without durable endpoint item/result proof;
 - records failed submissions when submit claims cannot safely become jobs.
 

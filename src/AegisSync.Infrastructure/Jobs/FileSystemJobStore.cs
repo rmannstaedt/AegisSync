@@ -180,14 +180,17 @@ public sealed class FileSystemJobStore : IJobStore
             cancellationToken);
     }
 
-    public async Task WriteReportAsync(
+    public Task WriteReportAsync(
         JobHandle job,
         string reportFileName,
         string content,
         CancellationToken cancellationToken = default)
     {
         var path = Path.Combine(job.JobFolder, "reports", reportFileName);
-        await File.WriteAllTextAsync(path, content, Encoding.UTF8, cancellationToken);
+        return WriteAtomicallyAsync(
+            path,
+            tempPath => File.WriteAllTextAsync(tempPath, content, Encoding.UTF8, cancellationToken),
+            cancellationToken);
     }
 
     private IReadOnlyList<JobSummary> EnumerateSummaries(Func<JobSummary, bool>? filter)
@@ -268,7 +271,19 @@ public sealed class FileSystemJobStore : IJobStore
         await WriteJsonAtomicallyAsync(Path.Combine(jobFolder, "job.json"), dto, ct);
     }
 
-    private static async Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct)
+    private static Task WriteJsonAtomicallyAsync(string path, object dto, CancellationToken ct) =>
+        WriteAtomicallyAsync(path, async tempPath =>
+        {
+            await using var stream = new FileStream(
+                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, bufferSize: 4096, useAsync: true);
+            await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
+            await stream.FlushAsync(ct);
+        }, ct);
+
+    private static async Task WriteAtomicallyAsync(
+        string path,
+        Func<string, Task> writeTempFileAsync,
+        CancellationToken ct)
     {
         var directory = Path.GetDirectoryName(path)
             ?? throw new InvalidOperationException($"Path has no directory: {path}");
@@ -276,13 +291,8 @@ public sealed class FileSystemJobStore : IJobStore
         var tempPath = Path.Combine(directory, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
         try
         {
-            await using (var stream = new FileStream(
-                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None,
-                bufferSize: 4096, useAsync: true))
-            {
-                await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
-                await stream.FlushAsync(ct);
-            }
+            await writeTempFileAsync(tempPath);
+            ct.ThrowIfCancellationRequested();
 
             if (File.Exists(path))
                 File.Replace(tempPath, path, destinationBackupFileName: null);

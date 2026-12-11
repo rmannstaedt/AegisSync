@@ -42,7 +42,7 @@ Implemented for the current product surface:
   `.ai/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
 - Active implementation plan:
   `.ai/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md`
-  is in Stage 8 documentation/review closeout for endpoint-autonomous execution and recovery.
+  remains active for physical recovery acceptance, including long-running two-pair jobs.
 - Endpoint preparation now runs as a folder-pair/root-granular pipeline:
   - endpoints schedule scan/hash work through endpoint-owned volume lanes;
   - metadata enumeration uses a distinct priority lane and does not wait behind content hashing for
@@ -66,6 +66,9 @@ Implemented for the current product surface:
 - Completed rows remain completed across restart. Process-down recovery does not count as a row
   failure attempt. Real row processing failures retry twice, for three total attempts, before the
   row is marked failed.
+- The Orchestrator follows deferred batches after the initial observation window and after
+  startup recovery. It publishes the final Markdown and JSON reports before terminal status,
+  including when Review is closed.
 - Copied payload proof hashing now distinguishes preparation compare evidence from execution proof:
   source-side proof is produced exactly once for a copied payload, reusing an approved preparation
   checksum when available and hashing while staging otherwise. Destination staged-payload

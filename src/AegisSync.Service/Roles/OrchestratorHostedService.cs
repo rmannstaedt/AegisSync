@@ -24,12 +24,13 @@ public sealed class OrchestratorServiceOptions
     public string OrchestratorId { get; init; } = "orchestrator";
     public string EndpointId { get; init; } = "endpoint";
     public string KeyId { get; init; } = "default";
+    public TimeSpan DeferredCompletionPollInterval { get; init; } = TimeSpan.FromSeconds(10);
 }
 
 /// <summary>
 /// Orchestrator hosted service. On startup it runs job-level recovery, then watches the submit
 /// folder for *.submit.json files, loads each plan, executes it, writes reports, and removes the
-/// processed submit file.
+/// processed submit file. Deferred endpoint jobs are revisited when their results are available.
 /// </summary>
 public sealed class OrchestratorHostedService : BackgroundService
 {
@@ -37,19 +38,24 @@ public sealed class OrchestratorHostedService : BackgroundService
     private readonly FileSubmitQueue _submitQueue;
     private readonly OrchestratorPlanSubmissionService _submissionService;
     private readonly IOrchestratorStartupRecovery _startupRecovery;
+    private readonly OrchestratorJobRecoveryService _jobRecovery;
     private readonly IHostApplicationLifetime _applicationLifetime;
+    private readonly HashSet<string> _deferredRunIds = new(StringComparer.Ordinal);
+    private long _lastDeferredCompletionCheck;
 
     public OrchestratorHostedService(
         OrchestratorServiceOptions options,
         FileSubmitQueue submitQueue,
         OrchestratorPlanSubmissionService submissionService,
         IOrchestratorStartupRecovery startupRecovery,
+        OrchestratorJobRecoveryService jobRecovery,
         IHostApplicationLifetime applicationLifetime)
     {
         _options = options;
         _submitQueue = submitQueue;
         _submissionService = submissionService;
         _startupRecovery = startupRecovery;
+        _jobRecovery = jobRecovery;
         _applicationLifetime = applicationLifetime;
     }
 
@@ -63,7 +69,10 @@ public sealed class OrchestratorHostedService : BackgroundService
             Console.WriteLine($"Endpoint work ({root.Key}): {root.Value}");
 
         await WaitForApplicationStartedAsync(stoppingToken);
-        await _startupRecovery.RunAsync(stoppingToken);
+        _deferredRunIds.UnionWith(await _startupRecovery.RunAsync(stoppingToken));
+        var endpointRoots = _options.EndpointJobRoots.RootsByEndpointId.Values
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 
         Console.WriteLine("Waiting for submit requests ... (Ctrl+C to stop)");
 
@@ -72,10 +81,12 @@ public sealed class OrchestratorHostedService : BackgroundService
         {
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
+                await CompleteDeferredJobsIfDueAsync(endpointRoots, stoppingToken);
                 foreach (var file in _submitQueue.ListPendingSubmitFiles())
                 {
                     if (stoppingToken.IsCancellationRequested) break;
                     await ProcessSubmitFileAsync(file, stoppingToken);
+                    await CompleteDeferredJobsIfDueAsync(endpointRoots, stoppingToken);
                 }
             }
         }
@@ -85,6 +96,29 @@ public sealed class OrchestratorHostedService : BackgroundService
         }
 
         Console.WriteLine("Orchestrator service stopped.");
+    }
+
+    private async Task CompleteDeferredJobsIfDueAsync(IReadOnlyList<string> endpointRoots, CancellationToken ct)
+    {
+        if (_deferredRunIds.Count == 0 ||
+            TimeProvider.System.GetElapsedTime(_lastDeferredCompletionCheck) < _options.DeferredCompletionPollInterval)
+            return;
+
+        _lastDeferredCompletionCheck = TimeProvider.System.GetTimestamp();
+        try
+        {
+            var report = await _jobRecovery.CompleteDeferredJobsAsync(_deferredRunIds, endpointRoots, ct);
+            foreach (var job in report.Jobs)
+            {
+                Console.WriteLine($"[orchestrator] Deferred runId={job.RunId} outcome={job.Outcome}: {job.Message}");
+                if (job.Outcome is RecoveryOutcome.Completed or RecoveryOutcome.Cancelled or RecoveryOutcome.ExecuteFailed)
+                    _deferredRunIds.Remove(job.RunId);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine($"[orchestrator] Deferred job completion will retry: {ex.Message}");
+        }
     }
 
     private async Task WaitForApplicationStartedAsync(CancellationToken stoppingToken)
@@ -154,11 +188,19 @@ public sealed class OrchestratorHostedService : BackgroundService
                 return;
             }
 
-            Console.WriteLine(
-                $"[orchestrator] Job complete: runId={result.RunId} " +
-                $"finalized={result.Summary?.Finalized ?? 0} " +
-                $"failed={result.Summary?.Failed ?? 0} " +
-                $"verif.fail={result.Summary?.VerificationFailed ?? 0}");
+            if (result.IsDeferred)
+            {
+                _deferredRunIds.Add(result.RunId);
+                Console.WriteLine($"[orchestrator] Job still running: runId={result.RunId} {result.Message}");
+            }
+            else
+            {
+                Console.WriteLine(
+                    $"[orchestrator] Job complete: runId={result.RunId} " +
+                    $"finalized={result.Summary?.Finalized ?? 0} " +
+                    $"failed={result.Summary?.Failed ?? 0} " +
+                    $"verif.fail={result.Summary?.VerificationFailed ?? 0}");
+            }
 
             _submitQueue.Complete(claim);
         }

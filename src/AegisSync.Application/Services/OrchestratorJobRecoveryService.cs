@@ -56,20 +56,53 @@ public class OrchestratorJobRecoveryService
         CancellationToken cancellationToken = default)
     {
         var summaries = await _jobStore.ListNonTerminalJobsAsync(cancellationToken);
+        return await RecoverJobsAsync(
+            summaries.OrderBy(s => s.CreatedAt).Select(s => s.RunId),
+            executionEndpointJobRoot,
+            reconciliationEndpointJobRoots,
+            waitForBatchResults: false,
+            cancellationToken);
+    }
+
+    // Probe only deferred runs, without loading their plans or replaying events while endpoints are busy.
+    public Task<OrchestratorRecoveryReport> CompleteDeferredJobsAsync(
+        IReadOnlyCollection<string> runIds,
+        IReadOnlyList<string> endpointJobRoots,
+        CancellationToken cancellationToken = default) =>
+        RecoverJobsAsync(runIds, string.Empty, endpointJobRoots, waitForBatchResults: true, cancellationToken);
+
+    private async Task<OrchestratorRecoveryReport> RecoverJobsAsync(
+        IEnumerable<string> runIds,
+        string executionEndpointJobRoot,
+        IReadOnlyList<string> reconciliationEndpointJobRoots,
+        bool waitForBatchResults,
+        CancellationToken cancellationToken)
+    {
         var recovered = new List<RecoveredJob>();
 
-        foreach (var summary in summaries.OrderBy(s => s.CreatedAt))
+        foreach (var runId in runIds)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             JobHandle job;
             try
             {
-                job = await _jobStore.LoadJobAsync(summary.RunId, cancellationToken);
+                if (waitForBatchResults &&
+                    !_reconciliation.HasTerminalCopyBatchArtifacts(runId, reconciliationEndpointJobRoots))
+                    continue;
+
+                job = await _jobStore.LoadJobAsync(runId, cancellationToken);
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                recovered.Add(new RecoveredJob(summary.RunId, RecoveryOutcome.LoadFailed, ex.Message));
+                recovered.Add(new RecoveredJob(runId, RecoveryOutcome.LoadFailed, ex.Message));
+                continue;
+            }
+
+            if (JobStatuses.IsTerminal(job.Metadata.Status))
+            {
+                recovered.Add(new RecoveredJob(runId, RecoveryOutcome.Completed, $"Job is already {job.Metadata.Status}."));
                 continue;
             }
 
@@ -81,7 +114,7 @@ public class OrchestratorJobRecoveryService
             catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
-                recovered.Add(new RecoveredJob(summary.RunId, RecoveryOutcome.ReconcileFailed, ex.Message));
+                recovered.Add(new RecoveredJob(runId, RecoveryOutcome.ReconcileFailed, ex.Message));
                 continue;
             }
 
@@ -95,7 +128,7 @@ public class OrchestratorJobRecoveryService
                         out var dispatchProofError))
                     {
                         await FailRecoveredJobForMissingDispatchProofAsync(job, dispatchProofError, cancellationToken);
-                        recovered.Add(new RecoveredJob(summary.RunId, RecoveryOutcome.ExecuteFailed, dispatchProofError));
+                        recovered.Add(new RecoveredJob(runId, RecoveryOutcome.ExecuteFailed, dispatchProofError));
                         continue;
                     }
 
@@ -111,6 +144,12 @@ public class OrchestratorJobRecoveryService
                 }
 
                 var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
+                if (waitForBatchResults && report.Actions.Any(action => !ActionStates.IsTerminal(action.FinalState)))
+                {
+                    recovered.Add(new RecoveredJob(runId, RecoveryOutcome.Running, "Some actions still lack terminal evidence."));
+                    continue;
+                }
+
                 var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
                 await _jobStore.UpdateStatusAsync(
                     job,
@@ -120,9 +159,9 @@ public class OrchestratorJobRecoveryService
                 await TryRecordPerformanceObservationsAsync(job, terminalStatus, CancellationToken.None);
 
                 recovered.Add(new RecoveredJob(
-                    summary.RunId,
+                    runId,
                     RecoveryOutcome.Completed,
-                    $"Reconciled {reconcile.SynthesizedEventCount} endpoint event(s). {FormatDispatchProof(job)}"));
+                    $"Recorded {terminalStatus}. Reconciled {reconcile.SynthesizedEventCount} endpoint event(s). {FormatDispatchProof(job)}"));
             }
             catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
@@ -136,19 +175,31 @@ public class OrchestratorJobRecoveryService
                     await TryRecordPerformanceObservationsAsync(job, JobStatus.Cancelled, CancellationToken.None);
                 }
                 recovered.Add(new RecoveredJob(
-                    summary.RunId,
+                    runId,
                     RecoveryOutcome.Cancelled,
                     "Cancelled via control channel."));
             }
             catch (OperationCanceledException) { throw; }
             catch (EndpointWorkStillRunningException ex)
             {
-                await WriteCurrentStateAndReportsAsync(job, JobStatus.Running, CancellationToken.None);
-                await _jobStore.UpdateStatusAsync(job, JobStatus.Running, CancellationToken.None);
-                recovered.Add(new RecoveredJob(
-                    summary.RunId,
-                    RecoveryOutcome.Running,
-                    $"Reconciled {reconcile.SynthesizedEventCount} endpoint event(s); endpoint work is still running: {ex.Message}. {FormatDispatchProof(job)}"));
+                var message = $"Reconciled {reconcile.SynthesizedEventCount} endpoint event(s); endpoint work is still running: {ex.Message}. {FormatDispatchProof(job)}";
+                if (!waitForBatchResults)
+                {
+                    try
+                    {
+                        await WriteCurrentStateAndReportsAsync(job, JobStatus.Running, cancellationToken);
+                        await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
+                    }
+                    catch (Exception artifactError) when (artifactError is IOException or UnauthorizedAccessException)
+                    {
+                        message += $" Could not write interim state: {artifactError.Message}";
+                    }
+                }
+                recovered.Add(new RecoveredJob(runId, RecoveryOutcome.Running, message));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                recovered.Add(new RecoveredJob(runId, RecoveryOutcome.Running, $"Could not persist job completion yet: {ex.Message}"));
             }
             catch (Exception ex)
             {
@@ -156,7 +207,7 @@ public class OrchestratorJobRecoveryService
                     job,
                     $"Recovered execution failed: {ex.Message}",
                     CancellationToken.None);
-                recovered.Add(new RecoveredJob(summary.RunId, RecoveryOutcome.ExecuteFailed, message));
+                recovered.Add(new RecoveredJob(runId, RecoveryOutcome.ExecuteFailed, message));
             }
         }
 

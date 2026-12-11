@@ -276,6 +276,23 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         if (!_operations.TryGetValue(operationId, out var operation))
             return null;
 
+        try
+        {
+            return await ReadExecutionStatusAsync(operation, cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // A disconnected share or a file changing during publication leaves the outcome unknown.
+            cancellationToken.ThrowIfCancellationRequested();
+            return null;
+        }
+    }
+
+    private async Task<EndpointExecutionStatusSnapshot> ReadExecutionStatusAsync(
+        OperationRecord operation,
+        CancellationToken cancellationToken)
+    {
+        var operationId = operation.OperationId;
         var root = _endpointJobRoots.GetRequired(operation.TargetEndpointId);
         var completedPath = EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value);
         if (File.Exists(completedPath))
@@ -407,6 +424,11 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
 
     private async Task PublishAsync(EndpointWorkRequest request, CancellationToken cancellationToken)
     {
+        // A registered operation was already published or found in the endpoint spool.
+        // A temporarily invisible artifact must not cause another publication during follow-up.
+        if (_operations.ContainsKey(request.OperationId))
+            return;
+
         var root = _endpointJobRoots.GetRequired(request.EndpointId);
         var incoming = EndpointJobLayout.Incoming(root);
         var path = Path.Combine(

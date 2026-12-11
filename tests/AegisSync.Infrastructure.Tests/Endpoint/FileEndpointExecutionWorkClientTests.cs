@@ -69,6 +69,20 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
     }
 
     [Fact]
+    public async Task SubmitSourceTransferBatchAsync_DoesNotRepublishPreviouslyRegisteredOperation()
+    {
+        var client = BuildClient();
+        var request = SourceBatchRequest();
+        await client.SubmitSourceTransferBatchAsync(request);
+        var path = Path.Combine(FirebirdRoot, "incoming", EndpointJobLayout.EndpointWorkRequestFileName(request.OperationId.Value));
+        File.Move(path, path + ".unavailable");
+
+        await client.SubmitSourceTransferBatchAsync(request);
+
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
     public async Task SubmitSourcePushAsync_MissingEndpointRootFailsBeforeWriting()
     {
         var map = EndpointJobRootMap.FromDictionary(
@@ -107,6 +121,29 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Equal("act-0001", status.ActionId);
         Assert.Equal("abc", status.ActualChecksum);
         Assert.Equal(123, status.FinalSizeBytes);
+    }
+
+    [Fact]
+    public async Task GetExecutionStatusAsync_RetriesAfterResultIsTemporarilyUnreadable()
+    {
+        var client = BuildClient();
+        var request = SourceRequest();
+        await client.SubmitSourcePushAsync(request);
+        var path = EndpointJobLayout.CompletedEndpointWorkResultPath(FirebirdRoot, request.OperationId.Value);
+        await _store.WriteResultAsync(new EndpointWorkResult
+        {
+            OperationId = request.OperationId,
+            EndpointId = request.SourceEndpointId,
+            Status = EndpointOperationStatus.Succeeded,
+            CompletedAt = Now
+        }, path);
+
+        using (File.Open(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            Assert.Null(await client.GetExecutionStatusAsync(request.OperationId));
+
+        var status = await client.GetExecutionStatusAsync(request.OperationId);
+        Assert.NotNull(status);
+        Assert.Equal(EndpointExecutionStatus.Succeeded, status.Status);
     }
 
     [Fact]

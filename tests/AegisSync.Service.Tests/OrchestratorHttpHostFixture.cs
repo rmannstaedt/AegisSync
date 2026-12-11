@@ -67,7 +67,10 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         RecoveryStatus = recoveryStatus;
     }
 
-    public static async Task<OrchestratorHttpHostFixture> StartAsync(bool startEndpointRunners = false)
+    public static async Task<OrchestratorHttpHostFixture> StartAsync(
+        bool startEndpointRunners = false,
+        IClock? orchestrationClock = null,
+        Task? endpointStartGate = null)
     {
         var tmp = new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
@@ -77,6 +80,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var profilesFolder = Path.Combine(tmp.Root, "profiles");
         var scratchFolder = Path.Combine(tmp.Root, "scratch");
         var deepVerificationRoot = Path.Combine(tmp.Root, "deep-verification");
+        var stagingRoot = Path.Combine(tmp.Root, "staging");
         Directory.CreateDirectory(submitFolder);
         Directory.CreateDirectory(jobsRoot);
         Directory.CreateDirectory(endpointJobs);
@@ -112,7 +116,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             ScratchFolder = scratchFolder,
             OrchestratorId = "test-orchestrator",
             EndpointId = "test-endpoint",
-            KeyId = "test-key"
+            KeyId = "test-key",
+            DeferredCompletionPollInterval = TimeSpan.Zero
         };
         var runtimeConfigurationStore = new RuntimeConfigurationStore(
             options.ServiceConfigPath,
@@ -172,9 +177,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
         builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
-        builder.Services.AddSingleton(new OrchestratorJobReconciliationService(
-            endpointWorkArtifactStore,
-            clock));
+        var reconciliation = new OrchestratorJobReconciliationService(endpointWorkArtifactStore, clock);
+        builder.Services.AddSingleton(reconciliation);
         builder.Services.AddSingleton(wizardWorkspace);
         builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
         builder.Services.AddSingleton<EndpointDeepVerificationService>();
@@ -187,6 +191,32 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<WizardTaskService>();
         builder.Services.AddSingleton<SetupDataResetService>();
         builder.Services.AddHostedService<WizardTaskHostedService>();
+        if (orchestrationClock is not null)
+        {
+            var endpointClient = new FileEndpointExecutionWorkClient(
+                endpointJobRoots,
+                endpointWorkArtifactStore,
+                new HmacEndpointWorkTrustService(options.OrchestratorId, "firebird", options.KeyId, pairingKey),
+                orchestrationClock,
+                OrchestratorIdentity.Parse(options.OrchestratorId));
+            var executor = new ResumableStagedExecutor(new EndpointCoordinatedStagedExecutor(
+                endpointClient,
+                orchestrationClock,
+                new EndpointCoordinatedStagedExecutorOptions
+                {
+                    PollInterval = TimeSpan.FromMilliseconds(10),
+                    DestinationStagingRoot = stagingRoot
+                },
+                pauseController), orchestrationClock);
+            var reportBuilder = new ReportBuilder(orchestrationClock);
+            builder.Services.AddSingleton(submitQueue);
+            builder.Services.AddSingleton(new OrchestratorPlanSubmissionService(
+                jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter, destinationSpaceScheduler));
+            builder.Services.AddSingleton(new OrchestratorJobRecoveryService(
+                jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter));
+            builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
+            builder.Services.AddHostedService<OrchestratorHostedService>();
+        }
 
         var app = builder.Build();
         OrchestratorHttpEndpoints.MapAll(app);
@@ -205,6 +235,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     options.KeyId,
                     pairingKey,
                     endpointWorkArtifactStore,
+                    stagingRoot,
+                    endpointStartGate,
                     endpointStop.Token),
                 StartEndpointRunner(
                     endpointJobs,
@@ -213,6 +245,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     options.KeyId,
                     pairingKey,
                     endpointWorkArtifactStore,
+                    stagingRoot,
+                    endpointStartGate,
                     endpointStop.Token)
             }
             : [];
@@ -240,15 +274,23 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         _tmp.Dispose();
     }
 
-    private static Task StartEndpointRunner(
+    private static async Task StartEndpointRunner(
         string endpointJobsFolder,
         string endpointId,
         string orchestratorId,
         string keyId,
         string pairingKey,
         JsonEndpointWorkArtifactStore endpointWorkArtifactStore,
+        string stagingRoot,
+        Task? startGate,
         CancellationToken cancellationToken)
     {
+        if (startGate is not null)
+        {
+            try { await startGate.WaitAsync(cancellationToken); }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { return; }
+        }
+
         var clock = new SystemClock();
         var hash = new StreamingSha256HashCalculator();
         var endpointWork = new EndpointWorkService(
@@ -261,9 +303,10 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                 clock),
             endpointWorkArtifactStore,
             new HmacEndpointWorkTrustService(orchestratorId, endpointId, keyId, pairingKey),
-            clock);
+            clock,
+            new EndpointWorkServiceOptions { DestinationStagingRoot = stagingRoot });
         var runner = new EndpointWorkRunner(endpointWork, TimeSpan.FromMilliseconds(10));
-        return Task.Run(
+        await Task.Run(
             () => runner.RunAsync(
                 endpointJobsFolder,
                 EndpointIdentity.Parse(endpointId),

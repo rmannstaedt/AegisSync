@@ -26,6 +26,7 @@ public sealed class OrchestratorHostedServiceStartupTests
             new FileSubmitQueue(Path.Combine(tmp.Root, "submit")),
             submissionService: null!,
             startupRecovery: recovery,
+            jobRecovery: null!,
             applicationLifetime: lifetime);
 
         using var startCancellation = new CancellationTokenSource();
@@ -59,13 +60,13 @@ public sealed class OrchestratorHostedServiceStartupTests
 
         public Task Started => _started.Task;
 
-        public Task RunAsync(CancellationToken ct)
+        public Task<IReadOnlyList<string>> RunAsync(CancellationToken ct)
         {
             _started.TrySetResult();
             while (!_release.IsSet && !ct.IsCancellationRequested)
                 Thread.Sleep(10);
 
-            return Task.CompletedTask;
+            return Task.FromResult<IReadOnlyList<string>>([]);
         }
 
         public void Release() => _release.Set();

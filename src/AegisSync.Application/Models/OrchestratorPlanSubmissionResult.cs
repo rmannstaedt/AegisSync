@@ -3,6 +3,7 @@ namespace AegisSync.Application;
 public sealed record OrchestratorPlanSubmissionResult
 {
     public required bool Succeeded { get; init; }
+    public bool IsDeferred { get; init; }
     public required string RunId { get; init; }
     public string? JobFolder { get; init; }
     public string? Message { get; init; }
@@ -17,12 +18,13 @@ public sealed record OrchestratorPlanSubmissionResult
         Message = "Job completed."
     };
 
-    public static OrchestratorPlanSubmissionResult Running(JobHandle job, RunReport report, string message) => new()
+    public static OrchestratorPlanSubmissionResult Running(JobHandle job, RunReport? report, string message) => new()
     {
         Succeeded = true,
+        IsDeferred = true,
         RunId = job.RunId,
         JobFolder = job.JobFolder,
-        Summary = report.Summary,
+        Summary = report?.Summary,
         Message = message
     };
 

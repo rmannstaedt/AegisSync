@@ -18,6 +18,15 @@ public class OrchestratorJobReconciliationService
         _clock = clock;
     }
 
+    internal bool HasTerminalCopyBatchArtifacts(string runId, IReadOnlyList<string> endpointJobRoots) =>
+        HasTerminalArtifact(EndpointCopyBatchOperations.SourceFor(runId), endpointJobRoots) &&
+        HasTerminalArtifact(EndpointCopyBatchOperations.DestinationFor(runId), endpointJobRoots);
+
+    private bool HasTerminalArtifact(EndpointOperationId operationId, IReadOnlyList<string> endpointJobRoots) =>
+        endpointJobRoots.Any(root =>
+            _artifacts.ResultExists(EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)) ||
+            _artifacts.ResultExists(EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value)));
+
     public async Task<ReconciliationOutcome> ReconcileAsync(
         JobHandle job,
         string endpointJobRoot,
@@ -53,8 +62,10 @@ public class OrchestratorJobReconciliationService
 
         var currentStates = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
         var stateByActionId = currentStates.ToDictionary(s => s.ActionId);
-        var sourceBatchOperationId = TryFindDispatchOperationId(job, "-copy-batch-source");
-        var destinationBatchOperationId = TryFindDispatchOperationId(job, "-copy-batch-destination");
+        var sourceBatchOperationId = TryFindDispatchOperationId(job, EndpointCopyBatchOperations.SourceSuffix);
+        var destinationBatchOperationId = TryFindDispatchOperationId(job, EndpointCopyBatchOperations.DestinationSuffix);
+        var batchResults = new Dictionary<(string Root, EndpointOperationId OperationId, bool Failed),
+            IReadOnlyDictionary<string, EndpointActionEvidence>>();
 
         var synthesized = 0;
 
@@ -75,6 +86,7 @@ public class OrchestratorJobReconciliationService
                     destinationBatchOperationId,
                     action.ActionId,
                     EndpointActionEvidenceStage.Destination,
+                    batchResults,
                     cancellationToken);
             var destinationTarget = destinationEvidence is null
                 ? null
@@ -99,6 +111,7 @@ public class OrchestratorJobReconciliationService
                     sourceBatchOperationId,
                     action.ActionId,
                     EndpointActionEvidenceStage.Source,
+                    batchResults,
                     cancellationToken);
             var sourceTarget = sourceEvidence is null
                 ? null
@@ -209,17 +222,30 @@ public class OrchestratorJobReconciliationService
         EndpointOperationId operationId,
         string actionId,
         EndpointActionEvidenceStage stage,
+        Dictionary<(string Root, EndpointOperationId OperationId, bool Failed),
+            IReadOnlyDictionary<string, EndpointActionEvidence>> batchResults,
         CancellationToken cancellationToken)
     {
         foreach (var root in endpointJobRoots)
         {
             foreach (var failed in new[] { true, false })
             {
-                var resultArtifact = await TryReadResultAsync(root, operationId, failed, cancellationToken);
-                var item = resultArtifact?.Result.Items?
-                    .FirstOrDefault(i => string.Equals(i.ActionId, actionId, StringComparison.Ordinal));
-                if (resultArtifact is not null && item is not null)
-                    return EndpointActionEvidence.FromResultItem(stage, resultArtifact, item);
+                var key = (root, operationId, failed);
+                if (!batchResults.TryGetValue(key, out var itemsByActionId))
+                {
+                    var artifact = await TryReadResultAsync(root, operationId, failed, cancellationToken);
+                    var entries = new Dictionary<string, EndpointActionEvidence>(StringComparer.Ordinal);
+                    if (artifact?.Result.Items is { } items)
+                    {
+                        foreach (var item in items)
+                            entries.TryAdd(item.ActionId, EndpointActionEvidence.FromResultItem(stage, artifact, item));
+                    }
+                    itemsByActionId = entries;
+                    batchResults.Add(key, itemsByActionId);
+                }
+
+                if (itemsByActionId.TryGetValue(actionId, out var itemEvidence))
+                    return itemEvidence;
             }
 
             var itemStatePath = EndpointJobLayout.EndpointWorkItemStatePath(root, operationId.Value, actionId);

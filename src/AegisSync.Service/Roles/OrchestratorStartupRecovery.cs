@@ -2,7 +2,7 @@ namespace AegisSync.Service.Roles;
 
 public interface IOrchestratorStartupRecovery
 {
-    Task RunAsync(CancellationToken ct);
+    Task<IReadOnlyList<string>> RunAsync(CancellationToken ct);
 }
 
 public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
@@ -27,26 +27,32 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
         _status = status;
     }
 
-    public async Task RunAsync(CancellationToken ct)
+    public async Task<IReadOnlyList<string>> RunAsync(CancellationToken ct)
     {
         _status.MarkRecovering("Recovering previous jobs.");
-        var jobRecoverySucceeded = await RecoverJobsAsync(ct);
+        var report = await RecoverJobsAsync(ct);
         await RecoverSubmitClaimsAsync(ct);
-        if (jobRecoverySucceeded)
-            _status.MarkCompleted("Startup recovery complete.");
+        if (report is null)
+            return [];
+
+        _status.MarkCompleted("Startup recovery complete.");
+        return report.Jobs
+            .Where(job => job.Outcome is RecoveryOutcome.Running or RecoveryOutcome.LoadFailed or RecoveryOutcome.ReconcileFailed)
+            .Select(job => job.RunId)
+            .ToArray();
     }
 
-    private async Task<bool> RecoverJobsAsync(CancellationToken ct)
+    private async Task<OrchestratorRecoveryReport?> RecoverJobsAsync(CancellationToken ct)
     {
         var reconciliationRoots = ReconciliationEndpointJobRoots();
         if (reconciliationRoots.Count == 0)
         {
             Console.WriteLine("[orchestrator] Recovery skipped: no endpoint roots configured.");
-            return true;
+            return new OrchestratorRecoveryReport([]);
         }
 
         Console.WriteLine("[orchestrator] Running job-level recovery ...");
-        OrchestratorRecoveryReport? report = null;
+        OrchestratorRecoveryReport report;
         try
         {
             report = await _recoveryService.RecoverAsync(
@@ -59,14 +65,10 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
         {
             Console.Error.WriteLine($"[orchestrator] Recovery failed: {ex.Message}");
             _status.MarkFailed(ex.Message);
-            return false;
+            return null;
         }
 
-        if (report is null)
-        {
-            Console.Error.WriteLine("[orchestrator] Continuing submit-claim recovery after job recovery failure.");
-        }
-        else if (report.Jobs.Count == 0)
+        if (report.Jobs.Count == 0)
         {
             Console.WriteLine("[orchestrator] Recovery: no non-terminal jobs.");
         }
@@ -80,7 +82,7 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
             }
         }
 
-        return true;
+        return report;
     }
 
     private async Task RecoverSubmitClaimsAsync(CancellationToken ct)

@@ -150,6 +150,9 @@ Expected successful result:
 - Interrupted rows resume or are retried by the endpoint without being marked failed merely because the process restarted.
 - Real row failures retry up to three total attempts, then become `Failed` with inspectable failure evidence.
 - The run can complete after endpoint/orchestrator/UI restarts.
+- A batch can take longer than five minutes. Leave the Orchestrator running, let both endpoint
+  batches finish, and confirm Review says `Run succeeded.` and the two child job folders contain
+  final `report.json` and `report.md` files with the correct finalized counts.
 - The Details pane and state column truthfully report recovery/progress, including messages such as `Recovered source endpoint progress; copying is still in progress.`, `Recovered source endpoint state; waiting for destination verification.`, `Recovered destination endpoint progress; waiting for verification or finalization.`, `Recovered destination verification progress.`, and `Recovered destination finalization progress.`
 
 Expected safety/failure result:
@@ -1558,6 +1561,43 @@ Manual verification is required because the primary acceptance scenario involves
 - kill/restart destination endpoint during verify/finalize;
 - close/restart orchestrator/UI after bucket dispatch;
 - confirm endpoints continue and retained Review state reconciles.
+
+### Acceptance follow-up - Long-running job completion
+
+Status: Implementation and automated verification complete on 2026-12-11. Physical H: acceptance pending.
+
+- The two-pair H: run published 25 verified destination results after the Orchestrator's initial
+  five-minute observation window. Both child jobs stayed `Running` and their reports retained
+  the counts from before verification. Review correctly waited for durable completion.
+- Keep the initial wait bounded so the submit queue can advance. The Orchestrator will track
+  deferred runs, including runs recovered at startup, and check for durable source and destination
+  batch outcomes in the background. Reuse job recovery to write final action state and both reports
+  before publishing terminal status. Elapsed time and temporarily unavailable endpoint results
+  leave the job open. Durable endpoint failures retain their existing handling.
+- The Application recovery workflow owns completion, the service host drives follow-up, and the
+  file client handles temporary observation failures. Review continues to use persisted job status.
+  The signed execution contract, artifact schemas, destination verification, and approval rules
+  carry through this change. There are no open product decisions for this follow-up.
+- Add regressions for a submitted job that outlives the observation window, waits through a long
+  endpoint gap, and completes with fresh reports through the service without UI polling. Verify
+  the startup path and failure outcomes, run the focused suites and build the solution. Update
+  the recovery documentation and keep this plan active for the physical H: acceptance run. The
+  implementation and automated verification can proceed without blocking user action.
+- Rollback: revert this follow-up's observation and scheduling changes together. The existing
+  dispatch proof and endpoint results remain compatible with startup recovery.
+
+Verification on .NET 11:
+
+- `dotnet build AegisSync.slnx -nodeReuse:false -m:1` passed with zero warnings.
+- `dotnet test AegisSync.slnx --no-build -nodeReuse:false -m:1` passed with 1,017 tests and four
+  existing skips.
+- The service test held both endpoints beyond the original observation window, advanced the
+  clock by two weeks, and let the signed two-pair workload finish. Both outcomes produced final
+  reports and terminal job status before any progress request. The failure case preserved a file
+  that appeared at the destination after approval.
+- Application and Infrastructure tests cover waiting on one endpoint, retrying an interrupted
+  report write, reading results after temporary unavailability, and reusing a registered dispatch.
+  The Review view-model test checks that `Run succeeded.` appears once the group reaches `Completed`.
 
 ## Follow-on Reviews and Documentation
 
