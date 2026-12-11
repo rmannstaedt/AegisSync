@@ -15,7 +15,7 @@ standard automated suite passed. See the completed upgrade plan for verification
 
 `.ai/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
-Current application version: **0.9 beta** (`0.9.0-beta` package metadata).
+Current application version: **0.91 beta** (`0.91.0-beta` package metadata).
 
 The current handoff focus is post-implementation stabilization: keep documentation and agent
 context aligned with the completed preparation pipeline, endpoint-owned execution batches,
@@ -58,7 +58,7 @@ cancellation handling.
 - Orchestrator service configuration uses endpoint root maps.
 - Endpoint role runs endpoint-work processing and recovery only.
 - Setup cleanup and reports describe endpoint-work artifacts.
-- Application version metadata and presentation test health fixtures were updated to `0.9 beta`.
+- The Configuration gear starts the status bar. `About AegisSync` is the last gear-menu item.
 - Endpoint preparation pipeline stages 1-6 were implemented and archived.
 - Preparation progress distinguishes metadata scanning from content hashing and warns about skipped
   failed folder pairs before Plan review.

@@ -1090,7 +1090,7 @@ public sealed class NewJobWizardViewModelTests
             Health = new OrchestratorHealth(
                 "ok",
                 "orchestrator",
-                "0.9 beta")
+                "0.91 beta")
         };
 
         var vm = new NewJobWizardViewModel(client);
@@ -1107,7 +1107,7 @@ public sealed class NewJobWizardViewModelTests
             Health = new OrchestratorHealth(
                 "ok",
                 "orchestrator",
-                "0.9 beta",
+                "0.91 beta",
                 Configuration: new RuntimeConfigurationDto
                 {
                     PlanSafety = new PlanSafetyGuardOptions

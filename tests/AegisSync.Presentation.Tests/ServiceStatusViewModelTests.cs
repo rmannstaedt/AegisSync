@@ -27,7 +27,7 @@ public sealed class ServiceStatusViewModelTests
     [Fact]
     public async Task Refresh_HealthNotOk_MovesToDegraded()
     {
-        var client = new FakeOrchestratorControlClient { Health = new OrchestratorHealth("starting", "orchestrator", "0.9 beta") };
+        var client = new FakeOrchestratorControlClient { Health = new OrchestratorHealth("starting", "orchestrator", "0.91 beta") };
         var vm = new ServiceStatusViewModel(client);
         await vm.RefreshAsync();
         Assert.Equal(OrchestratorConnectionState.Degraded, vm.OrchestratorState);
@@ -41,7 +41,7 @@ public sealed class ServiceStatusViewModelTests
             Health = new OrchestratorHealth(
                 "ok",
                 "orchestrator",
-                "0.9 beta",
+                "0.91 beta",
                 RecoveryStatus: "recovering",
                 RecoveryMessage: "Recovering previous jobs.")
         };
@@ -61,7 +61,7 @@ public sealed class ServiceStatusViewModelTests
             Health = new OrchestratorHealth(
                 "ok",
                 "orchestrator",
-                "0.9 beta",
+                "0.91 beta",
                 RecoveryStatus: "failed",
                 RecoveryMessage: "Recovery failed.")
         };

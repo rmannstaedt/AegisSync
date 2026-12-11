@@ -7,7 +7,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public OrchestratorHealth Health { get; set; } = new(
         Status: "ok",
         Role: "orchestrator",
-        Version: "0.9 beta",
+        Version: "0.91 beta",
         TopologyRole: "orchestrator",
         OrchestratorId: "orchestrator",
         EndpointId: "endpoint",

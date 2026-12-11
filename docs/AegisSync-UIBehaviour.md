@@ -357,6 +357,8 @@ submission.
 
 ## Configuration behaviour
 
+The gear is the first control on the status bar. `About AegisSync` is the last item in the gear menu.
+
 ### UI-CONFIG-001 — Runtime safety configuration is explicit
 
 The gear menu should expose `Configuration` for operator-editable safety policy. It should show and
