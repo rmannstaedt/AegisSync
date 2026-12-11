@@ -41,6 +41,101 @@ public sealed class JobStoreIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task SharedRootRecoveryEnumerationExcludesDiagnosticAndUnspecifiedOwners()
+    {
+        var clock = new SystemClock();
+        var service = new FileSystemJobStore(_dir.Root, clock);
+        var diagnostic = new FileSystemJobStore(_dir.Root, clock, JobOwner.Diagnostic);
+        await service.CreateJobAsync(MakePlan("service-owned"));
+        await diagnostic.CreateJobAsync(MakePlan("diagnostic-owned"));
+        var ambiguous = await service.CreateJobAsync(MakePlan("ambiguous"));
+        var jsonPath = Path.Combine(ambiguous.JobFolder, "job.json");
+        var json = System.Text.Json.Nodes.JsonNode.Parse(await File.ReadAllTextAsync(jsonPath))!.AsObject();
+        json.Remove("owner");
+        await File.WriteAllTextAsync(jsonPath, json.ToJsonString());
+
+        Assert.Equal("service-owned", Assert.Single(await service.ListNonTerminalJobsAsync()).RunId);
+        Assert.Equal(JobOwner.Diagnostic, (await service.LoadJobAsync("diagnostic-owned")).Metadata.Owner);
+        Assert.Equal(JobOwner.Unspecified, (await service.ReadMetadataAsync("ambiguous", CancellationToken.None)).Owner);
+        Assert.Equal(3, (await service.ListJobsAsync()).Count);
+    }
+
+    [Fact]
+    public async Task RowPagesResumeAtABytePositionAcrossRestartAndRejectUnalignedPositions()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await store.CreateJobAsync(MakePlan("paged-run"));
+        for (var index = 0; index < 7; index++)
+        {
+            await job.EventLog.AppendAsync(new ActionEvent
+            {
+                ActionId = "act-0001", Timestamp = DateTimeOffset.UtcNow, FromState = ActionState.Approved,
+                ToState = ActionState.Approved, Message = $"sidecar æøå {index}"
+            });
+        }
+        await job.EventLog.FlushAsync();
+        var first = await store.ReadEventPageAsync(job.RunId, 0, 3);
+        Assert.Equal(3, first.Events.Count);
+        Assert.True(first.HasMore);
+        var restarted = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var rest = await restarted.ReadEventPageAsync(job.RunId, first.NextPosition, 4);
+        Assert.Equal(4, rest.Events.Count);
+        Assert.Equal("sidecar æøå 3", rest.Events[0].Message);
+        Assert.Equal("a.txt", rest.Events[0].RelativePath);
+        Assert.False(rest.HasMore);
+        Assert.True((await restarted.ReadEventPageAsync(job.RunId, first.NextPosition + 1, 4)).ResetRequired);
+    }
+
+    [Fact]
+    public async Task RunWriter_ExcludesAnotherStoreAndRepairsATornJournalTail()
+    {
+        var first = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var second = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var job = await first.CreateJobAsync(MakePlan("exclusive-run"));
+        var journal = Path.Combine(job.JobFolder, "action-events.jsonl");
+        await File.AppendAllTextAsync(journal, "{partial");
+
+        await using (var lease = await first.TryAcquireRunWriterAsync(job.RunId, CancellationToken.None))
+        {
+            Assert.NotNull(lease);
+            Assert.Null(await second.TryAcquireRunWriterAsync(job.RunId, CancellationToken.None));
+            Assert.Empty(await File.ReadAllTextAsync(journal));
+        }
+
+        await using var recovered = await second.TryAcquireRunWriterAsync(job.RunId, CancellationToken.None);
+        Assert.NotNull(recovered);
+    }
+
+    [Fact]
+    public async Task CreateJob_PublishesThePlanAndDispatchProofTogether()
+    {
+        var store = new FileSystemJobStore(_dir.Root, new SystemClock());
+        var plan = MakePlan("new-claim");
+        var proof = new JobExecutionDispatchProof
+        {
+            ProofId = "submission-new-claim",
+            CreatedAt = plan.GeneratedAt,
+            DestinationSpaceProofSatisfied = true,
+            PlanSafetyProofSatisfied = true,
+            ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
+            PlanRevision = PlanRevision.Compute(plan)
+        };
+        var staging = Path.Combine(_dir.Root, ".aegissync-unpublished-jobs");
+        await File.WriteAllTextAsync(staging, "block the staging directory");
+
+        await Assert.ThrowsAnyAsync<IOException>(() => store.CreateJobAsync(plan, dispatchProof: proof));
+        Assert.Empty(await store.ListJobsAsync());
+
+        File.Delete(staging);
+        await store.CreateJobAsync(plan, dispatchProof: proof);
+        var recovered = await new FileSystemJobStore(_dir.Root, new SystemClock()).LoadJobAsync("new-claim");
+
+        Assert.Equal(JobStatus.Created, recovered.Metadata.Status);
+        Assert.Equal(proof.PlanRevision, recovered.Metadata.ExecutionDispatchProof?.PlanRevision);
+        Assert.Equal(proof.PlanRevision, PlanRevision.Compute(recovered.Plan));
+    }
+
+    [Fact]
     public async Task LoadJob_ReadsBackPlanAndMetadata()
     {
         var store = new FileSystemJobStore(_dir.Root, new SystemClock());

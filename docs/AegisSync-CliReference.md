@@ -35,6 +35,12 @@ Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
 
 ## CLI command overview
 
+Local `execute` writes diagnostic runs under `%LOCALAPPDATA%\AegisSync\DiagnosticJobs`.
+Use `--jobs-root <folder>` to select another diagnostic workspace. The service uses its
+own Orchestrator job root and recovers only jobs whose durable metadata identifies it as owner.
+The `status` and `report` commands search both default roots. Supply `--jobs-root <folder>`
+to inspect a configured or overlapping workspace explicitly.
+
 ```text
 aegissync scan
 aegissync inspect-file
@@ -152,6 +158,11 @@ aegissync execute --plan <plan.json> [--mode local]
 The local engine is useful for development and isolated workflows. Service-owned execution should use
 the orchestrator plus endpoint services.
 
+The local engine executes the plan it reads when the command starts. Unsupported sync directions,
+copies in a verify-only plan, and overwrites without the planned destination size and timestamp
+fail admission. For valid overwrites, the local engine checks the destination again after staged
+verification and just before replacement.
+
 ## `report`
 
 Print or regenerate a report for a job.
@@ -159,6 +170,10 @@ Print or regenerate a report for a job.
 ```powershell
 aegissync report --job <runId> [--format <md|json>]
 ```
+
+For a completed Orchestrator run with a published completion revision, this command prints
+the published report. For local diagnostics and runs without a published revision, it
+generates a report from the recorded action events.
 
 ## `submit`
 
@@ -176,6 +191,12 @@ aegissync submit --plan <plan.json> [--submit-folder <folder>]
 The submit queue is file-based. The orchestrator claims pending submit artifacts, creates durable
 jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint
 evidence, and writes failed-submission artifacts when a claim cannot safely become a job.
+
+`submit` saves an approved snapshot and writes a version 2 queue record containing the plan revision.
+Edits to the input file after submission leave the queued snapshot intact. Use a matching CLI and
+Orchestrator build. Publication shares the queue's maintenance lock with Clear setup. An endpoint
+verify-only plan may report differences. Use the local engine or the separate deep-verification
+workflow for standalone hash verification.
 
 ## `status`
 
@@ -223,7 +244,8 @@ AegisSync.Service --role orchestrator --console `
 | `--jobs-root` | no | Durable orchestrator job root. |
 | `--profiles-folder` | no | Profile storage root used by the HTTP/UI surface. |
 | `--scratch-folder` | no | Wizard preparation and scratch artifact root. |
-| `--http-port` | no | Loopback HTTP control port. |
+| `--http-port` | no | Local Windows control pipe selector. The number remains in the WPF launch argument. |
+| `--operator-group` | no | Windows group name or SID entitled to use the shared control channel. |
 | `--orchestrator-id` | no | Identity used when signing endpoint-work requests. |
 | `--pairing-key` | yes | Shared key for endpoint-work signatures. Prefix with `base64:` for base64 input. |
 | `--key-id` | no | Pairing key identifier. |
@@ -259,10 +281,24 @@ AegisSync.Service --role endpoint --console `
 ## WPF startup
 
 ```powershell
-AegisSync.Presentation.Wpf --orchestrator-url "http://127.0.0.1:9444"
+AegisSync.Presentation.Wpf --orchestrator-url "aegissync://localhost:9444"
 ```
 
-WPF talks to the orchestrator over loopback HTTP. It does not access endpoint-work roots directly.
+WPF sends HTTP requests through a Windows named pipe. It uses the number in
+`--orchestrator-url` to select the same pipe as the service. In a single-account stack the
+account running the Orchestrator has access. On a shared workstation use the group that is
+entitled to open the GUI and configure the distinct FIREBIRD and AEGIS writer accounts in
+`endpointWriterPrincipals` in the Orchestrator service JSON.
+
+For shared operation, provision local NTFS job, profile, scratch, and submit roots with writer
+access for the Orchestrator account. Each endpoint spool needs its own writer and Orchestrator
+access for signed submissions and control. Restrict proof and result writes to that endpoint.
+Grant AEGIS read access to FIREBIRD source evidence and the Orchestrator read access to both
+endpoints' work and outcomes. Use the actual ACLs and Windows identities of the deployment.
+
+Shared operators can use `aegissync submit --plan <path> --orchestrator-url aegissync://localhost:9444`.
+The Orchestrator account must be able to read the plan file. The file-based submit command
+continues to work where the caller has access to the configured submit folder.
 
 ## Orchestrator HTTP surface
 
@@ -275,6 +311,8 @@ The HTTP surface is intended for WPF/control use and tests. Important routes inc
 | POST | preparation task routes | Preflight, scan, compare, and plan preparation tasks. |
 | POST | run routes | Submit approved reviewed work to the orchestrator. |
 | GET | job/report routes | Job status, events, reports, and report history. |
+| GET | `/jobs/{runId}/event-page?position=<cursor>&limit=128` | Bounded action deltas. Use `nextPosition` for the next page, or start at zero when `resetRequired` is true. |
+| GET | `/job-groups/{groupId}?includeExecutionProgress=true` | Compact whole-group progress, including queued folder pairs. |
 | GET/POST | setup cleanup routes | Preview and clear owned setup data. |
 
 `/health` reports `role = "orchestrator"`, `executionMode = "EndpointWork"`,

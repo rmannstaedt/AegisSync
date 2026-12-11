@@ -1,4 +1,3 @@
-using System.Net;
 
 namespace AegisSync.Presentation;
 
@@ -36,14 +35,6 @@ public sealed record PreparationSummaryIssueViewModel(
     string Message,
     bool IsSafetyWarning = false);
 
-internal sealed record RetainedReviewLiveRun(
-    string RunId,
-    IReadOnlyList<RetainedReviewLiveChild> Children);
-
-internal sealed record RetainedReviewLiveChild(
-    int PlanIndex,
-    string RunId);
-
 internal enum SubmitMessagePresentation
 {
     None,
@@ -71,15 +62,18 @@ public partial class NewJobWizardViewModel : ObservableObject
     private string? _preparationWarningText;
     private int _currentPairIndex;
     private string? _currentJobDefinitionName;
+    private PendingGroupSubmission? _groupSubmission;
     private bool _backFromFirstPrepareReturnsToJobs;
     private CancellationTokenSource? _activePreparationCts;
     private int _activePreparationGeneration;
     private CancellationTokenSource? _destinationSpaceCheckCts;
     private int _destinationSpaceCheckVersion;
-    private RetainedReviewLiveRun? _retainedReviewLiveRun;
-    private readonly Dictionary<string, int> _retainedReviewLastEventIndexes = new(StringComparer.Ordinal);
-    private bool _isRefreshingRetainedReviewExecution;
-    private string? _retainedReviewTerminalMessageRunId;
+    private RetainedRunObserver? _retainedRun;
+    private JobReviewPlansDto? _retainedPlans;
+    private CancellationTokenSource? _retainedReviewLoad;
+    private long _draftRevision;
+    private long _profileLoadRevision;
+    public long ReviewRowRevision { get; private set; }
     private bool _hasPreparationSummaryForPlanReview;
     private SubmitMessagePresentation _submitMessagePresentation = SubmitMessagePresentation.None;
 
@@ -184,6 +178,10 @@ public partial class NewJobWizardViewModel : ObservableObject
     {
         get
         {
+            if (_retainedPlans is { Plans.Count: > 0 } retained)
+                return retained.Plans.Count == 1
+                    ? retained.Plans[0].FolderPairDisplayName
+                    : $"{retained.Plans.Count:N0} folder pairs prepared";
             if (_jobPairs.Count == 0)
                 return "";
 
@@ -282,16 +280,18 @@ public partial class NewJobWizardViewModel : ObservableObject
             if (!ShowPreparationSummaryBand)
                 return "";
 
-            var actionCount = _reviewedPlans.Sum(p => p.TotalActions);
-            var totalBytes = _reviewedPlans.Sum(p => p.TotalCopyBytes);
+            var retained = _retainedPlans?.Plans;
+            var actionCount = retained?.Sum(p => p.Plan.TotalActions) ?? _reviewedPlans.Sum(p => p.TotalActions);
+            var totalBytes = retained?.Sum(p => p.Plan.TotalCopyBytes) ?? _reviewedPlans.Sum(p => p.TotalCopyBytes);
+            var pairCount = retained?.Count ?? _reviewedPlans.Count;
             var parts = new List<string>
             {
                 FormatCount(PreflightStep.ErrorCount, "error", "errors"),
                 FormatCount(PreflightStep.WarningCount + PreparationSafetyWarningCount, "warning", "warnings")
             };
 
-            if (_reviewedPlans.Count > 0)
-                parts.Add(FormatCount(_reviewedPlans.Count, "folder pair", "folder pairs"));
+            if (pairCount > 0)
+                parts.Add(FormatCount(pairCount, "folder pair", "folder pairs"));
 
             var skippedPairCount = PreparationSkippedPairCount;
             if (skippedPairCount > 0)
@@ -301,7 +301,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
             if (IsPreparingPlanReview)
             {
-                if (_reviewedPlans.Count == 0 && _jobPairs.Count > 0)
+                if (pairCount == 0 && _jobPairs.Count > 0)
                     parts.Add(FormatCount(_jobPairs.Count, "folder pair", "folder pairs"));
 
                 if (PreflightStep.HasRun && !PreflightStep.CanAdvance)
@@ -406,10 +406,15 @@ public partial class NewJobWizardViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanCloseFocusedSurface))]
     public async Task CloseFocusedSurfaceAsync(CancellationToken ct = default)
     {
+        var revision = ++_draftRevision;
+        StopRetainedReview();
         if (IsPreparingPlanReview && CompareStep.CanCancel)
             await CompareStep.CancelAsync(ct);
+        if (revision != _draftRevision)
+            return;
 
         CancelActivePreparation();
+        IsSubmitting = false;
         IsPreparingPlanReview = false;
         PreflightStep.Reset();
         CompareStep.Reset();
@@ -428,96 +433,25 @@ public partial class NewJobWizardViewModel : ObservableObject
         if ((_reviewedPlans.Count == 0 && !PlanReviewStep.HasPlan && string.IsNullOrWhiteSpace(PlanPath)) ||
             string.IsNullOrWhiteSpace(JobName)) return;
 
+        var revision = _draftRevision;
         IsSubmitting = true;
         SetSubmitMessage(null);
         try
         {
-            await SaveCurrentPlanApprovalsAsync(ct);
-            await RefreshDestinationSpaceBlockAsync(ct);
-            if (PlanReviewStep.HasExecutionBlock)
-            {
-                SetSubmitMessage(PlanReviewStep.ExecutionBlockText, SubmitMessagePresentation.Failure);
-                AppendWizardStatus(SubmitMessage);
-                NotifyAllCanExecute();
+            var submitted = await QueueReviewedRunAsync(revision, ct);
+            if (submitted is null || revision != _draftRevision)
                 return;
-            }
 
-            var reviewedPlansToSubmit = _reviewedPlans
-                .Select((plan, index) => new { Plan = plan, PairIndex = ReviewedPlanPairIndex(index) })
-                .Where(p => p.Plan.TotalActions > 0)
-                .ToArray();
-            if (_reviewedPlans.Count > 0 && reviewedPlansToSubmit.Length == 0)
-            {
-                SetSubmitMessage("No changes found in any folder pair. There is nothing to run.");
-                AppendWizardStatus(SubmitMessage);
-                return;
-            }
-
-            var planPaths = _reviewedPlans.Count > 0
-                ? reviewedPlansToSubmit.Select(p => p.Plan.PlanPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
-                : [PlanPath!];
-            var safetyOverrideApproved = CurrentStep == WizardStep.PlanReview && PlanReviewStep.HasActions;
-            var submittedRunIsGroup = false;
-            IReadOnlyList<RetainedReviewLiveChild> submittedChildren = [];
-
-            if (planPaths.Length == 1)
-            {
-                string? folderPairId = null;
-                if (reviewedPlansToSubmit.Length == 1)
-                {
-                    var pair = _jobPairs.ElementAtOrDefault(reviewedPlansToSubmit[0].PairIndex);
-                    folderPairId = pair?.Id;
-                }
-                else if (_jobPairs.Count == 1)
-                {
-                    folderPairId = _jobPairs[0].Id;
-                }
-
-                var result = await _client.SubmitAsync(new SubmitDto(
-                    planPaths[0],
-                    SafetyOverrideApproved: safetyOverrideApproved,
-                    JobDefinitionName: _currentJobDefinitionName,
-                    JobName: JobName,
-                    FolderPairId: folderPairId), ct);
-                LastSubmittedRunId = result.RunId;
-                SetSubmitMessage("Run started.");
-                AppendWizardStatus(SubmitMessage);
-                var planIndex = reviewedPlansToSubmit.Length == 1
-                    ? reviewedPlansToSubmit[0].PairIndex
-                    : 0;
-                submittedChildren = [new RetainedReviewLiveChild(planIndex, result.RunId)];
-            }
-            else
-            {
-                var plans = reviewedPlansToSubmit.Select(reviewed =>
-                {
-                    var pair = _jobPairs.ElementAtOrDefault(reviewed.PairIndex);
-                    return new SubmitGroupPlanDto(
-                        PlanPath: reviewed.Plan.PlanPath,
-                        FolderPairId: pair?.Id,
-                        DisplayName: pair?.DisplayName,
-                        SafetyOverrideApproved: safetyOverrideApproved,
-                        JobDefinitionName: _currentJobDefinitionName,
-                        JobName: JobName);
-                }).ToArray();
-
-                var group = await _client.SubmitGroupAsync(new SubmitGroupDto(plans), ct);
-                LastSubmittedRunId = group.GroupId;
-                submittedRunIsGroup = true;
-                SetSubmitMessage($"Run started for {FormatCount(group.Children.Count, "folder pair", "folder pairs")}.");
-                AppendWizardStatus(SubmitMessage);
-                submittedChildren = group.Children
-                    .Select((child, index) => new RetainedReviewLiveChild(
-                        reviewedPlansToSubmit.ElementAtOrDefault(index)?.PairIndex ?? index,
-                        child.RunId))
-                    .ToArray();
-            }
+            LastSubmittedRunId = submitted.RunId;
+            SetSubmitMessage(submitted.IsGroup
+                ? $"Run started for {FormatCount(submitted.Children.Count, "folder pair", "folder pairs")}."
+                : "Run started.");
+            AppendWizardStatus(SubmitMessage);
             _definitionSubmitted = true;
             if (CurrentStep == WizardStep.PlanReview && PlanReviewStep.HasPlan && !string.IsNullOrWhiteSpace(LastSubmittedRunId))
             {
-                _retainedReviewLiveRun = new RetainedReviewLiveRun(LastSubmittedRunId, submittedChildren);
-                _retainedReviewLastEventIndexes.Clear();
-                _retainedReviewTerminalMessageRunId = null;
+                _retainedRun?.Dispose();
+                _retainedRun = new RetainedRunObserver(_client, LastSubmittedRunId, submitted.IsGroup, submitted.Children);
             }
             else
             {
@@ -531,7 +465,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                     this,
                     new SubmittedRunEventArgs(
                         LastSubmittedRunId,
-                        submittedRunIsGroup,
+                        submitted.IsGroup,
                         _currentJobDefinitionName,
                         JobName));
             }
@@ -539,33 +473,182 @@ public partial class NewJobWizardViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            SetSubmitMessage($"Run failed: {ex.Message}", SubmitMessagePresentation.Failure);
+            if (revision != _draftRevision)
+                return;
+            var message = _groupSubmission is null
+                ? $"Run failed: {ex.Message}"
+                : $"Could not confirm group submission. Retry Run to check the same request. {ex.Message}";
+            SetSubmitMessage(message, SubmitMessagePresentation.Failure);
             AppendWizardStatus(SubmitMessage);
         }
         finally
         {
-            IsSubmitting = false;
+            if (revision == _draftRevision)
+                IsSubmitting = false;
         }
     }
 
-    private async Task SaveCurrentPlanApprovalsAsync(CancellationToken ct)
+    private async Task<SubmittedReview?> QueueReviewedRunAsync(long revision, CancellationToken ct)
     {
-        var requests = PlanReviewStep.ToApprovalRequests();
+        var approvals = PlanReviewStep.ToApprovalRequests();
+        var reviewedSafety = CurrentStep == WizardStep.PlanReview
+            ? PlanReviewStep.ReviewedSafetyAssessments
+            : null;
+
+        if (_groupSubmission is { } pending && MatchesReview(pending, approvals, reviewedSafety))
+            return await SubmitPendingGroupAsync(pending, ct);
+
+        _groupSubmission = null;
+        var safety = await SaveCurrentPlanApprovalsAsync(approvals, reviewedSafety, revision, ct);
+        if (revision != _draftRevision)
+            return null;
+        await RefreshDestinationSpaceBlockAsync(ct);
+        if (revision != _draftRevision)
+            return null;
+        if (PlanReviewStep.HasExecutionBlock)
+        {
+            SetSubmitMessage(PlanReviewStep.ExecutionBlockText, SubmitMessagePresentation.Failure);
+            AppendWizardStatus(SubmitMessage);
+            NotifyAllCanExecute();
+            return null;
+        }
+
+        var reviewedPlans = _reviewedPlans
+            .Select((plan, index) => (Plan: plan, PairIndex: ReviewedPlanPairIndex(index)))
+            .Where(item => item.Plan.TotalActions > 0)
+            .ToArray();
+        if (_reviewedPlans.Count > 0 && reviewedPlans.Length == 0)
+        {
+            SetSubmitMessage("No changes found in any folder pair. There is nothing to run.");
+            AppendWizardStatus(SubmitMessage);
+            return null;
+        }
+
+        var planPaths = reviewedPlans.Select(item => item.Plan.PlanPath).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (planPaths.Length <= 1)
+        {
+            var selectedPath = planPaths.Length == 0 ? PlanPath! : planPaths[0];
+            var reviewed = reviewedPlans.FirstOrDefault(item =>
+                string.Equals(item.Plan.PlanPath, selectedPath, StringComparison.OrdinalIgnoreCase)).Plan;
+            var pairIndex = reviewedPlans.Length == 1 ? reviewedPlans[0].PairIndex : 0;
+            var pair = reviewedPlans.Length == 1 || _jobPairs.Count == 1 ? _jobPairs.ElementAtOrDefault(pairIndex) : null;
+            var assessment = safety.GetValueOrDefault(selectedPath);
+            var result = await _client.SubmitAsync(new SubmitDto(
+                selectedPath,
+                SafetyOverrideApproved: assessment is not null,
+                JobDefinitionName: _currentJobDefinitionName,
+                JobName: JobName,
+                FolderPairId: pair?.Id,
+                PlanRevision: reviewed?.PlanRevision,
+                SafetyAssessmentRevision: assessment), ct);
+
+            return new SubmittedReview(result.RunId, false, [new RetainedReviewLiveChild(pairIndex, result.RunId)]);
+        }
+
+        var plans = reviewedPlans.Select(item =>
+        {
+            var pair = _jobPairs.ElementAtOrDefault(item.PairIndex);
+            var assessment = safety.GetValueOrDefault(item.Plan.PlanPath);
+            return new SubmitGroupPlanDto(
+                PlanPath: item.Plan.PlanPath,
+                FolderPairId: pair?.Id,
+                DisplayName: pair?.DisplayName,
+                SafetyOverrideApproved: assessment is not null,
+                JobDefinitionName: _currentJobDefinitionName,
+                JobName: JobName,
+                PlanRevision: item.Plan.PlanRevision,
+                SafetyAssessmentRevision: assessment);
+        }).ToArray();
+
+        var group = new PendingGroupSubmission(
+            new SubmitGroupDto(plans, Guid.NewGuid()),
+            reviewedPlans.Select(item => item.PairIndex).ToArray(),
+            PlanReviewStep.ToApprovalRequests(),
+            CurrentStep == WizardStep.PlanReview
+                ? PlanReviewStep.ReviewedSafetyAssessments.ToDictionary(
+                    entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase)
+                : null);
+        _groupSubmission = group;
+        return await SubmitPendingGroupAsync(group, ct);
+    }
+
+    private bool MatchesReview(
+        PendingGroupSubmission pending,
+        IReadOnlyList<PlanApprovalRequestDto> approvals,
+        IReadOnlyDictionary<string, string>? safety)
+    {
+        var firstPlan = pending.Request.Plans[0];
+        if (firstPlan.JobDefinitionName != _currentJobDefinitionName || firstPlan.JobName != JobName ||
+            pending.Approvals.Count != approvals.Count ||
+            (pending.Safety?.Count ?? 0) != (safety?.Count ?? 0))
+            return false;
+
+        for (var index = 0; index < approvals.Count; index++)
+        {
+            var previous = pending.Approvals[index];
+            var current = approvals[index];
+            if (previous.PlanPath != current.PlanPath || previous.PlanRevision != current.PlanRevision ||
+                !previous.Actions.SequenceEqual(current.Actions))
+                return false;
+        }
+
+        for (var index = 0; index < pending.PairIndexes.Count; index++)
+        {
+            var pair = _jobPairs.ElementAtOrDefault(pending.PairIndexes[index]);
+            var plan = pending.Request.Plans[index];
+            if (pair?.Id != plan.FolderPairId || pair?.DisplayName != plan.DisplayName)
+                return false;
+        }
+
+        return pending.Safety is null || pending.Safety.All(entry => safety?.GetValueOrDefault(entry.Key) == entry.Value);
+    }
+
+    private async Task<SubmittedReview> SubmitPendingGroupAsync(PendingGroupSubmission pending, CancellationToken ct)
+    {
+        var group = await _client.SubmitGroupAsync(pending.Request, ct);
+        if (ReferenceEquals(_groupSubmission, pending))
+            _groupSubmission = null;
+        var children = group.Children.Select((child, index) =>
+            new RetainedReviewLiveChild(pending.PairIndexes[index], child.RunId)).ToArray();
+        return new SubmittedReview(group.GroupId, true, children);
+    }
+
+    private sealed record PendingGroupSubmission(
+        SubmitGroupDto Request,
+        IReadOnlyList<int> PairIndexes,
+        IReadOnlyList<PlanApprovalRequestDto> Approvals,
+        IReadOnlyDictionary<string, string>? Safety);
+
+    private sealed record SubmittedReview(string RunId, bool IsGroup, IReadOnlyList<RetainedReviewLiveChild> Children);
+
+    private async Task<IReadOnlyDictionary<string, string>> SaveCurrentPlanApprovalsAsync(
+        IReadOnlyList<PlanApprovalRequestDto> requests,
+        IReadOnlyDictionary<string, string>? reviewedAssessments,
+        long revision,
+        CancellationToken ct)
+    {
+        var assessments = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (requests.Count == 0)
-            return;
+            return assessments;
 
         foreach (var request in requests)
         {
             var updated = await _client.SavePlanApprovalsAsync(request, ct);
-            RememberReviewedPlan(updated);
+            if (revision != _draftRevision)
+                return assessments;
+            RememberReviewedPlan(updated, request.PlanPath);
+            if (reviewedAssessments?.TryGetValue(request.PlanPath, out var assessment) == true)
+                assessments[updated.PlanPath] = assessment;
         }
 
         LoadCombinedPlanReviewFromReviewedPlans();
         PlanPath = PlanReviewStep.PlanPath;
+        return assessments;
     }
 
     private void RememberPreparedPairResults(IReadOnlyList<RunPreparationPairResultDto> pairResults)
     {
+        _groupSubmission = null;
         _reviewedPlans.Clear();
         _reviewedPlanPairIndexes.Clear();
         foreach (var pairResult in pairResults)
@@ -583,10 +666,10 @@ public partial class NewJobWizardViewModel : ObservableObject
         _preparationWarningText = BuildPreparationWarningText(pairResults);
     }
 
-    private void RememberReviewedPlan(PlanResultDto plan)
+    private void RememberReviewedPlan(PlanResultDto plan, string previousPlanPath)
     {
         var existingIndex = _reviewedPlans.FindIndex(p =>
-            string.Equals(p.PlanPath, plan.PlanPath, StringComparison.OrdinalIgnoreCase));
+            string.Equals(p.PlanPath, previousPlanPath, StringComparison.OrdinalIgnoreCase));
         if (existingIndex >= 0)
         {
             _reviewedPlans[existingIndex] = plan;
@@ -874,9 +957,12 @@ public partial class NewJobWizardViewModel : ObservableObject
     /// <summary>Refreshes service-derived defaults needed while preparing a run.</summary>
     public async Task RefreshProfilesAsync(CancellationToken ct = default)
     {
+        var revision = _draftRevision;
         try
         {
             var profiles = await _client.ListProfilesAsync(ct);
+            if (revision != _draftRevision || ct.IsCancellationRequested)
+                return;
             PairsStep.AvailableProfiles.Clear();
             foreach (var p in profiles) PairsStep.AvailableProfiles.Add(p);
         }
@@ -888,7 +974,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         try
         {
             var health = await _client.GetHealthAsync(ct);
-            if (health.Configuration is not null)
+            if (revision == _draftRevision && !ct.IsCancellationRequested && health.Configuration is not null)
                 ApplyRuntimeConfiguration(health.Configuration);
         }
         catch
@@ -928,6 +1014,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             : summary.DisplayName;
 
         BeginFreshDefinition();
+        var revision = _draftRevision;
         _backFromFirstPrepareReturnsToJobs = true;
         JobName = displayName;
         CurrentStep = WizardStep.PlanReview;
@@ -940,6 +1027,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         await Task.Yield();
 
         await ApplyProfileAsync(summary, ct);
+        if (revision != _draftRevision)
+            return;
         if (PairsStep.IsReady && !string.IsNullOrWhiteSpace(JobName))
         {
             if (forceChecksumCompare)
@@ -967,12 +1056,18 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     public void BeginFreshDefinition()
     {
+        _draftRevision++;
+        StopRetainedReview();
+        CancelActivePreparation();
+        _destinationSpaceCheckVersion++;
+        _destinationSpaceCheckCts?.Cancel();
+        _groupSubmission = null;
+        _applyingProfile = false;
+        IsSubmitting = false;
         _definitionSubmitted = false;
         IsPreparingPlanReview = false;
         _currentJobDefinitionName = null;
         _backFromFirstPrepareReturnsToJobs = false;
-        _retainedReviewLiveRun = null;
-        _retainedReviewLastEventIndexes.Clear();
         _jobPairs.Clear();
         _reviewedPlans.Clear();
         _reviewedPlanPairIndexes.Clear();
@@ -1009,6 +1104,7 @@ public partial class NewJobWizardViewModel : ObservableObject
     public async Task LoadJobDefinitionAsync(string runId, CancellationToken ct = default)
     {
         BeginFreshDefinition();
+        var revision = _draftRevision;
         CurrentStep = WizardStep.PlanReview;
         IsPreparingPlanReview = true;
         WizardStatusText = $"Loading run '{runId}'...";
@@ -1017,6 +1113,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         try
         {
             var definition = await _client.GetJobDefinitionAsync(runId, ct);
+            if (revision != _draftRevision)
+                return;
             if (definition is null)
             {
                 WizardStatusText = $"Run '{runId}' was not found.";
@@ -1045,7 +1143,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            WizardStatusText = $"Could not load run '{runId}' for rerun: {ex.Message}";
+            if (revision == _draftRevision)
+                WizardStatusText = $"Could not load run '{runId}' for rerun: {ex.Message}";
         }
         finally
         {
@@ -1057,6 +1156,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     public async Task LoadReviewedRunAsync(string runId, CancellationToken ct = default)
     {
         BeginFreshDefinition();
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        _retainedReviewLoad = request;
         _backFromFirstPrepareReturnsToJobs = true;
         _definitionSubmitted = true;
         LastSubmittedRunId = runId;
@@ -1066,27 +1167,19 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         try
         {
-            var review = await _client.GetReviewPlansAsync(runId, ct);
+            var review = await _client.GetReviewPlansAsync(runId, request.Token);
+            request.Token.ThrowIfCancellationRequested();
             if (review is null || review.Plans.Count == 0)
             {
                 WizardStatusText = $"Run '{runId}' does not have a retained review plan available.";
                 return;
             }
 
-            JobName = review.DisplayName;
-            _currentJobDefinitionName = review.JobDefinitionName;
-            _jobPairs.Clear();
-            _jobPairs.AddRange(review.Plans
-                .OrderBy(p => p.PlanIndex)
-                .Select(ToWizardPair));
-            _reviewedPlans.Clear();
-            _reviewedPlanPairIndexes.Clear();
-            foreach (var plan in review.Plans.OrderBy(p => p.PlanIndex))
-            {
-                _reviewedPlans.Add(plan.Plan);
-                _reviewedPlanPairIndexes.Add(plan.PlanIndex);
-            }
+            var (isGroup, children) = await GetRetainedReviewChildrenAsync(runId, review, request.Token);
+            request.Token.ThrowIfCancellationRequested();
 
+            _retainedPlans = review;
+            JobName = review.DisplayName;
             PlanReviewStep.LoadCombined(review.Plans
                 .OrderBy(p => p.PlanIndex)
                 .Select(p => new SyncPlanReviewSource(
@@ -1099,19 +1192,21 @@ public partial class NewJobWizardViewModel : ObservableObject
             SetPreparationSummaryAvailable(true);
             SetSubmitMessage("Showing the retained review plan with reconstructed live execution state for an already-submitted run. This view will not submit another run.");
             WizardStatusText = "Retained review plan loaded with reconstructed live execution state. AegisSync will continue reconciling durable endpoint progress; this view will not submit another run.";
-            _retainedReviewLiveRun = await BuildRetainedReviewLiveRunAsync(runId, review, ct);
-            _retainedReviewLastEventIndexes.Clear();
-            _retainedReviewTerminalMessageRunId = null;
+            _retainedRun = new RetainedRunObserver(_client, runId, isGroup, children);
             CurrentStep = WizardStep.PlanReview;
-            await RefreshReviewedRunExecutionAsync(ct);
+            await RefreshReviewedRunExecutionAsync(request.Token);
         }
+        catch (OperationCanceledException) when (request.IsCancellationRequested && !ct.IsCancellationRequested) { }
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            WizardStatusText = $"Could not load retained review plan for run '{runId}': {ex.Message}";
+            if (!request.IsCancellationRequested)
+                WizardStatusText = $"Could not load retained review plan for run '{runId}': {ex.Message}";
         }
         finally
         {
+            if (ReferenceEquals(_retainedReviewLoad, request))
+                _retainedReviewLoad = null;
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();
         }
@@ -1123,6 +1218,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         CancellationToken ct = default)
     {
         BeginFreshDefinition();
+        var revision = _draftRevision;
         _backFromFirstPrepareReturnsToJobs = true;
         _definitionSubmitted = true;
         LastSubmittedRunId = taskId;
@@ -1134,6 +1230,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         try
         {
             await RunDetails.LoadDeepVerificationAsync(taskId, displayName, ct);
+            if (revision != _draftRevision)
+                return;
             if (string.IsNullOrWhiteSpace(JobName))
             {
                 JobName = !string.IsNullOrWhiteSpace(RunDetails.DeepVerificationTask?.JobDefinitionName)
@@ -1146,7 +1244,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            WizardStatusText = $"Could not load deep verification details for task '{taskId}': {ex.Message}";
+            if (revision == _draftRevision)
+                WizardStatusText = $"Could not load deep verification details for task '{taskId}': {ex.Message}";
         }
         finally
         {
@@ -1157,100 +1256,66 @@ public partial class NewJobWizardViewModel : ObservableObject
     }
 
     public bool CanRefreshReviewedRunExecution =>
-        CurrentStep == WizardStep.PlanReview && _retainedReviewLiveRun is not null;
+        CurrentStep == WizardStep.PlanReview && _retainedRun is { CanRefresh: true };
 
     public async Task RefreshReviewedRunExecutionAsync(CancellationToken ct = default)
     {
-        if (!CanRefreshReviewedRunExecution || _isRefreshingRetainedReviewExecution)
+        if (!CanRefreshReviewedRunExecution || _retainedRun is not { } observer)
             return;
 
-        var liveRun = _retainedReviewLiveRun;
-        if (liveRun is null)
+        var result = await observer.ReadAsync(ct);
+        if (result is null || !ReferenceEquals(_retainedRun, observer) ||
+            CurrentStep != WizardStep.PlanReview || ct.IsCancellationRequested)
             return;
 
-        _isRefreshingRetainedReviewExecution = true;
-        try
+        foreach (var rows in result.Rows)
         {
-            foreach (var child in liveRun.Children)
+            if (rows.Reset)
+                PlanReviewStep.ResetExecutionForPlan(rows.PlanIndex);
+            if (rows.Reset || rows.Page.Events.Count > 0)
+                ReviewRowRevision++;
+            foreach (var ev in rows.Page.Events)
+                PlanReviewStep.ApplyExecutionEvent(rows.PlanIndex, ev);
+        }
+        observer.Accept(result);
+        if (result.Status is { } status)
+        {
+            PlanReviewStep.SetRunExecutionProgress(result.Progress);
+            if (!observer.TerminalAnnounced)
             {
-                var since = _retainedReviewLastEventIndexes.GetValueOrDefault(child.RunId);
-                IReadOnlyList<ActionEventDto> events;
-                try
-                {
-                    events = await _client.GetEventsAsync(child.RunId, since, ct);
-                }
-                catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
-                {
-                    // A group child can be submitted before the orchestrator has claimed it into
-                    // a durable job folder. Other children may already be running, so keep polling them.
-                    continue;
-                }
-
-                _retainedReviewLastEventIndexes[child.RunId] = since + events.Count;
-
-                foreach (var ev in events)
-                    PlanReviewStep.ApplyExecutionEvent(child.PlanIndex, ev);
+                ApplyReviewedRunTerminalMessage(status, result.Failures, result.VerificationFailures, result.ControlPhase);
+                observer.TerminalAnnounced = JobStatuses.IsTerminal(status);
             }
-
-            await RefreshReviewedRunTerminalMessageAsync(liveRun, ct);
+            else if (!observer.CanRefresh && status == JobStatus.Completed)
+            {
+                PlanReviewStep.ReconcileSuccessfulExecutionCompletion();
+            }
         }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        finally
-        {
-            _isRefreshingRetainedReviewExecution = false;
-        }
-    }
-
-    private async Task RefreshReviewedRunTerminalMessageAsync(
-        RetainedReviewLiveRun liveRun,
-        CancellationToken ct)
-    {
-        if (string.Equals(_retainedReviewTerminalMessageRunId, liveRun.RunId, StringComparison.Ordinal))
-            return;
-
-        var group = await _client.GetJobGroupAsync(
-            liveRun.RunId,
-            ct,
-            includeExecutionProgress: true);
-        if (group is not null)
-        {
-            PlanReviewStep.SetRunExecutionProgress(group.ExecutionProgress);
-            ApplyReviewedRunTerminalMessage(
-                liveRun.RunId,
-                group.Status,
-                failedActions: group.Children.Count(c => c.Status == JobStatus.Failed),
-                verificationFailures: 0);
-            return;
-        }
-
-        var status = await _client.GetJobAsync(liveRun.RunId, ct);
-        if (status is null)
-            return;
-
-        PlanReviewStep.SetRunExecutionProgress(status.ExecutionProgress);
-        ApplyReviewedRunTerminalMessage(
-            liveRun.RunId,
-            status.Status,
-            status.Failed,
-            status.VerificationFailed);
     }
 
     private void ApplyReviewedRunTerminalMessage(
-        string runId,
         JobStatus status,
         int failedActions,
-        int verificationFailures)
+        int verificationFailures,
+        string? controlPhase)
     {
         if (!JobStatuses.IsTerminal(status))
+        {
+            if (controlPhase is not null)
+                SetSubmitMessage(controlPhase + ".");
+            else if (SubmitMessage is "Pausing." or "Paused." or "Resuming." or "Cancelling.")
+                SetSubmitMessage("Run in progress.");
             return;
+        }
 
         if (status == JobStatus.Completed && failedActions == 0 && verificationFailures == 0)
         {
             PlanReviewStep.ReconcileSuccessfulExecutionCompletion();
             SetSubmitMessage("Run succeeded.", SubmitMessagePresentation.Success);
+        }
+        else if (status == JobStatus.Cancelled)
+        {
+            SetSubmitMessage("Run cancelled.");
         }
         else
         {
@@ -1259,10 +1324,9 @@ public partial class NewJobWizardViewModel : ObservableObject
                 SubmitMessagePresentation.Failure);
         }
         AppendWizardStatus(SubmitMessage);
-        _retainedReviewTerminalMessageRunId = runId;
     }
 
-    private async Task<RetainedReviewLiveRun> BuildRetainedReviewLiveRunAsync(
+    private async Task<(bool IsGroup, IReadOnlyList<RetainedReviewLiveChild> Children)> GetRetainedReviewChildrenAsync(
         string runId,
         JobReviewPlansDto review,
         CancellationToken ct)
@@ -1278,19 +1342,27 @@ public partial class NewJobWizardViewModel : ObservableObject
                 .Where(child => planIndexes.Contains(child.PlanIndex))
                 .ToArray();
 
-            return new RetainedReviewLiveRun(runId, children);
+            return (true, children);
         }
 
         var singlePlanIndex = review.Plans.Count == 0
             ? 0
             : review.Plans.Min(p => p.PlanIndex);
-        return new RetainedReviewLiveRun(
-            runId,
-            [new RetainedReviewLiveChild(singlePlanIndex, runId)]);
+        return (false, [new RetainedReviewLiveChild(singlePlanIndex, runId)]);
+    }
+
+    private void StopRetainedReview()
+    {
+        _retainedReviewLoad?.Cancel();
+        _retainedRun?.Dispose();
+        _retainedRun = null;
+        _retainedPlans = null;
     }
 
     private async Task StartPreparedRunAsync(bool saveDefinition, CancellationToken ct)
     {
+        var revision = _draftRevision;
+        StopRetainedReview();
         _definitionSubmitted = false;
         PairsStep.NormalizePathInputs();
         _jobPairs.Clear();
@@ -1301,7 +1373,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         SetPreparationSummaryAvailable(false);
         _currentPairIndex = 0;
         if (_jobPairs.Count == 0) return;
-        if (saveDefinition && !await SaveCurrentJobDefinitionAsync(ct)) return;
+        if (saveDefinition && !await SaveCurrentJobDefinitionAsync(revision, ct)) return;
+        if (revision != _draftRevision) return;
         await RunPrepareForAllPairsAsync(ct);
     }
 
@@ -1384,7 +1457,9 @@ public partial class NewJobWizardViewModel : ObservableObject
             }
 
             LoadCombinedPlanReviewFromReviewedPlans();
-            await RefreshDestinationSpaceBlockAsync(ct);
+            await RefreshDestinationSpaceBlockAsync(activePreparation.Cts.Token);
+            if (!IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
+                return;
             PlanPath = PlanReviewStep.PlanPath;
             CompareStep.StatusMessage = string.IsNullOrWhiteSpace(_preparationWarningText)
                 ? "Preparation complete."
@@ -1410,6 +1485,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         }
         catch (Exception ex)
         {
+            if (!IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
+                return;
             CompareStep.ErrorMessage = ex.Message;
             CompareStep.StatusMessage = null;
             AppendWizardStatus($"Preparation failed: {ex.Message}");
@@ -1448,7 +1525,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         cts.Dispose();
     }
 
-    private async Task<bool> SaveCurrentJobDefinitionAsync(CancellationToken ct)
+    private async Task<bool> SaveCurrentJobDefinitionAsync(long revision, CancellationToken ct)
     {
         var jobName = CleanJobName(JobName);
         if (jobName is null)
@@ -1476,6 +1553,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         try
         {
             await _client.SaveProfileAsync(new SaveProfileRequestDto(definitionName, profile), ct);
+            if (revision != _draftRevision)
+                return false;
             _currentJobDefinitionName = definitionName;
             JobDefinitionSaved?.Invoke(this, definitionName);
             AppendWizardStatus(
@@ -1485,7 +1564,8 @@ public partial class NewJobWizardViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            AppendWizardStatus($"Could not save job definition '{jobName}': {ex.Message}");
+            if (revision == _draftRevision)
+                AppendWizardStatus($"Could not save job definition '{jobName}': {ex.Message}");
             return false;
         }
     }
@@ -1493,10 +1573,14 @@ public partial class NewJobWizardViewModel : ObservableObject
     /// <summary>Pulls a saved definition's enabled folder pairs into the run state.</summary>
     public async Task ApplyProfileAsync(ProfileSummaryDto summary, CancellationToken ct = default)
     {
+        var draftRevision = _draftRevision;
+        var requestRevision = ++_profileLoadRevision;
         try
         {
             _applyingProfile = true;
             var profile = await _client.GetProfileAsync(summary.Name, ct);
+            if (draftRevision != _draftRevision || requestRevision != _profileLoadRevision)
+                return;
             if (profile is null)
             {
                 PairsStep.SetProfileError($"Job definition '{summary.Name}' was not found.");
@@ -1516,11 +1600,13 @@ public partial class NewJobWizardViewModel : ObservableObject
         catch (OperationCanceledException) { throw; }
         catch (Exception ex)
         {
-            PairsStep.SetProfileError($"Could not load job definition '{summary.Name}': {ex.Message}");
+            if (draftRevision == _draftRevision && requestRevision == _profileLoadRevision)
+                PairsStep.SetProfileError($"Could not load job definition '{summary.Name}': {ex.Message}");
         }
         finally
         {
-            _applyingProfile = false;
+            if (requestRevision == _profileLoadRevision)
+                _applyingProfile = false;
         }
     }
 
@@ -1564,28 +1650,6 @@ public partial class NewJobWizardViewModel : ObservableObject
                 ? syncMode
                 : SyncMode.OneWayLeftToRight,
             CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var compareMode)
-                ? compareMode
-                : CompareMode.Checksum,
-            ProfilePath = null
-        };
-
-    private static WizardPair ToWizardPair(JobReviewPlanDto reviewPlan) =>
-        new()
-        {
-            Id = string.IsNullOrWhiteSpace(reviewPlan.FolderPairId)
-                ? $"pair-{reviewPlan.PlanIndex + 1}"
-                : reviewPlan.FolderPairId!,
-            DisplayName = string.IsNullOrWhiteSpace(reviewPlan.FolderPairDisplayName)
-                ? $"Pair {reviewPlan.PlanIndex + 1}"
-                : reviewPlan.FolderPairDisplayName,
-            LeftPath = reviewPlan.Plan.LeftRoot,
-            RightPath = reviewPlan.Plan.RightRoot,
-            LeftEndpointId = null,
-            RightEndpointId = null,
-            SyncMode = Enum.TryParse<SyncMode>(reviewPlan.Plan.SyncMode, ignoreCase: true, out var syncMode)
-                ? syncMode
-                : SyncMode.OneWayLeftToRight,
-            CompareMode = Enum.TryParse<CompareMode>(reviewPlan.Plan.CompareMode, ignoreCase: true, out var compareMode)
                 ? compareMode
                 : CompareMode.Checksum,
             ProfilePath = null

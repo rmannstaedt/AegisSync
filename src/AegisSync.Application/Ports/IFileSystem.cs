@@ -8,6 +8,13 @@ public interface IFileSystem
     bool FileExists(string absolutePath);
     bool DirectoryExists(string absolutePath);
     FileMetadataSnapshot? TryGetMetadata(string absolutePath);
+    FileObjectIdentity? TryGetFileIdentity(string absolutePath) => null;
+    void MoveOnSameVolume(string fromPath, string toPath, bool overwrite, FileObjectIdentity? expectedIdentity = null) =>
+        throw new NotSupportedException("Same-volume rename is not supported by this filesystem.");
+    void EnsureEndpointPayloadDirectory(string filePath) => EnsureDirectoryFor(filePath);
+    void PreserveFailedEndpointPayload(string fromPath, string toPath) => Move(fromPath, toPath, overwrite: true);
+    bool TrySetLastModifiedUtc(
+        string absolutePath, FileObjectIdentity identity, DateTimeOffset lastModifiedUtc) => false;
     Task<CopyOutcome> CopyWithHashAsync(
         string sourcePath,
         string destinationStagingPath,
@@ -28,6 +35,8 @@ public interface IFileSystem
 }
 
 public sealed record FileMetadataSnapshot(long SizeBytes, DateTimeOffset LastModifiedUtc);
+
+public sealed record FileObjectIdentity(ulong Volume, ulong IdLow, ulong IdHigh);
 
 public sealed record CopyProgress(long BytesCopied, long? TotalBytes);
 

@@ -47,7 +47,7 @@ The orchestrator:
 - aggregates progress;
 - observes endpoint progress and reconciles durable endpoint item/result evidence;
 - writes reports and failed-submission evidence;
-- exposes loopback HTTP for the UI.
+- exposes its local control API over a Windows named pipe with a service and operator ACL.
 
 ### Endpoint
 
@@ -118,10 +118,17 @@ Presentation owns ViewModels. Executable projects wire dependencies.
 
 ## Endpoint-work lifecycle
 
+Review returns a revision derived from the plan's roots, modes, actions, choices, and preconditions.
+Changing choices creates a new revision. For service submission the Orchestrator validates the
+revision and publishes a sealed plan in its submit folder before publishing the version 2 queue
+record. The worker verifies the snapshot and any approved suspicious-batch findings before
+signing work. It records the plan revision in the job's dispatch proof for recovery.
+
 1. Orchestrator validates an approved plan and creates durable job/action state.
 2. Orchestrator groups approved actions into endpoint-owned source and destination work batches,
    usually by folder pair, selects endpoint roots by endpoint id, and records a dispatch proof.
-3. Orchestrator writes all signed source and destination requests needed for the approved bucket to
+3. Orchestrator seals the signed source and destination requests in the run's `endpoint-dispatch`
+   folder. It publishes the same signed requests to
    `<endpoint-root>\incoming\<operationId>.endpoint-work.json` before execution depends on the
    orchestrator staying online.
 4. Endpoint validates the request schema, signature, endpoint id, operation shape, and path policy.
@@ -159,12 +166,13 @@ Copy completion is never enough to mark an action successful.
 Orchestrator artifacts:
 
 - submit queue artifacts;
+- committed group admissions and incomplete group preparations;
 - failed-submission folders;
 - job metadata/current state;
 - dispatch proof for submitted endpoint buckets;
 - action event logs;
 - reports;
-- setup cleanup previews and results;
+- setup cleanup outcome records;
 - wizard scratch artifacts.
 
 Endpoint artifacts:
@@ -181,6 +189,40 @@ Endpoint artifacts:
 
 All durable artifacts should be JSON, JSON Lines, Markdown, or HTML where practical.
 
+### Workstation access
+
+The Orchestrator admits Windows callers over the named pipe. A single-account stack grants
+access to its own account. A shared workstation configures an operator group and distinct
+Orchestrator, FIREBIRD, and AEGIS writer principals. The operator group has the same job controls
+for every creator. Endpoint pairing and spool permissions authorize service work independently.
+See the [shared-workstation setup](PROJECT-GUIDE.md#shared-workstation-control).
+
+### Progress observation
+
+The action journal and endpoint results support recovery and the final reports. The run writer
+maintains a compact `progress.json` projection with position, action totals, and phase data. The
+Orchestrator polls coalesced worker timestamps and settled counts separately. Aggregate queries
+read those snapshots and the committed queued-child totals. Row inspection uses bounded pages
+with byte-position cursors. Deferred row reconciliation reads the recent journal tail after
+building the active run's lookup. Final reconciliation uses the full durable evidence.
+
+Visible Review and Jobs consume the same status queries. Opening a retained Review creates an
+observer tied to that run ID. The draft's approval and preparation lifecycle stays independent.
+Worker timing supports [adaptive ETA](AegisSync-Performance-Evaluation-Design.md#28-adaptive-eta-from-normal-runs).
+
+### Submit admission
+
+The Orchestrator admits grouped work as a unit. The client supplies a request ID and the reviewed
+revisions for the ordered children. The Orchestrator stages each child's approved plan and submit
+envelope before atomically publishing `Jobs/_groups/<groupId>/group.json`. The worker requires
+that commit record before it claims a child. Retry with the same request ID and approved content
+returns the original group and child run IDs. Each admitted child has its own execution outcome.
+
+One worker owns recovery and claim processing for a submit folder at a time. A claimed job is
+published with its plan and dispatch proof together. If the worker exits before the job is
+published, startup can requeue the original claim. An uncommitted group remains available for
+retry or deliberate cleanup.
+
 ## Recovery
 
 Recovery is state-based, not age-based.
@@ -188,6 +230,7 @@ Recovery is state-based, not age-based.
 Orchestrator recovery:
 
 - reloads durable jobs;
+- starts the local control surface while endpoint exchange roots recover independently;
 - inspects dispatch proof, endpoint item state, source proof sidecars, and endpoint-work terminal
   artifacts;
 - treats still-running endpoint buckets as running rather than failed;
@@ -196,9 +239,15 @@ Orchestrator recovery:
 - never invents success without durable endpoint item/result proof;
 - records failed submissions when submit claims cannot safely become jobs.
 
+The Orchestrator acquires a filesystem writer lease per run before it changes the journal or
+publishes completion. Observation routes read the journal and the published revision. Completion
+records a pending revision and makes its terminal status visible after the action snapshot and
+both final reports are durable. A restarted writer can finish that same revision.
+
 Endpoint recovery:
 
 - inspects local endpoint-work roots;
+- recovers a destination rename using the verified file identity recorded before the move;
 - recovers valid claimed work without counting process-down recovery as a row failure attempt;
 - skips rows already durably completed;
 - retries real per-row processing failures up to three total attempts before marking the row failed;
@@ -229,8 +278,15 @@ Setup cleanup is explicit and previewed. It may clear owned setup data:
 - scratch/wizard artifacts;
 - endpoint-work roots.
 
-It must not delete source or destination roots. It must explain the application effect of each clear
-operation.
+Source and destination data are outside the cleanup scope. The Orchestrator checks for accepted
+pending requests, claimed work, active jobs, and active wizard tasks under the same maintenance
+lock used for queue publication and claims. Confirmation carries the revision of the selected
+preview, including the contents of listed directories. Changes require a fresh preview.
+
+Recognized artifacts can be removed from configured containers. Removing a root also requires a
+valid ownership marker and an empty directory after its approved entries have been removed.
+Cleanup keeps its activity records under `Submit/.aegissync-maintenance/cleanup`. An interrupted
+record preserves the attempted scope and confirmed results for inspection before another preview.
 
 ## Safety checks
 

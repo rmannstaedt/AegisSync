@@ -38,7 +38,7 @@ public sealed class EndpointHostedService : BackgroundService
     {
         IPathAllowlist pathPolicy = _options.AllowlistRoots.Length == 0
             ? UnrestrictedEndpointPathPolicy.Instance
-            : new PathAllowlist(_options.AllowlistRoots);
+            : new WindowsEndpointPathPolicy(_options.AllowlistRoots);
         var endpointId = EndpointIdentity.Parse(_options.EndpointId);
 
         Console.WriteLine("Endpoint service started.");

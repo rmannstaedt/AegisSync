@@ -83,11 +83,11 @@ Read the relevant subset of:
 
 - `AGENTS.md`;
 - `README.md`;
-- `.ai/project-profile.md`, if present;
+- `.agents/project-profile.md`, if present;
 - `references/project-guidance.md`, if present and applicable;
 - relevant project docs under `docs/`;
 - this skill's `references/code-review-checks.md`;
-- relevant project standards under `.ai/standards/`, if present;
+- relevant project standards under `.agents/standards/`, if present;
 - relevant source and test files;
 - current git diff/status when available.
 

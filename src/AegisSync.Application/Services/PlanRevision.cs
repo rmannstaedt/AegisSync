@@ -1,0 +1,85 @@
+namespace AegisSync.Application;
+
+public static class PlanRevision
+{
+    // The run ID is assigned at admission. It is not part of the reviewed work.
+    public static string Compute(SyncPlan plan) => ArtifactRevision.Compute("aegissync/plan/1", writer =>
+    {
+        writer.Write(plan.SchemaVersion);
+        writer.Write(plan.LeftRoot);
+        writer.Write(plan.RightRoot);
+        writer.Write((int)plan.SyncMode);
+        writer.Write((int)plan.CompareMode);
+        writer.Write(plan.GeneratedAt.UtcTicks);
+        writer.Write(plan.Actions.Count);
+
+        foreach (var action in plan.Actions)
+        {
+            writer.Write(action.ActionId);
+            writer.Write(action.RelativePath.Value);
+            writer.Write((int)action.Type);
+            writer.Write((int)action.Reason);
+            writer.Write((int)action.Approval);
+            WriteOptional(writer, action.ExpectedSizeBytes);
+            WriteOptional(writer, action.ExpectedLastModifiedUtc?.UtcTicks);
+            WriteOptional(writer, action.ExpectedChecksum);
+            WriteOptional(writer, action.ExpectedChecksumAlgorithm);
+            WriteOptional(writer, action.ExpectedDestinationSizeBytes);
+            WriteOptional(writer, action.ExpectedDestinationLastModifiedUtc?.UtcTicks);
+            WriteOptional(writer, action.ExpectedDestinationChecksum);
+            WriteOptional(writer, action.ExpectedDestinationChecksumAlgorithm);
+            WriteOptional(writer, action.Message);
+        }
+    });
+
+    public static string ComputeSafetyAssessment(PlanSafetyAssessment assessment) =>
+        ArtifactRevision.Compute("aegissync/plan-safety/1", writer =>
+        {
+            writer.Write(assessment.IsBlocked);
+            writer.Write(assessment.Findings.Count);
+            foreach (var finding in assessment.Findings.OrderBy(finding => finding.Code, StringComparer.Ordinal))
+            {
+                // The message can contain numbers formatted using the operator's culture.
+                writer.Write(finding.Code);
+                writer.Write(finding.Count);
+                WriteOptional(writer, finding.Bytes);
+            }
+        });
+
+    public static string ComputeGroupAdmission(IReadOnlyList<SubmitGroupPlanDto> plans) =>
+        ArtifactRevision.Compute("aegissync/group-admission/1", writer =>
+        {
+            writer.Write(plans.Count);
+            foreach (var plan in plans)
+            {
+                WriteOptional(writer, plan.PlanRevision);
+                WriteOptional(writer, plan.FolderPairId);
+                WriteOptional(writer, plan.DisplayName);
+                WriteOptional(writer, plan.JobDefinitionName);
+                WriteOptional(writer, plan.JobName);
+                writer.Write(plan.SafetyOverrideApproved);
+                WriteOptional(writer, plan.SafetyAssessmentRevision);
+            }
+        });
+
+    public static string GroupChildRunId(string groupId, int index) =>
+        ArtifactRevision.Compute("aegissync/group-child/1", writer =>
+        {
+            writer.Write(groupId);
+            writer.Write(index);
+        })[..32].ToLowerInvariant();
+
+    private static void WriteOptional(BinaryWriter writer, string? value)
+    {
+        writer.Write(value is not null);
+        if (value is not null)
+            writer.Write(value);
+    }
+
+    private static void WriteOptional(BinaryWriter writer, long? value)
+    {
+        writer.Write(value.HasValue);
+        if (value is { } number)
+            writer.Write(number);
+    }
+}

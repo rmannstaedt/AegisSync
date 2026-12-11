@@ -35,6 +35,7 @@ public static class SyncPlanDtoMapper
                 a.ExpectedChecksumAlgorithm,
                 a.ExpectedDestinationLastModifiedUtc,
                 a.ExpectedDestinationChecksum,
-                a.ExpectedDestinationChecksumAlgorithm)).ToArray());
+                a.ExpectedDestinationChecksumAlgorithm)).ToArray(),
+            PlanRevision: PlanRevision.Compute(plan));
     }
 }

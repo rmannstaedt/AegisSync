@@ -1,8 +1,12 @@
 using System.Security.Cryptography;
+using System.ComponentModel;
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace AegisSync.Infrastructure;
 
-public sealed class SystemFileSystem : IFileSystem
+public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem
 {
     private const int BufferSize = 1024 * 1024;
 
@@ -12,12 +16,159 @@ public sealed class SystemFileSystem : IFileSystem
 
     public FileMetadataSnapshot? TryGetMetadata(string absolutePath)
     {
+        using var pins = restrictedPaths?.Pin(absolutePath, holdLeaf: true);
         var info = new FileInfo(absolutePath);
         if (!info.Exists) return null;
         return new FileMetadataSnapshot(
             info.Length,
             new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
     }
+
+    public FileObjectIdentity? TryGetFileIdentity(string absolutePath)
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+
+        try
+        {
+            using var handle = File.OpenHandle(absolutePath, FileMode.Open, FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            return ReadIdentity(handle);
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    public bool TrySetLastModifiedUtc(
+        string absolutePath, FileObjectIdentity identity, DateTimeOffset lastModifiedUtc)
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        using var pins = restrictedPaths?.Pin(absolutePath, holdLeaf: false);
+        using var handle = CreateFile(absolutePath, FileWriteAttributes, FileShare.Read, IntPtr.Zero,
+            OpenExisting, 0x00200000, IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            if (error is 2 or 3)
+                return false;
+            throw WindowsIoError("Opening the finalized file to set its timestamp failed", error);
+        }
+        if ((File.GetAttributes(handle) & FileAttributes.ReparsePoint) != 0 || ReadIdentity(handle) != identity)
+            return false;
+
+        File.SetLastWriteTimeUtc(handle, lastModifiedUtc.UtcDateTime);
+        return true;
+    }
+
+    public void MoveOnSameVolume(string fromPath, string toPath, bool overwrite, FileObjectIdentity? expectedIdentity = null)
+    {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Verified endpoint finalization requires Windows file identity.");
+
+        using var source = restrictedPaths?.Pin(fromPath, holdLeaf: false);
+        using var destination = restrictedPaths?.Pin(toPath, holdLeaf: false, createParents: true);
+        if (expectedIdentity is not null)
+        {
+            RenameVerifiedFile(fromPath, toPath, overwrite, expectedIdentity);
+            return;
+        }
+        // Excluding MOVEFILE_COPY_ALLOWED makes a cross-volume rename fail without copying.
+        var flags = overwrite ? MoveWriteThrough | MoveReplaceExisting : MoveWriteThrough;
+        if (MoveFileEx(fromPath, toPath, flags))
+            return;
+
+        var error = Marshal.GetLastWin32Error();
+        if (error == 17)
+            throw new NotSupportedException("The staged payload and final destination are on different volumes.");
+        throw WindowsIoError("The same-volume rename failed", error);
+    }
+
+    private static void RenameVerifiedFile(string fromPath, string toPath, bool overwrite, FileObjectIdentity expected)
+    {
+        const uint deleteAndReadAttributes = 0x00010000 | 0x80;
+        const uint openReparsePoint = 0x00200000;
+        using var source = CreateFile(fromPath, deleteAndReadAttributes, FileShare.Read, IntPtr.Zero,
+            OpenExisting, openReparsePoint, IntPtr.Zero);
+        if (source.IsInvalid)
+            throw WindowsIoError("Opening the verified stage for rename failed", Marshal.GetLastWin32Error());
+        if (ReadIdentity(source) != expected || (File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0)
+            throw new NotSupportedException("The staged file changed before the final rename.");
+
+        var name = System.Text.Encoding.Unicode.GetBytes(Path.GetFullPath(toPath));
+        var nameLengthOffset = IntPtr.Size * 2;
+        var info = new byte[nameLengthOffset + sizeof(int) + name.Length + sizeof(char)];
+        info[0] = overwrite ? (byte)1 : (byte)0;
+        BinaryPrimitives.WriteInt32LittleEndian(info.AsSpan(nameLengthOffset), name.Length);
+        name.CopyTo(info, nameLengthOffset + sizeof(int));
+        if (SetFileInformationByHandle(source, 3, info, info.Length))
+            return;
+        var error = Marshal.GetLastWin32Error();
+        if (error == 17)
+            throw new NotSupportedException("The staged payload and final destination are on different volumes.");
+        throw WindowsIoError("Renaming the verified stage failed", error);
+    }
+
+    public void EnsureEndpointPayloadDirectory(string filePath)
+    {
+        if (restrictedPaths is null)
+        {
+            EnsureDirectoryFor(filePath);
+            return;
+        }
+        using var pins = restrictedPaths.Pin(filePath, holdLeaf: false, createParents: true);
+    }
+
+    public void PreserveFailedEndpointPayload(string fromPath, string toPath)
+    {
+        if (restrictedPaths is null)
+            Move(fromPath, toPath, overwrite: true);
+        // A restricted endpoint retains the rejected file at its recorded stage path.
+    }
+
+    private static FileObjectIdentity? ReadIdentity(SafeFileHandle handle)
+    {
+        return GetFileInformationByHandleEx(handle, FileIdInfo, out var identity, Marshal.SizeOf<WindowsFileId>())
+            && (identity.IdLow != 0 || identity.IdHigh != 0)
+            ? new FileObjectIdentity(identity.VolumeSerialNumber, identity.IdLow, identity.IdHigh)
+            : null;
+    }
+
+    private static IOException WindowsIoError(string message, int error) =>
+        new(message, new Win32Exception(error));
+
+    private const int FileIdInfo = 18;
+    private const uint FileWriteAttributes = 0x100;
+    private const uint OpenExisting = 3;
+    private const uint MoveReplaceExisting = 0x1;
+    private const uint MoveWriteThrough = 0x8;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowsFileId
+    {
+        public ulong VolumeSerialNumber;
+        public ulong IdLow;
+        public ulong IdHigh;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandleEx(
+        SafeFileHandle handle, int informationClass, out WindowsFileId info, int size);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(
+        string path, uint access, FileShare shares, IntPtr security, uint creation, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool MoveFileEx(string fromPath, string toPath, uint flags);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(
+        SafeFileHandle handle, int informationClass, byte[] information, int size);
 
     public async Task<CopyOutcome> CopyWithHashAsync(
         string sourcePath,
@@ -33,13 +184,15 @@ public sealed class SystemFileSystem : IFileSystem
         IProgress<CopyProgress>? progress = null) =>
         await CopyCoreAsync(sourcePath, destinationStagingPath, hashContent: false, cancellationToken, progress);
 
-    private static async Task<CopyOutcome> CopyCoreAsync(
+    private async Task<CopyOutcome> CopyCoreAsync(
         string sourcePath,
         string destinationStagingPath,
         bool hashContent,
         CancellationToken cancellationToken,
         IProgress<CopyProgress>? progress)
     {
+        using var sourcePins = restrictedPaths?.Pin(sourcePath, holdLeaf: true);
+        using var destinationPins = restrictedPaths?.Pin(destinationStagingPath, holdLeaf: false, createParents: true);
         // Capture pre-read metadata so we can detect source drift mid-copy (SR-FILE-003).
         var beforeInfo = new FileInfo(sourcePath);
         var beforeSize = beforeInfo.Length;
@@ -50,11 +203,11 @@ public sealed class SystemFileSystem : IFileSystem
             ? IncrementalHash.CreateHash(HashAlgorithmName.SHA256)
             : null;
 
-        await using (var source = new FileStream(
+        await using (var source = restrictedPaths?.OpenPayload(sourcePath, write: false, BufferSize) ?? new FileStream(
             sourcePath, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete,
             BufferSize, useAsync: true))
-        await using (var dest = new FileStream(
+        await using (var dest = restrictedPaths?.OpenPayload(destinationStagingPath, write: true, BufferSize) ?? new FileStream(
             destinationStagingPath, FileMode.Create, FileAccess.Write, FileShare.None,
             BufferSize, useAsync: true))
         {

@@ -1,108 +1,130 @@
 namespace AegisSync.Application;
 
-public sealed class SetupDataResetService
+public sealed class SetupDataResetService(
+    IJobStore jobs,
+    IWizardTaskActivity wizardTasks,
+    ISetupDataCleaner cleaner,
+    ISetupWorkGate gate,
+    IJobAdmissionQueue queue,
+    ISetupDataCleanupJournal journal)
 {
-    private readonly IJobStore _jobs;
-    private readonly IWizardTaskStore _wizardTasks;
-    private readonly ISetupDataCleaner _cleaner;
-
-    public SetupDataResetService(
-        IJobStore jobs,
-        IWizardTaskStore wizardTasks,
-        ISetupDataCleaner cleaner)
-    {
-        _jobs = jobs;
-        _wizardTasks = wizardTasks;
-        _cleaner = cleaner;
-    }
-
     public async Task<SetupDataResetResult> ResetAsync(
         SetupDataResetRequest request,
         CancellationToken cancellationToken = default)
     {
+        await using var lease = await gate.EnterAsync(cancellationToken);
         var blocker = await FindBlockerAsync(cancellationToken);
         if (blocker is not null)
             return new SetupDataResetResult(blocker.ErrorCode, blocker.ActiveRunIds, blocker.ActiveWizardTaskIds, []);
 
-        var classified = await ClassifyTargetsAsync(request, cancellationToken);
-
-        var rejected = classified
-            .Where(t => t.Result.Status == SetupDataResetPathStatus.Rejected)
-            .Select(t => t.Result)
+        var targets = await PrepareAsync(request, cancellationToken);
+        var rejected = targets.Where(t => t.Preview.Status == SetupDataResetPreviewPathStatus.Rejected)
+            .Select(t => t.Result with
+            {
+                Status = SetupDataResetPathStatus.Rejected,
+                WasPresent = t.Preview.WasPresent,
+                Reason = t.Preview.Reason
+            })
             .ToArray();
         if (rejected.Length > 0)
-        {
-            return new SetupDataResetResult(
-                "unsafe-clear-target",
-                [],
-                [],
-                rejected);
-        }
+            return new SetupDataResetResult("unsafe-clear-target", [], [], rejected);
 
-        var results = new List<SetupDataResetPathResult>(classified.Length);
-        foreach (var target in classified)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(request.PreviewRevision))
+            return new SetupDataResetResult("clear-preview-required", [], [], []);
 
-            var cleanup = await _cleaner.CleanAsync(target.CleanupTarget!, cancellationToken);
-            results.Add(target.Result with
-            {
-                Status = cleanup.Status,
-                WasPresent = cleanup.WasPresent,
-                DeletedEntries = cleanup.DeletedEntries,
-                Reason = cleanup.Reason
-            });
-        }
+        var revision = ComputeRevision(targets);
+        if (!string.Equals(revision, request.PreviewRevision, StringComparison.Ordinal))
+            return new SetupDataResetResult("stale-clear-preview", [], [], []);
 
-        return new SetupDataResetResult(null, [], [], results);
+        return await CleanAsync(targets, revision, cancellationToken);
     }
 
     public async Task<SetupDataResetPreviewResult> PreviewAsync(
         SetupDataResetRequest request,
         CancellationToken cancellationToken = default)
     {
+        await using var lease = await gate.EnterAsync(cancellationToken);
         var blocker = await FindBlockerAsync(cancellationToken);
         if (blocker is not null)
             return new SetupDataResetPreviewResult(blocker.ErrorCode, blocker.ActiveRunIds, blocker.ActiveWizardTaskIds, []);
 
-        var classified = await ClassifyTargetsAsync(request, cancellationToken);
-
-        var rejected = classified
-            .Where(t => t.Result.Status == SetupDataResetPathStatus.Rejected)
-            .Select(t => ToRejectedPreview(t.Result))
+        var targets = await PrepareAsync(request, cancellationToken);
+        var previews = targets.Select(t => new SetupDataResetPathPreview(
+                t.Result.Name, t.Result.Path, t.Result.Kind, t.Result.Mode,
+                t.Preview.Status, t.Preview.WasPresent, t.Preview.Entries, t.Preview.Reason))
             .ToArray();
-        if (rejected.Length > 0)
+        if (previews.Any(p => p.Status == SetupDataResetPreviewPathStatus.Rejected))
+            return new SetupDataResetPreviewResult("unsafe-clear-target", [], [], previews);
+
+        return new SetupDataResetPreviewResult(null, [], [], previews, ComputeRevision(targets));
+    }
+
+    private async Task<SetupDataResetResult> CleanAsync(
+        PreparedResetTarget[] targets,
+        string revision,
+        CancellationToken cancellationToken)
+    {
+        var operation = new SetupDataCleanupAttempt(
+            Guid.NewGuid(), revision, SetupDataCleanupState.InProgress,
+            targets.Select(t => t.Result.Path).ToArray(), []);
+        try
         {
-            return new SetupDataResetPreviewResult(
-                "unsafe-clear-target",
-                [],
-                [],
-                rejected);
+            await journal.SaveAsync(operation, cancellationToken);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return new SetupDataResetResult("clear-journal-unavailable", [], [], [], operation.OperationId);
         }
 
-        var previews = new List<SetupDataResetPathPreview>(classified.Length);
-        foreach (var target in classified)
+        var results = new List<SetupDataResetPathResult>(targets.Length);
+        var state = SetupDataCleanupState.Interrupted;
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
+            foreach (var target in targets)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var cleanup = await cleaner.CleanAsync(target.CleanupTarget!, target.Preview, cancellationToken);
+                results.Add(target.Result with
+                {
+                    Status = cleanup.Status,
+                    WasPresent = cleanup.WasPresent,
+                    DeletedEntries = cleanup.DeletedEntries,
+                    Reason = cleanup.Reason
+                });
+                if (cleanup.Status == SetupDataResetPathStatus.Rejected)
+                    break;
 
-            var preview = await _cleaner.PreviewAsync(target.CleanupTarget!, cancellationToken);
-            previews.Add(new SetupDataResetPathPreview(
-                target.Result.Name,
-                target.Result.Path,
-                target.Result.Kind,
-                target.Result.Mode,
-                preview.Status,
-                preview.WasPresent,
-                preview.Entries,
-                preview.Reason));
+                await SaveOutcomeAsync(SetupDataCleanupState.InProgress);
+            }
+
+            if (results.Count == targets.Length && results.All(r => r.Status != SetupDataResetPathStatus.Rejected))
+                state = SetupDataCleanupState.Completed;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            // The journal still holds the last durable checkpoint if the operation cannot be updated.
         }
 
-        return new SetupDataResetPreviewResult(null, [], [], previews);
+        try
+        {
+            await SaveOutcomeAsync(state);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            state = SetupDataCleanupState.Interrupted;
+        }
+
+        return new SetupDataResetResult(
+            state == SetupDataCleanupState.Completed ? null : "clear-interrupted",
+            [], [], results, operation.OperationId);
+
+        Task SaveOutcomeAsync(SetupDataCleanupState outcome) =>
+            journal.SaveAsync(operation with { State = outcome, Results = results.ToArray() }, CancellationToken.None);
     }
 
     private async Task<SetupDataResetBlocker?> FindBlockerAsync(CancellationToken cancellationToken)
     {
-        var activeJobs = await _jobs.ListNonTerminalJobsAsync(cancellationToken);
+        var activeJobs = await jobs.ListNonTerminalJobsAsync(cancellationToken);
         if (activeJobs.Count > 0)
         {
             return new SetupDataResetBlocker(
@@ -111,11 +133,8 @@ public sealed class SetupDataResetService
                 []);
         }
 
-        var activeTasks = _wizardTasks.List()
-            .Where(t => !IsTerminalWizardTask(t.Status))
-            .Select(t => t.TaskId)
-            .ToArray();
-        if (activeTasks.Length > 0)
+        var activeTasks = wizardTasks.ListActiveTaskIds();
+        if (activeTasks.Count > 0)
         {
             return new SetupDataResetBlocker(
                 "active-wizard-tasks-present",
@@ -123,59 +142,84 @@ public sealed class SetupDataResetService
                 activeTasks);
         }
 
-        return null;
+        var accepted = await queue.ListAcceptedRunIdsAsync(cancellationToken);
+        return accepted.Count > 0
+            ? new SetupDataResetBlocker("accepted-work-present", accepted, [])
+            : null;
     }
 
-    private static SetupDataResetPathPreview ToRejectedPreview(SetupDataResetPathResult path) =>
-        new(
-            path.Name,
-            path.Path,
-            path.Kind,
-            path.Mode,
-            SetupDataResetPreviewPathStatus.Rejected,
-            path.WasPresent,
-            [],
-            path.Reason);
-
-    private async Task<ClassifiedResetTarget[]> ClassifyTargetsAsync(
+    private async Task<PreparedResetTarget[]> PrepareAsync(
         SetupDataResetRequest request,
         CancellationToken cancellationToken)
     {
-        var classified = new List<ClassifiedResetTarget>();
+        var prepared = new List<PreparedResetTarget>();
+        var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var target in request.Targets.Where(t => !string.IsNullOrWhiteSpace(t.Path)))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            classified.Add(await ClassifyAsync(target, cancellationToken));
+            if (!TryNormalizePath(target.Path, out var path, out var reason))
+            {
+                prepared.Add(Rejected(target, reason));
+                continue;
+            }
+
+            if (!paths.Add(path))
+                continue;
+
+            try
+            {
+                var hasMarker = await cleaner.HasValidOwnershipMarkerAsync(path, target.Kind, cancellationToken);
+                var mode = hasMarker ? SetupDataResetCleanupMode.OwnedRootContents : SetupDataResetCleanupMode.OwnedArtifactsOnly;
+                var cleanupTarget = new SetupDataResetCleanupTarget(target.Name, path, target.Kind, mode);
+                var preview = await cleaner.PreviewAsync(cleanupTarget, cancellationToken);
+                var result = new SetupDataResetPathResult(
+                    target.Name, path, target.Kind, mode, SetupDataResetPathStatus.Skipped, preview.WasPresent, 0);
+                prepared.Add(new PreparedResetTarget(cleanupTarget, result, preview));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                prepared.Add(Rejected(target with { Path = path }, ex.Message));
+            }
         }
 
-        return classified
-            .GroupBy(t => t.Path, StringComparer.OrdinalIgnoreCase)
-            .Select(g => g.First())
-            .ToArray();
+        return prepared.ToArray();
     }
 
-    private async Task<ClassifiedResetTarget> ClassifyAsync(
-        SetupDataResetTarget target,
-        CancellationToken cancellationToken)
-    {
-        if (!TryNormalizePath(target.Path, out var normalized, out var rejectReason))
+    private static string ComputeRevision(PreparedResetTarget[] targets) =>
+        ArtifactRevision.Compute("aegissync/setup-preview/1", writer =>
         {
-            return ClassifiedResetTarget.Rejected(target, target.Path, rejectReason);
-        }
+            writer.Write(targets.Length);
+            foreach (var target in targets.OrderBy(t => t.Result.Path, StringComparer.OrdinalIgnoreCase))
+            {
+                writer.Write(target.Result.Path);
+                writer.Write((int)target.Result.Kind);
+                writer.Write((int)target.CleanupTarget!.Mode);
+                writer.Write((int)target.Preview.Status);
+                writer.Write(target.Preview.WasPresent);
 
-        var hasOwnershipMarker = await _cleaner.HasValidOwnershipMarkerAsync(
-            normalized,
-            target.Kind,
-            cancellationToken);
+                writer.Write(target.Preview.Entries.Count);
+                foreach (var entry in target.Preview.Entries.OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase))
+                {
+                    writer.Write(entry.Path);
+                    writer.Write((int)entry.Kind);
+                }
 
-        var mode = target.IsKnownOwnedRoot || hasOwnershipMarker
-            ? SetupDataResetCleanupMode.OwnedRootContents
-            : SetupDataResetCleanupMode.OwnedArtifactsOnly;
+                var snapshot = target.Preview.Snapshot ?? [];
+                writer.Write(snapshot.Count);
+                foreach (var entry in snapshot.OrderBy(e => e.Entry.Path, StringComparer.OrdinalIgnoreCase))
+                {
+                    writer.Write(entry.Entry.Path);
+                    writer.Write((int)entry.Entry.Kind);
+                    writer.Write(entry.Identity);
+                }
+            }
+        });
 
-        return ClassifiedResetTarget.Cleanable(
-            target with { Path = normalized },
-            mode);
-    }
+    private static PreparedResetTarget Rejected(SetupDataResetTarget target, string reason) =>
+        new(null,
+            new SetupDataResetPathResult(
+                target.Name, target.Path, target.Kind, null, SetupDataResetPathStatus.Rejected, false, 0, reason),
+            new SetupDataResetCleanupPreview(false, [], SetupDataResetPreviewPathStatus.Rejected, reason));
 
     private static bool TryNormalizePath(string path, out string normalized, out string reason)
     {
@@ -194,7 +238,7 @@ public sealed class SetupDataResetService
             return false;
         }
 
-        normalized = Path.GetFullPath(path);
+        normalized = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
         var root = Path.GetPathRoot(normalized);
         if (string.IsNullOrWhiteSpace(root))
         {
@@ -233,49 +277,13 @@ public sealed class SetupDataResetService
     private static string TrimSeparators(string path) =>
         path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-    private static bool IsTerminalWizardTask(string status) =>
-        status is "Succeeded" or "Failed" or "Cancelled";
-
     private sealed record SetupDataResetBlocker(
         string ErrorCode,
         IReadOnlyList<string> ActiveRunIds,
         IReadOnlyList<string> ActiveWizardTaskIds);
 
-    private sealed record ClassifiedResetTarget(
-        string Path,
+    private sealed record PreparedResetTarget(
         SetupDataResetCleanupTarget? CleanupTarget,
-        SetupDataResetPathResult Result)
-    {
-        public static ClassifiedResetTarget Cleanable(
-            SetupDataResetTarget target,
-            SetupDataResetCleanupMode mode) =>
-            new(
-                target.Path,
-                new SetupDataResetCleanupTarget(target.Name, target.Path, target.Kind, mode),
-                new SetupDataResetPathResult(
-                    target.Name,
-                    target.Path,
-                    target.Kind,
-                    mode,
-                    SetupDataResetPathStatus.Skipped,
-                    WasPresent: false,
-                    DeletedEntries: 0));
-
-        public static ClassifiedResetTarget Rejected(
-            SetupDataResetTarget target,
-            string path,
-            string reason) =>
-            new(
-                path,
-                null,
-                new SetupDataResetPathResult(
-                    target.Name,
-                    path,
-                    target.Kind,
-                    null,
-                    SetupDataResetPathStatus.Rejected,
-                    WasPresent: false,
-                    DeletedEntries: 0,
-                    reason));
-    }
+        SetupDataResetPathResult Result,
+        SetupDataResetCleanupPreview Preview);
 }

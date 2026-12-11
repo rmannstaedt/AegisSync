@@ -13,5 +13,11 @@ public interface ISetupDataCleaner
 
     Task<SetupDataResetCleanupResult> CleanAsync(
         SetupDataResetCleanupTarget target,
+        SetupDataResetCleanupPreview approved,
         CancellationToken cancellationToken = default);
+}
+
+public interface ISetupDataCleanupJournal
+{
+    Task SaveAsync(SetupDataCleanupAttempt attempt, CancellationToken cancellationToken = default);
 }

@@ -7,7 +7,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public OrchestratorHealth Health { get; set; } = new(
         Status: "ok",
         Role: "orchestrator",
-        Version: "0.91 beta",
+        Version: "0.92 beta",
         TopologyRole: "orchestrator",
         OrchestratorId: "orchestrator",
         EndpointId: "endpoint",
@@ -33,9 +33,11 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Dictionary<string, TaskCompletionSource> JobStatusDelayGates { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, TaskCompletionSource> JobStatusRequestedSignals { get; } = new(StringComparer.Ordinal);
     public List<string> CancelledJobStatusRequests { get; } = [];
+    public HashSet<string> JobStatusRequestsIgnoringCancellation { get; } = new(StringComparer.Ordinal);
 
     public List<SubmitDto> Submissions { get; } = [];
     public List<SubmitGroupDto> GroupSubmissions { get; } = [];
+    public bool DropNextGroupReply { get; set; }
     public List<string> CancelCalls { get; } = [];
     public List<string> PauseCalls { get; } = [];
     public List<string> ResumeCalls { get; } = [];
@@ -49,6 +51,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public int ClearAllDataCalls { get; private set; }
     public List<IReadOnlyList<string>> PreviewClearAllDataTargetKindCalls { get; } = [];
     public List<IReadOnlyList<string>> ClearAllDataTargetKindCalls { get; } = [];
+    public List<string> ClearPreviewRevisions { get; } = [];
     public ClearAllDataPreviewDto ClearAllDataPreview { get; set; } = new(
     [
         new ClearDataPathPreviewDto(
@@ -59,7 +62,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
             "WouldDelete",
             WasPresent: true,
             [new ClearDataPreviewEntryDto(@"C:\jobs\run-1", "Directory")])
-    ]);
+    ], "preview-revision");
     public ClearAllDataResultDto? ClearAllDataResult { get; set; }
     public TaskCompletionSource? ListJobsDelayGate { get; set; }
     public TaskCompletionSource? ListJobsRequestedSignal { get; set; }
@@ -87,7 +90,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         {
             try
             {
-                await gate.Task.WaitAsync(cancellationToken);
+                await gate.Task.WaitAsync(JobStatusRequestsIgnoringCancellation.Contains(runId)
+                    ? CancellationToken.None : cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -145,7 +149,13 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default)
     {
         GroupSubmissions.Add(request);
-        var groupId = $"group-{Guid.NewGuid():N}";
+        if (DropNextGroupReply)
+        {
+            DropNextGroupReply = false;
+            return Task.FromException<SubmitGroupResultDto>(new HttpRequestException("Test dropped the reply."));
+        }
+
+        var groupId = $"group-{request.RequestId:N}";
         var children = request.Plans.Select(_ =>
         {
             var runId = Guid.NewGuid().ToString("N");
@@ -221,9 +231,11 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         return Task.FromResult(FilterPreview(targetKinds));
     }
 
-    public Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default)
+    public Task<ClearAllDataResultDto> ClearAllDataAsync(
+        string previewRevision, CancellationToken cancellationToken = default)
     {
         ClearAllDataCalls++;
+        ClearPreviewRevisions.Add(previewRevision);
         Jobs.Clear();
         JobGroups.Clear();
         JobStatuses.Clear();
@@ -243,9 +255,11 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
 
     public Task<ClearAllDataResultDto> ClearAllDataAsync(
         IReadOnlyList<string> targetKinds,
+        string previewRevision,
         CancellationToken cancellationToken = default)
     {
         ClearAllDataCalls++;
+        ClearPreviewRevisions.Add(previewRevision);
         ClearAllDataTargetKindCalls.Add(targetKinds.ToArray());
         return Task.FromResult(ClearAllDataResult ?? new ClearAllDataResultDto(
             FilterPreview(targetKinds).Paths
@@ -259,10 +273,12 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
         if (selected.Count == 0)
             return ClearAllDataPreview;
 
-        return new ClearAllDataPreviewDto(
-            ClearAllDataPreview.Paths
+        return ClearAllDataPreview with
+        {
+            Paths = ClearAllDataPreview.Paths
                 .Where(p => selected.Contains(p.Kind))
-                .ToArray());
+                .ToArray()
+        };
     }
 
     // ── Phase 8.1 ────────────────────────────────────────────────────────────
@@ -279,6 +295,7 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public List<DeepVerificationRequestDto> DeepVerificationCalls { get; } = [];
     public Func<DeepVerificationRequestDto, DeepVerificationResultDto>? DeepVerificationResultFactory { get; set; }
     public List<PlanApprovalRequestDto> PlanApprovalCalls { get; } = [];
+    public Func<PlanResultDto, PlanResultDto>? SavePlanApprovalRevision { get; set; }
     public List<WizardTaskDto> WizardTasks { get; } = [];
     public List<string> WizardTaskCancelCalls { get; } = [];
     public Func<RunPreparationRequestDto, Task<WizardTaskDto>>? StartRunPreparationTaskFactory { get; set; }
@@ -439,7 +456,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
                         : action)
                     .ToArray()
             };
-            PlansByPath[request.PlanPath] = updated;
+            updated = SavePlanApprovalRevision?.Invoke(updated) ?? updated;
+            PlansByPath[updated.PlanPath] = updated;
             return Task.FromResult(updated);
         }
 
@@ -462,7 +480,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
             0,
             0,
             actions.Length,
-            actions));
+            actions,
+            PlanRevision: request.PlanRevision));
     }
 
     public Task<WizardTaskDto> StartPlanTaskAsync(PlanRequestDto request, CancellationToken cancellationToken = default)

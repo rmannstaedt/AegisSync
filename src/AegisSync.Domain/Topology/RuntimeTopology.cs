@@ -120,7 +120,8 @@ public enum EndpointFailureKind
     UnsupportedOperation,
     PathPolicyRejected,
     Cancelled,
-    ClaimedRequestRecovered
+    ClaimedRequestRecovered,
+    FinalizationAmbiguous
 }
 
 public sealed record EndpointFailureClassification(EndpointFailureKind Kind, string Message);

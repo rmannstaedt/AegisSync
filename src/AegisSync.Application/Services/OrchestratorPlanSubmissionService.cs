@@ -5,13 +5,10 @@ public sealed class OrchestratorPlanSubmissionService
     private readonly IJobStore _jobStore;
     private readonly ISyncPlanReader _planReader;
     private readonly IStagedPlanExecutor _executor;
-    private readonly ReportBuilder _reportBuilder;
-    private readonly IMarkdownReportWriter _markdownReportWriter;
-    private readonly IJsonReportWriter _jsonReportWriter;
-    private readonly IPlanSafetyGuard _planSafetyGuard;
+    private readonly IClock _clock;
+    private readonly PlanExecutionAdmission _admission;
     private readonly DestinationSpaceScheduler _destinationSpaceScheduler;
-    private readonly IPerformanceHistoryStore? _performanceHistoryStore;
-    private readonly PerformanceObservationBuilder _performanceObservationBuilder;
+    private readonly JobCompletionService _completion;
 
     public OrchestratorPlanSubmissionService(
         IJobStore jobStore,
@@ -21,6 +18,7 @@ public sealed class OrchestratorPlanSubmissionService
         IMarkdownReportWriter markdownReportWriter,
         IJsonReportWriter jsonReportWriter,
         DestinationSpaceScheduler destinationSpaceScheduler,
+        IClock clock,
         IPlanSafetyGuard? planSafetyGuard = null,
         IPerformanceHistoryStore? performanceHistoryStore = null,
         PerformanceObservationBuilder? performanceObservationBuilder = null)
@@ -28,13 +26,11 @@ public sealed class OrchestratorPlanSubmissionService
         _jobStore = jobStore;
         _planReader = planReader;
         _executor = executor;
-        _reportBuilder = reportBuilder;
-        _markdownReportWriter = markdownReportWriter;
-        _jsonReportWriter = jsonReportWriter;
-        _destinationSpaceScheduler = destinationSpaceScheduler ?? throw new ArgumentNullException(nameof(destinationSpaceScheduler));
-        _planSafetyGuard = planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard();
-        _performanceHistoryStore = performanceHistoryStore;
-        _performanceObservationBuilder = performanceObservationBuilder ?? new PerformanceObservationBuilder();
+        _clock = clock;
+        _destinationSpaceScheduler = destinationSpaceScheduler;
+        _admission = new PlanExecutionAdmission(planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard());
+        _completion = new JobCompletionService(jobStore, clock, reportBuilder, markdownReportWriter, jsonReportWriter,
+            performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder());
     }
 
     public async Task<OrchestratorPlanSubmissionResult> ProcessAsync(
@@ -52,6 +48,10 @@ public sealed class OrchestratorPlanSubmissionService
                 $"Submitted run id is unsafe: {ex.Message}");
         }
 
+        if (string.IsNullOrWhiteSpace(request.PlanRevision))
+            return OrchestratorPlanSubmissionResult.Failure(
+                request.RunId, "This submission has no bound plan approval. Prepare and review the plan again.");
+
         SyncPlan plan;
         try
         {
@@ -68,30 +68,24 @@ public sealed class OrchestratorPlanSubmissionService
                 $"Could not read submitted plan: {ex.Message}");
         }
 
-        plan = plan with { RunIdCandidate = request.RunId };
+        var admission = _admission.CheckReviewed(
+            plan, request.PlanRevision,
+            request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
+            endpointExecution: true);
+        if (admission is not null && admission.Code != "suspicious-plan")
+            return OrchestratorPlanSubmissionResult.Failure(request.RunId, admission.Message);
 
-        var safety = _planSafetyGuard.Assess(plan);
-        if (safety.IsBlocked && !request.SafetyOverrideApproved)
+        plan = plan with { RunIdCandidate = request.RunId };
+        if (admission is not null)
         {
             return await FailBeforeExecutionWithJobArtifactAsync(
-                request,
-                plan,
-                "Plan blocked by suspicious-batch guard: " +
-                string.Join("; ", safety.Findings.Select(f => $"{f.Code}: {f.Message}")),
-                cancellationToken);
+                request, plan, admission.Message, cancellationToken);
         }
 
-        if (DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
+        if (PlanExecutionAdmission.CheckDestinationSpace(_destinationSpaceScheduler, [plan]) is { } space)
         {
-            var destinationSpace = _destinationSpaceScheduler.Schedule(plan);
-            if (!destinationSpace.IsSafe || destinationSpace.RequiresReordering)
-            {
-                return await FailBeforeExecutionWithJobArtifactAsync(
-                    request,
-                    plan,
-                    DestinationSpaceScheduler.FormatBlockReason(destinationSpace),
-                cancellationToken);
-            }
+            return await FailBeforeExecutionWithJobArtifactAsync(
+                request, plan, space.Message, cancellationToken);
         }
 
         var dispatchPreconditions = new EndpointExecutionDispatchPreconditions(
@@ -107,7 +101,8 @@ public sealed class OrchestratorPlanSubmissionService
                 profileId: request.JobDefinitionName,
                 displayName: request.JobName,
                 cancellationToken,
-                folderPairId: request.FolderPairId);
+                folderPairId: request.FolderPairId,
+                dispatchProof: BuildExecutionDispatchProof(plan, dispatchPreconditions, request));
         }
         catch (OperationCanceledException)
         {
@@ -120,128 +115,92 @@ public sealed class OrchestratorPlanSubmissionService
                 $"Could not create submitted job artifact: {ex.Message}");
         }
 
-        try
-        {
-            await _jobStore.UpdateExecutionDispatchProofAsync(
-                job,
-                BuildExecutionDispatchProof(job, dispatchPreconditions),
-                cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            return OrchestratorPlanSubmissionResult.Failure(
-                job.RunId,
-                $"Could not persist execution dispatch proof: {ex.Message}",
-                job.JobFolder);
-        }
+        await using var writer = await _jobStore.TryAcquireRunWriterAsync(job.RunId, cancellationToken);
+        if (writer is null)
+            return OrchestratorPlanSubmissionResult.Running(job, null, "Another worker owns the run.");
 
+        job = await OrchestratorRunEvents.OpenAsync(await _jobStore.LoadJobAsync(job.RunId, cancellationToken), cancellationToken);
+        if (job.Metadata.PendingCompletion is not null || JobStatuses.IsTerminal(job.Metadata.Status))
+            return OrchestratorPlanSubmissionResult.Running(job, null, "The run is already being completed.");
         await _jobStore.UpdateStatusAsync(job, JobStatus.Running, cancellationToken);
 
-        var usesEndpointPreconditionedExecutor = _executor is IEndpointPreconditionedStagedPlanExecutor;
         try
         {
-            if (usesEndpointPreconditionedExecutor)
-            {
-                var preconditionedExecutor = (IEndpointPreconditionedStagedPlanExecutor)_executor;
-                await preconditionedExecutor.ExecuteAsync(
-                    job,
-                    string.Empty,
-                    dispatchPreconditions,
-                    cancellationToken);
-            }
+            if (_executor is IEndpointPreconditionedStagedPlanExecutor endpointExecutor)
+                await endpointExecutor.ExecuteAsync(job, string.Empty, dispatchPreconditions, cancellationToken);
             else
-            {
                 await _executor.ExecuteAsync(job, string.Empty, cancellationToken);
-            }
-
-            var report = await WriteCurrentStateAndReportsAsync(job, cancellationToken);
-            var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
-            await _jobStore.UpdateStatusAsync(
-                job,
-                terminalStatus,
-                JobActionFailureSummary.From(report.Summary),
-                cancellationToken);
-            await TryRecordPerformanceObservationsAsync(job, terminalStatus, CancellationToken.None);
-            return OrchestratorPlanSubmissionResult.Success(job, report);
-        }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-        {
-            // User cancellation is an explicit terminal job outcome. Host shutdown still
-            // propagates below so recovery can resume the in-flight job later.
-            try
-            {
-                await WriteCurrentStateAndReportsAsync(job, JobStatus.Cancelled, CancellationToken.None);
-            }
-            finally
-            {
-                await _jobStore.UpdateStatusAsync(job, JobStatus.Cancelled, CancellationToken.None);
-                await TryRecordPerformanceObservationsAsync(job, JobStatus.Cancelled, CancellationToken.None);
-            }
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            // Leave status = Running so orchestrator recovery picks the job up on restart.
-            throw;
         }
         catch (EndpointWorkStillRunningException ex)
         {
-            var message = $"Endpoint work dispatched and still running: {ex.Message}";
-            try
-            {
-                var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Running, cancellationToken);
-                return OrchestratorPlanSubmissionResult.Running(job, report, message);
-            }
-            catch (Exception reportError) when (reportError is IOException or UnauthorizedAccessException)
-            {
-                return OrchestratorPlanSubmissionResult.Running(
-                    job, null, $"{message} Could not write interim reports: {reportError.Message}");
-            }
+            return await WriteInterimAsync(job, ex.Message, cancellationToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            var outcome = await CompleteAsync(job, JobStatus.Cancelled, "Cancelled via control channel.", CancellationToken.None);
+            if (outcome.IsDeferred)
+                return outcome;
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return OrchestratorPlanSubmissionResult.Running(job, null, $"Execution will retry after an I/O failure: {ex.Message}");
         }
         catch (Exception ex)
         {
-            var message = await FailRunningJobAsync(
-                job,
-                $"Execution failed: {ex.Message}",
-                markNonTerminalActionsFailed: !usesEndpointPreconditionedExecutor,
-                CancellationToken.None);
-            return OrchestratorPlanSubmissionResult.Failure(job.RunId, message, job.JobFolder);
+            var message = $"Execution failed: {ex.Message}";
+            if (_executor is not IEndpointPreconditionedStagedPlanExecutor)
+                await _completion.MarkUnfinishedActionsFailedAsync(job, message, "ExecutionException", cancellationToken);
+            return await CompleteAsync(job, JobStatus.Failed, message, cancellationToken);
+        }
+
+        return await CompleteAsync(job, null, null, cancellationToken);
+    }
+
+    private async Task<OrchestratorPlanSubmissionResult> CompleteAsync(
+        JobHandle job, JobStatus? requestedStatus, string? message, CancellationToken ct)
+    {
+        try
+        {
+            var report = await _completion.CompleteAsync(job, requestedStatus, ct);
+            if (report is null)
+                return await WriteInterimAsync(job, "Work still lacks terminal evidence.", ct);
+
+            return requestedStatus == JobStatus.Failed
+                ? OrchestratorPlanSubmissionResult.Failure(job.RunId, message!, job.JobFolder)
+                : OrchestratorPlanSubmissionResult.Success(job, report);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return OrchestratorPlanSubmissionResult.Running(job, null, $"Completion will retry: {ex.Message}");
+        }
+    }
+
+    private async Task<OrchestratorPlanSubmissionResult> WriteInterimAsync(JobHandle job, string message, CancellationToken ct)
+    {
+        try
+        {
+            var report = await _completion.WriteInterimAsync(job, ct);
+            return OrchestratorPlanSubmissionResult.Running(job, report, message);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return OrchestratorPlanSubmissionResult.Running(job, null, $"{message} Could not write interim reports: {ex.Message}");
         }
     }
 
     private async Task<OrchestratorPlanSubmissionResult> FailBeforeExecutionWithJobArtifactAsync(
-        OrchestratorPlanSubmissionRequest request,
-        SyncPlan plan,
-        string message,
-        CancellationToken cancellationToken)
+        OrchestratorPlanSubmissionRequest request, SyncPlan plan, string message, CancellationToken ct)
     {
+        JobHandle job;
         try
         {
-            var job = await _jobStore.CreateJobAsync(
-                plan,
-                profileId: request.JobDefinitionName,
-                displayName: request.JobName,
-                cancellationToken,
-                folderPairId: request.FolderPairId);
-
-            try
-            {
-                await _jobStore.WriteReportAsync(
-                    job,
-                    "failure.md",
-                    RenderSubmissionFailure(job.RunId, request.PlanPath, message),
-                    cancellationToken);
-            }
-            finally
-            {
-                await _jobStore.UpdateStatusAsync(job, JobStatus.Failed, CancellationToken.None);
-            }
-
-            return OrchestratorPlanSubmissionResult.Failure(job.RunId, message, job.JobFolder);
+            job = await _jobStore.CreateJobAsync(
+                plan, profileId: request.JobDefinitionName, displayName: request.JobName, ct, folderPairId: request.FolderPairId);
         }
         catch (OperationCanceledException)
         {
@@ -250,9 +209,28 @@ public sealed class OrchestratorPlanSubmissionService
         catch (Exception ex)
         {
             return OrchestratorPlanSubmissionResult.Failure(
-                request.RunId,
-                $"{message} Additionally, AegisSync could not create a failed job artifact: {ex.Message}");
+                request.RunId, $"{message} Could not create a failed job artifact: {ex.Message}");
         }
+
+        await using var writer = await _jobStore.TryAcquireRunWriterAsync(job.RunId, ct);
+        if (writer is null)
+            return OrchestratorPlanSubmissionResult.Running(job, null, "Another worker owns the run.");
+
+        job = await OrchestratorRunEvents.OpenAsync(await _jobStore.LoadJobAsync(job.RunId, ct), ct);
+        await _completion.MarkUnfinishedActionsFailedAsync(job, message, "RejectedSubmission", ct);
+        var outcome = await CompleteAsync(job, JobStatus.Failed, message, ct);
+        if (!outcome.IsDeferred)
+        {
+            try
+            {
+                await _jobStore.WriteReportAsync(job, "failure.md", RenderSubmissionFailure(job.RunId, request.PlanPath, message), ct);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Both final reports already describe the failure.
+            }
+        }
+        return outcome;
     }
 
     private static string RenderSubmissionFailure(string runId, string planPath, string message) =>
@@ -263,29 +241,30 @@ public sealed class OrchestratorPlanSubmissionService
         $"Reason: {message}" + Environment.NewLine;
 
     private JobExecutionDispatchProof BuildExecutionDispatchProof(
-        JobHandle job,
-        EndpointExecutionDispatchPreconditions dispatchPreconditions) =>
+        SyncPlan plan,
+        EndpointExecutionDispatchPreconditions dispatchPreconditions,
+        OrchestratorPlanSubmissionRequest request) =>
         new JobExecutionDispatchProof
         {
-            ProofId = string.IsNullOrWhiteSpace(dispatchPreconditions.ProofId)
-                ? $"submission-{job.RunId}"
-                : dispatchPreconditions.ProofId,
-            CreatedAt = job.Metadata.CreatedAt,
+            ProofId = dispatchPreconditions.ProofId!,
+            CreatedAt = _clock.UtcNow,
             DestinationSpaceProofSatisfied = dispatchPreconditions.DestinationSpaceProofSatisfied,
             PlanSafetyProofSatisfied = dispatchPreconditions.PlanSafetyProofSatisfied,
             ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
-            EndpointOperationIds = EndpointOperationIds(job)
+            PlanRevision = request.PlanRevision,
+            SafetyAssessmentRevision = request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
+            EndpointOperationIds = EndpointOperationIds(plan)
         }.Validate();
 
-    private static IReadOnlyList<string> EndpointOperationIds(JobHandle job)
+    private static IReadOnlyList<string> EndpointOperationIds(SyncPlan plan)
     {
-        if (!job.Plan.Actions.Any(IsRunnableCopyAction))
+        if (!plan.Actions.Any(IsRunnableCopyAction))
             return Array.Empty<string>();
 
         return
         [
-            EndpointCopyBatchOperations.SourceFor(job.RunId).Value,
-            EndpointCopyBatchOperations.DestinationFor(job.RunId).Value
+            EndpointCopyBatchOperations.SourceFor(plan.RunIdCandidate).Value,
+            EndpointCopyBatchOperations.DestinationFor(plan.RunIdCandidate).Value
         ];
     }
 
@@ -295,173 +274,4 @@ public sealed class OrchestratorPlanSubmissionService
             Type: SyncActionType.CopyNew or SyncActionType.CopyOverwrite,
             Approval: not PlanActionApproval.Ignore
         };
-
-    private async Task<RunReport> WriteCurrentStateAndReportsAsync(
-        JobHandle job,
-        CancellationToken cancellationToken) =>
-        await WriteCurrentStateAndReportsAsync(job, terminalStatus: null, cancellationToken);
-
-    private async Task<RunReport> WriteCurrentStateAndReportsAsync(
-        JobHandle job,
-        JobStatus? terminalStatus,
-        CancellationToken cancellationToken)
-    {
-        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
-        await _jobStore.WriteCurrentStateAsync(job, states, cancellationToken);
-
-        var report = await _reportBuilder.BuildAsync(job, cancellationToken);
-        var performanceTerminalStatus = terminalStatus ?? JobOutcomeClassifier.TerminalStatusFor(report);
-        report = await AttachPerformanceSummaryAsync(job, report, performanceTerminalStatus, cancellationToken);
-        await _jobStore.WriteReportAsync(job, "report.md", _markdownReportWriter.Render(report), cancellationToken);
-        await _jobStore.WriteReportAsync(job, "report.json", _jsonReportWriter.Render(report), cancellationToken);
-
-        return report;
-    }
-
-    private async Task<RunReport> AttachPerformanceSummaryAsync(
-        JobHandle job,
-        RunReport report,
-        JobStatus terminalStatus,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            var observations = await _performanceObservationBuilder.BuildAsync(job, terminalStatus, cancellationToken);
-            if (observations.Count == 0)
-                return report;
-
-            var existingHistory = await TryLoadExistingHistoryAsync(observations, cancellationToken);
-            var summary = new RunReportPerformanceSummaryBuilder()
-                .Build(observations, existingHistory, DateTimeOffset.UtcNow);
-            return summary is null ? report : report with { Performance = summary };
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch
-        {
-            return report;
-        }
-    }
-
-    private async Task<IReadOnlyDictionary<PerformanceHistoryKey, PerformanceHistoryRecord?>> TryLoadExistingHistoryAsync(
-        IReadOnlyList<PerformanceObservation> observations,
-        CancellationToken cancellationToken)
-    {
-        var records = new Dictionary<PerformanceHistoryKey, PerformanceHistoryRecord?>();
-        if (_performanceHistoryStore is null)
-            return records;
-
-        foreach (var key in observations.Select(o => o.Key).Distinct())
-        {
-            try
-            {
-                records[key] = await _performanceHistoryStore.TryLoadAsync(key, cancellationToken);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch
-            {
-                records[key] = null;
-            }
-        }
-
-        return records;
-    }
-
-    private async Task<string> FailRunningJobAsync(
-        JobHandle job,
-        string message,
-        bool markNonTerminalActionsFailed,
-        CancellationToken cancellationToken)
-    {
-        var resultMessage = message;
-        var failureSummary = JobActionFailureSummary.None;
-        try
-        {
-            if (markNonTerminalActionsFailed)
-                await AppendFailedEventsForNonTerminalActionsAsync(job, message, cancellationToken);
-
-            var report = await WriteCurrentStateAndReportsAsync(job, JobStatus.Failed, cancellationToken);
-            failureSummary = JobActionFailureSummary.From(report.Summary);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            resultMessage =
-                $"{message} Additionally, AegisSync could not write complete failure artifacts: {ex.Message}";
-        }
-        finally
-        {
-            await _jobStore.UpdateStatusAsync(
-                job,
-                JobStatus.Failed,
-                failureSummary,
-                CancellationToken.None);
-            await TryRecordPerformanceObservationsAsync(job, JobStatus.Failed, CancellationToken.None);
-        }
-
-        return resultMessage;
-    }
-
-    private async Task TryRecordPerformanceObservationsAsync(
-        JobHandle job,
-        JobStatus terminalStatus,
-        CancellationToken cancellationToken)
-    {
-        if (_performanceHistoryStore is null)
-            return;
-
-        try
-        {
-            var observations = await _performanceObservationBuilder.BuildAsync(job, terminalStatus, cancellationToken);
-            foreach (var observation in observations)
-            {
-                if (PerformanceHistoryPolicy.IsEligible(observation))
-                    await _performanceHistoryStore.SaveObservationAsync(observation, cancellationToken);
-            }
-        }
-        catch
-        {
-            // Performance history is diagnostic/estimation data. It must not change
-            // the durable terminal outcome or safety report for the job.
-        }
-    }
-
-    private static async Task AppendFailedEventsForNonTerminalActionsAsync(
-        JobHandle job,
-        string message,
-        CancellationToken cancellationToken)
-    {
-        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
-        var stateByActionId = states.ToDictionary(s => s.ActionId);
-
-        foreach (var action in job.Plan.Actions)
-        {
-            var fromState = stateByActionId.TryGetValue(action.ActionId, out var current)
-                ? current.State
-                : ActionState.Approved;
-            if (ActionStates.IsTerminal(fromState))
-                continue;
-
-            await job.EventLog.AppendAsync(new ActionEvent
-            {
-                ActionId = action.ActionId,
-                Timestamp = DateTimeOffset.UtcNow,
-                FromState = fromState,
-                ToState = ActionState.Failed,
-                Message = message,
-                Details = new Dictionary<string, string>
-                {
-                    ["failureKind"] = "ExecutionException"
-                }
-            }, cancellationToken);
-        }
-    }
 }

@@ -73,7 +73,12 @@ var consoleOption = new Option<bool>("--console", [])
 
 var httpPortOption = new Option<int?>("--http-port", [])
 {
-    Description = "Orchestrator role only. Bind the loopback HTTP control channel to this port. If omitted, no HTTP server is started."
+    Description = "Orchestrator role only. Select the local Windows control pipe by number."
+};
+
+var operatorGroupOption = new Option<string?>("--operator-group", [])
+{
+    Description = "Windows group or SID entitled to use the Orchestrator on a shared workstation."
 };
 
 var profilesFolderOption = new Option<string?>("--profiles-folder", [])
@@ -105,6 +110,7 @@ rootCommand.Add(endpointIdOption);
 rootCommand.Add(keyIdOption);
 rootCommand.Add(consoleOption);
 rootCommand.Add(httpPortOption);
+rootCommand.Add(operatorGroupOption);
 rootCommand.Add(profilesFolderOption);
 rootCommand.Add(scratchFolderOption);
 rootCommand.Add(destinationStagingRootOption);
@@ -144,6 +150,8 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             configuredEndpointJobRoots: config?.EndpointJobRoots,
             jobsRoot: pr.GetValue(jobsRootOption) ?? config?.JobsRoot ?? FileSystemJobStore.DefaultRoot,
             httpPort: pr.GetValue(httpPortOption) ?? config?.HttpPort,
+            operatorGroup: pr.GetValue(operatorGroupOption) ?? config?.OperatorGroup,
+            endpointWriterPrincipals: config?.EndpointWriterPrincipals,
             profilesFolder: pr.GetValue(profilesFolderOption) ?? config?.ProfilesFolder ?? "",
             scratchFolder: pr.GetValue(scratchFolderOption) ?? config?.ScratchFolder ?? "",
             destinationStagingRoot: pr.GetValue(destinationStagingRootOption) ?? config?.DestinationStagingRoot ?? "",
@@ -186,6 +194,8 @@ static async Task<int> RunOrchestratorAsync(
     IReadOnlyDictionary<string, string>? configuredEndpointJobRoots,
     string jobsRoot,
     int? httpPort,
+    string? operatorGroup,
+    IReadOnlyDictionary<string, string>? endpointWriterPrincipals,
     string profilesFolder,
     string scratchFolder,
     string destinationStagingRoot,
@@ -225,6 +235,7 @@ static async Task<int> RunOrchestratorAsync(
 
     var endpointExecutorOptions = new EndpointCoordinatedStagedExecutorOptions
     {
+        DeferBatchObservation = true,
         DestinationStagingRoot = string.IsNullOrWhiteSpace(destinationStagingRoot)
             ? null
             : destinationStagingRoot
@@ -254,6 +265,14 @@ static async Task<int> RunOrchestratorAsync(
         return 1;
     }
 
+    if (!OperatingSystem.IsWindows())
+    {
+        Console.Error.WriteLine("The Orchestrator requires the Windows local control and artifact boundary.");
+        return 1;
+    }
+    var controlBoundary = new WorkstationControlBoundary(operatorGroup, endpointWriterPrincipals);
+    controlBoundary.RequireLocalStorage([submitFolder, jobsRoot, profilesFolder, scratchFolder]);
+
     var clock = new SystemClock();
     var fs = new SystemFileSystem();
     var jobStore = new FileSystemJobStore(jobsRoot, clock);
@@ -274,13 +293,14 @@ static async Task<int> RunOrchestratorAsync(
         pairingKey);
     var destinationSpaceScheduler = new DestinationSpaceScheduler(fs, runtimeConfigurationStore);
     var preflightService = new PreflightService(fs, destinationSpaceScheduler);
-    var pauseController = new InMemoryJobPauseController();
+    var pauseController = new DurableJobPauseController(new FileSystemJobControlIntentStore(jobsRoot), clock);
+    var endpointAvailability = new EndpointSpoolAvailability();
     var endpointWorkClient = new FileEndpointExecutionWorkClient(
         endpointJobRoots,
         endpointWorkArtifactStore,
         endpointWorkTrust,
         clock,
-        OrchestratorIdentity.Parse(orchestratorId));
+        OrchestratorIdentity.Parse(orchestratorId), endpointAvailability);
     var endpointPreparationWorker = new FileEndpointRunPreparationWorker(
         endpointJobRoots,
         endpointWorkArtifactStore,
@@ -304,13 +324,13 @@ static async Task<int> RunOrchestratorAsync(
     var performanceObservationBuilder = new PerformanceObservationBuilder();
     var processor = new OrchestratorPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
-        destinationSpaceScheduler, planSafetyGuard, performanceHistoryStore, performanceObservationBuilder);
+        destinationSpaceScheduler, clock, planSafetyGuard, performanceHistoryStore, performanceObservationBuilder);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
-        clock);
+        clock, endpointJobRoots, endpointAvailability);
     var recoveryService = new OrchestratorJobRecoveryService(
         jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter,
-        performanceHistoryStore, performanceObservationBuilder);
+        performanceHistoryStore, performanceObservationBuilder, pauseController);
 
     var options = new OrchestratorServiceOptions
     {
@@ -319,8 +339,9 @@ static async Task<int> RunOrchestratorAsync(
         JobsRoot = jobsRoot,
         ServiceConfigPath = serviceConfigPath,
         ServiceCommandLine = serviceCommandLine,
-        OrchestratorHttpUrl = httpPort.HasValue ? $"http://127.0.0.1:{httpPort.Value}" : "",
+        OrchestratorHttpUrl = httpPort.HasValue ? $"aegissync://localhost:{httpPort.Value}" : "",
         ProfilesFolder = profilesFolder,
+        EndpointAvailability = endpointAvailability,
         ScratchFolder = scratchFolder,
         OrchestratorId = orchestratorId,
         EndpointId = endpointId,
@@ -340,26 +361,27 @@ static async Task<int> RunOrchestratorAsync(
         SetupDataResetTargetKind.WizardScratch,
         "Wizard scratch workspace.",
         clock.UtcNow);
-    foreach (var root in endpointJobRoots.RootsByEndpointId.Values
-        .Where(r => !string.IsNullOrWhiteSpace(r))
-        .Distinct(StringComparer.OrdinalIgnoreCase))
+    var endpointMonitor = new EndpointRootMonitor(endpointJobRoots, endpointAvailability, (endpoint, root) =>
     {
+        if (!OperatingSystem.IsWindows())
+            throw new PlatformNotSupportedException("Endpoint storage validation requires Windows.");
+        controlBoundary.RequireEndpointStorage(endpoint, root);
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
             root,
             SetupDataResetTargetKind.EndpointJobsRoot,
             "Endpoint job exchange root.",
             clock.UtcNow);
-    }
+    });
 
-    var submitQueue = new FileSubmitQueue(submitFolder);
+    var submitQueue = new FileSubmitQueue(submitFolder, jobGroupStore);
     var recoveryStatus = new OrchestratorRecoveryStatus();
 
     var builder = WebApplication.CreateBuilder();
     builder.Logging.AddProvider(new AegisSync.Service.Logging.AegisSyncFileLoggerProvider(ResolveDiagnosticLogPath()));
-    // Loopback bind only when an HTTP port is provided; otherwise no Kestrel binding at all.
+    // The existing numeric selector identifies a local Windows pipe.
     if (httpPort.HasValue)
     {
-        builder.WebHost.ConfigureKestrel(o => o.ListenLocalhost(httpPort.Value));
+        controlBoundary.Configure(builder, httpPort.Value);
     }
     else
     {
@@ -370,6 +392,11 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IClock>(clock);
     builder.Services.AddSingleton<IJobStore>(jobStore);
     builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
+    builder.Services.AddSingleton<ISetupWorkGate>(new FileSetupWorkGate(submitFolder));
+    builder.Services.AddSingleton<IJobAdmissionQueue>(submitQueue);
+    builder.Services.AddSingleton<JobAdmissionService>();
+    builder.Services.AddSingleton<OrchestratorStatusQueries>();
+    builder.Services.AddSingleton<OrchestratorControlService>();
     builder.Services.AddSingleton<IFileSystem>(fs);
     builder.Services.AddSingleton<ISyncPlanReader>(planReader);
     builder.Services.AddSingleton<ISyncPlanWriter>(planWriter);
@@ -378,6 +405,9 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IProfileRepository>(profileRepo);
     builder.Services.AddSingleton(performanceHistoryStore);
     builder.Services.AddSingleton<IJobPauseController>(pauseController);
+    builder.Services.AddSingleton(pauseController);
+    builder.Services.AddSingleton(endpointWorkClient);
+    builder.Services.AddSingleton(endpointExecutorOptions);
     builder.Services.AddSingleton(scanService);
     builder.Services.AddSingleton<IEndpointRunPreparationWorker>(endpointPreparationWorker);
     builder.Services.AddSingleton(preflightService);
@@ -388,6 +418,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton(destinationSpaceScheduler);
     builder.Services.AddSingleton(runtimeConfigurationStore);
     builder.Services.AddSingleton<ISetupDataCleaner, FileSystemSetupDataCleaner>();
+    builder.Services.AddSingleton<ISetupDataCleanupJournal>(new FileSetupDataCleanupJournal(submitFolder));
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton(recoveryStatus);
     builder.Services.AddSingleton(wizardWorkspace);
@@ -397,6 +428,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IWizardTaskStore>(_ => new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot));
     builder.Services.AddSingleton<WizardEngineService>();
     builder.Services.AddSingleton<WizardTaskService>();
+    builder.Services.AddSingleton<IWizardTaskActivity>(sp => sp.GetRequiredService<WizardTaskService>());
     builder.Services.AddSingleton<SetupDataResetService>();
     builder.Services.AddSingleton<ISubmitPlanReferenceReader>(submitQueue);
     builder.Services.AddSingleton(submitQueue);
@@ -407,6 +439,8 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<OrchestratorHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OrchestratorHostedService>());
     builder.Services.AddHostedService<WizardTaskHostedService>();
+    builder.Services.AddHostedService<OrchestratorControlDelivery>();
+    builder.Services.AddHostedService(_ => endpointMonitor);
 
     var app = builder.Build();
     if (httpPort.HasValue)
@@ -415,7 +449,7 @@ static async Task<int> RunOrchestratorAsync(
         OrchestratorEngineEndpoints.MapAll(app);
         OrchestratorSetupEndpoints.MapAll(app);
         OrchestratorConfigurationEndpoints.MapAll(app);
-        Console.WriteLine($"[orchestrator] HTTP control channel: http://127.0.0.1:{httpPort.Value}");
+        Console.WriteLine($"[orchestrator] Windows control pipe: {WindowsLocalControlChannel.PipeName(httpPort.Value)}");
         if (!string.IsNullOrWhiteSpace(profilesFolder))
             Console.WriteLine($"[orchestrator] Profiles folder:       {profilesFolder}");
         Console.WriteLine($"[orchestrator] Wizard scratch folder: " +
@@ -530,9 +564,12 @@ static EndpointHostedService BuildEndpointHostedService(
     string orchestratorId,
     string keyId)
 {
-    var hashCalculator = new StreamingSha256HashCalculator();
+    var restrictedPaths = allowlistRoots.Length > 0 ? new WindowsEndpointPathPolicy(allowlistRoots) : null;
+    if (restrictedPaths is not null)
+        fs = new SystemFileSystem(restrictedPaths);
+    var hashCalculator = new StreamingSha256HashCalculator(restrictedPaths);
     var scanService = new ScanService(
-        new FileSystemReader(),
+        new FileSystemReader(restrictedPaths),
         hashCalculator,
         new JsonlManifestWriter(),
         clock);
@@ -657,6 +694,8 @@ readonly record struct LocalEndpointHostInput(string EndpointId, string JobsFold
 
 public sealed class ServiceHostConfig
 {
+    public string? OperatorGroup { get; set; }
+    public Dictionary<string, string>? EndpointWriterPrincipals { get; set; }
     public static string DefaultPath =>
         Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),

@@ -19,14 +19,26 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         _clock = clock;
     }
 
-    public async Task<JobGroupRecord> CreateAsync(
+    public async Task<JobGroupAdmission?> FindAdmissionAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        var folder = GroupFolder(groupId);
+        foreach (var (name, committed) in new[] { ("group.json", true), ("group.preparing.json", false) })
+        {
+            var path = Path.Combine(folder, name);
+            if (File.Exists(path))
+                return new JobGroupAdmission(await ReadAsync(folder, path, cancellationToken), committed);
+        }
+
+        return null;
+    }
+
+    public async Task<JobGroupRecord> PrepareAdmissionAsync(
+        string groupId,
+        string fingerprint,
         IReadOnlyList<JobGroupChildRecord> children,
         CancellationToken cancellationToken = default)
     {
-        var groupId = $"group-{_clock.UtcNow:yyyyMMddTHHmmssfff}-{Guid.NewGuid():N}"[..47];
-        EndpointJobLayout.EnsureSafeSegment(groupId);
-
-        var groupFolder = Path.Combine(_root, groupId);
+        var groupFolder = GroupFolder(groupId);
         FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
             _jobsRoot,
             SetupDataResetTargetKind.JobsRoot,
@@ -39,27 +51,31 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
             CreatedAt: _clock.UtcNow,
             LastUpdatedAt: _clock.UtcNow,
             GroupFolder: groupFolder,
-            Children: children.ToArray());
+            Children: children.ToArray(),
+            AdmissionFingerprint: fingerprint);
 
         await WriteAsync(record, cancellationToken);
         return record;
+    }
+
+    public Task CommitAdmissionAsync(string groupId, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var folder = GroupFolder(groupId);
+        File.Move(Path.Combine(folder, "group.preparing.json"), Path.Combine(folder, "group.json"));
+        return Task.CompletedTask;
     }
 
     public async Task<JobGroupRecord> LoadAsync(
         string groupId,
         CancellationToken cancellationToken = default)
     {
-        EndpointJobLayout.EnsureSafeSegment(groupId);
-        var groupFolder = Path.Combine(_root, groupId);
+        var groupFolder = GroupFolder(groupId);
         var path = Path.Combine(groupFolder, "group.json");
         if (!File.Exists(path))
             throw new DirectoryNotFoundException($"Job group not found: {groupFolder}");
 
-        await using var stream = OpenReadCooperatively(path);
-        var dto = await JsonSerializer.DeserializeAsync<JobGroupFileDto>(stream, Options, cancellationToken)
-            ?? throw new InvalidDataException($"Could not read job group: {path}");
-
-        return ToRecord(groupFolder, dto);
+        return await ReadAsync(groupFolder, path, cancellationToken);
     }
 
     public async Task<IReadOnlyList<JobGroupRecord>> ListAsync(CancellationToken cancellationToken = default)
@@ -77,11 +93,9 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
 
             try
             {
-                await using var stream = OpenReadCooperatively(path);
-                var dto = await JsonSerializer.DeserializeAsync<JobGroupFileDto>(stream, Options, cancellationToken);
-                if (dto is not null)
-                    groups.Add(ToRecord(folder, dto));
+                groups.Add(await ReadAsync(folder, path, cancellationToken));
             }
+            catch (OperationCanceledException) { throw; }
             catch
             {
                 // Keep the Jobs page resilient if one group artifact is being inspected or repaired.
@@ -91,25 +105,54 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         return groups;
     }
 
+    private string GroupFolder(string groupId) => Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(groupId));
+
+    private static async Task<JobGroupRecord> ReadAsync(string folder, string path, CancellationToken ct)
+    {
+        await using var stream = OpenReadCooperatively(path);
+        JobGroupFileDto? dto;
+        try
+        {
+            dto = await JsonSerializer.DeserializeAsync<JobGroupFileDto>(stream, Options, ct);
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException($"Could not read group admission: {path}", ex);
+        }
+
+        if (dto is null || dto.SchemaVersion != "2" || dto.GroupId != Path.GetFileName(folder) ||
+            string.IsNullOrWhiteSpace(dto.AdmissionFingerprint) || dto.Children is not { Length: > 0 } ||
+            dto.Children.Any(child => child is null || !EndpointJobLayout.IsSafeSegment(child.RunId) ||
+                string.IsNullOrWhiteSpace(child.PlanPath) || string.IsNullOrWhiteSpace(child.PlanRevision)))
+            throw new InvalidDataException($"Could not read a valid group admission: {path}");
+
+        return ToRecord(folder, dto);
+    }
+
     private async Task WriteAsync(JobGroupRecord record, CancellationToken ct)
     {
         var dto = new JobGroupFileDto
         {
-            SchemaVersion = "1",
+            SchemaVersion = "2",
             GroupId = record.GroupId,
             CreatedAt = record.CreatedAt,
             LastUpdatedAt = record.LastUpdatedAt,
+            AdmissionFingerprint = record.AdmissionFingerprint,
             Children = record.Children.Select(c => new JobGroupChildFileDto
             {
                 RunId = c.RunId,
                 PlanPath = c.PlanPath,
                 FolderPairId = c.FolderPairId,
                 DisplayName = c.DisplayName,
-                JobDefinitionName = c.JobDefinitionName
+                JobDefinitionName = c.JobDefinitionName,
+                JobName = c.JobName,
+                PlanRevision = c.PlanRevision,
+                SafetyAssessmentRevision = c.SafetyAssessmentRevision,
+                QueuedProgress = c.QueuedProgress
             }).ToArray()
         };
 
-        var path = Path.Combine(record.GroupFolder, "group.json");
+        var path = Path.Combine(record.GroupFolder, "group.preparing.json");
         await WriteJsonAtomicallyAsync(path, dto, ct);
     }
 
@@ -136,12 +179,10 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
             {
                 await JsonSerializer.SerializeAsync(stream, dto, Options, ct);
                 await stream.FlushAsync(ct);
+                stream.Flush(flushToDisk: true);
             }
 
-            if (File.Exists(path))
-                File.Replace(tempPath, path, destinationBackupFileName: null);
-            else
-                File.Move(tempPath, path);
+            File.Move(tempPath, path);
         }
         finally
         {
@@ -161,14 +202,20 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
                 PlanPath: c.PlanPath,
                 FolderPairId: c.FolderPairId,
                 DisplayName: c.DisplayName,
-                JobDefinitionName: c.JobDefinitionName)).ToArray());
+                JobDefinitionName: c.JobDefinitionName,
+                JobName: c.JobName,
+                PlanRevision: c.PlanRevision,
+                SafetyAssessmentRevision: c.SafetyAssessmentRevision,
+                QueuedProgress: c.QueuedProgress)).ToArray(),
+            AdmissionFingerprint: dto.AdmissionFingerprint);
 
     private sealed class JobGroupFileDto
     {
-        public string SchemaVersion { get; init; } = "1";
+        public string SchemaVersion { get; init; } = "";
         public string GroupId { get; init; } = "";
         public DateTimeOffset CreatedAt { get; init; }
         public DateTimeOffset? LastUpdatedAt { get; init; }
+        public string AdmissionFingerprint { get; init; } = "";
         public JobGroupChildFileDto[] Children { get; init; } = [];
     }
 
@@ -179,5 +226,9 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         public string? FolderPairId { get; init; }
         public string? DisplayName { get; init; }
         public string? JobDefinitionName { get; init; }
+        public string? JobName { get; init; }
+        public string PlanRevision { get; init; } = "";
+        public string? SafetyAssessmentRevision { get; init; }
+        public QueuedJobProgress? QueuedProgress { get; init; }
     }
 }

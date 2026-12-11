@@ -31,7 +31,7 @@ public sealed class JsonPerformanceHistoryStoreTests : IDisposable
         var path = SidecarPath("job-a");
         Assert.True(File.Exists(path));
         using var document = JsonDocument.Parse(await File.ReadAllTextAsync(path));
-        Assert.Equal(1, document.RootElement.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(PerformanceHistoryPolicy.SchemaVersion, document.RootElement.GetProperty("schemaVersion").GetInt32());
         Assert.Equal("job-a", document.RootElement.GetProperty("jobDefinitionName").GetString());
         Assert.Equal("job-a", document.RootElement.GetProperty("profileId").GetString());
         var records = document.RootElement.GetProperty("records");

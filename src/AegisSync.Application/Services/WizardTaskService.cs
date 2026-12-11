@@ -1,6 +1,6 @@
 namespace AegisSync.Application;
 
-public sealed class WizardTaskService
+public sealed class WizardTaskService : IWizardTaskActivity
 {
     private readonly WizardEngineService _engine;
     private readonly IWizardTaskStore _store;
@@ -96,6 +96,19 @@ public sealed class WizardTaskService
     public WizardTaskDto? Get(string taskId) => _store.Read(taskId);
 
     public IReadOnlyList<WizardTaskDto> List() => _store.List();
+
+    public IReadOnlyList<string> ListActiveTaskIds()
+    {
+        string[] running;
+        lock (_gate)
+            running = _running.Keys.ToArray();
+
+        return _store.List()
+            .Where(task => !IsTerminal(task.Status))
+            .Select(task => task.TaskId)
+            .Union(running, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
 
     public string? GetRunPreparationJobStatus(string? jobDefinitionName)
     {

@@ -5,6 +5,14 @@ namespace AegisSync.Application;
 // Infrastructure. Test fakes implement this directly.
 public interface IOrchestratorControlClient
 {
+    async Task<ActionEventPageDto> GetEventPageAsync(
+        string runId, long position, int limit, CancellationToken cancellationToken = default)
+    {
+        var all = await GetEventsAsync(runId, checked((int)position), cancellationToken);
+        var events = all.Take(limit).ToArray();
+        return new(events, position + events.Length, all.Count > events.Length);
+    }
+
     // Job lifecycle.
     Task<OrchestratorHealth> GetHealthAsync(CancellationToken cancellationToken = default);
     Task<IReadOnlyList<JobSummaryDto>> ListJobsAsync(CancellationToken cancellationToken = default);
@@ -34,9 +42,10 @@ public interface IOrchestratorControlClient
     Task<ClearAllDataPreviewDto> PreviewClearAllDataAsync(
         IReadOnlyList<string> targetKinds,
         CancellationToken cancellationToken = default);
-    Task<ClearAllDataResultDto> ClearAllDataAsync(CancellationToken cancellationToken = default);
+    Task<ClearAllDataResultDto> ClearAllDataAsync(string previewRevision, CancellationToken cancellationToken = default);
     Task<ClearAllDataResultDto> ClearAllDataAsync(
         IReadOnlyList<string> targetKinds,
+        string previewRevision,
         CancellationToken cancellationToken = default);
 
     // Engine operations (ADR-017). The orchestrator service coordinates endpoint-owned
@@ -82,7 +91,8 @@ public sealed record OrchestratorHealth(
     RuntimeConfigurationDto? Configuration = null,
     string? ExecutionMode = null,
     string? RecoveryStatus = null,
-    string? RecoveryMessage = null);
+    string? RecoveryMessage = null,
+    IReadOnlyDictionary<string, string>? EndpointReachability = null);
 
 public sealed record RuntimeConfigurationDto
 {
@@ -136,7 +146,8 @@ public sealed record JobStatusDto(
     string? JobDefinitionName = null,
     JobExecutionProgressDto? ExecutionProgress = null,
     IReadOnlyList<DestinationVolumeFreeSpaceDto>? DestinationFreeSpace = null,
-    int Finalizing = 0);
+    int Finalizing = 0,
+    string? ControlPhase = null);
 
 public sealed record DestinationVolumeFreeSpaceDto(
     string Volume,
@@ -158,7 +169,8 @@ public sealed record JobGroupSummaryDto(
     string? DisplayName = null,
     string? JobDefinitionName = null,
     JobExecutionProgressDto? ExecutionProgress = null,
-    bool IsPaused = false);
+    bool IsPaused = false,
+    string? ControlPhase = null);
 
 public sealed record JobGroupChildDto(
     string RunId,
@@ -170,7 +182,8 @@ public sealed record JobGroupChildDto(
     DateTimeOffset? LastUpdatedAt,
     bool IsPaused = false,
     int FailedActions = 0,
-    int VerificationFailedActions = 0);
+    int VerificationFailedActions = 0,
+    string? ControlPhase = null);
 
 public sealed record JobReviewPlansDto(
     string RunId,
@@ -195,16 +208,21 @@ public sealed record ActionEventDto(
     long? BytesProcessed = null,
     long? TotalBytes = null);
 
+public sealed record ActionEventPageDto(
+    IReadOnlyList<ActionEventDto> Events, long NextPosition, bool HasMore, bool ResetRequired = false);
+
 public sealed record SubmitDto(
     string PlanPath,
     bool SafetyOverrideApproved = false,
     string? JobDefinitionName = null,
     string? JobName = null,
-    string? FolderPairId = null);
+    string? FolderPairId = null,
+    string? PlanRevision = null,
+    string? SafetyAssessmentRevision = null);
 
 public sealed record SubmitResultDto(string RunId, string SubmitFile);
 
-public sealed record SubmitGroupDto(IReadOnlyList<SubmitGroupPlanDto> Plans);
+public sealed record SubmitGroupDto(IReadOnlyList<SubmitGroupPlanDto> Plans, Guid RequestId);
 
 public sealed record SubmitGroupPlanDto(
     string PlanPath,
@@ -212,7 +230,9 @@ public sealed record SubmitGroupPlanDto(
     string? DisplayName,
     bool SafetyOverrideApproved = false,
     string? JobDefinitionName = null,
-    string? JobName = null);
+    string? JobName = null,
+    string? PlanRevision = null,
+    string? SafetyAssessmentRevision = null);
 
 public sealed record SubmitGroupResultDto(
     string GroupId,
@@ -221,7 +241,10 @@ public sealed record SubmitGroupResultDto(
 
 public sealed record JobControlResult(string RunId, string Outcome, bool Paused, bool CancelRequested);
 
-public sealed record ClearAllDataPreviewDto(IReadOnlyList<ClearDataPathPreviewDto> Paths);
+public sealed record ClearAllDataPreviewDto(IReadOnlyList<ClearDataPathPreviewDto> Paths, string Revision)
+{
+    public const string RevisionHeader = "X-AegisSync-Clear-Revision";
+}
 
 public sealed record ClearDataPathPreviewDto(
     string Name,
@@ -237,7 +260,7 @@ public sealed record ClearDataPreviewEntryDto(
     string Path,
     string Kind);
 
-public sealed record ClearAllDataResultDto(IReadOnlyList<ClearDataPathResultDto> Paths);
+public sealed record ClearAllDataResultDto(IReadOnlyList<ClearDataPathResultDto> Paths, Guid? OperationId = null);
 
 public sealed record ClearDataPathResultDto(
     string Name,
@@ -314,7 +337,8 @@ public sealed record PlanResultDto(
     int Verify,
     int Report,
     long TotalCopyBytes,
-    IReadOnlyList<PlanActionDto> Actions);
+    IReadOnlyList<PlanActionDto> Actions,
+    string? PlanRevision = null);
 
 public sealed record PlanActionDto(
     string ActionId,
@@ -334,7 +358,8 @@ public sealed record PlanActionDto(
 
 public sealed record PlanApprovalRequestDto(
     string PlanPath,
-    IReadOnlyList<PlanActionApprovalDto> Actions);
+    IReadOnlyList<PlanActionApprovalDto> Actions,
+    string? PlanRevision = null);
 
 public sealed record PlanActionApprovalDto(
     string ActionId,

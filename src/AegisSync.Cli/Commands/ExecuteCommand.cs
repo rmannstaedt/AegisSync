@@ -10,7 +10,8 @@ public static class ExecuteCommand
         IMarkdownReportWriter mdWriter,
         IJsonReportWriter jsonWriter,
         IPlanSafetyGuard planSafetyGuard,
-        DestinationSpaceScheduler destinationSpaceScheduler)
+        DestinationSpaceScheduler destinationSpaceScheduler,
+        IClock? clock = null)
     {
         ArgumentNullException.ThrowIfNull(destinationSpaceScheduler);
 
@@ -26,8 +27,13 @@ public static class ExecuteCommand
         };
 
         var cmd = new Command("execute", "Execute an approved plan and produce a job folder.");
+        var jobsRootOption = new Option<string?>("--jobs-root", [])
+        {
+            Description = $"Diagnostic job root. Defaults to {FileSystemJobStore.DefaultDiagnosticRoot}."
+        };
         cmd.Add(planOption);
         cmd.Add(modeOption);
+        cmd.Add(jobsRootOption);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
@@ -40,29 +46,43 @@ public static class ExecuteCommand
                 return 1;
             }
 
-            var plan = await planReader.ReadAsync(planFile.FullName, ct);
-            var safety = planSafetyGuard.Assess(plan);
-            if (safety.IsBlocked)
+            SyncPlan plan;
+            try
             {
-                Console.Error.WriteLine("Plan blocked by suspicious-batch guard:");
-                foreach (var finding in safety.Findings)
-                    Console.Error.WriteLine($"  {finding.Code}: {finding.Message}");
+                plan = await planReader.ReadAsync(planFile.FullName, ct);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"Could not read plan: {ex.Message}");
+                return 1;
+            }
+
+            var rejection = new PlanExecutionAdmission(planSafetyGuard).CheckExplicitPlan(plan, endpointExecution: false)
+                ?? PlanExecutionAdmission.CheckDestinationSpace(destinationSpaceScheduler, [plan]);
+            if (rejection is not null)
+            {
+                Console.Error.WriteLine(rejection.Message);
                 return 2;
             }
 
-            if (DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
+            plan = plan with { RunIdCandidate = Guid.NewGuid().ToString("N") };
+            IJobStore executionStore = jobStore;
+            if (pr.GetValue(jobsRootOption) is { } root)
             {
-                var destinationSpace = destinationSpaceScheduler.Schedule(plan);
-                if (!destinationSpace.IsSafe || destinationSpace.RequiresReordering)
+                try
                 {
-                    Console.Error.WriteLine(DestinationSpaceScheduler.FormatBlockReason(destinationSpace));
-                    return 2;
+                    executionStore = new FileSystemJobStore(DirectoryPathInput.Normalize(root),
+                        clock ?? new SystemClock(), JobOwner.Diagnostic);
+                }
+                catch (ArgumentException ex)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    return 1;
                 }
             }
-
-            plan = plan with { RunIdCandidate = Guid.NewGuid().ToString("N") };
-            var job = await jobStore.CreateJobAsync(plan, profileId: null, cancellationToken: ct);
-            await jobStore.UpdateStatusAsync(job, JobStatus.Running, ct);
+            var job = await executionStore.CreateJobAsync(plan, profileId: null, cancellationToken: ct);
+            await executionStore.UpdateStatusAsync(job, JobStatus.Running, ct);
 
             Console.WriteLine($"Job folder: {job.JobFolder}");
             Console.WriteLine($"Mode:       {modeText}");
@@ -71,13 +91,13 @@ public static class ExecuteCommand
             await localExecutor.ExecuteAsync(job, ct);
 
             var states = await CurrentStateReplay.ReplayAsync(plan, job.EventLog, ct);
-            await jobStore.WriteCurrentStateAsync(job, states, ct);
+            await executionStore.WriteCurrentStateAsync(job, states, ct);
 
             var report = await reportBuilder.BuildAsync(job, ct);
-            await jobStore.WriteReportAsync(job, "report.md", mdWriter.Render(report), ct);
-            await jobStore.WriteReportAsync(job, "report.json", jsonWriter.Render(report), ct);
+            await executionStore.WriteReportAsync(job, "report.md", mdWriter.Render(report), ct);
+            await executionStore.WriteReportAsync(job, "report.json", jsonWriter.Render(report), ct);
             var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
-            await jobStore.UpdateStatusAsync(job, terminalStatus, ct);
+            await executionStore.UpdateStatusAsync(job, terminalStatus, ct);
 
             Console.WriteLine($"Run id:    {job.RunId}");
             Console.WriteLine($"Planned:   {report.Summary.Planned}");

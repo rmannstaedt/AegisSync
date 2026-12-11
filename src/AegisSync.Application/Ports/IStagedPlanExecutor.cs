@@ -10,6 +10,8 @@ public interface IStagedPlanExecutor
 
 public interface IEndpointPreconditionedStagedPlanExecutor : IStagedPlanExecutor
 {
+    bool NeedsCopyBatchDelivery(string runId) => false;
+
     Task ExecuteAsync(
         JobHandle job,
         string endpointJobsFolder,

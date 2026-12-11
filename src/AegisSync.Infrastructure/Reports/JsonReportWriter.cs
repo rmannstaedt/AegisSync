@@ -15,6 +15,8 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
             schemaVersion = report.SchemaVersion,
             runId = report.RunId,
             generatedAt = report.GeneratedAt,
+            completionRevision = report.CompletionRevision,
+            terminalStatus = report.TerminalStatus?.ToString(),
             syncMode = report.SyncMode.ToString(),
             compareMode = report.CompareMode.ToString(),
             leftRoot = report.LeftRoot,

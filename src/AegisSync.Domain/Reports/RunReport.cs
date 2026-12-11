@@ -6,6 +6,8 @@ public sealed record RunReport
     public string SchemaVersion { get; init; } = "7";
     public required string RunId { get; init; }
     public required DateTimeOffset GeneratedAt { get; init; }
+    public Guid? CompletionRevision { get; init; }
+    public JobStatus? TerminalStatus { get; init; }
     public required SyncMode SyncMode { get; init; }
     public required CompareMode CompareMode { get; init; }
     public required string LeftRoot { get; init; }

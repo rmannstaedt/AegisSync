@@ -70,7 +70,9 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
     public static async Task<OrchestratorHttpHostFixture> StartAsync(
         bool startEndpointRunners = false,
         IClock? orchestrationClock = null,
-        Task? endpointStartGate = null)
+        Task? endpointStartGate = null,
+        ISetupDataCleanupJournal? cleanupJournal = null,
+        bool startWithAegisUnavailable = false)
     {
         var tmp = new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
@@ -83,7 +85,10 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         var stagingRoot = Path.Combine(tmp.Root, "staging");
         Directory.CreateDirectory(submitFolder);
         Directory.CreateDirectory(jobsRoot);
-        Directory.CreateDirectory(endpointJobs);
+        if (startWithAegisUnavailable)
+            await File.WriteAllTextAsync(endpointJobs, "unavailable until the fixture restores the exchange directory");
+        else
+            Directory.CreateDirectory(endpointJobs);
         Directory.CreateDirectory(firebirdEndpointJobs);
         Directory.CreateDirectory(profilesFolder);
         Directory.CreateDirectory(scratchFolder);
@@ -104,6 +109,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                 ["firebird"] = firebirdEndpointJobs,
                 ["aegis"] = endpointJobs
             });
+        var availability = startWithAegisUnavailable ? new EndpointSpoolAvailability() : null;
         var options = new OrchestratorServiceOptions
         {
             SubmitFolder = submitFolder,
@@ -112,6 +118,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             ServiceCommandLine = "AegisSync.Service --role orchestrator --pairing-key <redacted>",
             OrchestratorHttpUrl = "http://127.0.0.1:0",
             EndpointJobRoots = endpointJobRoots,
+            EndpointAvailability = availability,
             ProfilesFolder = profilesFolder,
             ScratchFolder = scratchFolder,
             OrchestratorId = "test-orchestrator",
@@ -145,7 +152,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IManifestReader>(new JsonlManifestReader());
         builder.Services.AddSingleton<IManifestWriter>(manifestWriter);
         builder.Services.AddSingleton<IProfileRepository>(new JsonProfileRepository());
-        builder.Services.AddSingleton<IPerformanceHistoryStore>(new JsonPerformanceHistoryStore(profilesFolder, clock));
+        var historyStore = new JsonPerformanceHistoryStore(profilesFolder, clock);
+        builder.Services.AddSingleton<IPerformanceHistoryStore>(historyStore);
         builder.Services.AddSingleton<IJobPauseController>(pauseController);
         builder.Services.AddSingleton(recoveryStatus);
         builder.Services.AddSingleton<IPlanSafetyGuard>(new SuspiciousBatchPlanSafetyGuard(runtimeConfigurationStore));
@@ -177,20 +185,34 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IDeepVerificationJsonReportWriter>(jsonWriter);
         builder.Services.AddSingleton<IDeepVerificationReportStore>(new FileSystemDeepVerificationReportStore());
         builder.Services.AddSingleton(options);
-        var reconciliation = new OrchestratorJobReconciliationService(endpointWorkArtifactStore, clock);
+        var reconciliation = new OrchestratorJobReconciliationService(endpointWorkArtifactStore, clock, endpointJobRoots);
         builder.Services.AddSingleton(reconciliation);
         builder.Services.AddSingleton(wizardWorkspace);
         builder.Services.AddSingleton<IEndpointManifestImporter, EndpointManifestImporter>();
         builder.Services.AddSingleton<EndpointDeepVerificationService>();
         builder.Services.AddSingleton<RunPreparationDirector>();
         var wizardTaskStore = new FileSystemWizardTaskStore(wizardWorkspace.TasksRoot);
-        var submitQueue = new FileSubmitQueue(submitFolder);
+        var submitQueue = new FileSubmitQueue(submitFolder, jobGroupStore);
+        builder.Services.AddSingleton<ISetupWorkGate>(new FileSetupWorkGate(submitFolder));
+        builder.Services.AddSingleton<ISetupDataCleanupJournal>(cleanupJournal ?? new FileSetupDataCleanupJournal(submitFolder));
+        builder.Services.AddSingleton<IJobAdmissionQueue>(submitQueue);
+        builder.Services.AddSingleton(submitQueue);
+        builder.Services.AddSingleton<JobAdmissionService>();
+        builder.Services.AddSingleton<OrchestratorStatusQueries>();
+        builder.Services.AddSingleton<OrchestratorControlService>();
         builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);
         builder.Services.AddSingleton<ISubmitPlanReferenceReader>(submitQueue);
         builder.Services.AddSingleton<WizardEngineService>();
         builder.Services.AddSingleton<WizardTaskService>();
+        builder.Services.AddSingleton<IWizardTaskActivity>(sp => sp.GetRequiredService<WizardTaskService>());
         builder.Services.AddSingleton<SetupDataResetService>();
         builder.Services.AddHostedService<WizardTaskHostedService>();
+        if (availability is not null)
+        {
+            builder.Services.AddHostedService(_ => new EndpointRootMonitor(
+                endpointJobRoots, availability, (_, root) => Directory.CreateDirectory(root),
+                TimeSpan.FromMilliseconds(20)));
+        }
         if (orchestrationClock is not null)
         {
             var endpointClient = new FileEndpointExecutionWorkClient(
@@ -205,15 +227,16 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                 new EndpointCoordinatedStagedExecutorOptions
                 {
                     PollInterval = TimeSpan.FromMilliseconds(10),
+                    DeferBatchObservation = true,
                     DestinationStagingRoot = stagingRoot
                 },
                 pauseController), orchestrationClock);
             var reportBuilder = new ReportBuilder(orchestrationClock);
-            builder.Services.AddSingleton(submitQueue);
             builder.Services.AddSingleton(new OrchestratorPlanSubmissionService(
-                jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter, destinationSpaceScheduler));
+                jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter,
+                destinationSpaceScheduler, orchestrationClock, performanceHistoryStore: historyStore));
             builder.Services.AddSingleton(new OrchestratorJobRecoveryService(
-                jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter));
+                jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter, historyStore));
             builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();
             builder.Services.AddHostedService<OrchestratorHostedService>();
         }
@@ -313,5 +336,35 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                 UnrestrictedEndpointPathPolicy.Instance,
                 cancellationToken),
             cancellationToken);
+    }
+}
+
+internal static class ReviewedSubmissions
+{
+    public static async Task<SubmitResultDto> SubmitReviewedAsync(
+        this IOrchestratorControlClient client, SubmitDto request, CancellationToken ct = default)
+    {
+        var plan = await new JsonSyncPlanReader().ReadAsync(request.PlanPath, ct);
+        return await client.SubmitAsync(request with
+        {
+            PlanRevision = PlanRevision.Compute(plan),
+            SafetyAssessmentRevision = request.SafetyOverrideApproved
+                ? PlanRevision.ComputeSafetyAssessment(new SuspiciousBatchPlanSafetyGuard().Assess(plan))
+                : null
+        }, ct);
+    }
+
+    public static async Task<SubmitGroupResultDto> SubmitReviewedGroupAsync(
+        this IOrchestratorControlClient client, SubmitGroupDto request, CancellationToken ct = default)
+    {
+        var plans = new List<SubmitGroupPlanDto>(request.Plans.Count);
+        var reader = new JsonSyncPlanReader();
+        foreach (var item in request.Plans)
+        {
+            var plan = await reader.ReadAsync(item.PlanPath, ct);
+            plans.Add(item with { PlanRevision = PlanRevision.Compute(plan) });
+        }
+
+        return await client.SubmitGroupAsync(request with { Plans = plans }, ct);
     }
 }

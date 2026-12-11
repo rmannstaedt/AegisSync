@@ -8,4 +8,5 @@ public sealed class EndpointCoordinatedStagedExecutorOptions
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(500);
     // Bounds one observation pass. The orchestrator follows deferred batches to their durable results.
     public TimeSpan PerActionTimeout { get; init; } = TimeSpan.FromMinutes(5);
+    public bool DeferBatchObservation { get; init; }
 }

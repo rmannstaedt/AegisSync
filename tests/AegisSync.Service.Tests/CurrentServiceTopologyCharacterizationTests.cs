@@ -130,9 +130,9 @@ public sealed class CurrentServiceTopologyCharacterizationTests
         Assert.Contains("IOrchestratorStartupRecovery startupRecovery", hostedService);
         Assert.Contains("IHostApplicationLifetime applicationLifetime", hostedService);
         Assert.Contains("WaitForApplicationStartedAsync(stoppingToken)", hostedService);
-        Assert.Contains("OrchestratorJobRecoveryService recoveryService", startupRecovery);
-        Assert.Contains("ReconciliationEndpointJobRoots()", startupRecovery);
-        Assert.Contains("reconciliationRoots", startupRecovery);
+        Assert.Contains("ListNonTerminalJobsAsync", startupRecovery);
+        Assert.Contains("CompleteDeferredJobsAsync", hostedService);
+        Assert.Contains("new EndpointRootMonitor", program);
         Assert.Contains("builder.Services.AddSingleton<OrchestratorHostedService>()", program);
         Assert.Contains("builder.Services.AddHostedService(sp => sp.GetRequiredService<OrchestratorHostedService>())", program);
         Assert.Contains("new FileEndpointRunPreparationWorker(", program);

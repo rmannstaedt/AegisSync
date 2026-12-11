@@ -1,7 +1,7 @@
 # AegisSync Implementation Plan
 
 This document summarizes the durable product implementation path after the topology cleanup.
-Detailed run-by-run implementation plans live under `.ai/implementation-plans/`.
+Detailed run-by-run implementation plans live under `.agents/implementation-plans/`.
 
 ## Current architecture target
 

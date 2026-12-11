@@ -8,8 +8,10 @@ public sealed class FakeFileSystem : IFileSystem
     {
         public required byte[] Content { get; set; }
         public required DateTimeOffset Mtime { get; set; }
+        public FileObjectIdentity Identity { get; } = new(1, (ulong)Interlocked.Increment(ref _nextIdentity), 0);
     }
 
+    private static long _nextIdentity;
     private readonly object _lock = new();
     private readonly Dictionary<string, FakeFile> _files = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _directories = new(StringComparer.OrdinalIgnoreCase);
@@ -17,6 +19,36 @@ public sealed class FakeFileSystem : IFileSystem
     public Func<string, string, byte[]>? ContentMutatorBeforeCopy { get; set; }
     public int CopyWithHashCallCount { get; private set; }
     public int CopyWithoutHashCallCount { get; private set; }
+    public Action<string, string>? BeforeRename { get; set; }
+    public Action<string, string>? AfterRename { get; set; }
+    public Action<string>? AfterSetTimestamp { get; set; }
+    public Func<CancellationToken, Task>? BeforeCopyAsync { get; set; }
+
+    public FileObjectIdentity? TryGetFileIdentity(string absolutePath)
+    {
+        lock (_lock)
+            return _files.GetValueOrDefault(absolutePath)?.Identity;
+    }
+
+    public void MoveOnSameVolume(string fromPath, string toPath, bool overwrite, FileObjectIdentity? expectedIdentity = null)
+    {
+        BeforeRename?.Invoke(fromPath, toPath);
+        Move(fromPath, toPath, overwrite);
+        AfterRename?.Invoke(fromPath, toPath);
+    }
+
+    public bool TrySetLastModifiedUtc(
+        string absolutePath, FileObjectIdentity identity, DateTimeOffset lastModifiedUtc)
+    {
+        lock (_lock)
+        {
+            if (!_files.TryGetValue(absolutePath, out var value) || value.Identity != identity)
+                return false;
+            value.Mtime = lastModifiedUtc;
+        }
+        AfterSetTimestamp?.Invoke(absolutePath);
+        return true;
+    }
 
     public void AddFile(string path, byte[] content, DateTimeOffset mtime)
     {
@@ -58,26 +90,28 @@ public sealed class FakeFileSystem : IFileSystem
         }
     }
 
-    public Task<CopyOutcome> CopyWithHashAsync(
+    public async Task<CopyOutcome> CopyWithHashAsync(
         string sourcePath,
         string destinationStagingPath,
         CancellationToken cancellationToken = default,
         IProgress<CopyProgress>? progress = null)
     {
         CopyWithHashCallCount++;
-        var outcome = CopyCore(sourcePath, destinationStagingPath, progress, hashContent: true);
-        return Task.FromResult(outcome);
+        if (BeforeCopyAsync is { } beforeCopy)
+            await beforeCopy(cancellationToken);
+        return CopyCore(sourcePath, destinationStagingPath, progress, hashContent: true);
     }
 
-    public Task<CopyOutcome> CopyAsync(
+    public async Task<CopyOutcome> CopyAsync(
         string sourcePath,
         string destinationStagingPath,
         CancellationToken cancellationToken = default,
         IProgress<CopyProgress>? progress = null)
     {
         CopyWithoutHashCallCount++;
-        var outcome = CopyCore(sourcePath, destinationStagingPath, progress, hashContent: false);
-        return Task.FromResult(outcome);
+        if (BeforeCopyAsync is { } beforeCopy)
+            await beforeCopy(cancellationToken);
+        return CopyCore(sourcePath, destinationStagingPath, progress, hashContent: false);
     }
 
     private CopyOutcome CopyCore(

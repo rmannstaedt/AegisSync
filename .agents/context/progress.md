@@ -1,0 +1,167 @@
+# AegisSync Progress Context
+
+Updated: 2026-12-11
+
+## Current state
+
+AegisSync is centered on:
+
+```text
+UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
+```
+
+Current application version: **0.92 beta** (`0.92.0-beta` package metadata).
+
+The solution targets .NET 11. The NuGet upgrade restored stable dependencies and passed the
+standard automated suite, which now uses xUnit v3 through VSTest. The live endpoint restart
+acceptance test remains pending.
+
+Implemented for the current product surface:
+
+- core scan, compare, plan, local execute, report, and diagnostic CLI flows;
+- WPF control surface for profiles, folder pairs, preparation tasks, combined plan review, run
+  approval, live retained-plan execution state, reports, and setup cleanup;
+- console-runnable service host with `orchestrator` and `endpoint` roles;
+- endpoint-id-rooted file-based endpoint-work protocol;
+- signed trusted-orchestrator endpoint-work requests;
+- endpoint-local file stats, enumeration, hashing, source proof, destination verification, and
+  finalization;
+- endpoint-work progress, activity, item-state, source-proof, completed result, failed result,
+  failed payload, and item-result artifacts;
+- orchestrator durable job state, recovery, reconciliation, progress aggregation, reports, and
+  failed-submission handling;
+- destination-space proof before copy-action execution;
+- suspicious-plan guards and explicit reviewed approval for suspicious batches;
+- fail-closed profile/plan parsing and terminal `Failed` job state;
+- Visual Studio launch profiles for Orchestrator plus a local endpoint-pair helper that hosts both
+  Endpoint.Firebird and Endpoint.Aegis in one endpoint console.
+
+## Recent implementation progress
+
+- The architecture hardening and adaptive progress plan is complete and archived under
+  `.agents/implementation-plans/completed/2026-12-11-architecture-hardening-and-adaptive-progress.md`.
+  Integrated verification passed all 1,104 tests, including the opt-in WPF and performance
+  fixtures. The owner accepted the shared-workstation verification gate. Physical H: acceptance
+  is pending. See the [launch and test instructions](../implementation-plans/completed/2026-12-11-architecture-hardening-and-adaptive-progress.md#final-user-test-instructions).
+- The endpoint preparation pipeline plan is complete and archived under
+  `.agents/implementation-plans/completed/2026-06-07-endpoint-preparation-pipeline-volume-scheduler.md`.
+- Active implementation plan:
+  `.agents/implementation-plans/active/2026-06-14-endpoint-autonomous-restore-recovery-plan.md`
+  remains active for physical recovery acceptance, including long-running two-pair jobs.
+- Endpoint preparation now runs as a folder-pair/root-granular pipeline:
+  - endpoints schedule scan/hash work through endpoint-owned volume lanes;
+  - metadata enumeration uses a distinct priority lane and does not wait behind content hashing for
+    the same endpoint-local volume;
+  - heavier content-hash, transfer, and verification work remains bounded through endpoint I/O
+    lanes;
+  - Fast pairs advance from metadata only;
+  - Checksum pairs hash only same-size counterpart files where hash can affect the plan;
+  - failed pairs are returned as skipped pair results, omitted from generated review plans, and
+    shown before `Run` in the preparation summary / Plan review warning surface.
+- Preparation progress separates metadata scanning from content hashing. Metadata-represented bytes
+  are shown separately from hashed-content bytes so progress bars do not treat discovered metadata
+  as completed content hashing.
+- Normal sync execution now submits endpoint-owned action batches instead of micromanaging one file
+  at a time. Endpoints report item-level progress/results so the orchestrator and UI can show
+  per-file execution state.
+- Approved sync execution now dispatches signed source and destination endpoint buckets up front
+  after plan approval. Endpoints execute valid signed buckets autonomously and recover claimed work
+  after endpoint restart. Destination buckets wait for source proof/payload and do not require the
+  orchestrator to be live after source staging completes.
+- Completed rows remain completed across restart. Process-down recovery does not count as a row
+  failure attempt. Real row processing failures retry twice, for three total attempts, before the
+  row is marked failed.
+- The Orchestrator follows deferred batches after the initial observation window and after
+  startup recovery. It publishes the final Markdown and JSON reports before terminal status,
+  including when Review is closed.
+- Copied payload proof hashing now distinguishes preparation compare evidence from execution proof:
+  source-side proof is produced exactly once for a copied payload, reusing an approved preparation
+  checksum when available and hashing while staging otherwise. Destination staged-payload
+  verification remains mandatory before finalization.
+- `Run with deep verify` now uses the normal run preparation and plan-review flow with every enabled
+  folder pair temporarily overridden to checksum compare. The saved job definition is not mutated.
+- Prepared runs with reviewable actions now auto-reveal Plan review and keep preflight/plan context
+  in a compact expandable preparation summary band.
+- Normal sync execution stays on the retained Review plan surface. The planned `Action` column stays
+  stable; the `State` column shows review reasons before submission and execution state after
+  submission.
+- Review plan State cells can show inline progress bars for longer copy/verify operations. Short
+  operations remain text-only; rows expand only while a progress bar is visible and shrink back when
+  the active operation leaves that progress state.
+- Retained and live Review plan views can show a compact overall execution-progress strip near the
+  filter controls. The strip uses the orchestrator/Application execution-progress snapshot, including
+  checksum-proof copy/verify byte progress, current and rolling one-minute throughput, and cautious
+  ETA text.
+- Performance history is stored as inspectable per-saved-job sidecars under
+  `<ProfilesFolder>\performance\<profileId>.performance.json`. Records are keyed by saved job,
+  folder pair, sync direction, source/destination root identity, hash algorithm, and transfer mode
+  so different roots and storage backends do not contaminate each other's estimates.
+- Historical performance is advisory only. It can seed early ETA text until live speed is measured,
+  but live current and rolling one-minute rates outrank history once available.
+- Run reports use schema version `7` and may include additive performance summaries with copy/verify
+  throughput, overhead measurements, prior-history comparison, and anomaly notes.
+- The Jobs page still has a summary/details pane for selected runs and technical diagnostics, but
+  Review plan is the primary normal-run inspection surface.
+- Orchestrator HTTP job/event polling opportunistically reconciles non-terminal retained jobs from
+  durable endpoint item/result evidence and serializes reconciliation per run to avoid duplicate
+  synthetic recovery events.
+- Orchestrator HTTP event polling treats request cancellation during shutdown/client disconnect as
+  a client-closed response instead of surfacing a developer exception.
+
+## Recent documentation progress
+
+- Business rules now record selective checksum preparation, execution proof hashing, and
+  endpoint-owned execution batches.
+- Design, requirements, architecture, UI behavior, standards, decisions, progress, and handoff
+  context were refreshed to match the implementation contract above.
+- The performance evaluation design now distinguishes the implemented Review-plan progress/history
+  slice from deferred Phase 15 diagnostics and finished-solution user/admin documentation.
+
+## Known future work
+
+- delete, quarantine, rename-incoming, and other non-copy action phases;
+- two-way sync with baseline state and conflict handling;
+- Windows service installation/operator documentation;
+- advanced bucket-weighted ETA, richer anomaly dashboarding, and benchmark/performance diagnostic
+  commands. Benchmark commands and complete finished-solution user/admin documentation are deferred
+  to Phase 15 in `docs/AegisSync-ImplementationPlan.md`;
+- possible naming cleanup so the Jobs summary/details pane is not confused with the old separate
+  Run details screen.
+
+## Verification expectations
+
+After meaningful source changes run:
+
+```powershell
+dotnet build AegisSync.slnx -nodeReuse:false
+dotnet test AegisSync.slnx -nodeReuse:false
+```
+
+Run CLI tests explicitly when CLI code changes, because the solution file may not include every CLI
+test project:
+
+```powershell
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
+```
+
+Opt-in WPF smoke tests require:
+
+```powershell
+$env:AEGISSYNC_RUN_UI_TESTS = "1"
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
+Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
+```
+
+Recent Stage 8 verification for the performance-progress plan passed:
+
+```powershell
+dotnet test tests\AegisSync.Application.Tests\AegisSync.Application.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Infrastructure.Tests\AegisSync.Infrastructure.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Service.Tests\AegisSync.Service.Tests.csproj -nodeReuse:false
+dotnet test tests\AegisSync.Presentation.Tests\AegisSync.Presentation.Tests.csproj -nodeReuse:false
+$env:AEGISSYNC_RUN_UI_TESTS = "1"
+dotnet test tests\AegisSync.Presentation.Wpf.Tests\AegisSync.Presentation.Wpf.Tests.csproj -nodeReuse:false
+Remove-Item Env:\AEGISSYNC_RUN_UI_TESTS
+dotnet test tests\AegisSync.Cli.Tests\AegisSync.Cli.Tests.csproj -nodeReuse:false
+dotnet build AegisSync.slnx -p:OutDir=C:\Tmp\AegisSyncBuild\ -nodeReuse:false
+```

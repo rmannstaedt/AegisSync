@@ -14,4 +14,5 @@ public sealed record PerformanceObservation(
     double? VerifySeconds,
     double? ActionOverheadSeconds,
     double? FinalizationOverheadSeconds,
-    PerformanceHistoryDescription? Description = null);
+    PerformanceHistoryDescription? Description = null,
+    AdaptiveRunTiming? AdaptiveTiming = null);

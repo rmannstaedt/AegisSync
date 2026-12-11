@@ -23,6 +23,9 @@ public sealed class ResumableStagedExecutor : IEndpointPreconditionedStagedPlanE
         _clock = clock;
     }
 
+    public bool NeedsCopyBatchDelivery(string runId) =>
+        _inner is IEndpointPreconditionedStagedPlanExecutor endpoint && endpoint.NeedsCopyBatchDelivery(runId);
+
     public async Task ExecuteAsync(
         JobHandle job,
         string endpointJobsFolder,

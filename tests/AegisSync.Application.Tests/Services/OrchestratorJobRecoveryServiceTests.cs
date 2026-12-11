@@ -19,6 +19,74 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.False(executor.WasInvoked);
     }
 
+    [Theory]
+    [InlineData(JobOwner.Diagnostic)]
+    [InlineData(JobOwner.Unspecified)]
+    public async Task RecoveryPreservesRunsWithoutOrchestratorOwnership(JobOwner owner)
+    {
+        var store = new InMemoryJobStore();
+        await store.SeedJobAsync("excluded", JobStatus.Running, "act-0001");
+        store.ChangeOwner("excluded", owner);
+        var executor = new RecordingInnerExecutor();
+        var service = BuildRecovery(store, executor);
+        var result = await service.RecoverAsync(Jobs);
+        var deferred = await service.CompleteDeferredJobsAsync(["excluded"], [Jobs]);
+
+        Assert.Equal(RecoveryOutcome.SkippedOwnership, Assert.Single(result.Jobs).Outcome);
+        Assert.Equal(RecoveryOutcome.SkippedOwnership, Assert.Single(deferred.Jobs).Outcome);
+        Assert.False(executor.WasInvoked);
+        Assert.Empty(store.StatusTransitionsFor("excluded"));
+        Assert.Empty(store.ReportsFor("excluded"));
+    }
+
+    [Fact]
+    public async Task DeferredProgress_ObservesReportedActionsBeforeTerminalBatchResults()
+    {
+        const string runId = "run-1";
+        const string operation = "run-1-copy-batch-source";
+        var store = new InMemoryJobStore();
+        var job = await store.SeedJobAsync(runId, JobStatus.Running, new JobExecutionDispatchProof
+        {
+            CreatedAt = Now,
+            ProofId = "observation-proof",
+            PlanSafetyProofSatisfied = true,
+            DestinationSpaceProofSatisfied = true,
+            EndpointOperationIds = [operation, "run-1-copy-batch-destination"]
+        }, "act-0001", "act-0002");
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var source = EndpointIdentity.Parse("firebird");
+        var operationId = EndpointOperationId.Parse(operation);
+        await artifacts.WriteProgressAsync(new EndpointWorkProgress
+        {
+            OperationId = operationId,
+            EndpointId = source,
+            Status = EndpointOperationStatus.Running,
+            SequenceNumber = 1,
+            UpdatedAt = Now,
+            CurrentActionId = "act-0002"
+        }, Path.Combine(EndpointJobLayout.Working(SourceEndpointJobs), EndpointJobLayout.EndpointWorkProgressFileName(operation)));
+        foreach (var action in job.Plan.Actions)
+        {
+            await artifacts.WriteItemStateAsync(new EndpointWorkItemState
+            {
+                OperationId = operationId, EndpointId = source, RunId = runId,
+                ActionId = action.ActionId, RelativePath = action.RelativePath.Value,
+                SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+                Status = EndpointWorkItemStatus.Succeeded, FinalSizeBytes = action.ExpectedSizeBytes,
+                FinalDestinationPath = Path.Combine(job.Plan.RightRoot, action.RelativePath.Value), UpdatedAt = Now
+            }, EndpointJobLayout.EndpointWorkItemStatePath(SourceEndpointJobs, operation, action.ActionId));
+        }
+
+        var executor = new RecordingInnerExecutor();
+        await BuildRecovery(store, executor, artifacts).CompleteDeferredJobsAsync([runId], [SourceEndpointJobs, Jobs]);
+
+        var observed = Assert.Single(((FakeActionEventLog)job.EventLog).Events);
+        Assert.Equal("act-0002", observed.ActionId);
+        Assert.Equal(ActionState.CopiedToStaging, observed.ToState);
+        Assert.False(executor.WasInvoked);
+        Assert.Equal(JobStatus.Running, (await store.LoadJobAsync(runId)).Metadata.Status);
+    }
+
     [Fact]
     public async Task RecoverAsync_RunningJob_GetsExecutedAndMarkedCompleted()
     {
@@ -34,6 +102,36 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.Equal(RecoveryOutcome.Completed, recovered.Outcome);
         Assert.Equal([JobStatus.Completed], store.StatusTransitionsFor(job.RunId));
         Assert.True(executor.WasInvoked);
+    }
+
+    [Fact]
+    public async Task RecoverAsync_DisregardsAStaleExecutorObservationAfterTerminalEvidence()
+    {
+        var store = new InMemoryJobStore();
+        var job = await store.SeedJobAsync("contested-run", JobStatus.Running, "act-0001");
+        var service = BuildRecovery(store, new LateFailureExecutor());
+
+        await service.RecoverAsync(Jobs);
+
+        var terminal = Assert.Single(((FakeActionEventLog)job.EventLog).Events);
+        Assert.Equal(ActionState.Finalized, terminal.ToState);
+        Assert.Equal(JobStatus.Completed, (await store.LoadJobAsync(job.RunId)).Metadata.Status);
+    }
+
+    private sealed class LateFailureExecutor : IStagedPlanExecutor
+    {
+        public async Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        {
+            var terminal = new ActionEvent
+            {
+                ActionId = job.Plan.Actions[0].ActionId,
+                Timestamp = Now,
+                FromState = ActionState.Approved,
+                ToState = ActionState.Finalized
+            };
+            await job.EventLog.AppendAsync(terminal, cancellationToken);
+            await job.EventLog.AppendAsync(terminal with { ToState = ActionState.Failed }, cancellationToken);
+        }
     }
 
     [Fact]
@@ -54,11 +152,48 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
     }
 
+    [Theory]
+    [InlineData(JobStatus.Completed)]
+    [InlineData(JobStatus.Failed)]
+    [InlineData(JobStatus.Cancelled)]
+    public async Task RecoverAsync_ReportFailureRetriesTheSameTerminalRevision(JobStatus expected)
+    {
+        var store = new InMemoryJobStore { FailNextJsonReportWrite = true };
+        var job = await store.SeedJobAsync("report-fault", JobStatus.Running, "act-0001");
+        IStagedPlanExecutor executor = expected switch
+        {
+            JobStatus.Failed => new ThrowingExecutor("Test execution failure."),
+            JobStatus.Cancelled => new UserCancelExecutor(),
+            _ => new RecordingInnerExecutor()
+        };
+        var first = await BuildRecovery(store, executor).RecoverAsync(Jobs);
+        var pendingJob = await store.LoadJobAsync(job.RunId);
+        var pending = Assert.IsType<JobCompletion>(pendingJob.Metadata.PendingCompletion);
+
+        Assert.Equal(RecoveryOutcome.Running, Assert.Single(first.Jobs).Outcome);
+        Assert.Equal(JobStatus.Running, pendingJob.Metadata.Status);
+        Assert.Equal(expected, pending.Status);
+
+        var restartedExecutor = new RecordingInnerExecutor();
+        await BuildRecovery(store, restartedExecutor).CompleteDeferredJobsAsync([job.RunId], [Jobs]);
+        var completed = await store.LoadJobAsync(job.RunId);
+        Assert.Equal(expected, completed.Metadata.Status);
+        Assert.Equal(pending.Revision, completed.Metadata.CompletionRevision);
+        Assert.Null(completed.Metadata.PendingCompletion);
+        Assert.False(restartedExecutor.WasInvoked);
+        Assert.Contains("report.md", store.ReportsFor(job.RunId).Keys);
+        Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
+    }
+
     [Fact]
     public async Task RecoverAsync_ReconcilesEndpointWorkResultBeforeExecuting()
     {
         var store = new InMemoryJobStore();
-        var job = await store.SeedJobAsync("run-1", JobStatus.Running, "act-0001");
+        var job = await store.SeedJobAsync("run-1", JobStatus.Running, new JobExecutionDispatchProof
+        {
+            ProofId = "test-run-proof", CreatedAt = Now, DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
+            EndpointOperationIds = ["run-1-copy-batch-destination"]
+        }, "act-0001");
 
         var artifacts = new FakeEndpointWorkArtifactStore();
         AddEndpointWorkResult(artifacts, Jobs, "run-1", "act-0001", "destination");
@@ -88,7 +223,11 @@ public sealed class OrchestratorJobRecoveryServiceTests
     public async Task RecoverAsync_ReconcilesEndpointWorkResultFromSecondEndpointRoot()
     {
         var store = new InMemoryJobStore();
-        var job = await store.SeedJobAsync("run-1", JobStatus.Running, "act-0001");
+        var job = await store.SeedJobAsync("run-1", JobStatus.Running, new JobExecutionDispatchProof
+        {
+            ProofId = "test-run-proof", CreatedAt = Now, DestinationSpaceProofSatisfied = true, PlanSafetyProofSatisfied = true,
+            EndpointOperationIds = ["run-1-copy-batch-destination"]
+        }, "act-0001");
 
         var artifacts = new FakeEndpointWorkArtifactStore();
         AddEndpointWorkResult(artifacts, SourceEndpointJobs, "run-1", "act-0001", "destination");
@@ -201,6 +340,29 @@ public sealed class OrchestratorJobRecoveryServiceTests
     }
 
     [Fact]
+    public async Task RecoverAsync_ChangedDurablePlanDoesNotRedispatch()
+    {
+        var store = new InMemoryJobStore();
+        var job = await store.SeedJobAsync("changed-plan", JobStatus.Running, "act-0001");
+        await store.UpdateExecutionDispatchProofAsync(job, new JobExecutionDispatchProof
+        {
+            ProofId = "reviewed",
+            CreatedAt = Now,
+            DestinationSpaceProofSatisfied = true,
+            PlanSafetyProofSatisfied = true,
+            PlanRevision = PlanRevision.Compute(job.Plan with { RightRoot = @"H:\earlier-destination" })
+        });
+        var executor = new PreconditionedRecoveryExecutor();
+
+        var report = await BuildRecovery(store, executor).RecoverAsync(Jobs);
+
+        var result = Assert.Single(report.Jobs);
+        Assert.Equal(RecoveryOutcome.ExecuteFailed, result.Outcome);
+        Assert.Contains("changed since it was reviewed", result.Message);
+        Assert.Null(executor.DispatchPreconditions);
+    }
+
+    [Fact]
     public async Task RecoverAsync_DeferredJobCompletesAfterBothBatchesReportTerminalResults()
     {
         var store = new InMemoryJobStore();
@@ -293,7 +455,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
         string actionId,
         string suffix)
     {
-        var operationId = EndpointOperationId.Parse($"{runId}-{actionId}-{suffix}");
+        var operationId = EndpointOperationId.Parse($"{runId}-copy-batch-{suffix}");
         artifacts.Results[EndpointJobLayout.CompletedEndpointWorkResultPath(root, operationId.Value)] =
             new EndpointWorkResult
             {
@@ -301,9 +463,13 @@ public sealed class OrchestratorJobRecoveryServiceTests
                 EndpointId = EndpointIdentity.Parse("aegis"),
                 Status = EndpointOperationStatus.Succeeded,
                 CompletedAt = Now,
-                ExpectedChecksum = "abc",
-                ActualChecksum = "abc",
-                FinalSizeBytes = 10
+                Items = [new EndpointWorkResultItem
+                {
+                    ActionId = actionId, RelativePath = $"{actionId}.bin", AttemptCount = 0,
+                    Status = EndpointOperationStatus.Succeeded,
+                    DestinationPath = $@"H:\right\{actionId}.bin",
+                    ExpectedChecksum = "abc", ActualChecksum = "abc", ChecksumAlgorithm = "SHA-256", FinalSizeBytes = 100
+                }]
             };
     }
 
@@ -311,10 +477,17 @@ public sealed class OrchestratorJobRecoveryServiceTests
     {
         public bool WasInvoked { get; private set; }
 
-        public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
+        public async Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
         {
             WasInvoked = true;
-            return Task.CompletedTask;
+            var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, cancellationToken);
+            foreach (var state in states.Where(state => !ActionStates.IsTerminal(state.State)))
+            {
+                await job.EventLog.AppendAsync(new ActionEvent
+                {
+                    ActionId = state.ActionId, Timestamp = Now, FromState = state.State, ToState = ActionState.Finalized
+                }, cancellationToken);
+            }
         }
     }
 
@@ -415,7 +588,9 @@ public sealed class OrchestratorJobRecoveryServiceTests
                     ActionId = id,
                     RelativePath = RelativeFilePath.Parse($"{id}.bin"),
                     Type = SyncActionType.CopyNew,
-                    Reason = ActionReason.MissingRight
+                    Reason = ActionReason.MissingRight,
+                    ExpectedSizeBytes = 100,
+                    ExpectedLastModifiedUtc = Now
                 }).ToArray()
             };
             var handle = new JobHandle
@@ -427,7 +602,9 @@ public sealed class OrchestratorJobRecoveryServiceTests
                     RunId = runId,
                     CreatedAt = Now,
                     Status = status,
-                    ExecutionDispatchProof = dispatchProof
+                    ExecutionDispatchProof = dispatchProof is null
+                        ? null
+                        : dispatchProof with { PlanRevision = dispatchProof.PlanRevision ?? PlanRevision.Compute(plan) }
                 },
                 Plan = plan,
                 EventLog = new FakeActionEventLog()
@@ -440,6 +617,16 @@ public sealed class OrchestratorJobRecoveryServiceTests
         public IReadOnlyList<JobStatus> StatusTransitionsFor(string runId) =>
             _transitions.TryGetValue(runId, out var list) ? list : [];
 
+        public void ChangeOwner(string runId, JobOwner owner)
+        {
+            var old = _jobs[runId];
+            _jobs[runId] = new JobHandle
+            {
+                RunId = old.RunId, JobFolder = old.JobFolder, Plan = old.Plan, EventLog = old.EventLog,
+                Metadata = old.Metadata with { Owner = owner }
+            };
+        }
+
         public IReadOnlyDictionary<string, string> ReportsFor(string runId) =>
             _reports.TryGetValue(runId, out var dict) ? dict : new Dictionary<string, string>();
 
@@ -448,11 +635,43 @@ public sealed class OrchestratorJobRecoveryServiceTests
             string? profileId = null,
             string? displayName = null,
             CancellationToken cancellationToken = default,
-            string? folderPairId = null) =>
+            string? folderPairId = null,
+            JobExecutionDispatchProof? dispatchProof = null) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
             Task.FromResult(_jobs[runId]);
+
+        public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
+            Task.FromResult<IAsyncDisposable?>(new TestRunWriter());
+
+        public Task WriteCompletionAsync(
+            JobHandle job, JobCompletion completion, JobActionFailureSummary? publishedOutcome, CancellationToken cancellationToken)
+        {
+            var stored = _jobs[job.RunId];
+            var metadata = publishedOutcome is null
+                ? stored.Metadata with { PendingCompletion = completion }
+                : stored.Metadata with
+                {
+                    PendingCompletion = null,
+                    CompletionRevision = completion.Revision,
+                    Status = completion.Status
+                };
+            _jobs[job.RunId] = new JobHandle
+            {
+                RunId = stored.RunId,
+                JobFolder = stored.JobFolder,
+                Plan = stored.Plan,
+                EventLog = stored.EventLog,
+                Metadata = metadata
+            };
+            return publishedOutcome is null ? Task.CompletedTask : UpdateStatusAsync(job, completion.Status, cancellationToken);
+        }
+
+        private sealed class TestRunWriter : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
 
         public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>(

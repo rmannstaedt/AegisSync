@@ -6,18 +6,23 @@ namespace AegisSync.Infrastructure;
 /// </summary>
 public sealed record SubmitRequest
 {
-    public string SchemaVersion { get; init; } = "1";
+    public string SchemaVersion { get; init; } = SubmitProtocol.ApprovedSchemaVersion;
     public required string RunId { get; init; }
     public required string PlanPath { get; init; }
     public DateTimeOffset SubmittedAt { get; init; }
     public bool SafetyOverrideApproved { get; init; }
+    public string? PlanRevision { get; init; }
+    public string? SafetyAssessmentRevision { get; init; }
     public string? JobDefinitionName { get; init; }
     public string? JobName { get; init; }
     public string? FolderPairId { get; init; }
+    public string? GroupId { get; init; }
 }
 
 public static class SubmitProtocol
 {
+    public const string ApprovedSchemaVersion = "2";
+
     internal static readonly JsonSerializerOptions WriteOptions = new()
     {
         WriteIndented = true,
@@ -30,10 +35,31 @@ public static class SubmitProtocol
             Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
             "AegisSync", "Submit");
 
-    public static string SubmitFileName(string runId)
+    public static string SubmitFileName(string runId, bool groupChild = false)
     {
         EndpointJobLayout.EnsureSafeSegment(runId);
-        return $"{runId}.submit.json";
+        return $"{runId}{(groupChild ? ".staged-submit.json" : ".submit.json")}";
+    }
+
+    public static string ApprovedPlanPath(string submitFolder, string runId) =>
+        Path.Combine(Path.GetFullPath(submitFolder), $"{EndpointJobLayout.EnsureSafeSegment(runId)}.approved-plan.json");
+
+    public static async Task<SubmitRequest> SealPlanAsync(
+        SubmitRequest request,
+        SyncPlan plan,
+        string submitFolder,
+        CancellationToken cancellationToken = default)
+    {
+        var path = ApprovedPlanPath(submitFolder, request.RunId);
+        var revision = PlanRevision.Compute(plan);
+        EnsureSubmitFolder(submitFolder);
+        await new JsonSyncPlanWriter().WriteNewAsync(plan, path, cancellationToken);
+        return request with
+        {
+            SchemaVersion = ApprovedSchemaVersion,
+            PlanPath = path,
+            PlanRevision = revision
+        };
     }
 
     /// <summary>Write a submit request file atomically (temp + rename).</summary>
@@ -43,13 +69,8 @@ public static class SubmitProtocol
         CancellationToken cancellationToken = default)
     {
         EndpointJobLayout.EnsureSafeSegment(request.RunId);
-        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
-            submitFolder,
-            SetupDataResetTargetKind.SubmitQueue,
-            "Orchestrator submit queue.",
-            DateTimeOffset.UtcNow);
-        Directory.CreateDirectory(submitFolder);
-        var finalPath = Path.Combine(submitFolder, SubmitFileName(request.RunId));
+        EnsureSubmitFolder(submitFolder);
+        var finalPath = Path.Combine(submitFolder, SubmitFileName(request.RunId, request.GroupId is not null));
         var processingPath = Path.Combine(submitFolder, $"{request.RunId}.processing.json");
         if (File.Exists(finalPath) || File.Exists(processingPath))
             throw new IOException($"A submit request already exists for run id '{request.RunId}'.");
@@ -63,6 +84,8 @@ public static class SubmitProtocol
                 bufferSize: 4096, useAsync: true))
             {
                 await JsonSerializer.SerializeAsync(stream, request, WriteOptions, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+                stream.Flush(flushToDisk: true);
             }
 
             File.Move(tmpPath, finalPath, overwrite: false);
@@ -85,15 +108,14 @@ public static class SubmitProtocol
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
             var root = doc.RootElement;
 
-            var schemaVersion = root.TryGetProperty("schemaVersion", out var sv)
-                && sv.ValueKind == JsonValueKind.String
-                ? sv.GetString()
-                : "1";
-            if (schemaVersion != "1")
+            if (ReadOptionalString(root, "schemaVersion") != ApprovedSchemaVersion)
                 return null;
 
             var runId = root.GetProperty("runId").GetString();
             var planPath = root.GetProperty("planPath").GetString();
+            var groupId = ReadOptionalString(root, "groupId");
+            if (groupId is not null && !EndpointJobLayout.IsSafeSegment(groupId))
+                return null;
             if (string.IsNullOrWhiteSpace(runId) || string.IsNullOrWhiteSpace(planPath))
                 return null;
             EndpointJobLayout.EnsureSafeSegment(runId);
@@ -106,12 +128,14 @@ public static class SubmitProtocol
                     ? sat.GetDateTimeOffset() : DateTimeOffset.MinValue,
                 SafetyOverrideApproved = root.TryGetProperty("safetyOverrideApproved", out var soa) &&
                     soa.ValueKind == JsonValueKind.True,
+                PlanRevision = ReadOptionalString(root, "planRevision"),
+                SafetyAssessmentRevision = ReadOptionalString(root, "safetyAssessmentRevision"),
                 JobDefinitionName = root.TryGetProperty("jobDefinitionName", out var jdn) && jdn.ValueKind == JsonValueKind.String
                     ? jdn.GetString() : null,
                 JobName = root.TryGetProperty("jobName", out var jn) && jn.ValueKind == JsonValueKind.String
                     ? jn.GetString() : null,
-                FolderPairId = root.TryGetProperty("folderPairId", out var fpid) && fpid.ValueKind == JsonValueKind.String
-                    ? fpid.GetString() : null
+                FolderPairId = ReadOptionalString(root, "folderPairId"),
+                GroupId = groupId
             };
         }
         catch (OperationCanceledException)
@@ -123,17 +147,105 @@ public static class SubmitProtocol
             return null;
         }
     }
+
+    private static string? ReadOptionalString(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String
+            ? value.GetString() : null;
+
+    private static void EnsureSubmitFolder(string submitFolder)
+    {
+        FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+            submitFolder,
+            SetupDataResetTargetKind.SubmitQueue,
+            "Orchestrator submit queue.",
+            DateTimeOffset.UtcNow);
+        Directory.CreateDirectory(submitFolder);
+    }
 }
 
 public sealed record ClaimedSubmitRequest(SubmitRequest Request, string ProcessingPath);
 
-public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
+public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQueue
 {
     private const string FailedSubmissionsDir = "failed-submissions";
 
     private readonly string _submitFolder;
+    private readonly IJobGroupStore? _groups;
 
-    public FileSubmitQueue(string submitFolder) => _submitFolder = submitFolder;
+    public FileSubmitQueue(string submitFolder, IJobGroupStore? groups = null)
+    {
+        _submitFolder = submitFolder;
+        _groups = groups;
+    }
+
+    public string ApprovedPlanPath(string runId) => SubmitProtocol.ApprovedPlanPath(_submitFolder, runId);
+
+    public string SubmitPath(string runId, bool groupChild) =>
+        Path.Combine(_submitFolder, SubmitProtocol.SubmitFileName(runId, groupChild));
+
+    public Task<IAsyncDisposable> EnterWorkerAsync(CancellationToken cancellationToken) =>
+        FileSetupWorkGate.OpenAsync(_submitFolder, "worker.lock", TimeSpan.FromSeconds(1), cancellationToken);
+
+    public async Task StageAsync(
+        SyncPlan plan,
+        OrchestratorPlanSubmissionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var submit = new SubmitRequest
+        {
+            RunId = request.RunId,
+            PlanPath = ApprovedPlanPath(request.RunId),
+            PlanRevision = request.PlanRevision,
+            SubmittedAt = request.SubmittedAt,
+            SafetyOverrideApproved = request.SafetyOverrideApproved,
+            SafetyAssessmentRevision = request.SafetyAssessmentRevision,
+            JobDefinitionName = request.JobDefinitionName,
+            JobName = request.JobName,
+            FolderPairId = request.FolderPairId,
+            GroupId = request.GroupId
+        };
+        var path = SubmitPath(request.RunId, request.GroupId is not null);
+        if (request.GroupId is not null && File.Exists(submit.PlanPath))
+        {
+            var stagedPlan = await new JsonSyncPlanReader().ReadAsync(submit.PlanPath, cancellationToken);
+            if (PlanExecutionAdmission.CheckRevision(stagedPlan, submit.PlanRevision) is not null)
+                throw new InvalidDataException($"Staged plan diverges for run '{request.RunId}'.");
+
+        }
+        else
+        {
+            submit = await SubmitProtocol.SealPlanAsync(submit, plan, _submitFolder, cancellationToken);
+        }
+
+        if (request.GroupId is not null && File.Exists(path))
+        {
+            var existing = await SubmitProtocol.TryReadAsync(path, cancellationToken);
+            if (existing != submit)
+                throw new InvalidDataException($"Staged request diverges for run '{request.RunId}'.");
+            return;
+        }
+
+        await SubmitProtocol.WriteAsync(submit, _submitFolder, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<string>> ListAcceptedRunIdsAsync(CancellationToken cancellationToken = default)
+    {
+        var runs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var processing in ListOrphanedProcessingFiles())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            runs.Add(Path.GetFileName(processing)[..^".processing.json".Length]);
+        }
+        foreach (var path in EnumeratePendingFiles())
+        {
+            var request = await SubmitProtocol.TryReadAsync(path, cancellationToken);
+            if (request?.GroupId is { } groupId && await ReadCommittedGroupAsync(groupId, cancellationToken) is null)
+                continue;
+            runs.Add(request?.RunId ?? Path.GetFileName(path));
+        }
+
+        return runs.Order(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
 
     public IReadOnlySet<string> ListReferencedPlanPaths()
     {
@@ -155,11 +267,13 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
             "Orchestrator submit queue.",
             DateTimeOffset.UtcNow);
         Directory.CreateDirectory(_submitFolder);
-        return Directory
-            .EnumerateFiles(_submitFolder, "*.submit.json")
-            .OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        return EnumeratePendingFiles().Order(StringComparer.OrdinalIgnoreCase).ToArray();
     }
+
+    private IEnumerable<string> EnumeratePendingFiles() => Directory.Exists(_submitFolder)
+        ? Directory.EnumerateFiles(_submitFolder, "*.submit.json")
+            .Concat(Directory.EnumerateFiles(_submitFolder, "*.staged-submit.json"))
+        : [];
 
     // Handles *.processing.json files left in the submit folder by a crashed orchestrator.
     // Recovery compares each file with the JobStore: completed jobs can drop the claim,
@@ -178,6 +292,9 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
         CancellationToken cancellationToken = default)
     {
         var processingPath = ToProcessingPath(submitFilePath);
+        var pending = await SubmitProtocol.TryReadAsync(submitFilePath, cancellationToken);
+        if (pending?.GroupId is { } groupId && await ReadCommittedGroupAsync(groupId, cancellationToken) is null)
+            return null;
 
         try
         {
@@ -188,13 +305,65 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
             return null;
         }
 
-        var request = await SubmitProtocol.TryReadAsync(processingPath, cancellationToken);
-        return request is null
-            ? null
-            : new ClaimedSubmitRequest(request, processingPath);
+        return await ReadClaimAsync(processingPath, cancellationToken);
     }
 
-    public void Complete(ClaimedSubmitRequest claim) => File.Delete(claim.ProcessingPath);
+    public async Task<ClaimedSubmitRequest?> ReadClaimAsync(string processingPath, CancellationToken cancellationToken)
+    {
+        var request = await SubmitProtocol.TryReadAsync(processingPath, cancellationToken);
+        if (request is null)
+            return null;
+        if (!OwnsApprovedPlan(request) ||
+            !string.Equals(Path.GetFileName(processingPath), $"{request.RunId}.processing.json",
+                StringComparison.OrdinalIgnoreCase) ||
+            (request.GroupId is not null && !await IsAuthorizedGroupChildAsync(request, cancellationToken)))
+            return null;
+        return new ClaimedSubmitRequest(request, processingPath);
+    }
+
+    private async Task<JobGroupRecord?> ReadCommittedGroupAsync(string groupId, CancellationToken ct)
+    {
+        if (_groups is null)
+            return null;
+        try { return await _groups.LoadAsync(groupId, ct); }
+        catch (DirectoryNotFoundException) { return null; }
+        catch (FileNotFoundException) { return null; }
+    }
+
+    private async Task<bool> IsAuthorizedGroupChildAsync(SubmitRequest request, CancellationToken ct)
+    {
+        var group = await ReadCommittedGroupAsync(request.GroupId!, ct);
+        return group is not null && group.Children.Any(child =>
+            child.RunId == request.RunId &&
+            child.PlanPath == request.PlanPath &&
+            child.PlanRevision == request.PlanRevision &&
+            child.SafetyAssessmentRevision == request.SafetyAssessmentRevision &&
+            request.SafetyOverrideApproved == (child.SafetyAssessmentRevision is not null) &&
+            child.JobDefinitionName == request.JobDefinitionName &&
+            child.JobName == request.JobName &&
+            child.FolderPairId == request.FolderPairId);
+    }
+
+    public void Complete(ClaimedSubmitRequest claim)
+    {
+        File.Delete(claim.ProcessingPath);
+        if (!OwnsApprovedPlan(claim.Request))
+            return;
+
+        try
+        {
+            File.Delete(claim.Request.PlanPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The job already owns its durable plan. A reader may still hold the queue snapshot.
+            // Leave it for owned submit-queue cleanup.
+        }
+    }
+
+    private bool OwnsApprovedPlan(SubmitRequest request) =>
+        !string.IsNullOrWhiteSpace(request.PlanRevision) &&
+        string.Equals(request.PlanPath, ApprovedPlanPath(request.RunId), StringComparison.OrdinalIgnoreCase);
 
     public Task<string> FailAsync(
         ClaimedSubmitRequest claim,
@@ -224,7 +393,8 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
         CancellationToken cancellationToken = default)
     {
         var processingPath = ToProcessingPath(submitFilePath);
-        if (!File.Exists(processingPath) || File.Exists(submitFilePath))
+        if (!File.Exists(processingPath) || File.Exists(submitFilePath) ||
+            await ReadClaimAsync(processingPath, cancellationToken) is not null)
             return null;
 
         return await MoveToFailedSubmissionsAsync(
@@ -235,12 +405,12 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
             cancellationToken);
     }
 
-    public bool TryRequeueProcessingFile(string processingFilePath, out string submitFilePath)
+    public bool TryRequeue(ClaimedSubmitRequest claim, out string submitFilePath)
     {
-        submitFilePath = ToSubmitPath(processingFilePath);
+        submitFilePath = SubmitPath(claim.Request.RunId, claim.Request.GroupId is not null);
         try
         {
-            File.Move(processingFilePath, submitFilePath, overwrite: false);
+            File.Move(claim.ProcessingPath, submitFilePath, overwrite: false);
             return true;
         }
         catch (IOException)
@@ -248,6 +418,14 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
             return false;
         }
     }
+
+    public bool HasFailedSubmission(string runId) =>
+        File.Exists(Path.Combine(FailureDirectory(runId), "failure.json"));
+
+    public void AcknowledgeFailedClaim(ClaimedSubmitRequest claim) => File.Delete(claim.ProcessingPath);
+
+    private string FailureDirectory(string runId) =>
+        Path.Combine(_submitFolder, FailedSubmissionsDir, EndpointJobLayout.EnsureSafeSegment(runId));
 
     private async Task<string> MoveToFailedSubmissionsAsync(
         string processingFilePath,
@@ -259,17 +437,26 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
         if (!File.Exists(processingFilePath))
             throw new FileNotFoundException("Submit claim processing file was not found.", processingFilePath);
 
-        var failedRoot = Path.Combine(_submitFolder, FailedSubmissionsDir);
-        Directory.CreateDirectory(failedRoot);
-
-        var failureDir = CreateUniqueFailureDirectory(failedRoot, runId ?? Path.GetFileNameWithoutExtension(processingFilePath));
         var claimFileName = Path.GetFileName(processingFilePath);
-        if (string.IsNullOrWhiteSpace(claimFileName))
-            claimFileName = "submission.processing.json";
+        runId ??= claimFileName[..^".processing.json".Length];
+        var failureDir = FailureDirectory(runId);
+        if (HasFailedSubmission(runId))
+        {
+            File.Delete(processingFilePath);
+            return failureDir;
+        }
 
-        var failedClaimPath = Path.Combine(failureDir, claimFileName);
-        File.Move(processingFilePath, failedClaimPath, overwrite: false);
-
+        var pendingDirectory = Path.Combine(_submitFolder, FailedSubmissionsDir, $".preparing-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(pendingDirectory);
+        await using (var source = File.OpenRead(processingFilePath))
+        await using (var copy = new FileStream(
+            Path.Combine(pendingDirectory, claimFileName), FileMode.CreateNew, FileAccess.Write, FileShare.None,
+            bufferSize: 4096, useAsync: true))
+        {
+            await source.CopyToAsync(copy, cancellationToken);
+            await copy.FlushAsync(cancellationToken);
+            copy.Flush(flushToDisk: true);
+        }
         var failure = new
         {
             schemaVersion = "1",
@@ -278,24 +465,30 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
             planPath,
             message,
             claimFileName,
-            claimPath = failedClaimPath
+            claimPath = Path.Combine(failureDir, claimFileName)
         };
 
-        await using var stream = new FileStream(
-            Path.Combine(failureDir, "failure.json"),
+        await using (var stream = new FileStream(
+            Path.Combine(pendingDirectory, "failure.json"),
             FileMode.CreateNew,
             FileAccess.Write,
             FileShare.None,
             bufferSize: 4096,
-            useAsync: true);
-        await JsonSerializer.SerializeAsync(stream, failure, SubmitProtocol.WriteOptions, cancellationToken);
+            useAsync: true))
+        {
+            await JsonSerializer.SerializeAsync(stream, failure, SubmitProtocol.WriteOptions, cancellationToken);
+            await stream.FlushAsync(cancellationToken);
+            stream.Flush(flushToDisk: true);
+        }
 
+        Directory.Move(pendingDirectory, failureDir);
+        File.Delete(processingFilePath);
         return failureDir;
     }
 
     private IEnumerable<string> EnumerateSubmitReferenceFiles()
     {
-        foreach (var path in Directory.EnumerateFiles(_submitFolder, "*.submit.json"))
+        foreach (var path in EnumeratePendingFiles())
             yield return path;
         foreach (var path in Directory.EnumerateFiles(_submitFolder, "*.processing.json"))
             yield return path;
@@ -304,8 +497,12 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
         if (!Directory.Exists(failedRoot))
             yield break;
 
-        foreach (var path in Directory.EnumerateFiles(failedRoot, "failure.json", SearchOption.AllDirectories))
-            yield return path;
+        foreach (var folder in Directory.EnumerateDirectories(failedRoot))
+        {
+            var failurePath = Path.Combine(folder, "failure.json");
+            if (!Path.GetFileName(folder).StartsWith('.') && File.Exists(failurePath))
+                yield return failurePath;
+        }
     }
 
     private static void AddReferencedPlanPath(string jsonPath, ISet<string> planPaths)
@@ -330,70 +527,17 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader
         }
     }
 
-    private static string CreateUniqueFailureDirectory(string failedRoot, string? preferredId)
-    {
-        var timestamp = DateTimeOffset.UtcNow.ToString(
-            "yyyyMMddTHHmmssfffZ",
-            System.Globalization.CultureInfo.InvariantCulture);
-        var safeId = ToSafeFailureSegment(preferredId);
-        for (var attempt = 0; attempt < 100; attempt++)
-        {
-            var suffix = attempt == 0 ? "" : $"-{attempt:00}";
-            var path = Path.Combine(failedRoot, $"{timestamp}-{safeId}{suffix}");
-            try
-            {
-                if (Directory.Exists(path))
-                    continue;
-                Directory.CreateDirectory(path);
-                return path;
-            }
-            catch (IOException)
-            {
-                // Timestamp collisions are possible in tight tests; try a suffixed sibling.
-            }
-        }
-
-        var fallback = Path.Combine(failedRoot, $"{timestamp}-{safeId}-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(fallback);
-        return fallback;
-    }
-
-    private static string ToSafeFailureSegment(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return "submission";
-
-        var chars = value
-            .Select(ch => char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.' ? ch : '_')
-            .ToArray();
-        var segment = new string(chars).Trim('.');
-        if (string.IsNullOrWhiteSpace(segment) || segment is "." or "..")
-            return "submission";
-
-        return segment.Length <= 80 ? segment : segment[..80];
-    }
-
     private static string ToProcessingPath(string submitFilePath)
     {
         var fileName = Path.GetFileName(submitFilePath);
-        if (!fileName.EndsWith(".submit.json", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException($"Submit file must end with .submit.json: {submitFilePath}", nameof(submitFilePath));
+        var suffix = fileName.EndsWith(".staged-submit.json", StringComparison.OrdinalIgnoreCase)
+            ? ".staged-submit.json" : ".submit.json";
+        if (!fileName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException($"Unrecognized submit filename: {submitFilePath}", nameof(submitFilePath));
 
         var directory = Path.GetDirectoryName(submitFilePath) ?? "";
-        var processingFileName = fileName[..^".submit.json".Length] + ".processing.json";
+        var processingFileName = fileName[..^suffix.Length] + ".processing.json";
         return Path.Combine(directory, processingFileName);
     }
 
-    private static string ToSubmitPath(string processingFilePath)
-    {
-        var fileName = Path.GetFileName(processingFilePath);
-        if (!fileName.EndsWith(".processing.json", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException(
-                $"Processing file must end with .processing.json: {processingFilePath}",
-                nameof(processingFilePath));
-
-        var directory = Path.GetDirectoryName(processingFilePath) ?? "";
-        var submitFileName = fileName[..^".processing.json".Length] + ".submit.json";
-        return Path.Combine(directory, submitFileName);
-    }
 }

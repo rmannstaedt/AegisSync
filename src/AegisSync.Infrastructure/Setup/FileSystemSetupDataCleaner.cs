@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace AegisSync.Infrastructure;
 
 public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
@@ -8,6 +10,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        RequirePhysicalPath(Path.Combine(path, SetupDataOwnershipMarker.FileName));
         return Task.FromResult(FileSystemSetupDataOwnershipMarkerStore.HasValidMarker(path, kind));
     }
 
@@ -17,64 +20,125 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
     {
         cancellationToken.ThrowIfCancellationRequested();
 
-        return Task.FromResult(BuildPreview(target, cancellationToken));
+        try
+        {
+            RequirePhysicalPath(target.Path);
+            var preview = BuildPreview(target, cancellationToken);
+            var snapshot = new Dictionary<string, SetupDataResetEntrySnapshot>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in preview.Entries)
+                Capture(entry, includeChildren: !IsRootEntry(target, entry), snapshot, cancellationToken);
+
+            return Task.FromResult(preview with { Snapshot = snapshot.Values.ToArray() });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(new SetupDataResetCleanupPreview(
+                Directory.Exists(target.Path), [], SetupDataResetPreviewPathStatus.Rejected, ex.Message));
+        }
     }
 
     public Task<SetupDataResetCleanupResult> CleanAsync(
         SetupDataResetCleanupTarget target,
+        SetupDataResetCleanupPreview approved,
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
-
-        if (target.Mode is not SetupDataResetCleanupMode.OwnedRootContents &&
-            target.Mode is not SetupDataResetCleanupMode.OwnedArtifactsOnly)
+        if (approved.Status == SetupDataResetPreviewPathStatus.Rejected || approved.Snapshot is null)
         {
             return Task.FromResult(new SetupDataResetCleanupResult(
-                WasPresent: false,
-                DeletedEntries: 0,
-                SetupDataResetPathStatus.Rejected,
-                "Unknown setup-data cleanup mode."));
+                approved.WasPresent, 0, SetupDataResetPathStatus.Rejected, approved.Reason));
         }
 
-        var preview = BuildPreview(target, cancellationToken);
-        var rootDeletionRequested = preview.Entries.Any(e => IsRootEntry(target, e));
         var deleted = 0;
-        foreach (var entry in preview.Entries
-            .Where(e => !IsRootEntry(target, e))
-            .OrderByDescending(e => e.Path.Length))
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            deleted += entry.Kind switch
+            foreach (var snapshot in approved.Snapshot.OrderByDescending(s => s.Entry.Path.Length))
             {
-                SetupDataResetPreviewItemKind.File => DeleteFileIfExists(entry.Path),
-                SetupDataResetPreviewItemKind.Directory => DeleteDirectoryIfExists(entry.Path),
-                _ => 0
-            };
+                cancellationToken.ThrowIfCancellationRequested();
+                var entry = snapshot.Entry;
+                if (!IsPathUnder(entry.Path, target.Path) || ReadIdentity(entry) != snapshot.Identity)
+                    throw new IOException($"Cleanup target changed after preview: {entry.Path}");
+
+                if (entry.Kind == SetupDataResetPreviewItemKind.File)
+                    File.Delete(entry.Path);
+                else
+                {
+                    Directory.Delete(entry.Path);
+                }
+
+                deleted++;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException)
+        {
+            return Task.FromResult(new SetupDataResetCleanupResult(
+                approved.WasPresent, deleted, SetupDataResetPathStatus.Rejected, ex.Message));
         }
 
-        if (rootDeletionRequested)
-            deleted += DeleteOwnedRootIfEmpty(target.Path);
-        else if (target.Mode == SetupDataResetCleanupMode.OwnedRootContents)
-            Directory.CreateDirectory(target.Path);
+        var status = approved.Status == SetupDataResetPreviewPathStatus.Missing
+            ? SetupDataResetPathStatus.Missing
+            : deleted > 0 ? SetupDataResetPathStatus.Cleared : SetupDataResetPathStatus.Skipped;
+        return Task.FromResult(new SetupDataResetCleanupResult(approved.WasPresent, deleted, status, approved.Reason));
+    }
 
-        return Task.FromResult(preview.Status switch
+    private static void Capture(
+        SetupDataResetPreviewItem entry,
+        bool includeChildren,
+        Dictionary<string, SetupDataResetEntrySnapshot> snapshot,
+        CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        if (!snapshot.TryAdd(entry.Path, new(entry, ReadIdentity(entry))) ||
+            !includeChildren || entry.Kind != SetupDataResetPreviewItemKind.Directory)
+            return;
+
+        foreach (var path in Directory.EnumerateFileSystemEntries(entry.Path))
         {
-            SetupDataResetPreviewPathStatus.Missing => new SetupDataResetCleanupResult(
-                WasPresent: false,
-                DeletedEntries: 0,
-                SetupDataResetPathStatus.Missing,
-                preview.Reason),
-            SetupDataResetPreviewPathStatus.Empty => new SetupDataResetCleanupResult(
-                WasPresent: true,
-                DeletedEntries: 0,
-                SetupDataResetPathStatus.Skipped,
-                preview.Reason),
-            _ => new SetupDataResetCleanupResult(
-                WasPresent: true,
-                DeletedEntries: deleted,
-                deleted > 0 ? SetupDataResetPathStatus.Cleared : SetupDataResetPathStatus.Skipped,
-                deleted > 0 ? preview.Reason : "No owned AegisSync artifacts were found.")
-        });
+            var kind = File.GetAttributes(path).HasFlag(FileAttributes.Directory)
+                ? SetupDataResetPreviewItemKind.Directory
+                : SetupDataResetPreviewItemKind.File;
+            Capture(new SetupDataResetPreviewItem(path, kind), includeChildren: true, snapshot, cancellationToken);
+        }
+    }
+
+    private static string ReadIdentity(SetupDataResetPreviewItem entry)
+    {
+        RequirePhysicalPath(entry.Path);
+        if (entry.Kind == SetupDataResetPreviewItemKind.Directory)
+        {
+            var directory = new DirectoryInfo(entry.Path);
+            if (!directory.Exists)
+                throw new IOException($"Cleanup directory changed after preview: {entry.Path}");
+
+            return string.Create(CultureInfo.InvariantCulture,
+                $"{directory.CreationTimeUtc.Ticks}/{(int)directory.Attributes}");
+        }
+
+        var file = new FileInfo(entry.Path);
+        if (!file.Exists)
+            throw new IOException($"Cleanup file changed after preview: {entry.Path}");
+
+        return string.Create(CultureInfo.InvariantCulture,
+            $"{file.CreationTimeUtc.Ticks}/{file.LastWriteTimeUtc.Ticks}/{file.Length}/{(int)file.Attributes}");
+    }
+
+    private static void RequirePhysicalPath(string path)
+    {
+        for (string? current = path; current is not null; current = Path.GetDirectoryName(current))
+        {
+            if (string.Equals(Path.GetFileName(current), FileSetupWorkGate.StateDirectoryName, StringComparison.OrdinalIgnoreCase))
+                throw new IOException($"Clear setup cannot remove its maintenance state: {current}");
+
+            try
+            {
+                if (File.GetAttributes(current).HasFlag(FileAttributes.ReparsePoint))
+                    throw new IOException($"Clear setup cannot follow a reparse point: {current}");
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // A missing child can still have an ancestor that is a reparse point.
+            }
+        }
     }
 
     private static SetupDataResetCleanupPreview BuildPreview(
@@ -107,22 +171,11 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
                 "Folder did not exist.");
         }
 
-        if (FileSystemSetupDataOwnershipMarkerStore.HasValidMarker(path, target.Kind))
-            return PreviewMarkedOwnedRoot(target, cancellationToken);
-
-        var entries = Directory.EnumerateFiles(path)
-            .Select(p => new SetupDataResetPreviewItem(p, SetupDataResetPreviewItemKind.File))
-            .Concat(Directory.EnumerateDirectories(path)
-                .Select(p => new SetupDataResetPreviewItem(p, SetupDataResetPreviewItemKind.Directory)))
-            .OrderBy(e => e.Path, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-
-        cancellationToken.ThrowIfCancellationRequested();
-        return new SetupDataResetCleanupPreview(
-            WasPresent: true,
-            Entries: entries,
-            entries.Length > 0 ? SetupDataResetPreviewPathStatus.WouldDelete : SetupDataResetPreviewPathStatus.Empty,
-            entries.Length > 0 ? null : "Folder exists but has no entries.");
+        RequirePhysicalPath(Path.Combine(path, SetupDataOwnershipMarker.FileName));
+        return FileSystemSetupDataOwnershipMarkerStore.HasValidMarker(path, target.Kind)
+            ? PreviewMarkedOwnedRoot(target, cancellationToken)
+            : new SetupDataResetCleanupPreview(
+                WasPresent: true, [], SetupDataResetPreviewPathStatus.Rejected, "The ownership marker is unavailable.");
     }
 
     private static SetupDataResetCleanupPreview PreviewOwnedArtifacts(
@@ -220,7 +273,9 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         string path,
         CancellationToken cancellationToken) =>
         PreviewFiles(path, "*.submit.json", cancellationToken)
+            .Concat(PreviewFiles(path, "*.staged-submit.json", cancellationToken))
             .Concat(PreviewFiles(path, "*.processing.json", cancellationToken))
+            .Concat(PreviewFiles(path, "*.approved-plan.json", cancellationToken))
             .Concat(PreviewDirectoryIfExists(Path.Combine(path, "failed-submissions")))
             .ToArray();
 
@@ -235,7 +290,14 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
             var name = Path.GetFileName(directory);
             if (string.Equals(name, "_groups", StringComparison.OrdinalIgnoreCase))
             {
+                RequirePhysicalPath(directory);
                 entries.AddRange(PreviewJobGroupArtifacts(directory, cancellationToken));
+                continue;
+            }
+
+            if (string.Equals(name, FileSystemJobStore.UnpublishedJobsDirectory, StringComparison.OrdinalIgnoreCase))
+            {
+                entries.Add(DirectoryEntry(directory));
                 continue;
             }
 
@@ -254,7 +316,8 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         foreach (var directory in Directory.EnumerateDirectories(path))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (File.Exists(Path.Combine(directory, "group.json")))
+            if (File.Exists(Path.Combine(directory, "group.json")) ||
+                File.Exists(Path.Combine(directory, "group.preparing.json")))
                 entries.Add(DirectoryEntry(directory));
         }
 
@@ -283,6 +346,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         string markerFileName,
         CancellationToken cancellationToken)
     {
+        RequirePhysicalPath(path);
         if (!Directory.Exists(path))
             return [];
 
@@ -290,11 +354,19 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         foreach (var directory in Directory.EnumerateDirectories(path))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (Directory.EnumerateFiles(directory, markerFileName, SearchOption.AllDirectories).Any())
+            if (HasWorkResult(directory, markerFileName, cancellationToken))
                 entries.Add(DirectoryEntry(directory));
         }
 
         return entries;
+    }
+
+    private static bool HasWorkResult(string path, string markerFileName, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        RequirePhysicalPath(path);
+        return File.Exists(Path.Combine(path, markerFileName)) ||
+            Directory.EnumerateDirectories(path).Any(p => HasWorkResult(p, markerFileName, cancellationToken));
     }
 
     private static IReadOnlyList<SetupDataResetPreviewItem> PreviewProfileArtifacts(
@@ -311,6 +383,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         entries.AddRange(PreviewFiles(path, "*.plan.json", cancellationToken));
 
         var tasksRoot = Path.Combine(path, "Tasks");
+        RequirePhysicalPath(tasksRoot);
         if (Directory.Exists(tasksRoot))
         {
             foreach (var directory in Directory.EnumerateDirectories(tasksRoot))
@@ -356,6 +429,12 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         foreach (var directory in Directory.EnumerateDirectories(target.Path))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (string.Equals(Path.GetFileName(directory), FileSetupWorkGate.StateDirectoryName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (File.GetAttributes(directory).HasFlag(FileAttributes.ReparsePoint))
+                continue;
+            RequirePhysicalPath(Path.Combine(directory, SetupDataOwnershipMarker.FileName));
             if (!FileSystemSetupDataOwnershipMarkerStore.HasValidMarker(directory, target.Kind))
                 continue;
 
@@ -412,7 +491,8 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         IReadOnlyList<SetupDataResetPreviewItem> ownedEntries,
         CancellationToken cancellationToken)
     {
-        foreach (var entry in Directory.EnumerateFileSystemEntries(directory, "*", SearchOption.AllDirectories))
+        RequirePhysicalPath(directory);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (!IsCoveredByOwnedEntry(entry, ownedEntries))
@@ -427,6 +507,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         string searchPattern,
         CancellationToken cancellationToken)
     {
+        RequirePhysicalPath(path);
         if (!Directory.Exists(path))
             return [];
 
@@ -474,48 +555,4 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
     private static string EnsureTrailingSeparator(string path) =>
         TrimSeparators(path) + Path.DirectorySeparatorChar;
 
-    private static int DeleteFileIfExists(string path)
-    {
-        if (!File.Exists(path))
-            return 0;
-
-        File.SetAttributes(path, FileAttributes.Normal);
-        File.Delete(path);
-        return 1;
-    }
-
-    private static int DeleteDirectoryIfExists(string path)
-    {
-        if (!Directory.Exists(path))
-            return 0;
-
-        ResetAttributes(path);
-        Directory.Delete(path, recursive: true);
-        return 1;
-    }
-
-    private static int DeleteOwnedRootIfEmpty(string path)
-    {
-        if (!Directory.Exists(path))
-            return 0;
-
-        if (Directory.EnumerateFileSystemEntries(path).Any())
-            return 0;
-
-        File.SetAttributes(path, FileAttributes.Normal);
-        Directory.Delete(path, recursive: false);
-        return 1;
-    }
-
-    private static void ResetAttributes(string directory)
-    {
-        foreach (var file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
-        {
-            File.SetAttributes(file, FileAttributes.Normal);
-        }
-
-        foreach (var child in Directory.EnumerateDirectories(directory, "*", SearchOption.AllDirectories))
-            File.SetAttributes(child, FileAttributes.Normal);
-        File.SetAttributes(directory, FileAttributes.Normal);
-    }
 }

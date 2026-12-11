@@ -1,306 +1,103 @@
 ---
 name: plan-runner
-description: Execute an existing persistent implementation plan under .ai/implementation-plans/active stage by stage. Use when the user asks to continue or run an active plan. Preserves decision gates, verification gates, and final user test instructions.
+description: Execute or resume an existing implementation plan under .agents/implementation-plans/active. Gather all known user decisions before implementation, then complete and verify the requested stages in order and keep the plan current.
 ---
 
 # Plan Runner
 
-Use this skill to execute a persistent implementation plan stage by stage.
+Use this skill when the user asks to execute or resume an existing staged implementation plan. Use `implementation-plan` or `refactor-planning` to create a plan.
 
-This skill runs an existing plan from `.ai/implementation-plans/active/`. It should not invent a plan from scratch. Plans are normally created by `implementation-plan`, `refactor-planning`, or manually by the project owner.
+## Authorization and continuation
 
-The runner must preserve control points: automate implementation work where safe, but stop for open questions, failed verification, stale plans, safety-sensitive decisions, public behavior changes, durable format changes, explicit approval requirements, manual testing gates, unrelated working-tree changes, or unavailable required access.
+A request to run a plan authorizes all stages within the requested scope, including their reviews, verification, documentation, and follow-on skills. This includes changes to behavior, contracts, durable formats, or safety rules when the accepted plan specifies them. Honor explicit limits in the user's instructions, such as a request to run only one stage or to wait for the user at a named point. Follow applicable permissions and safety requirements.
 
-Generic review gates are not vague pauses. At the end of every stage, explicitly classify what the user is expected to do as either **User action required** or **No blocking user action**.
+Execute one coherent stage at a time. Review and verify each stage, update the plan, and continue directly to the next authorized stage in the same run whenever its prerequisites are satisfied. Continue until the requested scope is complete or every remaining stage in scope depends on a genuine blocker.
 
-## Purpose
+Treat a plan's review stop as a checkpoint for the runner to inspect the work, run the required checks, and record the results. This applies to labels such as `Review stop: Yes` and `Automatic continuation: No at the review stop`. Once the review is complete, continue if the next stage is ready. Generic sign-off fields and informational reviews require no user action. A specific wait requested by the user or a concrete prerequisite named in the plan still applies.
 
-Continue or execute staged implementation work without relying on chat memory.
+## Select, validate, and resume the plan
 
-The runner should:
+Use the plan named by the user or identified by the current work. Otherwise inspect `.agents/implementation-plans/active/` and select the only applicable plan. When multiple plans are genuinely plausible, list their names and ask which one to run. Run multiple plans only with explicit user authorization and clear ordering. If no suitable plan exists, explain why and identify `implementation-plan` or `refactor-planning` as appropriate.
 
-- select the correct active plan;
-- verify the plan is still current;
-- execute one coherent stage at a time;
-- update the plan after each completed stage;
-- run or recommend the stage's verification;
-- preserve behavior and safety boundaries declared by the plan;
-- keep and surface final user test instructions;
-- stop at required decision, approval, manual testing, or verification gates;
-- continue automatically to the next stage when no blocking action remains and the next stage is clear;
-- run or recommend follow-on skills such as `code-review`, `documentation-refresh`, `architecture-review`, or `ui-review` when the plan calls for them.
+Read the plan and the relevant project materials:
 
-## When To Use
+- `AGENTS.md`, `README.md`, and `.agents/project-profile.md` when present.
+- [Project guidance](references/project-guidance.md) when its Applicability section matches. Use it for repository-specific context and bookkeeping.
+- Relevant context and standards under `.agents/`, formal docs under `docs/`, and files listed by the plan.
+- Relevant source, tests, current git status, and diff.
 
-Use this skill when:
+Use the repository's available guidance when an optional reference is missing. Confirm the plan is active, its goal and non-goals are clear, its stages and verification criteria are usable, and its assumptions fit the current code. Resolve moved files or other routine drift using current evidence. Preserve unrelated work and reconcile compatible changes in shared files. If an unresolved conflict, unsafe assumption, or materially stale plan prevents reliable execution, record the exact problem and resolve it within scope or route the affected work to replanning.
 
-- the user asks to implement an existing implementation plan;
-- the user asks to continue an active plan;
-- the user asks to run the next stage of a plan;
-- a staged refactor or feature plan exists under `.ai/implementation-plans/active/`;
-- prior work needs to continue from durable plan state rather than chat memory.
+On resume, use the durable plan, recorded decisions, verification results, and working tree together. Check that completed stages are reflected in the code or docs they changed. Pick up any partially implemented stage from its last evidenced checkpoint. Reopen a missing prerequisite when needed and keep completed stages supported by existing evidence. Use the same records to establish which later stages the current request authorizes.
 
-Do not use this skill when:
+## Resolve known decisions before implementation
 
-- no implementation plan exists;
-- the requested work is a simple one-step edit;
-- the plan is stale or contradicted by current code and needs replanning;
-- the user is asking for planning rather than execution;
-- the active directory contains multiple plausible plans and the user has not identified which one to run.
+At the start of each run, review every remaining stage in the requested scope, including its reviews and verification. Look through open questions, stated input requirements, assumptions, and conditional branches for choices the user needs to make. Include choices that affect only a later stage.
 
-If no suitable plan exists, recommend `implementation-plan` or `refactor-planning` first.
+Ask for a decision only when all three conditions hold.
 
-## Project Companion References
+1. A stage in scope depends on a material choice about what to implement.
+2. The user's instructions, previous decisions, accepted plan, repository rules, and current evidence leave that choice unresolved.
+3. Proceeding would require guessing at intent or making an unauthorized change to scope.
 
-If `references/project-guidance.md` exists, read it when its Applicability section matches the current repository or task. Treat it as project-specific routing that augments this skill. Do not apply project-specific companion guidance to unrelated repositories.
+Material choices can affect product behavior, safety guarantees, architecture, public contracts, or durable data. Use the specified outcome when it is clear. Resolve routine implementation choices through engineering judgment and report consequential assumptions. Record previously answered questions as resolved in the plan, even if an old stage label still calls them open. Run available checks that can resolve a choice during preflight. For a foreseeable outcome that needs a user decision, ask what policy to apply if it occurs.
 
-## Read First
+Ask all remaining required decisions together in one **Decision Points** request before implementing. For each, name the affected stage or outcome, give the meaningful options and any supported recommendation, explain the consequence, and specify the answer needed. Continue independent preparation while awaiting answers. Record the answers in the plan and start implementation once the required decisions are settled. If preflight finds no decisions to ask, start immediately.
 
-Read the relevant subset of:
+Identify any other foreseeable prerequisite the runner cannot supply, such as access to a test environment or a manual check expressly required before a later stage. Resolve what is available up front. Record any prerequisite that becomes actionable only after implementation generates the thing to inspect. Apply it only to the work that depends on it. Final post-completion user acceptance follows the rules below.
 
-- `AGENTS.md`;
-- `README.md`;
-- `.ai/project-profile.md`, if present;
-- `references/project-guidance.md`, if present and applicable;
-- the selected implementation plan under `.ai/implementation-plans/active/`;
-- relevant project context under `.ai/context/`, if present;
-- relevant project standards under `.ai/standards/`, if present;
-- the selected plan's verification strategy when tests or verification are involved;
-- relevant formal docs under `docs/`;
-- relevant docs listed by the plan;
-- relevant source and test files;
-- current git status and diff when available.
+## Unexpected decisions during execution
 
-If a referenced `.ai/` file does not exist, do not block. Use the repository docs and existing project-equivalent standards. Do not read every file mechanically; read what is needed to validate and execute the current stage.
+Ask during execution only if an unforeseen finding or change in circumstances exposes a material choice that could not reasonably have been raised during preflight and meets the three conditions above. Check the new evidence against existing decisions and try to resolve the issue within the plan's scope first. If user input is essential, explain what changed and ask the smallest question that unblocks the affected work. Continue independent work, record the answer in the plan, and resume dependent work once the choice is settled.
 
-## Plan Selection
+## Execute, review, and verify each stage
 
-If the user names a specific active plan, use that plan.
+1. Confirm the stage goal, completion criteria, affected files, and applicable decisions. Check whether a prerequisite from an earlier stage is still unresolved.
+2. Implement the authorized stage within the plan's scope. Preserve the plan's behavior-preserving boundary and protect unrelated user changes. Compare the result against the approved scope to catch accidental changes to public behavior, durable data, safety invariants, or ownership.
+3. Run the planned verification commands and reviews. Prefer the narrowest checks that cover the affected behavior, including the integrated verification the plan requires at closure.
+4. Address findings, then verify the affected paths again. Record the evidence and update the plan before moving on.
+5. Give a brief update that identifies the stage, result, and next stage or concrete blocker. Continue automatically whenever the next stage is ready.
 
-If the user asks generally to continue or run implementation plans:
+Run the follow-on skills the plan calls for. Route other substantial changes to the relevant skill when warranted.
 
-1. Inspect `.ai/implementation-plans/active/`.
-2. List active plans found.
-3. If exactly one active plan exists, select it.
-4. If multiple active plans exist, ask the user which one to run.
-5. If no active plans exist, report that no active plan is available and recommend `implementation-plan` or `refactor-planning`.
+- Use `code-review` for non-trivial, safety-sensitive, contract, persistence, migration, service, or cross-layer changes.
+- Use `architecture-review` for changes to dependency direction, runtime topology, service boundaries, or workflow ownership.
+- Use `ui-review` for user-facing workflows, accessibility, command state, progress, or Presentation boundaries.
+- Use `documentation-refresh` when public behavior, durable formats, architecture, safety guarantees, project rules, or status documentation changes.
 
-Do not execute multiple active plans in one run unless the user explicitly asks and the plans are clearly independent.
+If a required review cannot run as planned, record why and check whether an authorized equivalent covers the requirement. Apply the unexpected-decision rule only if a finding genuinely requires an unresolved material choice.
 
-## Pre-Run Validation
+For behavior involving safety, persistence, migrations, services, endpoints, external processes, or UI state, exercise the affected behavior in addition to compiling the code. Create the relevant state, cross the real transition, and observe the outcome, including persisted state when applicable. For a state-leakage regression, edit and save one record, open another, check its untouched fields, and reopen it to check visible and persisted state. Repeat through another transition if the bug depends on reuse. Use source assertions as supplementary evidence.
 
-Before implementing any stage, verify the selected plan is usable.
+## Handle blockers and record progress
 
-Check:
+Diagnose failed checks, access or environment issues, and conflicts with existing changes. Fix recoverable problems within scope, try permitted alternatives, and rerun the affected checks. Hold dependent stages when required verification still fails, required evidence is unavailable, or an applicable safety or authorization boundary prevents work. Continue unaffected work. Treat ordinary review notes, optional feedback, and residual risks that leave the next stage safe as progress updates.
 
-- plan status is `Active`;
-- plan has a clear goal and non-goals;
-- stages are defined;
-- open questions are identified;
-- the next uncompleted stage is clear;
-- assumptions still match current code, tests, docs, and git status;
-- affected files/classes still exist or have obvious current equivalents;
-- prior completed stages appear reflected in code or documentation;
-- the plan contains final user test instructions, or the current run can add them before completion;
-- the working tree state is understood.
+Use **User action required** when a step genuinely needs the user. State the exact action, the evidence or reason it is needed, and which work depends on it. For an unresolved decision, include **Decision Points**. If execution stops, report what is complete, what remains, the concrete blocker, and where to resume. When work can continue, name the next stage and proceed without waiting for a generic acknowledgment.
 
-If the plan is stale, ambiguous, contradicted by current code, missing important decisions, or unsafe to continue, stop and report the exact issue before implementing.
+After each stage, update the persistent plan with:
 
-## Open Questions and User Input
+- Dated status, implementation summary, and affected files.
+- Tests added or updated, exact verification commands or scenarios, and their results.
+- Deviations, risks, assumptions, decisions, open questions, and the next stage or dependency.
+- Any changes to the final user test instructions.
 
-Open questions are decision gates.
+Record a check as passed only when it ran successfully. Record failed, skipped, and unavailable checks with the reason and the behavior that remains unverified. Complete a stage when its criteria are met or the user explicitly accepts the outstanding work. Record that acceptance and the actual evidence separately. Skip a stage only when the user approves or the plan documents why it became unnecessary.
 
-Before implementing a stage, check whether any open question affects the current stage or any later irreversible decision.
+## Close the plan and preserve acceptance
 
-If yes:
+Keep the plan's **Final User Test Instructions** section current as behavior becomes clear. Before closure, check it against the implementation and update any changed commands, setup, artifact names, expected outcomes, and cleanup. Include prerequisites, exact actions, success and applicable failure outcomes, evidence locations, and cleanup. If there is no meaningful manual scenario, identify the automated commands that demonstrate the result and explain what the user should inspect.
 
-- stop;
-- list the relevant questions in a **Decision Points** section;
-- for each decision, state the recommended/default answer from the plan when one exists;
-- list meaningful alternatives or say no safe alternative is known;
-- explain why each answer matters to safety, architecture, behavior, artifacts, verification, user experience, or maintainability;
-- ask for the exact input needed to continue;
-- do not silently choose defaults unless the answer is already present in the current session or an authoritative project document.
+Implementation completion and release acceptance are separate. Record required final user testing as pending after implementation and its verification gates are complete. An artifact whose essential lifecycle behavior can only be checked manually is an unverified candidate until that check passes. Honor explicit release conditions and prerequisites for later stages.
 
-If implementation discovers a new decision point, add it to the plan and stop before proceeding if it affects behavior, safety, security, architecture, durable formats, public contracts, persistence, migrations, UI behavior, or user-visible results.
+When the entire plan is complete, move it from `.agents/implementation-plans/active/` to `.agents/implementation-plans/completed/`. Move replaced plans to `.agents/implementation-plans/superseded/` when that disposition is clear. If the requested work covers part of a plan that still has stages remaining, record the next stage and keep the plan active. Update existing solution entries, manifests, or indexes as applicable. Verify that the old path is gone, the new path exists, existing bookkeeping points to the new location, and git status shows the intended move.
 
-## Stage Execution Rules
+Report the completed result and the verification actually performed. Include **How To Test The Completed Plan** with the acceptance steps and the sentence `Post-completion user test: mandatory.`
 
-Execute only one stage at a time unless the plan explicitly marks several stages as safe to run together and none contains a stop condition.
+## Examples
 
-For each stage:
-
-1. Restate the stage goal.
-2. Identify affected files/classes.
-3. Check whether user input is required.
-4. Implement only the planned changes for that stage.
-5. Preserve the behavior-preserving boundary.
-6. Avoid broad rewrites and unrelated cleanup.
-7. Run or recommend the stage's verification.
-8. Update the implementation plan with results.
-9. Classify the end-of-stage user action.
-10. If this is the final implementation/documentation stage, prepare completed-plan user test instructions.
-11. Continue automatically to the next stage when no blocking action remains and the next stage is clear.
-
-Do not skip stages unless the user approves or the plan is updated to explain why a stage became unnecessary. Do not merge unrelated stages merely because they touch nearby files.
-
-## End-of-Stage Action Classification
-
-Use one of these labels in the report:
-
-- **User action required** - execution is stopped until the user does something.
-- **No blocking user action** - the runner can continue automatically to the next stage when a next stage exists.
-
-Blocking actions include:
-
-- answering an open question or new decision point;
-- approving a material deviation from the plan;
-- approving a safety-sensitive behavior, public contract, durable artifact, database schema, migration, or persistence change when approval is not already given;
-- choosing what to do after failed or incomplete verification;
-- performing manual/user testing required before the next stage;
-- granting access, credentials, sandbox permission, process/file-lock intervention, or environment setup required to proceed;
-- resolving unexpected unrelated working-tree changes that affect the stage;
-- authorizing a follow-on scope when the plan requires a skill such as `code-review`, `architecture-review`, `ui-review`, or `documentation-refresh` and that scope was not already authorized.
-
-Non-blocking actions include:
-
-- reading the summary;
-- optional review when verification passed and no user decision is needed;
-- mandatory post-completion user acceptance testing after all implementation is complete, because the runner has no remaining implementation stage to unblock;
-- awareness of residual risks that do not affect the next stage;
-- review stop points whose only purpose is to make completed work visible and contain no explicit approval requirement.
-
-If there is a blocking action, state it as a short imperative sentence, for example:
-
-```text
-User action required: approve or change the marker schema before Stage 2 can continue.
-```
-
-When the blocking action is a decision or approval, do not summarize it only as "there are open questions." Include a **Decision Points** section with one item per required decision:
-
-- decision/question;
-- recommended/default answer, if the plan gives one;
-- alternatives, if any;
-- why it matters;
-- exact answer needed from the user.
-
-If there is no blocking action, state that clearly and continue instead of waiting for a generic OK, for example:
-
-```text
-No blocking user action. Continuing to Stage 3.
-```
-
-If a plan says the runner may not continue automatically after a stage, translate that into a concrete blocking action. If no concrete action exists, report the review note as non-blocking and continue.
-
-## Stop Conditions
-
-Stop before proceeding when:
-
-- an open question affects the current or next stage;
-- build, tests, analyzers, migration checks, UI automation, or other required verification fails;
-- verification cannot be run and the stage is risky;
-- implementation differs materially from the plan;
-- a new design, safety, security, public contract, durable format, persistence, migration, or UI-behavior decision is discovered;
-- user-visible behavior may change outside the approved plan;
-- runtime topology or dependency direction may change outside the approved plan;
-- the stage reaches a review stop point with a concrete blocking action;
-- the plan requires manual verification before continuing;
-- the working tree contains unexpected unrelated changes.
-
-When stopping, explain what was completed, what was not completed, why execution stopped, the exact user action required, each decision point with recommendation/alternatives/impact, and which stage should run next after approval.
-
-Do not stop merely to ask for a generic OK when verification passed, the plan is updated, no unresolved decision remains, and the next stage is clear.
-
-## Final User Test Instructions
-
-Every active implementation plan should contain a **Final User Test Instructions** section, either from the template or added by the runner before the plan is completed.
-
-Before marking a plan complete or moving it to `completed/`, the runner must:
-
-1. Review final user test instructions against the implemented result.
-2. Update instructions if implementation changed the expected path, artifact name, command, setup, cleanup, or expected result.
-3. Treat final manual testing as mandatory post-completion user testing, not as a blocking runner gate after all implementation/verification is done.
-4. Include a user-facing section titled **How To Test The Completed Plan** in the final report.
-
-Implementation completion and release acceptance are distinct. When a fix depends on state carried across actions, records, windows, sessions, or deferred work, run the plan's producer-transition-observer lifecycle scenario before describing the behavior as verified. If that scenario is manual-only, implementation and packaging may still complete, but the resulting artifact must be labelled an unverified candidate until the user performs it.
-
-Final test instructions must include prerequisites/setup, exact user actions or CLI commands, expected success result, expected failure/safety result when relevant, where to inspect artifacts/logs/UI state, cleanup/reset instructions, and the sentence `Post-completion user test: mandatory.`
-
-If no meaningful manual test exists, say so and explain which automated verification commands prove the result, then state what the user should inspect to accept the work.
-
-## Plan Updates
-
-After each stage, update the implementation plan with:
-
-- stage status;
-- files changed;
-- implementation summary;
-- tests added or updated;
-- verification commands run;
-- verification results;
-- final user test instructions when the plan is complete or they change;
-- deviations from the plan;
-- new risks or assumptions;
-- new open questions;
-- next recommended stage;
-- date of update.
-
-Do not mark a stage complete unless completion criteria are satisfied or the user explicitly accepts remaining work.
-
-If a plan is finished, move or recommend moving it from `.ai/implementation-plans/active/` to `.ai/implementation-plans/completed/`. If replaced or no longer valid, move or recommend moving it to `.ai/implementation-plans/superseded/`.
-
-When moving implementation plans, update repository bookkeeping only if the repository already tracks documentation/plan files in solution files, manifests, project metadata, or docs indexes. Do not add Visual Studio-specific bookkeeping unless the project already uses it.
-
-If project-specific companion guidance names exact bookkeeping files or solution folders, follow it when creating or moving plans.
-
-Verify a plan move by checking:
-
-- the old implementation-plan folder no longer contains or lists the file;
-- the new implementation-plan folder contains and lists the file;
-- repository bookkeeping, if any, has the matching entry in the correct folder or manifest;
-- `git status --short --untracked-files=all` shows the move or new path intentionally.
-
-## Follow-On Skills
-
-Run or recommend follow-on skills when the plan calls for them:
-
-- `code-review` for non-trivial, safety-sensitive, cross-layer, contract-sensitive, persistence/artifact, service/job, database, verification, or UI-behavior changes.
-- `documentation-refresh` when durable architecture, project rules, public behavior, CLI/UI behavior, safety guarantees, runtime topology, project structure, artifact formats, or important project state changed.
-- `architecture-review` when layer ownership, dependency direction, runtime topology, service boundaries, or major workflow ownership changed.
-- `ui-review` when user-facing UI behavior, accessibility, command state, progress, layout, or WPF/MVVM behavior changed.
-
-If a follow-on skill is required by the plan, do not silently omit it. Either run it if scope is authorized, or stop and request the required scope.
-
-## Verification
-
-Use verification commands listed by the implementation plan when practical. Prefer the narrowest useful verification for the current stage.
-
-For safety-sensitive, persistence/artifact, service/job, database, migration, endpoint, external-process, verification, or UI behavior changes, build success alone is not enough. Run or recommend behavioral tests or scenario checks.
-
-For an unintended-mutation or state-leakage regression, the verification must first create the contaminating state and then cross the relevant boundary. A representative editor scenario is: edit and save record A; open record B; verify untouched fields; close/discard; reopen record B; verify again; then repeat through another record transition if controls or item sources are reused. Verify persisted state as well as visible state. Source/XAML assertions may supplement this scenario but do not replace it.
-
-Do not claim verification passed unless it was actually run. If verification cannot be run, record why in the plan and report what remains unverified.
-
-## Output Format
-
-After each stage, report:
-
-1. Plan selected.
-2. Stage executed.
-3. Files changed.
-4. Summary of implementation.
-5. Tests added or updated.
-6. Verification run and results.
-7. Plan updates made.
-8. Deviations from the plan, if any.
-9. New risks or open questions.
-10. End-of-stage user action classification.
-11. Exact user action required, if blocked.
-12. Whether the runner is continuing automatically and to which stage, if not blocked.
-13. Recommended next stage.
-
-If blocked by a decision, approval, or open question, include **Decision Points** before the next-stage note.
-
-When reporting final plan completion, also include **How To Test The Completed Plan** and `Post-completion user test: mandatory.`
-
-If execution cannot begin, report why, what information or decision is needed, and whether `implementation-plan`, `refactor-planning`, `code-review`, `architecture-review`, `ui-review`, or `documentation-refresh` should run first.
+- Stage 4 passes verification and has `Review stop: Yes`, `Automatic continuation: No at the review stop`, and `User input required before stage: No`. Record the review and start Stage 5.
+- Stage 2 has an unresolved behavior choice and Stage 7 has an unresolved deployment policy. Ask both questions in the same request before starting the first stage.
+- A plan leaves a migration policy open, and the user has since confirmed there is no historical data to migrate. Record that answer during preflight and proceed.
+- An unexpected recovery bug exposes two fixes with materially different user-visible outcomes. If prior decisions and the new evidence leave the desired outcome open, ask which outcome the user wants while completing independent checks.
+- A required test initially fails. Diagnose and fix the issue within scope, rerun the test, and continue once it passes.

@@ -19,7 +19,7 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "right-manifest-not-found", path = request.RightManifestPath });
 
             return Results.Ok(tasks.StartPlan(request));
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/wizard/tasks/preflight", (
             PreflightRequestDto request,
@@ -37,7 +37,7 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "plan-not-found", path = request.PlanPath });
 
             return Results.Ok(tasks.StartPreflight(request));
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/wizard/tasks/run-preparation", async (
             RunPreparationRequestDto request,
@@ -88,7 +88,7 @@ public static class OrchestratorEngineEndpoints
                     detail = ex.Message
                 });
             }
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/wizard/tasks/deep-verification", (
             DeepVerificationRequestDto request,
@@ -105,7 +105,7 @@ public static class OrchestratorEngineEndpoints
                 return Results.NotFound(new { error = "profile-not-found", name = request.ProfileName });
 
             return Results.Ok(tasks.StartDeepVerification(request));
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapGet("/wizard/tasks", (
             WizardTaskService tasks) =>
@@ -137,13 +137,13 @@ public static class OrchestratorEngineEndpoints
             WizardTaskService tasks) =>
         {
             return Results.Ok(new { deleted = tasks.ClearTerminal() });
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapDelete("/wizard/tasks", (
             WizardTaskService tasks) =>
         {
             return Results.Ok(new { deleted = tasks.ClearAll() });
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/plan", async (
             PlanRequestDto request,
@@ -174,11 +174,12 @@ public static class OrchestratorEngineEndpoints
             {
                 return Results.BadRequest(new { error = "compare-failed", detail = ex.Message });
             }
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/plan/approvals", async (
             PlanApprovalRequestDto request,
             WizardEngineService engine,
+            WizardWorkspaceOptions workspace,
             CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.PlanPath))
@@ -196,13 +197,13 @@ public static class OrchestratorEngineEndpoints
 
             try
             {
-                return Results.Ok(await engine.SavePlanApprovalsAsync(request, ct));
+                return Results.Ok(await engine.SavePlanApprovalsAsync(request, workspace, ct));
             }
             catch (WizardEngineValidationException ex)
             {
-                return Results.BadRequest(new { error = ex.ErrorCode, value = ex.Value });
+                return Results.BadRequest(new { error = ex.ErrorCode, value = ex.Value, detail = ex.Message });
             }
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/plans/destination-space", async (
             DestinationSpaceCheckRequestDto request,
@@ -353,7 +354,7 @@ public static class OrchestratorEngineEndpoints
             ct.ThrowIfCancellationRequested();
             File.Delete(path);
             return Results.Ok(new { name });
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapPost("/profiles", async (
             SaveProfileRequestDto request,
@@ -409,7 +410,15 @@ public static class OrchestratorEngineEndpoints
             }
             await profileRepo.WriteAsync(profile, path, ct);
             return Results.Ok(new { name = request.Name, path });
-        });
+        }).AddEndpointFilter(WithSetupWorkGateAsync);
+    }
+
+    private static async ValueTask<object?> WithSetupWorkGateAsync(
+        EndpointFilterInvocationContext context, EndpointFilterDelegate next)
+    {
+        var gate = context.HttpContext.RequestServices.GetRequiredService<ISetupWorkGate>();
+        await using var lease = await gate.EnterAsync(context.HttpContext.RequestAborted);
+        return await next(context);
     }
 
     private static IResult? ValidateRunPreparationMatchesDefinition(

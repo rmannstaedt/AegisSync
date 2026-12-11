@@ -58,11 +58,11 @@ Read only the relevant subset of:
 
 - `AGENTS.md`;
 - `README.md`;
-- `.ai/project-profile.md`, if present;
+- `.agents/project-profile.md`, if present;
 - `references/project-guidance.md`, if present and applicable;
 - relevant project docs under `docs/`;
-- relevant architecture, decisions, progress, and handoff context under `.ai/context/`, if present;
-- relevant project standards under `.ai/standards/`, if present;
+- relevant architecture, decisions, progress, and handoff context under `.agents/context/`, if present;
+- relevant project standards under `.agents/standards/`, if present;
 - relevant source and test files;
 - current git status and diff when available.
 
@@ -264,8 +264,12 @@ Also check for false decomposition:
 - miniature services that always change together and cannot be understood independently;
 - orchestration complexity caused mainly by stitching together too many trivial collaborators;
 - code navigation that requires following many indirections before reaching meaningful behavior.
+- interfaces or dependencies form a deeper or wider hierarchy than the workflow requires;
+- seams created for isolated unit tests obscure how the underlying workflow works.
 
 Do not recommend merging classes merely because they are small. Small classes are acceptable when they have clear names, stable responsibilities, useful substitution points, independent tests, or meaningful architectural boundaries.
+
+Identify the cohesive responsibility that was split apart and suggest the smallest safe correction.
 
 ## Documentation and Code Correlation
 

@@ -1,6 +1,6 @@
 namespace AegisSync.Infrastructure;
 
-public sealed class FileSystemReader : IFileSystemReader
+public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystemReader
 {
     private static readonly EnumerationOptions EnumOptions = new()
     {
@@ -15,7 +15,7 @@ public sealed class FileSystemReader : IFileSystemReader
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var pending = new Stack<DirectoryFrame>();
-        pending.Push(new DirectoryFrame(rootPath));
+        pending.Push(new DirectoryFrame(rootPath, restrictedPaths));
 
         try
         {
@@ -111,7 +111,7 @@ public sealed class FileSystemReader : IFileSystemReader
 
                     if (hasSubdirectory)
                     {
-                        pending.Push(new DirectoryFrame(subdirectory!));
+                        pending.Push(new DirectoryFrame(subdirectory!, restrictedPaths));
                         continue;
                     }
 
@@ -138,10 +138,11 @@ public sealed class FileSystemReader : IFileSystemReader
         pending.Pop().Dispose();
     }
 
-    private sealed class DirectoryFrame(string currentDirectory) : IDisposable
+    private sealed class DirectoryFrame(string currentDirectory, WindowsEndpointPathPolicy? restrictedPaths) : IDisposable
     {
         private IEnumerator<string>? _files;
         private IEnumerator<string>? _directories;
+        private IDisposable? _pins;
 
         public bool FilesCompleted { get; private set; }
         public bool DirectoriesCompleted { get; private set; }
@@ -153,6 +154,7 @@ public sealed class FileSystemReader : IFileSystemReader
 
             try
             {
+                _pins = restrictedPaths?.Pin(currentDirectory, holdLeaf: true);
                 _files = Directory.EnumerateFiles(currentDirectory, "*", EnumOptions).GetEnumerator();
                 return null;
             }
@@ -246,6 +248,7 @@ public sealed class FileSystemReader : IFileSystemReader
         {
             _files?.Dispose();
             _directories?.Dispose();
+            _pins?.Dispose();
         }
     }
 

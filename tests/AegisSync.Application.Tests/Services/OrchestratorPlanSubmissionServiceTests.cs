@@ -4,6 +4,75 @@ public sealed class OrchestratorPlanSubmissionServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 19, 12, 0, 0, TimeSpan.Zero);
 
+    [Theory]
+    [InlineData(false, "no bound plan approval")]
+    [InlineData(true, "changed since it was reviewed")]
+    public async Task ProcessAsync_RequiresTheApprovedPlanRevision(bool bindDifferentPlan, string expectedMessage)
+    {
+        var reviewed = Plan();
+        var submitted = reviewed with { RightRoot = @"H:\other-target" };
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(submitted), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(new OrchestratorPlanSubmissionRequest
+        {
+            RunId = "reviewed-run",
+            PlanPath = "approved-plan.json",
+            PlanRevision = bindDifferentPlan ? PlanRevision.Compute(reviewed) : null,
+            SafetyOverrideApproved = true
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(expectedMessage, result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(store.CreatedJob);
+    }
+
+    [Fact]
+    public async Task ProcessAsync_RejectsAnOverrideForADifferentSafetyAssessment()
+    {
+        var plan = Plan();
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(plan), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(new OrchestratorPlanSubmissionRequest
+        {
+            RunId = "changed-assessment",
+            PlanPath = "approved-plan.json",
+            PlanRevision = PlanRevision.Compute(plan),
+            SafetyOverrideApproved = true,
+            SafetyAssessmentRevision = PlanRevision.ComputeSafetyAssessment(
+                new PlanSafetyAssessment(true, [new PlanSafetyFinding("earlier-warning", "Earlier warning", 1, null)]))
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("safety findings changed", result.Message);
+        Assert.Null(store.CreatedJob);
+    }
+
+    [Theory]
+    [InlineData(SyncMode.OneWayRightToLeft, SyncActionType.CopyNew, "cannot be executed")]
+    [InlineData(SyncMode.VerifyOnly, SyncActionType.CopyNew, "verify-only plan")]
+    [InlineData(SyncMode.OneWayLeftToRight, SyncActionType.CopyOverwrite, "destination size or timestamp")]
+    public async Task ProcessAsync_RejectsUnsupportedActionsAndIncompleteOverwrites(
+        SyncMode mode, SyncActionType type, string expectedMessage)
+    {
+        var source = Plan();
+        var plan = source with { SyncMode = mode, Actions = [source.Actions.Single() with { Type = type }] };
+        var store = new FakeJobStore();
+        var service = BuildService(store, new FakePlanReader(plan), new FinalizingExecutor());
+
+        var result = await service.ProcessAsync(new OrchestratorPlanSubmissionRequest
+        {
+            RunId = "invalid-plan",
+            PlanPath = "approved-plan.json",
+            PlanRevision = PlanRevision.Compute(plan)
+        });
+
+        Assert.False(result.Succeeded);
+        Assert.Contains(expectedMessage, result.Message);
+        Assert.Null(store.CreatedJob);
+    }
+
     [Fact]
     public async Task ProcessAsync_DoesNotRequireSingularEndpointJobRoot()
     {
@@ -12,7 +81,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         var service = BuildService(store, new FakePlanReader(Plan()), executor);
 
         var result = await service.ProcessAsync(
-            new OrchestratorPlanSubmissionRequest { RunId = "run-1", PlanPath = "plan.json" });
+            new OrchestratorPlanSubmissionRequest { RunId = "run-1", PlanPath = "plan.json", PlanRevision = PlanRevision.Compute(Plan()) });
 
         Assert.True(result.Succeeded);
         Assert.Equal("", executor.EndpointRootArgument);
@@ -33,6 +102,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = plan.RunIdCandidate,
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(plan),
                 SubmittedAt = Now
             });
 
@@ -58,6 +128,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-skip",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             });
 
@@ -85,6 +156,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-ignore",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(plan),
                 SubmittedAt = Now
             });
 
@@ -105,6 +177,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "submit-run",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(plan),
                 SubmittedAt = Now
             });
 
@@ -124,6 +197,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "submit-run",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now,
                 JobDefinitionName = "photos",
                 JobName = "Photos",
@@ -153,6 +227,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-history",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(LargePlan()),
                 SubmittedAt = Now,
                 JobDefinitionName = "backup",
                 JobName = "Backup",
@@ -183,6 +258,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-history-fail",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(LargePlan()),
                 SubmittedAt = Now,
                 JobDefinitionName = "backup",
                 FolderPairId = "photos"
@@ -208,6 +284,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-failed-history",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(LargePlan()),
                 SubmittedAt = Now,
                 JobDefinitionName = "backup",
                 FolderPairId = "photos"
@@ -228,7 +305,10 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
                 Type = SyncActionType.CopyOverwrite,
                 Reason = ActionReason.NewerLeft,
-                ExpectedSizeBytes = 100
+                ExpectedDestinationSizeBytes = 90,
+                ExpectedDestinationLastModifiedUtc = Now,
+                ExpectedSizeBytes = 100,
+                ExpectedLastModifiedUtc = Now
             }).ToArray()
         };
         var store = new FakeJobStore();
@@ -239,6 +319,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-suspicious",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(plan),
                 SubmittedAt = Now
             });
 
@@ -264,7 +345,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     RelativePath = RelativeFilePath.Parse("big.bin"),
                     Type = SyncActionType.CopyNew,
                     Reason = ActionReason.MissingRight,
-                    ExpectedSizeBytes = 10L * 1024 * 1024
+                    ExpectedSizeBytes = 10L * 1024 * 1024,
+                    ExpectedLastModifiedUtc = Now
                 }
             ]
         };
@@ -283,6 +365,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-space",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(plan),
                 SubmittedAt = Now
             });
 
@@ -306,6 +389,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-endpoint-proof",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             });
 
@@ -330,6 +414,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-durable-proof",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             });
 
@@ -354,6 +439,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-bad-plan",
                 PlanPath = "bad-plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             });
 
@@ -374,6 +460,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = @"..\escape",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             });
 
@@ -394,7 +481,10 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
                 Type = SyncActionType.CopyOverwrite,
                 Reason = ActionReason.NewerLeft,
-                ExpectedSizeBytes = 100
+                ExpectedDestinationSizeBytes = 90,
+                ExpectedDestinationLastModifiedUtc = Now,
+                ExpectedSizeBytes = 100,
+                ExpectedLastModifiedUtc = Now
             }).ToArray()
         };
         var store = new FakeJobStore();
@@ -405,8 +495,10 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-reviewed",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(plan),
                 SubmittedAt = Now,
-                SafetyOverrideApproved = true
+                SafetyOverrideApproved = true,
+                SafetyAssessmentRevision = PlanRevision.ComputeSafetyAssessment(new SuspiciousBatchPlanSafetyGuard().Assess(plan))
             });
 
         Assert.True(result.Succeeded);
@@ -424,6 +516,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-cancel",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             }));
 
@@ -444,6 +537,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-cancel",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(TwoActionPlan()),
                 SubmittedAt = Now
             }));
 
@@ -464,6 +558,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-execute-failed",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             });
 
@@ -493,6 +588,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-endpoint-dispatch-failed",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             });
 
@@ -521,6 +617,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             {
                 RunId = "run-endpoint-still-running",
                 PlanPath = "plan.json",
+                PlanRevision = PlanRevision.Compute(Plan()),
                 SubmittedAt = Now
             });
 
@@ -548,6 +645,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             new FakeMarkdownReportWriter(),
             new FakeJsonReportWriter(),
             destinationSpaceScheduler ?? new DestinationSpaceScheduler(new FakeFileSystem()),
+            new FakeClock(Now),
             performanceHistoryStore: performanceHistoryStore);
 
     private static SyncPlan Plan() => new()
@@ -565,7 +663,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 RelativePath = RelativeFilePath.Parse("file.txt"),
                 Type = SyncActionType.CopyNew,
                 Reason = ActionReason.MissingRight,
-                ExpectedSizeBytes = 100
+                ExpectedSizeBytes = 100,
+                ExpectedLastModifiedUtc = Now
             }
         ]
     };
@@ -580,7 +679,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 RelativePath = RelativeFilePath.Parse("done.txt"),
                 Type = SyncActionType.CopyNew,
                 Reason = ActionReason.MissingRight,
-                ExpectedSizeBytes = 100
+                ExpectedSizeBytes = 100,
+                ExpectedLastModifiedUtc = Now
             },
             new SyncAction
             {
@@ -588,7 +688,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                 RelativePath = RelativeFilePath.Parse("not-started.txt"),
                 Type = SyncActionType.CopyNew,
                 Reason = ActionReason.MissingRight,
-                ExpectedSizeBytes = 100
+                ExpectedSizeBytes = 100,
+                ExpectedLastModifiedUtc = Now
             }
         ]
     };
@@ -602,6 +703,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             Type = SyncActionType.CopyNew,
             Reason = ActionReason.MissingRight,
             ExpectedSizeBytes = 256L * 1024 * 1024,
+            ExpectedLastModifiedUtc = Now,
             ExpectedChecksumAlgorithm = "SHA-256"
         }).ToArray()
     };
@@ -892,9 +994,15 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             string? profileId = null,
             string? displayName = null,
             CancellationToken cancellationToken = default,
-            string? folderPairId = null)
+            string? folderPairId = null,
+            JobExecutionDispatchProof? dispatchProof = null)
         {
             _operations?.Add("create");
+            if (dispatchProof is not null)
+            {
+                _operations?.Add("proof");
+                DispatchProofs.Add(dispatchProof);
+            }
             var runId = string.IsNullOrWhiteSpace(plan.RunIdCandidate) ? "generated" : plan.RunIdCandidate;
             CreatedJob = new JobHandle
             {
@@ -906,7 +1014,8 @@ public sealed class OrchestratorPlanSubmissionServiceTests
                     CreatedAt = Now,
                     ProfileId = profileId,
                     DisplayName = displayName,
-                    FolderPairId = folderPairId
+                    FolderPairId = folderPairId,
+                    ExecutionDispatchProof = dispatchProof
                 },
                 Plan = plan,
                 EventLog = new FakeActionEventLog()
@@ -926,6 +1035,37 @@ public sealed class OrchestratorPlanSubmissionServiceTests
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>
             Task.FromResult(CreatedJob ?? throw new DirectoryNotFoundException(runId));
+
+        public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
+            Task.FromResult<IAsyncDisposable?>(new TestRunWriter());
+
+        public Task WriteCompletionAsync(
+            JobHandle job, JobCompletion completion, JobActionFailureSummary? publishedOutcome, CancellationToken cancellationToken)
+        {
+            var stored = CreatedJob!;
+            var metadata = publishedOutcome is null
+                ? stored.Metadata with { PendingCompletion = completion }
+                : stored.Metadata with
+                {
+                    PendingCompletion = null,
+                    CompletionRevision = completion.Revision,
+                    Status = completion.Status
+                };
+            CreatedJob = new JobHandle
+            {
+                RunId = stored.RunId,
+                JobFolder = stored.JobFolder,
+                Plan = stored.Plan,
+                EventLog = stored.EventLog,
+                Metadata = metadata
+            };
+            return publishedOutcome is null ? Task.CompletedTask : UpdateStatusAsync(job, completion.Status, cancellationToken);
+        }
+
+        private sealed class TestRunWriter : IAsyncDisposable
+        {
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
 
         public Task<IReadOnlyList<JobSummary>> ListJobsAsync(CancellationToken cancellationToken = default) =>
             Task.FromResult<IReadOnlyList<JobSummary>>(

@@ -12,13 +12,13 @@ When running AegisSync plans, consider:
 
 - `AGENTS.md`
 - `README.md`
-- the selected plan under `.ai/implementation-plans/active/`
-- `.ai/context/architecture.md`, `.ai/context/decisions.md`, `.ai/context/progress.md`, and `.ai/context/HANDOFF.md` when present
-- `.ai/standards/architecture-principles.md`
-- `.ai/standards/coding-standards.md`
-- `.ai/standards/persistence-and-artifacts.md`
-- `.ai/standards/service-and-job-design.md` for services, workers, schedulers, queues, jobs, endpoints, endpoint-work artifacts, staging, verification, finalization, retry, resume, shutdown, or progress
-- `.ai/standards/ui-design-standards.md` and `.ai/standards/ui-mechanics.md` for WPF, commands, state, ViewModels, progress display, or UI behavior
+- the selected plan under `.agents/implementation-plans/active/`
+- `.agents/context/architecture.md`, `.agents/context/decisions.md`, `.agents/context/progress.md`, and `.agents/context/HANDOFF.md` when present
+- `.agents/standards/architecture-principles.md`
+- `.agents/standards/coding-standards.md`
+- `.agents/standards/persistence-and-artifacts.md`
+- `.agents/standards/service-and-job-design.md` for services, workers, schedulers, queues, jobs, endpoints, endpoint-work artifacts, staging, verification, finalization, retry, resume, shutdown, or progress
+- `.agents/standards/ui-design-standards.md` and `.agents/standards/ui-mechanics.md` for WPF, commands, state, ViewModels, progress display, or UI behavior
 - `docs/AegisSync-SafetyRequirements.md` and `docs/AegisSync-SystemArchitecture.md` when trust, authorization, endpoint communication, restricted paths, or runtime boundaries are involved
 - relevant formal docs listed by the plan
 

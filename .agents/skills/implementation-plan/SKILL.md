@@ -34,12 +34,12 @@ Read the relevant subset of:
 
 - `AGENTS.md`;
 - `README.md`, if present;
-- `.ai/project-profile.md`, if present;
+- `.agents/project-profile.md`, if present;
 - `references/project-guidance.md`, if present and applicable;
 - relevant docs under `docs/`;
-- `.ai/context/*`, if present;
-- relevant `.ai/standards/*`;
-- existing active implementation plans under `.ai/implementation-plans/active/` to avoid overlap;
+- `.agents/context/*`, if present;
+- relevant `.agents/standards/*`;
+- existing active implementation plans under `.agents/implementation-plans/active/` to avoid overlap;
 - relevant source and test files;
 - current git status/diff when available.
 
@@ -67,7 +67,7 @@ Prefer small stages with clear rollback points. Do not mix unrelated cleanup int
 Create or update a plan under:
 
 ```text
-.ai/implementation-plans/active/
+.agents/implementation-plans/active/
 ```
 
 Use a dated, descriptive filename:
@@ -78,7 +78,7 @@ YYYY-MM-DD-short-topic.md
 
 Use the project-approved implementation-plan template when present. Common locations include an implementation-plan template under the plan directory or a shared templates directory.
 
-If an active plan already covers the same work, update it instead of creating a competing plan. If a prior plan is obsolete, recommend moving it to `.ai/implementation-plans/superseded/`.
+If an active plan already covers the same work, update it instead of creating a competing plan. If a prior plan is obsolete, recommend moving it to `.agents/implementation-plans/superseded/`.
 
 ## Plan Contents
 

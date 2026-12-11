@@ -9,6 +9,8 @@ public sealed record JobExecutionDispatchProof
     public required bool DestinationSpaceProofSatisfied { get; init; }
     public required bool PlanSafetyProofSatisfied { get; init; }
     public string? ExecutorKind { get; init; }
+    public string? PlanRevision { get; init; }
+    public string? SafetyAssessmentRevision { get; init; }
     public IReadOnlyList<string> EndpointOperationIds { get; init; } = Array.Empty<string>();
 
     public JobExecutionDispatchProof Validate()

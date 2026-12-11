@@ -11,4 +11,9 @@ public sealed record PerformanceHistoryRecord(
     double? ActionOverheadSecondsEma,
     double? FinalizationOverheadSecondsEma,
     bool LastRunWasAnomalous,
-    PerformanceHistoryDescription? Description = null);
+    PerformanceHistoryDescription? Description = null,
+    AdaptiveRunTiming? AdaptiveTiming = null,
+    PerformanceContribution[]? RecentContributions = null,
+    DateTimeOffset? RetiredThrough = null);
+
+public sealed record PerformanceContribution(string RunId, DateTimeOffset CompletedAt);

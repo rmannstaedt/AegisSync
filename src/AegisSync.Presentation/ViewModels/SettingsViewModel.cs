@@ -4,6 +4,7 @@ public partial class SettingsViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;
     private readonly UiRuntimeDetails _uiRuntimeDetails;
+    private IReadOnlyList<string> _clearPreviewTargetKinds = [];
 
     public ObservableCollection<ClearDataPreviewTargetRowViewModel> ClearAllPreviewTargets { get; } = [];
     public ObservableCollection<ClearDataPreviewEntryRowViewModel> ClearAllPreviewEntries { get; } = [];
@@ -146,6 +147,7 @@ public partial class SettingsViewModel : ObservableObject
     public bool CanClearAll => !IsBusy && !IsLoadingClearAllPreview;
     public bool CanRefreshClearAllPreview => !IsBusy && !IsLoadingClearAllPreview;
     public bool HasClearAllPreviewEntries => ClearAllPreviewEntries.Count > 0;
+    public string? ClearPreviewRevision { get; private set; }
     public int ClearAllPreviewEntryCount => ClearAllPreviewEntries.Count;
     public IReadOnlyList<string> SelectedClearAllPreviewTargetKinds =>
         ClearAllPreviewTargets
@@ -196,6 +198,7 @@ public partial class SettingsViewModel : ObservableObject
     {
         IsLoadingClearAllPreview = true;
         ErrorMessage = null;
+        ClearPreviewRevision = null;
         var loaded = false;
 
         try
@@ -204,6 +207,8 @@ public partial class SettingsViewModel : ObservableObject
                 ? await _client.PreviewClearAllDataAsync(ct)
                 : await _client.PreviewClearAllDataAsync(targetKinds, ct);
             ApplyClearAllPreview(preview, targetKinds);
+            ClearPreviewRevision = preview.Revision;
+            _clearPreviewTargetKinds = targetKinds.ToArray();
             loaded = true;
         }
         catch (OperationCanceledException) { throw; }
@@ -261,32 +266,7 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(CanClearAll))]
-    public async Task ClearAllAsync(CancellationToken ct = default)
-    {
-        IsBusy = true;
-        StatusMessage = "Clearing setup data...";
-        ErrorMessage = null;
-
-        try
-        {
-            var serviceResult = await _client.ClearAllDataAsync(ct);
-            CompleteClear(serviceResult);
-            await RefreshClearAllPreviewAsync(targetKinds: [], ct, updateStatusMessage: false);
-            DataCleared?.Invoke(this, EventArgs.Empty);
-        }
-        catch (OperationCanceledException) { throw; }
-        catch (Exception ex)
-        {
-            StatusMessage = null;
-            ErrorMessage = $"Clear failed: {ex.Message}";
-        }
-        finally
-        {
-            IsBusy = false;
-            ClearAllCommand.NotifyCanExecuteChanged();
-            OnPropertyChanged(nameof(CanClearAll));
-        }
-    }
+    public Task ClearAllAsync(CancellationToken ct = default) => ClearConfirmedAsync([], ClearPreviewRevision, ct);
 
     [RelayCommand(CanExecute = nameof(CanLoadConfiguration))]
     public async Task LoadConfigurationAsync(CancellationToken ct = default)
@@ -341,15 +321,27 @@ public partial class SettingsViewModel : ObservableObject
             notifyChanged: false);
     }
 
-    public async Task ClearSelectedAsync(IReadOnlyList<string> targetKinds, CancellationToken ct = default)
+    public async Task ClearConfirmedAsync(
+        IReadOnlyList<string> targetKinds, string? confirmedRevision, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(confirmedRevision) || confirmedRevision != ClearPreviewRevision ||
+            !_clearPreviewTargetKinds.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(targetKinds))
+        {
+            StatusMessage = null;
+            ErrorMessage = "Refresh the preview for this selection before clearing setup data.";
+            return;
+        }
+
+        ClearPreviewRevision = null;
         IsBusy = true;
-        StatusMessage = "Clearing selected setup data...";
+        StatusMessage = "Clearing setup data...";
         ErrorMessage = null;
 
         try
         {
-            var serviceResult = await _client.ClearAllDataAsync(targetKinds, ct);
+            var serviceResult = targetKinds.Count == 0
+                ? await _client.ClearAllDataAsync(confirmedRevision, ct)
+                : await _client.ClearAllDataAsync(targetKinds, confirmedRevision, ct);
             CompleteClear(serviceResult);
             await RefreshClearAllPreviewAsync(targetKinds: [], ct, updateStatusMessage: false);
             DataCleared?.Invoke(this, EventArgs.Empty);

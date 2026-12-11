@@ -53,9 +53,16 @@ public static class FileSystemSetupDataOwnershipMarkerStore
         var marker = SetupDataOwnershipMarker.Create(kind, purpose, createdAt);
         var document = MarkerDocument.FromMarker(marker);
         var markerPath = Path.Combine(root, SetupDataOwnershipMarker.FileName);
-        var tempPath = markerPath + ".tmp";
-        File.WriteAllText(tempPath, JsonSerializer.Serialize(document, JsonOptions));
-        File.Move(tempPath, markerPath, overwrite: true);
+        var tempPath = markerPath + $".{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(tempPath, JsonSerializer.Serialize(document, JsonOptions));
+            File.Move(tempPath, markerPath, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(tempPath);
+        }
     }
 
     private sealed record MarkerDocument(

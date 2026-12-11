@@ -6,6 +6,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
     private readonly IClock _clock;
     private readonly EndpointCoordinatedStagedExecutorOptions _options;
     private readonly IStagedExecutionScheduler _executionScheduler;
+    private readonly IJobPauseController? _jobControl;
 
     public EndpointCoordinatedStagedExecutor(
         IEndpointExecutionWorkClient endpointClient,
@@ -17,6 +18,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         _endpointClient = endpointClient;
         _clock = clock;
         _options = options ?? new EndpointCoordinatedStagedExecutorOptions();
+        _jobControl = pauseController;
         _executionScheduler = executionScheduler ?? new SequentialStagedExecutionScheduler(pauseController);
     }
 
@@ -32,12 +34,15 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 PlanSafetyProofSatisfied: false),
             cancellationToken);
 
+    public bool NeedsCopyBatchDelivery(string runId) => _endpointClient.NeedsCopyBatchDelivery(runId);
+
     public async Task ExecuteAsync(
         JobHandle job,
         string endpointJobsFolder,
         EndpointExecutionDispatchPreconditions dispatchPreconditions,
         CancellationToken cancellationToken = default)
     {
+        RequireRunnable(job.RunId);
         var copyActions = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
         if (copyActions.Length > 0)
             await ExecuteCopyBatchWithFailureBoundaryAsync(job, copyActions, dispatchPreconditions, cancellationToken);
@@ -53,6 +58,13 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             nonBatchActions,
             (action, ct) => ExecuteActionWithFailureBoundaryAsync(job, action, dispatchPreconditions, ct),
             cancellationToken);
+    }
+
+    private void RequireRunnable(string runId)
+    {
+        if (_jobControl?.CurrentIntent(runId) is { } intent &&
+            (intent.Mode != JobControlMode.Resume || !intent.Acknowledged))
+            throw new EndpointWorkStillRunningException(intent.Phase ?? "Operator control is pending.");
     }
 
     private async Task ExecuteCopyBatchWithFailureBoundaryAsync(
@@ -183,8 +195,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             job.RunId,
             destinationItems);
 
-        await _endpointClient.SubmitSourceTransferBatchAsync(sourceRequest, cancellationToken);
-        await _endpointClient.SubmitDestinationVerifyFinalizeBatchAsync(destinationRequest, cancellationToken);
+        RequireRunnable(job.RunId);
+        await _endpointClient.DeliverCopyBatchAsync(job.JobFolder, sourceRequest, destinationRequest, cancellationToken);
 
         EndpointExecutionStatusSnapshot? sourceStatus;
         var sourceObservedActions = new HashSet<string>(StringComparer.Ordinal);
@@ -198,7 +210,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 sourceResultEmittedActions,
                 status,
                 cancellationToken),
-            cancellationToken);
+            cancellationToken, job.RunId);
 
         if (sourceStatus?.Items is not null)
         {
@@ -240,7 +252,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 destinationResultEmittedActions,
                 status,
                 cancellationToken),
-            cancellationToken);
+            cancellationToken, job.RunId);
 
         if (destinationStatus is null)
             throw new EndpointWorkStillRunningException(
@@ -734,15 +746,18 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
     private async Task<EndpointExecutionStatusSnapshot?> AwaitTerminalStatusAsync(
         EndpointOperationId operationId,
         Func<EndpointExecutionStatusSnapshot, Task>? observeProgressAsync,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? runId = null)
     {
-        var deadline = _clock.UtcNow + _options.PerActionTimeout;
+        var started = TimeProvider.System.GetTimestamp();
         var lastObservedBytes = 0L;
         string? lastObservedItemSignature = null;
         string? lastObservedActionId = null;
-        while (_clock.UtcNow < deadline)
+        while (TimeProvider.System.GetElapsedTime(started) < _options.PerActionTimeout)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (runId is not null)
+                RequireRunnable(runId);
             var status = await _endpointClient.GetExecutionStatusAsync(operationId, cancellationToken);
             if (status is not null && EndpointExecutionStatusRules.IsTerminal(status.Status))
             {
@@ -770,6 +785,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 }
             }
 
+            if (runId is not null && _options.DeferBatchObservation)
+                break;
             await Task.Delay(_options.PollInterval, cancellationToken);
         }
 

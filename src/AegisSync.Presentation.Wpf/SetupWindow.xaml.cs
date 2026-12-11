@@ -56,14 +56,15 @@ public partial class SetupWindow : Window
 
         await vm.RefreshClearAllPreviewAsync();
         SynchronizeSelectedPreviewEntries();
-        if (vm.ErrorMessage is not null)
+        var revision = vm.ClearPreviewRevision;
+        if (vm.ErrorMessage is not null || revision is null)
             return;
 
         var itemCount = vm.ClearAllPreviewEntryCount;
         var itemText = itemCount == 1 ? "1 listed file/folder" : $"{itemCount:N0} listed files/folders";
         var confirmed = MessageBox.Show(
             this,
-            $"Clear all AegisSync setup data and remove {itemText}?\n\nReview the list in this window before confirming. This does not delete your source or destination folders.",
+            $"Clear all AegisSync setup data and remove {itemText}?\n\nReview the list in this window. A listed folder includes its previewed contents.",
             "Clear setup",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
@@ -72,7 +73,7 @@ public partial class SetupWindow : Window
         if (confirmed != MessageBoxResult.Yes)
             return;
 
-        await vm.ClearAllAsync();
+        await vm.ClearConfirmedAsync(Array.Empty<string>(), revision);
     }
 
     private async void ClearSelected_Click(object sender, RoutedEventArgs e)
@@ -94,7 +95,8 @@ public partial class SetupWindow : Window
 
         await vm.RefreshSelectedClearPreviewAsync(targetKinds);
         SynchronizeSelectedPreviewEntries();
-        if (vm.ErrorMessage is not null)
+        var revision = vm.ClearPreviewRevision;
+        if (vm.ErrorMessage is not null || revision is null)
             return;
 
         var itemCount = vm.ClearAllPreviewEntryCount;
@@ -102,7 +104,7 @@ public partial class SetupWindow : Window
         var areaText = string.Join(", ", vm.ClearAllPreviewTargets.Select(t => t.Name));
         var confirmed = MessageBox.Show(
             this,
-            $"Clear selected setup areas ({areaText}) and remove {itemText}?\n\nReview the list in this window before confirming. This does not delete your source or destination folders.",
+            $"Clear selected setup areas ({areaText}) and remove {itemText}?\n\nReview the list in this window. A listed folder includes its previewed contents.",
             "Clear setup",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
@@ -111,6 +113,6 @@ public partial class SetupWindow : Window
         if (confirmed != MessageBoxResult.Yes)
             return;
 
-        await vm.ClearSelectedAsync(targetKinds);
+        await vm.ClearConfirmedAsync(targetKinds, revision);
     }
 }

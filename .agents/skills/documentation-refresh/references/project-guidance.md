@@ -8,7 +8,7 @@ If the repository is not AegisSync, ignore this file and use the generic documen
 
 ## Authoritative Documents
 
-AegisSync uses `docs/` as the baseline source of truth. `.ai/` provides agent-oriented context, standards, skills, handoff notes, and implementation plans.
+AegisSync uses `docs/` as the baseline source of truth. `.agents/` provides agent-oriented context, standards, handoff notes, and implementation plans. Repository skills and their references are under `.agents/skills/`.
 
 For documentation refresh work, consider:
 
@@ -21,13 +21,13 @@ For documentation refresh work, consider:
 - `docs/AegisSync-SystemArchitecture.md`
 - `docs/AegisSync-CliReference.md` for CLI-visible behavior
 - `docs/AegisSync-NumberedRules-Index.md`, `docs/AegisSync-BusinessRules.md`, `docs/AegisSync-SafetyRequirements.md`, `docs/AegisSync-QualityRequirements.md`, and `docs/AegisSync-UIBehaviour.md` for rule-bearing changes
-- `.ai/context/architecture.md`, `.ai/context/decisions.md`, `.ai/context/progress.md`, and `.ai/context/HANDOFF.md` when present
-- `.ai/standards/*` when standards routing or rule text is affected
+- `.agents/context/architecture.md`, `.agents/context/decisions.md`, `.agents/context/progress.md`, and `.agents/context/HANDOFF.md` when present
+- `.agents/standards/*` when standards routing or rule text is affected
 
 ## AegisSync-Specific Consistency Checks
 
 Pay special attention to documentation that describes endpoint allowlists, restricted-path policy, trusted-orchestrator signing, endpoint authorization, source proof, staged-payload verification, failed payloads, failed submissions, suspicious-batch guards, retry/resume/recovery, Review plan state, progress display, and checksum behavior.
 
-When retained Review-plan state or progress semantics change, keep `docs/AegisSync-UIBehaviour.md` and `.ai/standards/ui-mechanics.md` aligned.
+When retained Review-plan state or progress semantics change, keep `docs/AegisSync-UIBehaviour.md` and `.agents/standards/ui-mechanics.md` aligned.
 
-When implementation plans are completed, superseded, or moved, check `.ai/implementation-plans/active/`, `completed/`, and `superseded/` directly before describing plan state.
+When implementation plans are completed, superseded, or moved, check `.agents/implementation-plans/active/`, `completed/`, and `superseded/` directly before describing plan state.

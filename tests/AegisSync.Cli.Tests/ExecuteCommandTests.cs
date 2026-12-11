@@ -107,7 +107,8 @@ public sealed class ExecuteCommandTests
                 Console.SetOut(originalOut);
             }
 
-            var jobFolder = Assert.Single(Directory.EnumerateDirectories(jobsRoot));
+            var jobFolder = Assert.Single(Directory.EnumerateDirectories(jobsRoot),
+                path => File.Exists(Path.Combine(path, "job.json")));
             using var jobJson = System.Text.Json.JsonDocument.Parse(
                 await File.ReadAllTextAsync(Path.Combine(jobFolder, "job.json")));
 
@@ -173,7 +174,10 @@ public sealed class ExecuteCommandTests
                 RelativePath = RelativeFilePath.Parse($"file-{i}.txt"),
                 Type = SyncActionType.CopyOverwrite,
                 Reason = ActionReason.NewerLeft,
-                ExpectedSizeBytes = 100
+                ExpectedSizeBytes = 100,
+                ExpectedLastModifiedUtc = DateTimeOffset.UtcNow,
+                ExpectedDestinationSizeBytes = 90,
+                ExpectedDestinationLastModifiedUtc = DateTimeOffset.UtcNow
             })
             .ToArray()
     };
@@ -198,7 +202,8 @@ public sealed class ExecuteCommandTests
                 RelativePath = RelativeFilePath.Parse("file.txt"),
                 Type = SyncActionType.CopyNew,
                 Reason = ActionReason.MissingRight,
-                ExpectedSizeBytes = 100
+                ExpectedSizeBytes = 100,
+                ExpectedLastModifiedUtc = DateTimeOffset.UtcNow
             }
         ]
     };
@@ -221,7 +226,8 @@ public sealed class ExecuteCommandTests
             string? profileId = null,
             string? displayName = null,
             CancellationToken cancellationToken = default,
-            string? folderPairId = null)
+            string? folderPairId = null,
+            JobExecutionDispatchProof? dispatchProof = null)
         {
             CreatedJobs++;
             throw new InvalidOperationException("The suspicious plan should be blocked before job creation.");
@@ -272,7 +278,8 @@ public sealed class ExecuteCommandTests
             string? profileId = null,
             string? displayName = null,
             CancellationToken cancellationToken = default,
-            string? folderPairId = null)
+            string? folderPairId = null,
+            JobExecutionDispatchProof? dispatchProof = null)
         {
             CreatedPlan = plan;
             CreatedRunId = plan.RunIdCandidate;

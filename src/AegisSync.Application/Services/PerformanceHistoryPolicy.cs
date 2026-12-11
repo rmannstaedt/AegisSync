@@ -2,12 +2,13 @@ namespace AegisSync.Application;
 
 public static class PerformanceHistoryPolicy
 {
-    public const int SchemaVersion = 1;
+    public const int SchemaVersion = 2;
     public const int MinimumCompletedFileActions = 5;
     public const long MinimumCopiedOrVerifiedBytes = 1024L * 1024L * 1024L;
     private const double EmaAlpha = 0.25d;
     private const double MinimumNonAnomalousRatio = 0.25d;
     private const double MaximumNonAnomalousRatio = 4.0d;
+    private const int ContributionWindow = 64;
 
     public static bool IsEligible(PerformanceObservation observation)
     {
@@ -22,8 +23,16 @@ public static class PerformanceHistoryPolicy
         PerformanceObservation observation,
         DateTimeOffset updatedAtUtc)
     {
-        if (!IsEligible(observation))
+        var recent = existing?.RecentContributions ?? [];
+        if (!IsEligible(observation) || existing?.LastRunId == observation.RunId ||
+            recent.Any(contribution => contribution.RunId == observation.RunId) ||
+            observation.CompletedAtUtc <= existing?.RetiredThrough)
             return null;
+
+        var contribution = new PerformanceContribution(observation.RunId, observation.CompletedAtUtc);
+        var ordered = recent.Append(contribution).OrderByDescending(entry => entry.CompletedAt)
+            .ThenByDescending(entry => entry.RunId, StringComparer.Ordinal).ToArray();
+        var retired = ordered.Length > ContributionWindow ? ordered[^1].CompletedAt : existing?.RetiredThrough;
 
         var copyRate = RateBytesPerSecond(observation.CopyBytes, observation.CopySeconds);
         var verifyRate = RateBytesPerSecond(observation.VerifyBytes, observation.VerifySeconds);
@@ -46,7 +55,33 @@ public static class PerformanceHistoryPolicy
             UpdateMetric(existing?.ActionOverheadSecondsEma, actionOverhead),
             UpdateMetric(existing?.FinalizationOverheadSecondsEma, finalizationOverhead),
             anomalous,
-            observation.Description ?? existing?.Description);
+            observation.Description ?? existing?.Description,
+            MergeTiming(existing?.AdaptiveTiming, observation.AdaptiveTiming),
+            ordered.Take(ContributionWindow).ToArray(),
+            retired);
+    }
+
+    private static AdaptiveRunTiming? MergeTiming(AdaptiveRunTiming? previous, AdaptiveRunTiming? sample) =>
+        sample is null ? previous : new(MergeBuckets(previous?.Copy, sample.Copy), MergeBuckets(previous?.Verify, sample.Verify));
+
+    private static EndpointTimingBuckets? MergeBuckets(EndpointTimingBuckets? previous, EndpointTimingBuckets? sample) =>
+        sample is null ? previous : previous is null ? sample : new(
+            BlendBucket(previous.Tiny, sample.Tiny),
+            BlendBucket(previous.Small, sample.Small),
+            BlendBucket(previous.Large, sample.Large));
+
+    private static EndpointTimingBucket BlendBucket(EndpointTimingBucket previous, EndpointTimingBucket sample)
+    {
+        if (sample.Files == 0)
+            return previous;
+        if (previous.Files == 0)
+            return sample;
+
+        var handling = UpdateMetric(previous.HandlingSeconds / previous.Files, sample.HandlingSeconds / sample.Files);
+        var streaming = UpdateMetric(RateBytesPerSecond(previous.Bytes, previous.StreamingSeconds),
+            RateBytesPerSecond(sample.Bytes, sample.StreamingSeconds));
+        return new(sample.Files, sample.Bytes, (handling ?? 0) * sample.Files,
+            streaming is > 0 ? sample.Bytes / streaming.Value : 0);
     }
 
     private static bool HasMinimumWork(PerformanceObservation observation) =>

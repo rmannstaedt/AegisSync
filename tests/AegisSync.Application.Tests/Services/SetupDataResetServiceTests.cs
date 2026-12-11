@@ -11,7 +11,7 @@ public sealed class SetupDataResetServiceTests
         ]);
         var tasks = new InMemoryWizardTaskStore();
         var cleaner = new RecordingCleaner();
-        var service = new SetupDataResetService(jobs, tasks, cleaner);
+        var service = CreateService(jobs, tasks, cleaner);
 
         var result = await service.ResetAsync(Request(Target("Jobs", "jobs", SetupDataResetTargetKind.JobsRoot)));
 
@@ -27,7 +27,7 @@ public sealed class SetupDataResetServiceTests
         var tasks = new InMemoryWizardTaskStore();
         tasks.Save(WizardTask("wiz-running", "Running"));
         var cleaner = new RecordingCleaner();
-        var service = new SetupDataResetService(new FakeJobStore(), tasks, cleaner);
+        var service = CreateService(new FakeJobStore(), tasks, cleaner);
 
         var result = await service.ResetAsync(Request(Target("Scratch", "scratch", SetupDataResetTargetKind.WizardScratch)));
 
@@ -38,28 +38,75 @@ public sealed class SetupDataResetServiceTests
     }
 
     [Fact]
-    public async Task ResetAsync_UsesOwnedRootModeForKnownOperationalDefaults()
+    public async Task PreviewAndReset_RejectAcceptedRunsBeforeAJobIsMaterialized()
     {
         var cleaner = new RecordingCleaner();
-        var service = new SetupDataResetService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
+        var service = CreateService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner, ["queued-run"]);
+        var request = Request(Target("Jobs", "jobs", SetupDataResetTargetKind.JobsRoot));
 
-        var result = await service.ResetAsync(Request(
-            Target("Jobs", "jobs", SetupDataResetTargetKind.JobsRoot, isKnownOwnedRoot: true)));
+        var preview = await service.PreviewAsync(request);
+        var result = await service.ResetAsync(request with { PreviewRevision = "prior-preview" });
 
-        Assert.True(result.Succeeded);
-        var call = Assert.Single(cleaner.Calls);
-        Assert.Equal(SetupDataResetCleanupMode.OwnedRootContents, call.Mode);
-        var path = Assert.Single(result.Paths);
-        Assert.Equal(SetupDataResetCleanupMode.OwnedRootContents, path.Mode);
+        Assert.Equal("accepted-work-present", preview.ErrorCode);
+        Assert.Equal("accepted-work-present", result.ErrorCode);
+        Assert.Equal(["queued-run"], result.ActiveRunIds);
+        Assert.Empty(cleaner.PreviewCalls);
+        Assert.Empty(cleaner.Calls);
+    }
+
+    [Fact]
+    public async Task ResetAsync_RecordsAnInterruptedTargetAndStopsBeforeTheNextOne()
+    {
+        var journal = new RecordingJournal();
+        var cleaner = new RecordingCleaner(new SetupDataResetCleanupResult(
+            true, 1, SetupDataResetPathStatus.Rejected, "An approved directory gained an entry."));
+        var service = CreateService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner, journal: journal);
+        var request = Request(
+            Target("Jobs", "jobs", SetupDataResetTargetKind.JobsRoot),
+            Target("Profiles", "profiles", SetupDataResetTargetKind.Profiles));
+
+        var result = await ResetConfirmedAsync(service, request);
+
+        Assert.Equal("clear-interrupted", result.ErrorCode);
+        Assert.Single(cleaner.Calls);
+        Assert.Collection(journal.Entries,
+            started =>
+            {
+                Assert.Equal(SetupDataCleanupState.InProgress, started.State);
+                Assert.Equal(2, started.Scope.Count);
+                Assert.Empty(started.Results);
+            },
+            interrupted =>
+            {
+                Assert.Equal(result.OperationId, interrupted.OperationId);
+                Assert.Equal(SetupDataCleanupState.Interrupted, interrupted.State);
+                Assert.Equal("Jobs", Assert.Single(interrupted.Results).Name);
+                Assert.Equal(1, Assert.Single(interrupted.Results).DeletedEntries);
+            });
+    }
+
+    [Fact]
+    public async Task ResetAsync_RequiresCurrentPreviewBeforeCleaning()
+    {
+        var cleaner = new RecordingCleaner();
+        var service = CreateService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
+        var request = Request(Target("Jobs", "jobs", SetupDataResetTargetKind.JobsRoot));
+
+        var missing = await service.ResetAsync(request);
+        var stale = await service.ResetAsync(request with { PreviewRevision = "old" });
+
+        Assert.Equal("clear-preview-required", missing.ErrorCode);
+        Assert.Equal("stale-clear-preview", stale.ErrorCode);
+        Assert.Empty(cleaner.Calls);
     }
 
     [Fact]
     public async Task ResetAsync_UsesArtifactOnlyModeForConfiguredContainers()
     {
         var cleaner = new RecordingCleaner();
-        var service = new SetupDataResetService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
+        var service = CreateService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
 
-        var result = await service.ResetAsync(Request(Target("Profiles", "profiles", SetupDataResetTargetKind.Profiles)));
+        var result = await ResetConfirmedAsync(service, Request(Target("Profiles", "profiles", SetupDataResetTargetKind.Profiles)));
 
         Assert.True(result.Succeeded);
         var call = Assert.Single(cleaner.Calls);
@@ -72,9 +119,9 @@ public sealed class SetupDataResetServiceTests
     public async Task ResetAsync_UsesOwnedRootModeForValidOwnershipMarker()
     {
         var cleaner = new RecordingCleaner(hasValidOwnershipMarker: true);
-        var service = new SetupDataResetService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
+        var service = CreateService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
 
-        var result = await service.ResetAsync(Request(Target("Scratch", "scratch", SetupDataResetTargetKind.WizardScratch)));
+        var result = await ResetConfirmedAsync(service, Request(Target("Scratch", "scratch", SetupDataResetTargetKind.WizardScratch)));
 
         Assert.True(result.Succeeded);
         var call = Assert.Single(cleaner.Calls);
@@ -87,7 +134,7 @@ public sealed class SetupDataResetServiceTests
     public async Task ResetAsync_RejectsFilesystemRootWithoutCleaning()
     {
         var cleaner = new RecordingCleaner();
-        var service = new SetupDataResetService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
+        var service = CreateService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
         var root = Path.GetPathRoot(Path.GetFullPath(TestPath("jobs")))!;
 
         var result = await service.ResetAsync(new SetupDataResetRequest(
@@ -110,9 +157,9 @@ public sealed class SetupDataResetServiceTests
                 WasPresent: true,
                 DeletedEntries: 2,
                 SetupDataResetPathStatus.Cleared));
-        var service = new SetupDataResetService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
+        var service = CreateService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
 
-        var result = await service.ResetAsync(Request(Target("Submit queue", "submit", SetupDataResetTargetKind.SubmitQueue)));
+        var result = await ResetConfirmedAsync(service, Request(Target("Submit queue", "submit", SetupDataResetTargetKind.SubmitQueue)));
 
         Assert.True(result.Succeeded);
         var path = Assert.Single(result.Paths);
@@ -130,7 +177,7 @@ public sealed class SetupDataResetServiceTests
                 WasPresent: true,
                 Entries: [new SetupDataResetPreviewItem(TestPath("jobs", "run-1"), SetupDataResetPreviewItemKind.Directory)],
                 SetupDataResetPreviewPathStatus.WouldDelete));
-        var service = new SetupDataResetService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
+        var service = CreateService(new FakeJobStore(), new InMemoryWizardTaskStore(), cleaner);
 
         var result = await service.PreviewAsync(Request(Target("Jobs", "jobs", SetupDataResetTargetKind.JobsRoot)));
 
@@ -143,14 +190,63 @@ public sealed class SetupDataResetServiceTests
         Assert.Single(cleaner.PreviewCalls);
     }
 
+    private static SetupDataResetService CreateService(
+        IJobStore jobs,
+        IWizardTaskActivity wizardActivity,
+        ISetupDataCleaner cleaner,
+        IReadOnlyList<string>? acceptedRuns = null,
+        RecordingJournal? journal = null) =>
+        new(jobs, wizardActivity, cleaner, new SetupGate(), new AdmissionQueue(acceptedRuns ?? []),
+            journal ?? new RecordingJournal());
+
+    private static async Task<SetupDataResetResult> ResetConfirmedAsync(
+        SetupDataResetService service, SetupDataResetRequest request)
+    {
+        var preview = await service.PreviewAsync(request);
+        Assert.True(preview.Succeeded);
+        return await service.ResetAsync(request with { PreviewRevision = preview.Revision });
+    }
+
+    private sealed class SetupGate : ISetupWorkGate, IAsyncDisposable
+    {
+        public Task<IAsyncDisposable> EnterAsync(CancellationToken cancellationToken) =>
+            Task.FromResult<IAsyncDisposable>(this);
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    }
+
+    private sealed class RecordingJournal : ISetupDataCleanupJournal
+    {
+        public List<SetupDataCleanupAttempt> Entries { get; } = [];
+
+        public Task SaveAsync(SetupDataCleanupAttempt attempt, CancellationToken cancellationToken = default)
+        {
+            Entries.Add(attempt);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class AdmissionQueue(IReadOnlyList<string> accepted) : IJobAdmissionQueue
+    {
+        public string ApprovedPlanPath(string runId) => throw new NotSupportedException();
+
+        public string SubmitPath(string runId, bool groupChild) => throw new NotSupportedException();
+
+        public Task StageAsync(
+            SyncPlan plan, OrchestratorPlanSubmissionRequest request, CancellationToken cancellationToken = default) =>
+            throw new NotSupportedException();
+
+        public Task<IReadOnlyList<string>> ListAcceptedRunIdsAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(accepted);
+    }
+
     private static SetupDataResetRequest Request(params SetupDataResetTarget[] targets) => new(targets);
 
     private static SetupDataResetTarget Target(
         string name,
         string folderName,
-        SetupDataResetTargetKind kind,
-        bool isKnownOwnedRoot = false) =>
-        new(name, TestPath(folderName), kind, isKnownOwnedRoot);
+        SetupDataResetTargetKind kind) =>
+        new(name, TestPath(folderName), kind);
 
     private static string TestPath(params string[] parts) =>
         Path.Combine([Path.GetTempPath(), "AegisSyncResetTests", .. parts]);
@@ -216,6 +312,7 @@ public sealed class SetupDataResetServiceTests
 
         public Task<SetupDataResetCleanupResult> CleanAsync(
             SetupDataResetCleanupTarget target,
+            SetupDataResetCleanupPreview approved,
             CancellationToken cancellationToken = default)
         {
             Calls.Add(target);
@@ -223,25 +320,15 @@ public sealed class SetupDataResetServiceTests
         }
     }
 
-    private sealed class InMemoryWizardTaskStore : IWizardTaskStore
+    private sealed class InMemoryWizardTaskStore : IWizardTaskActivity
     {
         private readonly List<WizardTaskDto> _tasks = [];
 
-        public WizardTaskDto? Read(string taskId) =>
-            _tasks.FirstOrDefault(t => string.Equals(t.TaskId, taskId, StringComparison.OrdinalIgnoreCase));
-
-        public IReadOnlyList<WizardTaskDto> List() => _tasks.ToArray();
+        public IReadOnlyList<string> ListActiveTaskIds() =>
+            _tasks.Select(t => t.TaskId).ToArray();
 
         public void Save(WizardTaskDto task) => _tasks.Add(task);
 
-        public bool Delete(string taskId) => _tasks.RemoveAll(t => t.TaskId == taskId) > 0;
-
-        public int DeleteAll()
-        {
-            var count = _tasks.Count;
-            _tasks.Clear();
-            return count;
-        }
     }
 
     private sealed class FakeJobStore(IReadOnlyList<JobSummary>? nonTerminalJobs = null) : IJobStore
@@ -254,7 +341,8 @@ public sealed class SetupDataResetServiceTests
             string? profileId = null,
             string? displayName = null,
             CancellationToken cancellationToken = default,
-            string? folderPairId = null) =>
+            string? folderPairId = null,
+            JobExecutionDispatchProof? dispatchProof = null) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>

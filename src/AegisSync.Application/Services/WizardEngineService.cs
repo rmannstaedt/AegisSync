@@ -77,13 +77,22 @@ public sealed class WizardEngineService
 
     public async Task<PlanResultDto> SavePlanApprovalsAsync(
         PlanApprovalRequestDto request,
+        WizardWorkspaceOptions workspace,
         CancellationToken cancellationToken = default)
     {
         var plan = await _planReader.ReadAsync(request.PlanPath, cancellationToken);
-        var updated = ApplyApprovals(plan, request);
+        if (PlanExecutionAdmission.CheckRevision(plan, request.PlanRevision) is { } rejection)
+            throw new WizardEngineValidationException(rejection.Code, rejection.Message);
 
-        await _planWriter.WriteAsync(updated, request.PlanPath, cancellationToken);
-        return SyncPlanDtoMapper.ToDto(updated, request.PlanPath);
+        var updated = ApplyApprovals(plan, request);
+        if (updated.Actions.SequenceEqual(plan.Actions))
+            return SyncPlanDtoMapper.ToDto(plan, request.PlanPath);
+
+        var scratch = workspace.ResolveScratchFolder();
+        _fileSystem.EnsureDirectory(scratch);
+        var revisionPath = Path.Combine(scratch, $"{Guid.NewGuid():N}.plan.json");
+        await _planWriter.WriteAsync(updated, revisionPath, cancellationToken);
+        return SyncPlanDtoMapper.ToDto(updated, revisionPath);
     }
 
     public async Task<PreflightResultDto> CheckDestinationSpaceAsync(
@@ -185,15 +194,19 @@ public sealed class WizardEngineService
                     "unknown-approval",
                     $"Unknown approval '{item.Approval}' for action '{item.ActionId}'.",
                     item.Approval);
-            approvals[item.ActionId] = approval;
+            if (!approvals.TryAdd(item.ActionId, approval))
+                throw new WizardEngineValidationException(
+                    "duplicate-action-approval", $"Action '{item.ActionId}' has more than one approval.");
         }
 
-        return plan with
-        {
-            Actions = plan.Actions.Select(a => approvals.TryGetValue(a.ActionId, out var approval)
-                ? a with { Approval = approval }
-                : a).ToArray()
-        };
+        var actions = plan.Actions.Select(action => approvals.Remove(action.ActionId, out var approval)
+            ? action with { Approval = approval }
+            : action).ToArray();
+        if (approvals.Count > 0)
+            throw new WizardEngineValidationException(
+                "unknown-action", $"Action '{approvals.Keys.First()}' is not in the reviewed plan.");
+
+        return plan with { Actions = actions };
     }
 
 }

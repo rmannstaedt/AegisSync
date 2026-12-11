@@ -10,6 +10,10 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine();
         sb.AppendLine($"- **Run id**: `{report.RunId}`");
         sb.AppendLine($"- **Generated**: {report.GeneratedAt:O}");
+        if (report.CompletionRevision is { } revision)
+            sb.AppendLine($"- **Completion revision** `{revision}`");
+        if (report.TerminalStatus is { } status)
+            sb.AppendLine($"- **Run status** {status}");
         sb.AppendLine($"- **Sync mode**: {report.SyncMode}");
         sb.AppendLine($"- **Compare mode**: {report.CompareMode}");
         sb.AppendLine($"- **Left root**: `{report.LeftRoot}`");

@@ -1,0 +1,15 @@
+namespace AegisSync.Application;
+
+public interface IJobAdmissionQueue
+{
+    string ApprovedPlanPath(string runId);
+    string SubmitPath(string runId, bool groupChild);
+    bool HasFailedSubmission(string runId) => false;
+
+    Task StageAsync(
+        SyncPlan plan,
+        OrchestratorPlanSubmissionRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<string>> ListAcceptedRunIdsAsync(CancellationToken cancellationToken = default);
+}

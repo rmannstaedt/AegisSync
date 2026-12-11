@@ -10,6 +10,12 @@ public static class EndpointJobLayout
 
     public static string Incoming(string jobsRoot) => Path.Combine(jobsRoot, IncomingDir);
     public static string Working(string jobsRoot) => Path.Combine(jobsRoot, WorkingDir);
+    public static string ControlRequestPath(string jobsRoot, string operationId) =>
+        Path.Combine(jobsRoot, "control", EndpointWorkRequestFileName(operationId));
+
+    public static EndpointOperationId ControlTicket(EndpointOperationId operationId, long revision) =>
+        EndpointOperationId.Parse(operationId.Value + "-control-" +
+            revision.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
     public static string EndpointWorkRequestFileName(string operationId) =>
         $"{EnsureSafeSegment(operationId)}.endpoint-work.json";

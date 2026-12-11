@@ -23,12 +23,12 @@ For broad architecture work, consider:
 - `docs/AegisSync-QualityRequirements.md`
 - `docs/AegisSync-UIBehaviour.md`
 - `docs/AegisSync-CliReference.md` when CLI behavior is involved
-- `.ai/context/architecture.md`, `.ai/context/decisions.md`, `.ai/context/progress.md`, and `.ai/context/HANDOFF.md` when present
-- `.ai/standards/architecture-principles.md`
-- `.ai/standards/coding-standards.md`
-- `.ai/standards/persistence-and-artifacts.md`
-- `.ai/standards/service-and-job-design.md`
-- `.ai/standards/ui-design-standards.md` and `.ai/standards/ui-mechanics.md` when UI is involved
+- `.agents/context/architecture.md`, `.agents/context/decisions.md`, `.agents/context/progress.md`, and `.agents/context/HANDOFF.md` when present
+- `.agents/standards/architecture-principles.md`
+- `.agents/standards/coding-standards.md`
+- `.agents/standards/persistence-and-artifacts.md`
+- `.agents/standards/service-and-job-design.md`
+- `.agents/standards/ui-design-standards.md` and `.agents/standards/ui-mechanics.md` when UI is involved
 
 ## AegisSync Architecture Lens
 

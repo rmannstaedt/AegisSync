@@ -9,7 +9,6 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     public Dictionary<string, EndpointWorkItemState> ItemStates { get; } = new(StringComparer.OrdinalIgnoreCase);
     public Dictionary<string, EndpointSourceProof> SourceProofs { get; } = new(StringComparer.OrdinalIgnoreCase);
     public List<string> ResultReadPaths { get; } = [];
-
     public Task WriteRequestAsync(
         EndpointWorkRequest request,
         string path,
@@ -36,7 +35,9 @@ public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     public Task<EndpointWorkProgress> ReadProgressAsync(
         string path,
         CancellationToken cancellationToken = default) =>
-        Task.FromResult(Progress[path]);
+        Progress.TryGetValue(path, out var progress)
+            ? Task.FromResult(progress)
+            : Task.FromException<EndpointWorkProgress>(new FileNotFoundException("Progress has not been published.", path));
 
     public Task AppendActivityAsync(
         EndpointWorkActivity activity,

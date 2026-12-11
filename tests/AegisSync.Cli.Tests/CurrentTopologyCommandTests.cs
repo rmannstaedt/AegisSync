@@ -71,7 +71,8 @@ public sealed class CurrentTopologyCommandTests
             string? profileId = null,
             string? displayName = null,
             CancellationToken cancellationToken = default,
-            string? folderPairId = null) =>
+            string? folderPairId = null,
+            JobExecutionDispatchProof? dispatchProof = null) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(string runId, CancellationToken cancellationToken = default) =>

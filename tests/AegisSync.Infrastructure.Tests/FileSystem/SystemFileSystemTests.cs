@@ -63,6 +63,98 @@ public sealed class SystemFileSystemTests : IDisposable
     }
 
     [Fact]
+    public void VerifiedRename_UsesTheSameFileIdentityAndProtectsReplacementTimestamp()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var src = _dir.CreateFile("staged.txt", "a");
+        var dest = _dir.CreateFile("destination.txt", "b");
+        var identity = Assert.IsType<FileObjectIdentity>(_fs.TryGetFileIdentity(src));
+        _fs.MoveOnSameVolume(src, dest, overwrite: true, expectedIdentity: identity);
+        Assert.Equal(identity, _fs.TryGetFileIdentity(dest));
+        Assert.False(File.Exists(src));
+        var time = DateTimeOffset.UtcNow.AddDays(-1);
+        Assert.True(_fs.TrySetLastModifiedUtc(dest, identity, time));
+        Assert.Equal(time, _fs.TryGetMetadata(dest)!.LastModifiedUtc);
+
+        var replacement = _dir.CreateFile("replacement.txt", "c");
+        _fs.MoveOnSameVolume(replacement, dest, overwrite: true);
+        Assert.False(_fs.TrySetLastModifiedUtc(dest, identity, time));
+        Assert.Equal("c", File.ReadAllText(dest));
+    }
+
+    [Fact]
+    public async Task RestrictedPayloadChecksAllowedPathsAndPreservesAnOutOfRootHardLink()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var allowed = Path.Combine(_dir.Root, "allowed");
+        Directory.CreateDirectory(allowed);
+        var protectedFile = _dir.CreateFile("original.txt", "keep");
+        var claimedStaging = Path.Combine(allowed, "staging", "file.txt");
+        var source = Path.Combine(allowed, "source.txt");
+        await File.WriteAllTextAsync(source, "payload");
+        var policy = new WindowsEndpointPathPolicy([allowed]);
+        var filesystem = new SystemFileSystem(policy);
+        Assert.False(policy.IsAllowed(protectedFile));
+        Assert.True(policy.IsAllowed(source));
+        filesystem.EnsureEndpointPayloadDirectory(claimedStaging);
+        await filesystem.CopyAsync(source, claimedStaging);
+        Assert.Equal("payload", await File.ReadAllTextAsync(claimedStaging));
+
+        File.Delete(claimedStaging);
+        Assert.True(CreateHardLink(claimedStaging, protectedFile, IntPtr.Zero));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => filesystem.CopyAsync(source, claimedStaging));
+        Assert.Equal("keep", await File.ReadAllTextAsync(protectedFile));
+    }
+
+    [Fact]
+    public async Task RestrictedPathRejectsAnExistingJunctionBeforeCreatingChildren()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var allowed = Path.Combine(_dir.Root, "allowed");
+        var outside = Path.Combine(_dir.Root, "outside");
+        Directory.CreateDirectory(allowed);
+        Directory.CreateDirectory(outside);
+        var alias = Path.Combine(allowed, "alias");
+        var launch = new System.Diagnostics.ProcessStartInfo("powershell.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true
+        };
+        launch.ArgumentList.Add("-NoProfile");
+        launch.ArgumentList.Add("-Command");
+        launch.ArgumentList.Add("New-Item -ItemType Junction -Path $env:AEGISSYNC_TEST_JUNCTION -Target $env:AEGISSYNC_TEST_TARGET -ErrorAction Stop | Out-Null");
+        launch.Environment["AEGISSYNC_TEST_JUNCTION"] = alias;
+        launch.Environment["AEGISSYNC_TEST_TARGET"] = outside;
+        using var process = System.Diagnostics.Process.Start(launch)!;
+        await process.WaitForExitAsync();
+        Assert.True(process.ExitCode == 0, await process.StandardError.ReadToEndAsync());
+        try
+        {
+            var policy = new WindowsEndpointPathPolicy([allowed]);
+            var target = Path.Combine(alias, "new", "file.txt");
+            Assert.False(policy.IsAllowed(target));
+            Assert.Throws<UnauthorizedAccessException>(() => new SystemFileSystem(policy).EnsureEndpointPayloadDirectory(target));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
+        }
+        finally
+        {
+            Directory.Delete(alias);
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW",
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool CreateHardLink(string link, string target, IntPtr security);
+
+    [Fact]
     public void Move_RenamesAtomicallyAndOverwriteFlagControlsConflict()
     {
         var src = _dir.CreateFile("src.txt", "a");

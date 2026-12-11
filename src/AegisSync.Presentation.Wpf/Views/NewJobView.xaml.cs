@@ -1,4 +1,5 @@
 using System.Media;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -12,31 +13,39 @@ namespace AegisSync.Presentation.Wpf.Views;
 public partial class NewJobView : UserControl
 {
     private readonly DispatcherTimer _runProgressTimer;
+    private readonly ProgressPollCadence _progressCadence = new();
     private JobDetailsViewModel? _subscribedRunDetails;
     private NewJobWizardViewModel? _subscribedWizard;
-    private bool _isRefreshingRunProgress;
+    private CancellationTokenSource? _activePoll;
 
     public NewJobView()
     {
         InitializeComponent();
-        _runProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        _runProgressTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _runProgressTimer.Tick += OnRunProgressTimerTick;
         AddHandler(
             Mouse.PreviewMouseDownEvent,
             new MouseButtonEventHandler(OnPlanReviewRootPreviewMouseDown),
             true);
 
-        DataContextChanged += (_, _) => SubscribeToWizard();
+        DataContextChanged += (_, _) =>
+        {
+            CancelPoll();
+            SubscribeToWizard();
+            UpdatePolling();
+        };
+        IsVisibleChanged += (_, _) => UpdatePolling();
         Loaded += async (_, _) =>
         {
             SubscribeToWizard();
-            _runProgressTimer.Start();
+            UpdatePolling();
             if (DataContext is NewJobWizardViewModel vm)
                 await vm.RefreshProfilesAsync();
         };
         Unloaded += (_, _) =>
         {
             _runProgressTimer.Stop();
+            CancelPoll();
             SubscribeToWizard(null);
             SubscribeToRunDetails(null);
         };
@@ -44,20 +53,24 @@ public partial class NewJobView : UserControl
 
     private async void OnRunProgressTimerTick(object? sender, EventArgs e)
     {
-        if (_isRefreshingRunProgress ||
+        if (!IsLoaded || !IsVisible || _activePoll is not null ||
             DataContext is not NewJobWizardViewModel vm ||
             (vm.CurrentStep != WizardStep.Submit && !vm.CanRefreshReviewedRunExecution))
         {
             return;
         }
 
-        _isRefreshingRunProgress = true;
+        using var request = new CancellationTokenSource();
+        _activePoll = request;
+        var oldReview = vm.PlanReviewStep.RunExecutionProgress;
+        var oldRows = vm.ReviewRowRevision;
+        var oldDetails = vm.RunDetails.Status;
         try
         {
             if (vm.CanRefreshReviewedRunExecution)
-                await vm.RefreshReviewedRunExecutionAsync();
-            else if (vm.RunDetails.HasRunId)
-                await vm.RunDetails.RefreshAsync();
+                await vm.RefreshReviewedRunExecutionAsync(request.Token);
+            else if (vm.RunDetails is { HasRunId: true, IsLoading: false })
+                await vm.RunDetails.RefreshAsync(request.Token);
         }
         catch
         {
@@ -65,8 +78,33 @@ public partial class NewJobView : UserControl
         }
         finally
         {
-            _isRefreshingRunProgress = false;
+            if (ReferenceEquals(_activePoll, request))
+            {
+                _activePoll = null;
+                _runProgressTimer.Interval = _progressCadence.Observe(
+                    oldReview != vm.PlanReviewStep.RunExecutionProgress || oldRows != vm.ReviewRowRevision ||
+                    oldDetails != vm.RunDetails.Status);
+            }
         }
+    }
+
+    private void UpdatePolling()
+    {
+        if (!IsLoaded || !IsVisible)
+        {
+            _runProgressTimer.Stop();
+            CancelPoll();
+            return;
+        }
+
+        _runProgressTimer.Interval = _progressCadence.Observe(changed: true);
+        _runProgressTimer.Start();
+    }
+
+    private void CancelPoll()
+    {
+        _activePoll?.Cancel();
+        _activePoll = null;
     }
 
     private void SubscribeToRunDetails()

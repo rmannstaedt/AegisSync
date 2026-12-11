@@ -207,6 +207,10 @@ The UI thread must remain responsive during scan, compare, copy, hash, verificat
 
 The UI shows whether pause, resume, cancel, and retry are available and what state the job is in.
 
+For the [accepted pause design](AegisSync-ResumeRecoveryDesign.md#operator-pause-and-resume),
+keep the pause request visible while delivery or acknowledgment is pending. Show `Paused` once
+the Orchestrator confirms that the affected workers have stopped.
+
 ### UI-EXEC-005 — Wizard task records are temporary
 
 Wizard preflight, scan, and plan tasks are preparation records, not durable job history. They should
@@ -276,8 +280,8 @@ Failures, mismatches, skipped actions, and unstable files should remain availabl
 
 ### UI-STATUS-006 — Live throughput and ETA are displayed, not owned
 
-When the orchestrator exposes live progress, the UI should display copy/verification bytes, current
-throughput, last-minute average throughput, and cautious ETA from the orchestrator/Application progress
+When the orchestrator exposes live progress, the UI should display copy and verification bytes,
+smoothed throughput, and cautious ETA from the orchestrator/Application progress
 snapshot. The UI must not parse event-log message text or inspect files to reconstruct transfer,
 verification, or ETA policy. Overall copy-plan progress should remain checksum-proof-oriented:
 copied bytes and verified bytes may both contribute, but copied bytes alone must not make the run
@@ -287,6 +291,14 @@ Historical performance may seed ETA text before a run has enough live evidence, 
 make that source clear and replace it with current/rolling live-rate wording as soon as the
 Application snapshot provides live rates. Historical estimates are diagnostic/estimation aids only;
 they must not affect approval, verification, or safety decisions.
+
+The [adaptive ETA design](AegisSync-Performance-Evaluation-Design.md#28-adaptive-eta-from-normal-runs)
+uses a whole-run snapshot and requests row details on demand. While waiting for enough live
+evidence, show `Estimating…` or label a provisional estimate based on matching history.
+Use the reported phase state when work is paused, waiting for an endpoint, or writing reports.
+Visible surfaces slow refreshes from 2 seconds to 5, 10, and 30 seconds when unchanged. Closing or
+hiding the surface cancels its pending poll. A retained run resumes observation with its own cursor
+when reopened. Its results cannot overwrite a draft or a different selection.
 
 ### UI-STATUS-007 — Reviewed plans show execution state
 
@@ -300,7 +312,7 @@ so the user can inspect which files and folders were selected, why, and what hap
 
 When Review plan is showing a submitted or retained run with live execution progress, it should
 show a compact overall progress strip near the filter controls. The strip should summarize whole-run
-progress, copy/verify byte totals, current and last-minute throughput when available, and cautious
+progress, copy and verification byte totals, smoothed rates when available, and cautious
 ETA from the orchestrator/Application snapshot. It should not replace the row state column; it gives
 the user one stable answer for overall job progress while the rows explain individual action state.
 
@@ -391,9 +403,9 @@ queue records, endpoint result artifacts, and deep-verification reports.
 
 ### UI-SETUP-004 — Cleanup is conservative
 
-The UI must not imply that source or destination folders will be removed. Active wizard tasks should
-block cleanup of affected setup data. After a successful clear, the preview should refresh
-automatically so the dialog does not show stale or blank state.
+The cleanup scope is AegisSync-owned setup data. Accepted queued jobs, active runs, and active wizard
+tasks block cleanup. A change to the selected scope or its entries requires a new preview and
+confirmation. After a successful clear, the preview refreshes automatically.
 
 When a marked owned root is listed, the preview should make the root folder deletion visible like
 any other folder entry. Invalid markers or unrecognized leftover files keep the root folder in

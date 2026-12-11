@@ -139,6 +139,11 @@ remaining live.
 ### FR-021 - Plan revalidation
 
 Execution shall revalidate safety-affecting plan state before mutating destinations.
+Approval applies to the exact reviewed plan revision and action choices. A suspicious-batch
+override applies to the findings reviewed for that revision. The Orchestrator shall dispatch
+from an approved snapshot and require a new review if the revision or overridden findings
+change. Every approved overwrite requires the plan-time destination size and timestamp,
+which execution must recheck before replacement.
 
 ### FR-022 - Safe copy
 
@@ -225,10 +230,18 @@ Repair planning is future work and shall be based on verified failure evidence.
 The orchestrator service shall own approved job execution and durable job state independently of the
 UI process.
 
+Grouped submissions shall be admitted atomically. Retrying the same request identity and reviewed
+content shall return the same accepted group. Each admitted child shall retain its own outcome.
+
 ### FR-041 - UI-to-service control
 
 The UI shall communicate with the orchestrator over the configured control surface and shall not
 perform backend execution directly.
+
+Every GUI operator admitted by the workstation's Windows control policy may submit, stop, clear,
+and edit jobs, including jobs created by another operator. Plan approval, endpoint trust, and
+previewed cleanup rules apply to every operator. The Windows named pipe enforces the configured
+operator entitlement. Shared deployment verification requires separate operator and service accounts.
 
 ### FR-042 - Destination-volume staging
 
@@ -277,6 +290,10 @@ safe.
 
 Jobs shall be resumable at job level after service restart.
 
+Pause shall interrupt active copy and verification when the endpoint receives the request. New
+file operations wait for Resume. A pause intent survives service restart and stays pending until
+the affected workers acknowledge it. See [operator pause and resume](AegisSync-ResumeRecoveryDesign.md#operator-pause-and-resume).
+
 ### FR-048 - Persistent action state
 
 Action state transitions shall be durable and inspectable.
@@ -298,8 +315,9 @@ remaining active work.
 
 ### FR-052 - Live progress and ETA
 
-The orchestrator shall expose live progress and cautious ETA based on actual execution state and
-endpoint progress where available.
+The Orchestrator shall expose live progress and a cautious ETA based on actual work and compatible
+observations from normal runs. Aggregate and paged row reads must use bounded projections. Adaptive
+timing must avoid extra payload reads and schedule learning during normal copy and verification.
 
 ### FR-053 - Setup-data cleanup
 
@@ -320,6 +338,10 @@ Setup cleanup shall be previewed, explicit, conservative, and limited to owned a
 - GUI-011: Show orchestrator service status and endpoint root map.
 - GUI-012: Preview and clear setup data.
 - GUI-013: Configure service/UI runtime settings.
+
+Clear setup requires confirmation of the current preview for the selected areas. Accepted
+pending work, active runs, and active wizard tasks block cleanup. The Orchestrator records the
+scope and outcome of each confirmed cleanup.
 
 ## 6. CLI requirements
 

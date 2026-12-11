@@ -2,26 +2,28 @@ namespace AegisSync.Presentation;
 
 internal static class PlanReviewSafetyWarningProjector
 {
-    public static string? Project(
+    public static (string? WarningText, IReadOnlyDictionary<string, string> Assessments) Project(
         IReadOnlyList<SyncPlanReviewSource> sources,
         IPlanSafetyGuard safetyGuard)
     {
-        var warnings = sources
-            .Select(source => new
-            {
-                source.FolderPairDisplayName,
-                Warning = Project(source.Plan, safetyGuard)
-            })
-            .Where(item => !string.IsNullOrWhiteSpace(item.Warning))
-            .Select(item => sources.Count == 1
-                ? item.Warning!
-                : $"{item.FolderPairDisplayName}: {item.Warning}")
-            .ToArray();
+        var warnings = new List<string>();
+        var assessments = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var source in sources)
+        {
+            var assessment = Assess(source.Plan, safetyGuard);
+            if (assessment is not { IsBlocked: true })
+                continue;
 
-        return warnings.Length == 0 ? null : string.Join(Environment.NewLine, warnings);
+            var warning = "Safety review: " +
+                string.Join("; ", assessment.Findings.Select(f => $"{f.Code}: {f.Message}"));
+            warnings.Add(sources.Count == 1 ? warning : $"{source.FolderPairDisplayName}: {warning}");
+            assessments[source.Plan.PlanPath] = PlanRevision.ComputeSafetyAssessment(assessment);
+        }
+
+        return (warnings.Count == 0 ? null : string.Join(Environment.NewLine, warnings), assessments);
     }
 
-    private static string? Project(PlanResultDto plan, IPlanSafetyGuard safetyGuard)
+    private static PlanSafetyAssessment? Assess(PlanResultDto plan, IPlanSafetyGuard safetyGuard)
     {
         SyncPlan syncPlan;
         try
@@ -42,12 +44,7 @@ internal static class PlanReviewSafetyWarningProjector
             return null;
         }
 
-        var assessment = safetyGuard.Assess(syncPlan);
-        if (!assessment.IsBlocked)
-            return null;
-
-        return "Safety review: " +
-            string.Join("; ", assessment.Findings.Select(f => $"{f.Code}: {f.Message}"));
+        return safetyGuard.Assess(syncPlan);
     }
 
     private static SyncAction ToSyncAction(PlanActionDto action) => new()

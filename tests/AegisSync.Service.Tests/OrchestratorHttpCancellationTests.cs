@@ -1,7 +1,6 @@
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Http;
 using AegisSync.Service.Http;
-using AegisSync.Service.Roles;
 
 namespace AegisSync.Service.Tests;
 
@@ -17,13 +16,6 @@ public sealed class OrchestratorHttpCancellationTests
             "run-cancelled-events",
             since: null,
             new CancellingEventsJobStore(),
-            new OrchestratorJobReconciliationService(new NoOpEndpointWorkArtifactStore(), new FixedClock()),
-            new OrchestratorServiceOptions
-            {
-                SubmitFolder = "unused",
-                JobsRoot = "unused",
-                EndpointJobRoots = EndpointJobRootMap.Empty
-            },
             cts.Token);
 
         var status = Assert.IsAssignableFrom<IStatusCodeHttpResult>(result);
@@ -37,7 +29,8 @@ public sealed class OrchestratorHttpCancellationTests
             string? profileId = null,
             string? displayName = null,
             CancellationToken cancellationToken = default,
-            string? folderPairId = null) =>
+            string? folderPairId = null,
+            JobExecutionDispatchProof? dispatchProof = null) =>
             throw new NotSupportedException();
 
         public Task<JobHandle> LoadJobAsync(
@@ -118,60 +111,5 @@ public sealed class OrchestratorHttpCancellationTests
             cancellationToken.ThrowIfCancellationRequested();
             yield break;
         }
-    }
-
-    private sealed class FixedClock : IClock
-    {
-        public DateTimeOffset UtcNow => new(2026, 6, 14, 12, 0, 0, TimeSpan.Zero);
-    }
-
-    private sealed class NoOpEndpointWorkArtifactStore : IEndpointWorkArtifactStore
-    {
-        public Task WriteRequestAsync(
-            EndpointWorkRequest request,
-            string path,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<EndpointWorkRequest> ReadRequestAsync(
-            string path,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task WriteProgressAsync(
-            EndpointWorkProgress progress,
-            string path,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<EndpointWorkProgress> ReadProgressAsync(
-            string path,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task AppendActivityAsync(
-            EndpointWorkActivity activity,
-            string path,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task<IReadOnlyList<EndpointWorkActivity>> ReadActivityAsync(
-            string path,
-            long afterSequenceNumber,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public Task WriteResultAsync(
-            EndpointWorkResult result,
-            string path,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
-
-        public bool ResultExists(string path) => false;
-
-        public Task<EndpointWorkResult> ReadResultAsync(
-            string path,
-            CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
     }
 }

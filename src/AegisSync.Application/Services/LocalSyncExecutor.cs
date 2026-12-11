@@ -180,6 +180,15 @@ public sealed class LocalSyncExecutor
         await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying, ActionState.Finalizing,
             "Finalizing (atomic move).", null, recordState, ct);
 
+        if (CheckDestinationPrecondition(action, destinationPath) is { } changedDestination)
+        {
+            TryDelete(stagingPath);
+            await EmitAndTrackAsync(job, action, ActionState.Finalizing, ActionState.Failed,
+                changedDestination, new() { ["destinationPath"] = destinationPath }, recordState, ct);
+            return;
+        }
+
+        ct.ThrowIfCancellationRequested();
         var overwrite = action.Type == SyncActionType.CopyOverwrite;
         _fs.Move(stagingPath, destinationPath, overwrite);
         _fs.SetLastModifiedUtc(destinationPath, action.ExpectedLastModifiedUtc!.Value);
@@ -245,12 +254,14 @@ public sealed class LocalSyncExecutor
 
         if (action.Type != SyncActionType.CopyOverwrite)
             return null;
+        if (action.ExpectedDestinationSizeBytes is null or < 0 || action.ExpectedDestinationLastModifiedUtc is null)
+            return "Planned destination size and timestamp are required for CopyOverwrite.";
 
         if (meta is null)
             return "Destination missing and action requested CopyOverwrite.";
-        if (action.ExpectedDestinationSizeBytes is { } expectedSize && expectedSize != meta.SizeBytes)
+        if (action.ExpectedDestinationSizeBytes != meta.SizeBytes)
             return "Destination changed from plan (size differs).";
-        if (action.ExpectedDestinationLastModifiedUtc is { } expectedMtime && expectedMtime != meta.LastModifiedUtc)
+        if (action.ExpectedDestinationLastModifiedUtc != meta.LastModifiedUtc)
             return "Destination changed from plan (mtime differs).";
         return null;
     }

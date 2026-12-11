@@ -15,11 +15,18 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
     };
 
+    public EndpointRequestStamp? GetRequestStamp(string path)
+    {
+        var file = new FileInfo(path);
+        var identity = new SystemFileSystem().TryGetFileIdentity(path);
+        return file.Exists && identity is not null ? new(identity, file.Length, file.LastWriteTimeUtc) : null;
+    }
+
     public async Task WriteRequestAsync(
         EndpointWorkRequest request,
         string path,
         CancellationToken cancellationToken = default) =>
-        await WriteJsonAtomicAsync(path, RequestDto(request.Validate()), cancellationToken);
+        await WriteJsonAtomicAsync(path, RequestDto(request.Validate()), cancellationToken, flushToDisk: true);
 
     public async Task<EndpointWorkRequest> ReadRequestAsync(string path, CancellationToken cancellationToken = default)
     {
@@ -42,6 +49,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             DestinationSide = ReadNullableEnum<EndpointSide>(root, "destinationSide"),
             FolderPairId = ReadNullableString(root, "folderPairId"),
             RootPath = ReadNullableString(root, "rootPath"),
+            ControlMode = ReadNullableEnum<JobControlMode>(root, "controlMode"),
+            ControlRevision = ReadNullableLong(root, "controlRevision"),
             AllowMissingAsEmpty = ReadNullableBool(root, "allowMissingAsEmpty") ?? false,
             ComputeHash = ReadNullableBool(root, "computeHash") ?? true,
             HashRelativePaths = ReadNullableStringArray(root, "hashRelativePaths"),
@@ -90,8 +99,23 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             CurrentPath = ReadNullableString(root, "currentPath"),
             Message = ReadNullableString(root, "message"),
             Items = ReadResultItems(root),
-            UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset()
+            UpdatedAt = root.GetProperty("updatedAt").GetDateTimeOffset(),
+            WorkerTiming = ReadWorkerTiming(root)
         }.Validate();
+    }
+
+    private static EndpointWorkerTiming? ReadWorkerTiming(JsonElement root)
+    {
+        try
+        {
+            return root.TryGetProperty("workerTiming", out var value)
+                ? value.Deserialize<EndpointWorkerTiming>(Options)
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public Task AppendActivityAsync(
@@ -354,6 +378,40 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         }.Validate();
     }
 
+    public async Task<EndpointDestinationCursor?> ReadDestinationCursorAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var document = await ReadDocumentAsync(path, cancellationToken);
+            return document.Deserialize<EndpointDestinationCursor>(Options);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
+        {
+            return null;
+        }
+    }
+
+    public Task WriteDestinationCursorAsync(
+        EndpointDestinationCursor cursor, string path, CancellationToken cancellationToken) =>
+        WriteJsonAtomicAsync(path, cursor, cancellationToken);
+
+    public Task WriteFinalizationIntentAsync(
+        EndpointFinalizationIntent intent, string path, CancellationToken cancellationToken) =>
+        WriteJsonAtomicAsync(path, intent, cancellationToken, flushToDisk: true);
+
+    public async Task<EndpointFinalizationIntent?> TryReadFinalizationIntentAsync(
+        string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var document = await ReadDocumentAsync(path, cancellationToken);
+            return document.Deserialize<EndpointFinalizationIntent>(Options)
+                ?? throw new InvalidDataException("Finalization intent is empty.");
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
     private static async Task<JsonDocument> ReadDocumentAsync(string path, CancellationToken cancellationToken)
     {
         await using var stream = new FileStream(
@@ -366,7 +424,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         return await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken);
     }
 
-    private static async Task WriteJsonAtomicAsync(string path, object dto, CancellationToken cancellationToken)
+    private static async Task WriteJsonAtomicAsync(
+        string path, object dto, CancellationToken cancellationToken, bool flushToDisk = false)
     {
         var directory = Path.GetDirectoryName(path);
         if (!string.IsNullOrWhiteSpace(directory))
@@ -383,6 +442,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         {
             await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
             await stream.FlushAsync(cancellationToken);
+            if (flushToDisk)
+                stream.Flush(flushToDisk: true);
         }
 
         // On Windows an open reader can block move-with-overwrite even when it shares deletes.
@@ -501,6 +562,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ActionId = item.GetProperty("actionId").GetString()!,
             RelativePath = item.GetProperty("relativePath").GetString()!,
             Status = Enum.Parse<EndpointOperationStatus>(item.GetProperty("status").GetString()!, ignoreCase: true),
+            AttemptCount = ReadNullableInt(item, "attemptCount"),
             FailureKind = ReadNullableEnum<EndpointFailureKind>(item, "failureKind"),
             Message = ReadNullableString(item, "message"),
             StagedPayloadPath = ReadNullableString(item, "stagedPayloadPath"),
@@ -527,6 +589,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         destinationSide = request.DestinationSide?.ToString(),
         folderPairId = request.FolderPairId,
         rootPath = request.RootPath,
+        controlMode = request.ControlMode?.ToString(),
+        controlRevision = request.ControlRevision,
         allowMissingAsEmpty = request.AllowMissingAsEmpty,
         computeHash = request.ComputeHash,
         hashRelativePaths = request.HashRelativePaths,
@@ -588,6 +652,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         currentPath = progress.CurrentPath,
         message = progress.Message,
         items = progress.Items?.Select(ResultItemDto).ToArray(),
+        workerTiming = progress.WorkerTiming,
         updatedAt = progress.UpdatedAt
     };
 
@@ -681,6 +746,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         expectedChecksum = item.ExpectedChecksum,
         actualChecksum = item.ActualChecksum,
         checksumAlgorithm = item.ChecksumAlgorithm,
+        attemptCount = item.AttemptCount,
         finalSizeBytes = item.FinalSizeBytes
     };
 

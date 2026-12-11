@@ -13,7 +13,8 @@ public static class JobExecutionProgressAggregator
                         s.RemainingCopyBytes > 0 ||
                         s.TotalVerifyBytes > 0 ||
                         s.VerifiedBytes > 0 ||
-                        s.RemainingVerifyBytes > 0)
+                        s.RemainingVerifyBytes > 0 || s.RemainingCopyFiles > 0 || s.RemainingVerifyFiles > 0 ||
+                        s.IsWritingFinalReports)
             .ToArray();
         if (list.Length == 0)
             return null;
@@ -28,7 +29,9 @@ public static class JobExecutionProgressAggregator
         var average = SumPositive(list.Select(s => s.OneMinuteAverageMegabytesPerSecond));
         var currentVerify = SumPositive(list.Select(s => s.CurrentVerifyMegabytesPerSecond));
         var averageVerify = SumPositive(list.Select(s => s.OneMinuteVerifyMegabytesPerSecond));
-        var isProgressStale = list.Any(s => s is { IsProgressStale: true, RemainingCopyBytes: > 0 });
+        var adaptive = list.Any(s => s.UsesAdaptiveEta);
+        var isProgressStale = list.Any(s => s.IsProgressStale &&
+            (s.RemainingCopyBytes > 0 || adaptive && (s.RemainingCopyFiles > 0 || s.RemainingVerifyFiles > 0)));
         var averageWindowSeconds = AggregateAverageWindowSeconds(list);
         var copyEtaSeconds = CautiousEtaSeconds(remainingBytes, current, average) ??
             AggregateKnownPhaseEta(list.Select(s => s.CautiousCopyEtaSeconds), remainingBytes);
@@ -44,6 +47,15 @@ public static class JobExecutionProgressAggregator
             : AggregateEtaSeconds(
                 aggregateStructuredEta,
                 list);
+        if (adaptive)
+        {
+            copyEtaSeconds = SumRequiredPhase(list.Where(s => s.RemainingCopyBytes > 0 || s.RemainingCopyFiles > 0)
+                .Select(s => s.CautiousCopyEtaSeconds));
+            verifyEtaSeconds = SumRequiredPhase(list.Where(s => s.RemainingVerifyBytes > 0 || s.RemainingVerifyFiles > 0)
+                .Select(s => s.CautiousVerifyEtaSeconds));
+            // Folder pairs can share workers or storage. Use the sequential bound until overlap is known.
+            etaSeconds = isProgressStale ? null : copyEtaSeconds + verifyEtaSeconds;
+        }
         var etaConfidence = AggregateConfidence(list, etaSeconds);
         var etaRange = EtaRangeFor(etaSeconds, etaConfidence);
         var etaEstimateSource = AggregateEstimateSource(list, etaSeconds);
@@ -70,7 +82,25 @@ public static class JobExecutionProgressAggregator
             EtaEstimateSource: etaEstimateSource,
             HistoricalSampleCount: historicalSampleCount,
             CautiousCopyEtaSeconds: copyEtaSeconds,
-            CautiousVerifyEtaSeconds: verifyEtaSeconds);
+            CautiousVerifyEtaSeconds: verifyEtaSeconds,
+            UsesAdaptiveEta: adaptive,
+            RemainingCopyFiles: list.Sum(s => s.RemainingCopyFiles),
+            RemainingVerifyFiles: list.Sum(s => s.RemainingVerifyFiles),
+            IsWritingFinalReports: list.Any(s => s.IsWritingFinalReports),
+            CopyEstimateSource: list.Select(s => s.CopyEstimateSource).Aggregate(AdaptiveEtaEstimator.Combine),
+            VerifyEstimateSource: list.Select(s => s.VerifyEstimateSource).Aggregate(AdaptiveEtaEstimator.Combine));
+    }
+
+    private static double? SumRequiredPhase(IEnumerable<double?> values)
+    {
+        var sum = 0d;
+        foreach (var value in values)
+        {
+            if (value is null)
+                return null;
+            sum += value.Value;
+        }
+        return sum;
     }
 
     private static double? SumPositive(IEnumerable<double?> values)

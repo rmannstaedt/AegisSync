@@ -52,6 +52,8 @@ public sealed record EndpointWorkItem
                 if (FinalizationMode is null)
                     throw new ArgumentException("FinalizationMode is required for destination verification items.", nameof(FinalizationMode));
                 EndpointWorkRequest.ValidateEnum(FinalizationMode.Value, nameof(FinalizationMode));
+                EndpointWorkRequest.ValidateOverwritePreconditions(
+                    FinalizationMode.Value, ExpectedDestinationSizeBytes, ExpectedDestinationLastModifiedUtc);
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(operationKind), operationKind, "Endpoint operation kind does not support batch items.");
@@ -93,6 +95,8 @@ public sealed record EndpointWorkRequest
     public EndpointSide? DestinationSide { get; init; }
     public string? FolderPairId { get; init; }
     public string? RootPath { get; init; }
+    public JobControlMode? ControlMode { get; init; }
+    public long? ControlRevision { get; init; }
     public bool AllowMissingAsEmpty { get; init; }
     public bool ComputeHash { get; init; } = true;
     public IReadOnlyList<string>? HashRelativePaths { get; init; }
@@ -116,6 +120,14 @@ public sealed record EndpointWorkRequest
         ArgumentNullException.ThrowIfNull(OperationId);
         ArgumentNullException.ThrowIfNull(OrchestratorId);
         ArgumentNullException.ThrowIfNull(EndpointId);
+        if (ControlMode is not null || ControlRevision is not null)
+        {
+            if (OperationKind != EndpointOperationKind.CancelOperation || ControlMode is null ||
+                ControlRevision is null or <= 0 || !Enum.IsDefined(ControlMode.Value))
+                throw new ArgumentException("An endpoint control requires a valid mode and positive revision.");
+            ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+            ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
+        }
         ValidateEnum(OperationKind, nameof(OperationKind));
 
         switch (OperationKind)
@@ -168,6 +180,8 @@ public sealed record EndpointWorkRequest
                 if (FinalizationMode is null)
                     throw new ArgumentException("FinalizationMode is required for destination verification.", nameof(FinalizationMode));
                 ValidateEnum(FinalizationMode.Value, nameof(FinalizationMode));
+                ValidateOverwritePreconditions(
+                    FinalizationMode.Value, ExpectedDestinationSizeBytes, ExpectedDestinationLastModifiedUtc);
                 break;
             case EndpointOperationKind.CancelOperation:
                 break;
@@ -194,6 +208,14 @@ public sealed record EndpointWorkRequest
         ValidateEnum(DestinationSide.Value, nameof(DestinationSide));
         if (SourceSide == DestinationSide)
             throw new ArgumentException("SourceSide and DestinationSide must be different for endpoint transfer work.");
+    }
+
+    internal static void ValidateOverwritePreconditions(
+        FinalizationMode mode, long? expectedDestinationSizeBytes, DateTimeOffset? expectedDestinationLastModifiedUtc)
+    {
+        if (mode == Domain.FinalizationMode.Overwrite &&
+            (expectedDestinationSizeBytes is null or < 0 || expectedDestinationLastModifiedUtc is null))
+            throw new ArgumentException("Destination size and timestamp are required for an overwrite.");
     }
 
     internal static void ValidateSchema(string schemaVersion, string parameterName)
@@ -235,6 +257,7 @@ public sealed record EndpointWorkProgress
     public string? Message { get; init; }
     public IReadOnlyList<EndpointWorkResultItem>? Items { get; init; }
     public required DateTimeOffset UpdatedAt { get; init; }
+    public EndpointWorkerTiming? WorkerTiming { get; init; }
 
     public EndpointWorkProgress Validate()
     {
@@ -436,6 +459,7 @@ public sealed record EndpointWorkResultItem
     public required string ActionId { get; init; }
     public required string RelativePath { get; init; }
     public required EndpointOperationStatus Status { get; init; }
+    public int? AttemptCount { get; init; }
     public EndpointFailureKind? FailureKind { get; init; }
     public string? Message { get; init; }
     public string? StagedPayloadPath { get; init; }
@@ -452,6 +476,8 @@ public sealed record EndpointWorkResultItem
         EndpointWorkRequest.ValidateEnum(Status, nameof(Status));
         if (!EndpointOperationStatusRules.IsTerminal(Status))
             throw new InvalidOperationException("Endpoint work result items must be terminal.");
+        if (AttemptCount is < 0)
+            throw new ArgumentOutOfRangeException(nameof(AttemptCount));
         if (FailureKind is not null)
             EndpointWorkRequest.ValidateEnum(FailureKind.Value, nameof(FailureKind));
         return this;
