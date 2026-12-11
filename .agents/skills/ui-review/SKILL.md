@@ -1,6 +1,6 @@
 ---
 name: ui-review
-description: Review UI, UX, accessibility, state truthfulness, progress, command availability, layout stability, WPF/MVVM boundaries, and user-visible behavior. Use for UI changes in any stack; apply WPF-specific checks only when relevant.
+description: Review the entire user interface by default for usability, visual design, accessibility, interaction, state accuracy, safety, performance, and implementation. Use a narrower scope only when the user explicitly requests one. Applies to any UI stack.
 ---
 
 # UI Review
@@ -27,7 +27,7 @@ UI review should prioritize user trust, correctness, accessibility, state truthf
 
 ## When To Use
 
-Use this skill when changes touch:
+Use this skill when the user requests a UI review or when reviewing changes that affect:
 
 - UI screens, dialogs, forms, navigation, layout, grids, lists, detail panes, menus, notifications, or settings;
 - ViewModels, commands, binding models, validation display, progress display, selection, filtering, sorting, or state aggregation;
@@ -46,8 +46,50 @@ Applicability section against the repository and use matching guidance as projec
 ## Read First
 
 Use available UI requirements, design references, accessibility standards, and engineering conventions to establish the
-expected behavior. Inspect the affected screens, commands, state, services, resources, and tests, along with relevant Git
-changes. Identify the UI framework from the project or source before applying framework-specific checks.
+expected behavior. Inspect the screens, commands, state, services, resources, and tests within the requested scope,
+along with relevant Git changes. Identify the UI framework from the project or source before applying framework-specific
+checks.
+
+## Review Scope
+
+**A UI review covers the entire user interface and every applicable review aspect by default.** This applies to
+general requests, whole-UI requests, and invocation of this skill without an explicit scope. Limit the review only when
+the user explicitly restricts the screens, workflows, states, or aspects to review. A screenshot, open screen, recent
+diff, or area of concern can guide the order and depth of checks within the requested scope.
+
+"Review the UI, with extra attention to Settings" calls for full coverage. "Review only keyboard navigation in
+Settings" limits the review to that screen and interaction.
+
+## Review Procedure
+
+1. **Inventory the UI in scope.** Identify screens, windows, tabs, dialogs, overlays, menus, notifications, shared
+   controls, and entry and exit paths. Map the workflows, reachable states, and variants across supported platforms,
+   layouts, themes, locales, input methods, roles, permissions, and feature settings.
+2. **Track coverage.** Map each surface or workflow to its applicable states, variants, and review aspects. Start with
+   the areas below and add any the inventory reveals. Record the evidence, assessment, and open checks, including
+   areas that work well and reasons for checks that are inapplicable.
+3. **Review flows and transitions.** Trace user intent through navigation, commands, state changes, visible feedback,
+   and any consequential persistence or service response. Assess normal, empty, loading, disabled, degraded, error,
+   and recovery states where applicable. Check entry and return paths and how the UI behaves on repeated use.
+4. **Finish all applicable passes.** Prioritize safety and accessibility for depth. Carry the inventory and coverage
+   across passes until the requested scope is addressed. Continue where evidence is available and label the assessment
+   partial if any applicable area remains unreviewed. Name the missing surface, state, or aspect, its blocker, and the
+   evidence needed to finish. Record open runtime verification separately from source or visual review coverage.
+
+### Minimum Coverage Areas
+
+- **Navigation and workflow.** Discoverability, task flow, routing, orientation, back and close behavior, and recovery.
+- **Visual design and layout.** Hierarchy, typography, spacing, alignment, consistency, readability, overflow, and
+  adaptation to supported viewport sizes, density, scaling, and themes.
+- **Interaction and feedback.** Controls, forms, commands, selection, editing, validation, focus, shortcuts, and
+  supported input methods.
+- **Accessibility.** Keyboard operation, assistive technology, names and roles, focus order, contrast, non-color cues,
+  target size, and relevant platform accessibility settings.
+- **Content and localization.** Labels, help, status and error messages, formats, localization, and text expansion.
+- **State, outcomes, and safety.** Progress, availability, cancellation, failure, partial completion, truthful status,
+  permissions, privacy, destructive actions, and the UI's relationship to durable state.
+- **Responsiveness and implementation.** Startup and interaction latency, behavior under load, bounded rendering,
+  state and binding ownership, consistency across shared controls, and verification at UI boundaries.
 
 ## Core Checks
 
@@ -109,6 +151,11 @@ For destructive, irreversible, privileged, privacy-sensitive, financial, securit
 
 ## Testing and Verification
 
+Use interaction and rendering evidence where available and permitted, alongside source inspection and tests. Record
+the surface, state, and environment exercised. A screenshot supports the visible state it shows. Verify interaction,
+accessibility, responsiveness, and state transitions with evidence suited to those behaviors. Record separately what
+was inspected, what existing tests cover, what was exercised in this review, and what still needs runtime verification.
+
 Review whether UI behavior is tested at the right level:
 
 - ViewModel tests for state transitions, command availability, validation, selection behavior, progress aggregation, display text mapping, and stale update handling;
@@ -141,13 +188,15 @@ Do not inflate cosmetic issues.
 
 Report:
 
-1. Overall UI verdict.
+1. Reviewed baseline, scope, coverage status, and overall UI verdict supported by the evidence.
 2. Findings grouped by severity.
 3. For each finding: severity, location/screen/symbol, problem, evidence/scenario, user impact, suggested fix, and whether it is a state, accessibility, layout, wording, MVVM, performance, safety, or test issue.
-4. Areas inspected.
-5. Areas not inspected.
-6. Verification performed or still recommended.
+4. Coverage of the UI inventory and applicable aspects, including sound areas and inapplicable checks with reasons.
+   Group related entries when the coverage remains clear.
+5. Open surfaces, states, variants, or aspects, with blockers and evidence needed.
+6. Evidence inspected, verification actually run, and open runtime or acceptance checks.
 7. Whether `code-review`, `architecture-review`, `refactor-planning`, or `documentation-refresh` is warranted.
 8. Open questions.
 
-If no important UI issues are found, say so and list remaining verification gaps.
+If the assessed UI shows no important issues, state that result for the reviewed scope and include the coverage and
+verification limits.

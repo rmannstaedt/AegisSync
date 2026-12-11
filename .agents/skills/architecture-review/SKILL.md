@@ -1,6 +1,6 @@
 ---
 name: architecture-review
-description: Review architecture, layering, ownership, runtime topology, dependency direction, design drift, maintainability, and long-term change safety in C#/.NET/Windows repositories. Use for broad structural questions, not ordinary local bug review.
+description: Review all applicable architectural aspects of an entire C#/.NET/Windows solution by default. Use for structural questions about layering, ownership, runtime topology, and change safety. Use a narrower scope only when the user explicitly requests one.
 ---
 
 # Architecture Review
@@ -55,35 +55,57 @@ its Applicability section against the repository being reviewed and use matching
 
 ## Review Inputs
 
-Inspect the source code, project references, runtime wiring, and tests relevant to the architecture question. Consult
-available project documentation, design decisions, engineering standards, and Git changes for evidence of the intended
-boundaries and behavior. State any important limits of the available evidence or review scope.
+Inspect solution and project definitions, source code, composition roots, runtime wiring, deployment configuration,
+and tests. Consult project documentation, design decisions, engineering standards, and Git history to distinguish
+intended architecture, previously verified behavior, and the current implementation.
 
 ## Review Scope
 
-Default to reviewing the architectural impact of the current change or the user's stated concern.
+**An architecture review covers the entire solution and every applicable architectural aspect by default.** This applies
+to a general review request, a whole-solution request, and invocation of this skill without an explicit scope. Review a
+subset only when the user explicitly limits the assignment. A recent diff, prior review, active file, or stated concern
+can guide the order and depth of checks within the requested scope.
 
-If the user asks for a general architecture review, inspect the solution at a high level first, then follow high-risk paths in depth. Use the current diff, recent changes, or stated concern as the entry point, but do not treat changed files as the full boundary. Architectural drift often appears in callers, registrations, tests, runtime wiring, configuration, persistence, or adjacent services that were not directly edited.
+"Review the architecture, with particular attention to worker startup" calls for full coverage with extra depth on
+startup. "Review only the worker startup and recovery design" limits the review to that workflow and the dependencies
+needed to assess it.
 
-Inspect relevant:
+## Whole-Solution Review Procedure
 
-- solution and project structure;
-- project references and dependency direction;
-- namespaces and folder organization;
-- composition roots and dependency-injection registration;
-- public interfaces, major abstractions, and ownership of interfaces;
-- Domain/Core, Application, Infrastructure, Presentation, host, and test boundaries;
-- durable business identities, references, snapshots, lineage, and authoritative state ownership;
-- authoritative read/write paths for stateful workflows, including UI projections, external systems, caches, local stores, generated artifacts, and later reporting/billing/audit readers;
-- CLI, service, worker, job, controller, handler, repository, adapter, database, and UI entry points;
-- runtime topology and communication boundaries;
-- workflow orchestration, state transitions, and policy ownership;
-- persistence, artifact, logging, and reporting boundaries;
-- verification, finalization, destructive action, retry, resume, and cancellation paths;
-- tests around architectural seams;
-- documentation when it claims architectural guarantees.
+1. **Inventory the solution before drawing conclusions.** Account for every project and component, including test
+   projects and deployment tooling that substantiate architectural guarantees. Identify all entry points, runtime roles,
+   external dependencies, data and artifact stores, supported execution and deployment modes, and significant workflows.
+   Check the actual wiring and configuration alongside the intended design.
+2. **Track coverage before and during the review.** Map each applicable architectural area to the projects, roles,
+   modes, and workflows it touches. Start with the areas below and add any others the inventory reveals. For each area,
+   record the evidence inspected, the conclusion, and any open check. Give a reason when an area is inapplicable.
+   Include areas where the review finds the design sound.
+3. **Trace workflows across boundaries.** Follow each significant workflow from its entry point through policy,
+   state changes, and durable publication to the downstream reader or worker that acts on the result. Inspect the
+   normal path and applicable failure, contention, cancellation, restart, and recovery paths. For distributed systems,
+   check the supported combinations of processes, machines, identities, address or filesystem namespaces, and storage
+   access. Compare what happens in each supported mode with the guarantees claimed for it.
+4. **Finish all applicable passes.** Prioritize safety-critical paths for depth and use multiple passes for large
+   solutions. Carry the inventory and coverage record across passes until the full scope is addressed. If an applicable
+   area remains unreviewed, continue where evidence is available and label any resulting assessment partial, naming
+   the unreviewed area and its blocker. Record open runtime verification separately from source review coverage.
 
-For large solutions, prefer depth on high-risk architectural paths over shallow commentary on every file. If one pass is not enough, divide the review into explicit passes such as layering, runtime topology, workflow ownership, persistence/artifacts, UI boundaries, database boundaries, security boundaries, and testability.
+### Minimum Coverage Areas
+
+- **Structure and dependencies:** solution and project structure, layer and namespace boundaries, dependency
+  direction, composition roots, registrations, interfaces, and ownership.
+- **Workflow and safety:** policy ownership, entry points including UI and CLI, state transitions, preconditions,
+  verification, finalization, destructive actions, and user-visible outcomes.
+- **Identity and state:** identifiers, references, snapshots, lineage, authoritative reads and writes, projections,
+  persistence formats, versioning, migration, atomicity, reporting, and cleanup.
+- **Runtime and operations:** process roles, communication, deployment, configuration, upgrades, lifecycle, diagnostics,
+  logging, observability, and external services.
+- **Trust and access:** caller and worker identities, permissions, authorization, privacy, capability boundaries, and
+  validation of data crossing boundaries.
+- **Resilience and scale:** concurrency, resource and capacity limits, performance, timeouts, outage isolation,
+  idempotency, interruption, cancellation, retry, resume, and recovery.
+- **Change and verification:** SOLID, cohesion, duplicated and overlapping responsibilities, testability, test coverage
+  at boundaries, and agreement between code, tests, and documented guarantees.
 
 ## Core Architecture Checks
 
@@ -313,28 +335,33 @@ change cost. Present purely advisory preferences as optional suggestions.
 - If a finding is local and code-level, recommend `code-review`.
 - If a refactor appears justified, recommend `refactor-planning` before editing.
 - If documentation is stale or inconsistent, recommend `documentation-refresh`.
-- If the architecture is acceptable, say so clearly.
+- Scope the verdict and any readiness claim to the coverage and guarantees the evidence supports.
 
 ## Verification Expectations
 
-Architecture review does not require changing or running code by default.
+Use read-only source and contract inspection as the baseline. Verify claims against the actual project references,
+registrations, interfaces, call paths, and tests for each relevant boundary. Record separately what the source
+establishes, what existing tests cover, what was exercised in this review, and what needs an environment or test
+that is unavailable. For example, a single-machine test covers the conditions it exercised. Check separate-machine
+behavior against its own evidence.
 
-When practical, verify claims by inspecting project references, DI registrations, namespace/folder boundaries, public interfaces, important call paths, tests around seams, and documentation that claims guarantees.
-
-If build or test commands are relevant and practical, recommend them or run them only if the user requested verification work and the environment permits it. Do not claim verification passed unless it was actually run.
+When the user requests build or test verification and the environment permits it, run the applicable checks. Record
+a build or test as passed only when it actually ran successfully. Name the scenario and evidence needed for any open
+verification check.
 
 ## Output Format
 
 Report:
 
-1. Overall verdict.
+1. Reviewed baseline, scope, coverage status, and overall verdict supported by the evidence.
 2. Architecture strengths.
 3. Findings grouped by severity.
 4. For each finding: severity, location, problem, evidence, architectural impact, smallest safe change, and whether this should be documented only, code-reviewed, refactor-planned, or fixed immediately.
-5. Affected files, projects, layers, runtime areas, or durable formats.
+5. Coverage of the complete inventory and each applicable architectural area, including sound areas, inapplicable
+   checks with reasons, and open areas with blockers. Group related entries when the coverage remains clear.
 6. Authoritative source / mutation-read matrix for high-risk split-source workflows, when relevant.
 7. Documentation/code mismatches, if any.
-8. Verification performed or still recommended.
+8. Evidence examined, verification actually run, and open runtime or acceptance checks.
 9. Whether `code-review`, `refactor-planning`, or `documentation-refresh` is warranted.
 10. Open questions.
 

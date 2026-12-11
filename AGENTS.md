@@ -70,7 +70,7 @@ endpoint trust, optional restricted-path policy, suspicious-batch guards, or res
 Use the matching skill entry point:
 
 - `.agents/skills/architecture-review/SKILL.md` — assess architecture, layering, ownership, topology, or drift.
-- `.agents/skills/code-review/SKILL.md` — review changed code for bugs, regressions, safety issues, and verification gaps.
+- `.agents/skills/code-review/SKILL.md` — review implementation for bugs, regressions, safety issues, and verification gaps.
 - `.agents/skills/documentation-refresh/SKILL.md` — update docs and context files.
 - `.agents/skills/handoff-generation/SKILL.md` — prepare continuation context for a later session.
 - `.agents/skills/implementation-plan/SKILL.md` — write or update a persistent implementation plan.

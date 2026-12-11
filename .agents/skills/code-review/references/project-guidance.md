@@ -14,7 +14,10 @@ For code reviews, start with:
 - `README.md`
 - relevant project docs under `docs/`
 - `.agents/standards/coding-standards.md`, including the
-  [composition and inheritance guideline](../../../standards/coding-standards.md#composition-and-inheritance) when reviewing shared behavior or overlapping classes
+  [comments and XML documentation standard](../../../standards/coding-standards.md#comments-and-xml-documentation)
+  for required type headers and useful method, inline, and XML comments. Use the
+  [composition and inheritance guideline](../../../standards/coding-standards.md#composition-and-inheritance)
+  when reviewing shared behavior or overlapping classes.
 - `.agents/standards/architecture-principles.md` when ownership or boundaries matter
 - `.agents/standards/persistence-and-artifacts.md` when durable files, JSON/JSONL, reports, manifests, or artifacts are involved
 - `.agents/standards/service-and-job-design.md` when services, workers, queues, schedulers, jobs, endpoints, retry, resume, shutdown, staging, or progress are involved

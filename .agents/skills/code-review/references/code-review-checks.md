@@ -1,8 +1,7 @@
 # Code Review Checks
 
-Use these checklists as prompts, not as mandatory output sections. Apply only the parts relevant to the project, changed code, and review scope.
-
-Do not apply file, UI, database, network, distributed-system, installer, or domain-specific checks to code where those concerns are absent.
+Apply every section relevant to the code throughout the requested review scope. Use the sections to record coverage
+and group findings as appropriate. Record why a section is inapplicable when the reviewed code has no corresponding concern.
 
 ## General Code Review Checks
 
@@ -60,14 +59,33 @@ Check for:
 - `DateTime.Now` or local time used as durable workflow state where UTC/`DateTimeOffset` is required;
 - unbounded `ToList()`, `ReadAllText`, `ReadAllBytes`, buffering, or materialization of user-supplied/large data;
 - incorrect DI lifetimes, especially singleton services capturing scoped services or mutable per-operation state;
-- overly broad NuGet dependencies for a small task;
-- public XML documentation and comments that misstate the implementation, describe stale data flow, or depart from repository commenting standards.
+- overly broad NuGet dependencies for a small task.
 
-## Dependency and Build-Tool Changes
+## Comments and XML Documentation
 
-Apply when packages, package sources, build tooling, or target frameworks change.
+Review comments alongside the implementation throughout the requested scope. Apply the project's requirements for
+authored type headers, including nested types, authored migrations, and test helpers where the standard covers them.
+Check that each required header accurately explains the type's responsibility and purpose.
 
-- Check the reason for the change and whether an existing project dependency or platform API serves the purpose.
+- Check comments on public methods where a caller needs to understand purpose, preconditions, meaningful side
+  effects, or guarantees. A trivial method with a clear name and body can stand on its own.
+- Look for useful inline explanations of non-obvious algorithms, transformations, invariants, data ownership,
+  and ordering. The explanation should tell a maintainer what constraint to preserve and why.
+- Check that concise XML documentation exposes important public contracts and safety guarantees where callers
+  need them in IntelliSense or generated API documentation.
+- Verify claims about behavior against the implementation and relevant callers, including failure and cancellation
+  paths where applicable. When behavior, data ownership, or sequencing changes, trace affected comments and
+  data-flow explanations beyond the edited lines. Use the intended contract to determine whether the comment
+  or the implementation needs correction.
+
+For a finding, cite the affected declaration or logic and identify the incorrect claim or missing context a reader
+needs. Base severity on the consequences of misunderstanding the code.
+
+## Dependency and Build-Tool Checks
+
+Review packages, package sources, build tooling, and target frameworks in scope.
+
+- For additions or changes, check the reason and whether an existing dependency or platform API serves the purpose.
 - For production dependencies, review license terms, maintenance status, available security advisories, resolved transitive
   dependencies, and the platform, runtime, and deployment impact.
 - Keep test-only dependencies scoped to test projects.

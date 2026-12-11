@@ -1,13 +1,15 @@
 ---
 name: code-review
-description: Review changed or existing C#/.NET code for bugs, regressions, unsafe edge cases, weak contracts, SOLID/local design issues, coding-standard violations, performance risks, and verification gaps. Use for code-level review, not broad architecture review.
+description: Review C#/.NET code across the entire solution by default for bugs, regressions, safety, contracts, SOLID, coding standards, performance, and test coverage. Use a narrower scope only when the user explicitly requests one.
 ---
 
 # Code Review
 
 Use this skill to review the codebase for bugs, regressions, unsafe edge cases, weak contracts, coding-standard violations, SOLID/design problems, verification gaps, and local structural issues.
 
-This is a code-level and code-structure review skill. It is not a full architecture review, but it should catch architectural pressure when it appears locally in code: unclear ownership, dependency-direction problems, responsibilities drifting into the wrong layer, overly broad contracts, unsafe abstractions, or SOLID violations.
+Review implementation and code structure throughout the requested scope. Surface local evidence of unclear ownership,
+dependency-direction problems, misplaced responsibilities, overly broad contracts, unsafe abstractions, and SOLID
+violations. Use `architecture-review` for a system-level design assessment.
 
 Do not edit code unless the user explicitly asks for fixes.
 
@@ -76,28 +78,56 @@ In fix mode:
 - keep changes small and reviewable;
 - do not start broad refactoring unless the finding cannot be fixed safely without it;
 - preserve current behavior except where the finding is itself incorrect behavior;
+- Add useful comments and update or remove stale comments and XML documentation within the authorized fix.
 - run or recommend relevant verification after changes.
 
 ## Review Inputs
 
-Inspect the relevant code, contracts, tests, and Git changes. Use available project documentation and engineering standards
-to establish expected behavior and local conventions. State important limits of the available evidence or review scope.
+Establish the baseline from the solution and project definitions, current source, and any working-tree changes. Use
+contracts, configuration, tests, project documentation, and engineering standards to establish supported behavior and
+local conventions.
 
 ## Review Scope
 
-Default to a whole-solution impact review when the user asks for a general code review.
+**A code review covers the entire solution and every applicable code-level concern by default.** This applies to
+general requests, whole-solution requests, and invocation of this skill without an explicit scope. Review a subset
+only when the user explicitly limits the assignment. A supplied diff, open file, recent change, or stated concern
+can guide the order and depth of checks within the requested scope.
 
-If the user provides a specific diff, file, or concern, focus there but follow consequences through callers, implementations, tests, contracts, DTOs, persistence/artifact paths, DI registrations, UI/CLI entry points, database queries/migrations, service/job paths, verification/finalization paths, and error-reporting paths when relevant.
+"Please review the code, especially the retry changes" calls for full coverage with extra depth on retry.
+"Review only the changes in this PR" limits the review to those changes and the surrounding behavior needed to
+assess them. Cover the full requested scope in either case.
+
+## Review Procedure
+
+1. **Inventory the implementation.** Account for every project and component in scope, including production code,
+   tests, entry points, dependencies, and behavior-affecting configuration, scripts, schemas, and migrations. Identify
+   supported runtime and deployment variants. Account for generated and external code through the maintained
+   inputs, integration contracts, and behavior the solution relies on.
+2. **Track coverage before and during the review.** Map each project or component to the applicable sections of
+   the bundled checklist. Inspect the implementation and tests of each component. Record the code and evidence
+   examined, the assessment, and any open check. Include areas with sound results and give reasons for checks that
+   are inapplicable.
+3. **Check behavior across boundaries.** Follow actual entry points, state transitions, and error handling through
+   callers and consumers. Examine normal, edge, and failure paths, including applicable contention, cancellation,
+   retry, partial completion, restart, and recovery. Trace identity, authorization, data, and verification through
+   each implementation that carries them forward.
+4. **Finish all applicable passes.** Prioritize safety-critical and high-impact code for depth and use multiple
+   passes for large solutions. Carry the inventory and coverage forward until the requested scope is addressed.
+   If an applicable area remains unreviewed, continue where evidence is available and label the assessment partial.
+   Name the unreviewed area, its blocker, and the evidence needed to finish it. Record source inspection, prior test
+   evidence, checks executed during this review, and remaining runtime verification separately.
+
+## Review Connected Paths
+
+Follow consequences through callers, implementations, tests, contracts, DTOs, persistence and artifact paths,
+DI registrations, UI and CLI entry points, database queries and migrations, service and job paths, verification
+and finalization paths, and error reporting. Apply this to explicitly scoped reviews wherever adjacent behavior
+is needed to assess the code in scope.
 
 When code mutates state that is also represented in a UI projection, cache, external system, local database, generated artifact, queue, report, or read model, trace both the mutation path and the next consequential read path. Consequential readers include billing/previews, reports, exports, audits, permissions, finalization, cleanup, synchronization, destructive actions, and any UI that claims the operation succeeded.
 
 For a stateful UI or unintended-mutation defect, do not stop after finding one plausible event handler. Inventory every route by which framework or application state can write to the model, including bindings and their update triggers, selection/current-item synchronization, validation and converters, event handlers, commands, behaviors, collection-view state, and deferred callbacks. Compare the lifetime and identity of each source with the lifetime and identity of the record being edited. A programmatic or framework-generated value change is not evidence of user intent.
-
-For very large solutions, prioritize high-risk paths first and clearly state what was not reviewed. Prefer depth on high-risk paths over shallow commentary on every file.
-
-If necessary, review the whole solution over multiple iterations rather than skipping important areas. If the solution is too large for one pass, divide the review into explicit passes such as safety/verification, contracts, persistence/artifacts, UI, tests, and local design.
-
-Follow consequences through the solution.
 
 ## Domain Identity, Lineage, And Reference Integrity
 
@@ -156,7 +186,11 @@ Do not inflate minor style issues above correctness or safety.
 
 ## General Code Review Checks
 
-Apply the sections of the [bundled review checklist](references/code-review-checks.md) that match the project and review scope.
+Apply every relevant section of the [bundled review checklist](references/code-review-checks.md) across the
+requested scope. Use the checklist to track coverage and add checks for concerns the inventory reveals.
+
+Include the [comments and XML documentation checks](references/code-review-checks.md#comments-and-xml-documentation)
+in every C# review. Check both the accuracy of existing explanations and where the code needs an explanation.
 
 ## Severity Levels
 
@@ -181,7 +215,6 @@ change cost. Present purely advisory preferences as optional suggestions.
 - Distinguish bugs from design concerns.
 - Distinguish local code-structure issues from full architecture issues.
 - Preserve user-visible behavior unless a behavior change was explicitly requested.
-- Preserve user-visible behavior unless a behavior change was explicitly requested.
 - Prefer small targeted fixes over broad rewrites.
 - Do not propose speculative abstractions.
 - Do not recommend changing source code during review unless the user asked for fixes.
@@ -190,7 +223,7 @@ change cost. Present purely advisory preferences as optional suggestions.
 - If a finding is architectural rather than local, recommend `architecture-review`.
 - If a finding suggests structural friction, recommend `refactor-planning` before editing.
 - If documentation appears inconsistent with code, recommend `documentation-refresh`.
-- If no important issues are found, say so clearly and mention remaining verification gaps.
+- Base any overall verdict or readiness claim on the reviewed baseline, coverage, and verification evidence.
 
 ## Output Format
 
@@ -208,15 +241,15 @@ For each finding include:
 
 Then include:
 
-- review scope;
-- files/areas inspected;
-- important areas not inspected, if any;
-- verification status;
-- remaining test gaps;
+- reviewed baseline, requested scope, and coverage status;
+- coverage by project or component and applicable code-level concern, including areas with sound results,
+  inapplicable checks with reasons, and open areas with blockers;
+- evidence inspected, verification actually run, and remaining test or runtime checks;
 - mutation/read-source gaps in split-source workflows, when relevant;
 - whether documentation refresh is warranted;
 - whether architecture review is warranted;
 - whether refactor planning is warranted;
 - recommended next actions.
 
-If no important findings are found, say so clearly and include scope reviewed, verification performed, remaining blind spots, and tests still recommended.
+If there are no important findings in the assessed code, state that result for the reviewed scope and include
+the coverage and verification limits.
