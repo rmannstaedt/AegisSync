@@ -7,6 +7,7 @@ public sealed record JobMetadata
     public required string RunId { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public string? ProfileId { get; init; }
+    public string? JobDefinitionId { get; init; }
     public string? DisplayName { get; init; }
     public string? FolderPairId { get; init; }
     public JobStatus Status { get; init; } = JobStatus.Created;

@@ -2,6 +2,10 @@ namespace AegisSync.Infrastructure;
 
 public sealed class FileSystemDeepVerificationReportStore : IDeepVerificationReportStore
 {
+    private const string MarkdownName = "deep-verification.md";
+
+    public Stream? OpenMarkdown(string outputFolder) => MarkdownReportFile.TryOpen(Path.Combine(outputFolder, MarkdownName));
+
     public async Task<DeepVerificationReportArtifacts> WriteAsync(
         string outputFolder,
         string markdown,
@@ -21,7 +25,7 @@ public sealed class FileSystemDeepVerificationReportStore : IDeepVerificationRep
 
         Directory.CreateDirectory(fullOutputFolder);
 
-        var markdownPath = Path.Combine(fullOutputFolder, "deep-verification.md");
+        var markdownPath = Path.Combine(fullOutputFolder, MarkdownName);
         var jsonPath = Path.Combine(fullOutputFolder, "deep-verification.json");
 
         await WriteAtomicAsync(markdownPath, markdown, cancellationToken);

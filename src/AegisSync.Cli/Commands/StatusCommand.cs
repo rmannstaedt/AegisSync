@@ -92,6 +92,7 @@ public static class StatusCommand
                 Console.WriteLine($"Run id:      {snapshot.RunId}");
                 Console.WriteLine($"Created:     {snapshot.CreatedAt:O}");
                 Console.WriteLine($"Folder:      {snapshot.JobFolder}");
+                Console.WriteLine($"Status:      {snapshot.Status}");
                 Console.WriteLine($"Complete:    {snapshot.IsComplete}");
                 Console.WriteLine($"Actions:     {snapshot.TotalActions}");
                 Console.WriteLine($"  Approved:  {snapshot.Approved}");

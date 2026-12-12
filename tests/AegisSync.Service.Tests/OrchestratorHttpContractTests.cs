@@ -8,6 +8,35 @@ namespace AegisSync.Service.Tests;
 public sealed class OrchestratorHttpContractTests
 {
     [Fact]
+    public async Task PublishedMarkdown_StreamsOnLocalControlChannelAndRejectsAnUnpublishedOrStaleFile()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(localControlSelector: Random.Shared.Next(20000, 64000));
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var plan = CopyPlan("markdown-report", "file.bin", 10);
+        var job = await host.JobStore.CreateJobAsync(plan);
+        var revision = new JobCompletion(Guid.NewGuid(), JobStatus.Completed, plan.GeneratedAt);
+        var report = await new ReportBuilder(new SystemClock()).BuildAsync(job);
+        var markdown = new MarkdownReportWriter();
+        var rendered = markdown.Render(report with { CompletionRevision = revision.Revision, TerminalStatus = revision.Status });
+        using var destination = new MemoryStream();
+        await host.JobStore.WriteCompletionAsync(job, revision, null, CancellationToken.None);
+        await host.JobStore.WriteReportAsync(job, "report.md", rendered);
+
+        var pending = await Assert.ThrowsAsync<HttpRequestException>(() => client.DownloadRunMarkdownAsync(job.RunId, destination));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, pending.StatusCode);
+        await host.JobStore.WriteCompletionAsync(job, revision, JobActionFailureSummary.None, CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(job.JobFolder, "plan.json"), "not read by report streaming");
+
+        await client.DownloadRunMarkdownAsync(job.RunId, destination);
+        Assert.Equal(rendered, System.Text.Encoding.UTF8.GetString(destination.ToArray()).TrimStart('\ufeff'));
+
+        var stale = markdown.Render(report with { CompletionRevision = Guid.NewGuid(), TerminalStatus = revision.Status });
+        await host.JobStore.WriteReportAsync(job, "report.md", stale);
+        var mismatch = await Assert.ThrowsAsync<HttpRequestException>(() => client.DownloadRunMarkdownAsync(job.RunId, destination));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, mismatch.StatusCode);
+    }
+
+    [Fact]
     public async Task StatusAndEventReads_LeaveEndpointEvidenceForTheRunWriter()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
@@ -190,51 +219,113 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
-    public async Task SeparateSubmissions_CannotDispatchOverlappingWorkAndRecoverTheReservationFromDisk()
+    public async Task AdmissionDoesNotHoldTheSetupGateDuringPlanAccessAndRejectsAnInterveningClear()
+    {
+        using var temp = new TempDirectory();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var plan = CopyPlan("approval", "payload.bin", 16) with
+        {
+            LeftRoot = Path.Combine(temp.Root, "source"),
+            RightRoot = Path.Combine(temp.Root, "destination")
+        };
+        var reader = new WaitingPlanReader(plan);
+        var submitFolder = Path.Combine(temp.Root, "queue");
+        var gate = new FileSetupWorkGate(submitFolder);
+        var clock = new SystemClock();
+        var service = new JobAdmissionService(reader, new SuspiciousBatchPlanSafetyGuard(),
+            new DestinationSpaceScheduler(new SystemFileSystem()), new FileSystemJobGroupStore(temp.Root, clock),
+            new FileSubmitQueue(submitFolder), gate);
+        var submission = service.SubmitAsync(
+            new SubmitDto("approved.plan.json", PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()), deadline.Token);
+
+        try
+        {
+            await reader.Reading.Task.WaitAsync(deadline.Token);
+            await using (await gate.EnterAsync(deadline.Token))
+                await gate.AdvanceRevisionAsync(deadline.Token);
+        }
+        finally
+        {
+            reader.AllowRead.TrySetResult();
+        }
+
+        var rejection = await Assert.ThrowsAsync<JobAdmissionException>(() => submission);
+        Assert.Equal("setup-changed", rejection.Code);
+        Assert.Empty(Directory.GetFiles(submitFolder, "*.submit.json"));
+    }
+
+    // Keeps a prepared plan read in progress while the test uses the real setup gate.
+    private sealed class WaitingPlanReader(SyncPlan plan) : ISyncPlanReader
+    {
+        public TaskCompletionSource Reading { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource AllowRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
+        {
+            Reading.TrySetResult();
+            await AllowRead.Task.WaitAsync(cancellationToken);
+            return plan;
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SeparateSubmissions_RespectDurablePathAndVolumeReservations(bool competeForCapacity)
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         var clock = new SystemClock();
         var scope = host.ScratchFolder;
         var executor = new DeferredReservationTestExecutor();
+        var storage = new SystemFileSystem();
+        var available = storage.GetAvailableFreeSpace(scope) ?? throw new IOException("Test volume is unavailable.");
+        var largeBytes = competeForCapacity ? available - available / 3 : 10;
         var firstStore = new FileSystemJobStore(host.JobsRoot, clock);
         var secondStore = new FileSystemJobStore(host.JobsRoot, clock);
 
-        var first = await CreateRequestAsync("first", "a", "b");
-        var second = await CreateRequestAsync("second", "b", "c");
+        var first = await CreateRequestAsync("first", "a", "b", largeBytes);
+        var second = await CreateRequestAsync("second", competeForCapacity ? "x" : "b", "c", largeBytes);
         var outcomes = await Task.WhenAll(
             Processor(firstStore).ProcessAsync(first), Processor(secondStore).ProcessAsync(second));
         var admitted = Assert.Single(outcomes, outcome => outcome.IsDeferred);
         var rejected = Assert.Single(outcomes, outcome => !outcome.Succeeded);
-        Assert.Contains("conflicting path reservation", rejected.Message);
+        var warning = competeForCapacity ? "insufficient unreserved space" : "conflicting path reservation";
+        Assert.Contains(warning, rejected.Message);
         Assert.Equal(1, executor.DispatchCount);
 
         var reopenedStore = new FileSystemJobStore(host.JobsRoot, clock);
-        var conflicting = admitted.RunId == "first"
-            ? await CreateRequestAsync("conflicting", "b", "c")
-            : await CreateRequestAsync("conflicting", "a", "b");
+        var retained = await reopenedStore.ReadMetadataAsync(admitted.RunId, CancellationToken.None);
+        Assert.Equal(largeBytes, Assert.Single(retained.ExecutionDispatchProof!.VolumeReservations).Bytes);
+        var conflicting = competeForCapacity
+            ? await CreateRequestAsync("conflicting", "y", "z", largeBytes)
+            : admitted.RunId == "first"
+                ? await CreateRequestAsync("conflicting", "b", "c")
+                : await CreateRequestAsync("conflicting", "a", "b");
         var afterRestart = await Processor(reopenedStore).ProcessAsync(conflicting);
         Assert.False(afterRestart.Succeeded);
-        Assert.Contains(admitted.RunId, afterRestart.Message);
+        Assert.Contains(warning, afterRestart.Message);
 
         var independent = await CreateRequestAsync("independent", "d", "e");
         Assert.True((await Processor(reopenedStore).ProcessAsync(independent)).IsDeferred);
 
         var settled = await reopenedStore.LoadJobAsync(admitted.RunId);
         await reopenedStore.UpdateStatusAsync(settled, JobStatus.Completed);
-        var released = admitted.RunId == "first"
-            ? await CreateRequestAsync("released", "b", "c")
-            : await CreateRequestAsync("released", "a", "b");
+        var released = competeForCapacity
+            ? await CreateRequestAsync("released", "y", "z", largeBytes)
+            : admitted.RunId == "first"
+                ? await CreateRequestAsync("released", "b", "c")
+                : await CreateRequestAsync("released", "a", "b");
         Assert.True((await Processor(reopenedStore).ProcessAsync(released)).IsDeferred);
         Assert.Equal(3, executor.DispatchCount);
 
         OrchestratorPlanSubmissionService Processor(IJobStore store) => new(
             store, new JsonSyncPlanReader(), executor, new ReportBuilder(clock),
             new MarkdownReportWriter(), new JsonReportWriter(),
-            new DestinationSpaceScheduler(new SystemFileSystem()), clock, new FileSetupWorkGate(host.SubmitFolder));
+             new DestinationSpaceScheduler(storage), clock, new FileSetupWorkGate(host.SubmitFolder));
 
-        async Task<OrchestratorPlanSubmissionRequest> CreateRequestAsync(string id, string left, string right)
+        async Task<OrchestratorPlanSubmissionRequest> CreateRequestAsync(string id, string left, string right, long bytes = 10)
         {
-            var plan = CopyPlan(id, "payload.bin", 10) with
+            var plan = CopyPlan(id, "payload.bin", bytes) with
             {
                 LeftRoot = Path.Combine(scope, left),
                 RightRoot = Path.Combine(scope, right)
@@ -438,7 +529,7 @@ public sealed class OrchestratorHttpContractTests
         var path = Path.Combine(host.JobsRoot, "reviewed.plan.json");
         await WritePlanAsync(path, "reviewed");
         var reviewed = await new JsonSyncPlanReader().ReadAsync(path);
-        var request = new SubmitDto(path, PlanRevision: PlanRevision.Compute(reviewed));
+        var request = new SubmitDto(path, PlanRevision: PlanRevision.Compute(reviewed), RequestId: Guid.NewGuid());
         await new JsonSyncPlanWriter().WriteAsync(reviewed with { RightRoot = @"C:\Different" }, path);
 
         var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.SubmitAsync(request));
@@ -482,6 +573,50 @@ public sealed class OrchestratorHttpContractTests
     }
 
     [Fact]
+    public async Task SingleSubmission_CanRetryAfterTheReviewedFileIsGone()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var path = Path.Combine(host.ScratchFolder, "named-single.plan.json");
+        var plan = CopyPlan("single", "file.bin", 16);
+        await new JsonSyncPlanWriter().WriteAsync(plan, path);
+        var request = new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid());
+
+        var admissions = await Task.WhenAll(client.SubmitAsync(request), client.SubmitAsync(request));
+        var first = admissions[0];
+        Assert.Equal(first, admissions[1]);
+        File.Delete(path);
+        var retry = await client.SubmitAsync(request);
+
+        Assert.Equal(first, retry);
+        Assert.Empty(await client.ListJobGroupsAsync());
+        var rejected = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.SubmitAsync(request with { JobName = "changed intent" }));
+        Assert.Contains("request-content-changed", rejected.Message);
+        Assert.Single(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles());
+    }
+
+    [Fact]
+    public async Task SingleSubmission_ConcurrentDifferentContentCommitsOnlyOneRun()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var path = Path.Combine(host.ScratchFolder, "reviewed.plan.json");
+        var plan = CopyPlan("single", "file.bin", 16);
+        await new JsonSyncPlanWriter().WriteAsync(plan, path);
+        var request = new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid());
+
+        var attempts = new[] { client.SubmitAsync(request), client.SubmitAsync(request with { JobName = "different intent" }) };
+        var failures = await Task.WhenAll(attempts.Select(attempt => Record.ExceptionAsync(() => attempt).AsTask()));
+
+        var conflict = Assert.IsType<HttpRequestException>(Assert.Single(failures.OfType<Exception>()));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, conflict.StatusCode);
+        Assert.Contains("request-content-changed", conflict.Message);
+        var winner = await Assert.Single(attempts, attempt => attempt.IsCompletedSuccessfully);
+        Assert.Equal(winner.SubmitFile, Assert.Single(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles()));
+    }
+
+    [Fact]
     public async Task Configuration_UpdateChangesSuspiciousPlanThresholdsImmediately()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
@@ -500,6 +635,14 @@ public sealed class OrchestratorHttpContractTests
 
         Assert.Equal(100, updated.PlanSafety.MinimumActionCountForNewExtensionWave);
         Assert.Contains("minimumActionCountForNewExtensionWave", File.ReadAllText(host.ServiceConfigPath));
+
+        var stale = await Assert.ThrowsAsync<HttpRequestException>(() => client.UpdateConfigurationAsync(
+            configuration with { UserInterface = new UserInterfaceOptions { PlayCompletionSounds = false } }));
+        Assert.Contains("configuration-changed", stale.Message);
+        var persisted = await client.GetConfigurationAsync();
+        Assert.Equal(updated.Revision, persisted.Revision);
+        Assert.Equal(100, persisted.PlanSafety.MinimumActionCountForNewExtensionWave);
+        Assert.True(persisted.UserInterface.PlayCompletionSounds);
 
         var planPath = Path.Combine(host.JobsRoot, "new-extension-under-custom-threshold.plan.json");
         await new JsonSyncPlanWriter().WriteAsync(SuspiciousNewExtensionPlan(), planPath);

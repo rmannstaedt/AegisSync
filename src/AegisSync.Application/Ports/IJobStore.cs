@@ -78,6 +78,10 @@ public interface IJobStore
         string reportFileName,
         string content,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Open the Markdown for the published completion revision. The caller owns the stream.</summary>
+    Task<Stream?> OpenPublishedMarkdownAsync(string runId, CancellationToken cancellationToken) =>
+        Task.FromResult<Stream?>(null);
 }
 
 public sealed class JobHandle
@@ -99,7 +103,8 @@ public sealed record JobSummary(
     string? JobDefinitionName = null,
     int FailedActions = 0,
     int VerificationFailedActions = 0,
-    JobOwner Owner = JobOwner.Orchestrator);
+    JobOwner Owner = JobOwner.Orchestrator,
+    string? JobDefinitionId = null);
 
 public sealed record JobActionFailureSummary(
     int FailedActions,

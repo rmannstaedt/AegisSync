@@ -31,16 +31,15 @@ public partial class ServiceStatusViewModel : ObservableObject
                     : string.Equals(health.Status, "ok", StringComparison.OrdinalIgnoreCase)
                     ? OrchestratorConnectionState.Ok
                     : OrchestratorConnectionState.Degraded;
-            var endpoints = health.EndpointReachability is { Count: > 0 } reachability
-                ? $"endpoints {string.Join(", ", reachability.OrderBy(pair => pair.Key).Select(pair =>
-                    pair.Value == "reachable" ? pair.Key : $"{pair.Key} ({pair.Value})"))}"
+            var spools = health.EndpointReachability is { Count: > 0 } reachability
+                ? $"spools {string.Join(", ", reachability.OrderBy(pair => pair.Key).Select(pair => $"{pair.Key} ({pair.Value})"))}"
                 : health.EndpointJobRoots is { Count: > 0 }
-                ? $"endpoints {string.Join(", ", health.EndpointJobRoots.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))}"
-                : "endpoints not reported";
+                    ? $"configured spools {string.Join(", ", health.EndpointJobRoots.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase))}"
+                    : "spool reachability unavailable";
             var recovery = string.IsNullOrWhiteSpace(health.RecoveryMessage)
                 ? null
                 : $" · {health.RecoveryMessage}";
-            OrchestratorMessage = $"{health.Role} v{health.Version} · {health.OrchestratorId ?? "orchestrator"}{recovery} · {endpoints}";
+            OrchestratorMessage = $"{health.Role} v{health.Version} · {health.OrchestratorId ?? "orchestrator"}{recovery} · {spools}";
             LastSuccessAt = DateTimeOffset.UtcNow;
         }
         catch (OperationCanceledException)

@@ -18,11 +18,16 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
         var root = doc.RootElement;
 
         var schemaVersion = root.GetProperty("schemaVersion").GetString()!;
-        if (schemaVersion != "1")
+        if (schemaVersion != SyncPlan.CurrentSchemaVersion)
         {
             throw new NotSupportedException(
-                $"Plan schemaVersion '{schemaVersion}' is not supported by this reader.");
+                $"Plan schemaVersion '{schemaVersion}' is not supported. Prepare and review the plan again.");
         }
+
+        var leftEndpointId = ReadNullableString(root, "leftEndpointId");
+        var rightEndpointId = ReadNullableString(root, "rightEndpointId");
+        if (string.IsNullOrWhiteSpace(leftEndpointId) || string.IsNullOrWhiteSpace(rightEndpointId))
+            throw new InvalidDataException("The plan has no endpoint binding. Prepare and review it again.");
 
         var actions = new List<SyncAction>();
         foreach (var actionEl in root.GetProperty("actions").EnumerateArray())
@@ -57,6 +62,10 @@ public sealed class JsonSyncPlanReader : ISyncPlanReader
             RunIdCandidate = runIdCandidate,
             LeftRoot = root.GetProperty("leftRoot").GetString()!,
             RightRoot = root.GetProperty("rightRoot").GetString()!,
+            LeftEndpointId = leftEndpointId,
+            RightEndpointId = rightEndpointId,
+            EndpointPathRevision = ReadNullableString(root, "endpointPathRevision"),
+            JobDefinitionId = ReadNullableString(root, "jobDefinitionId"),
             SyncMode = StrictEnumParser.Parse<SyncMode>(root.GetProperty("syncMode").GetString(), "syncMode"),
             CompareMode = StrictEnumParser.Parse<CompareMode>(root.GetProperty("compareMode").GetString(), "compareMode"),
             GeneratedAt = root.GetProperty("generatedAt").GetDateTimeOffset(),

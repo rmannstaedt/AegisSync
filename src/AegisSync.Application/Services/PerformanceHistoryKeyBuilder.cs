@@ -11,6 +11,7 @@ public static class PerformanceHistoryKeyBuilder
         string? folderPairId,
         string? transferMode = null)
     {
+        profileId = plan.JobDefinitionId ?? profileId;
         if (string.IsNullOrWhiteSpace(profileId) ||
             string.IsNullOrWhiteSpace(folderPairId))
         {

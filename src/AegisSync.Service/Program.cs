@@ -148,6 +148,7 @@ rootCommand.SetAction(async (ParseResult pr, CancellationToken ct) =>
             submitFolder: pr.GetValue(submitFolderOption) ?? config?.SubmitFolder ?? SubmitProtocol.DefaultSubmitFolder,
             endpointJobRootAssignments: pr.GetValue(endpointJobRootOption),
             configuredEndpointJobRoots: config?.EndpointJobRoots,
+            configuredEndpointPathMappings: config?.EndpointPathMappings,
             jobsRoot: pr.GetValue(jobsRootOption) ?? config?.JobsRoot ?? FileSystemJobStore.DefaultRoot,
             httpPort: pr.GetValue(httpPortOption) ?? config?.HttpPort,
             operatorGroup: pr.GetValue(operatorGroupOption) ?? config?.OperatorGroup,
@@ -192,6 +193,7 @@ static async Task<int> RunOrchestratorAsync(
     string submitFolder,
     string[]? endpointJobRootAssignments,
     IReadOnlyDictionary<string, string>? configuredEndpointJobRoots,
+    EndpointPathMapping[]? configuredEndpointPathMappings,
     string jobsRoot,
     int? httpPort,
     string? operatorGroup,
@@ -209,12 +211,15 @@ static async Task<int> RunOrchestratorAsync(
     CancellationToken ct)
 {
     EndpointJobRootMap endpointJobRoots;
+    EndpointPathNamespaces endpointPaths;
     try
     {
         submitFolder = DirectoryPathInput.Normalize(submitFolder);
+        endpointPaths = new EndpointPathNamespaces(configuredEndpointPathMappings ?? []);
         jobsRoot = DirectoryPathInput.Normalize(jobsRoot);
         endpointJobRoots = SelectEndpointJobRootMap(endpointJobRootAssignments, configuredEndpointJobRoots)
             .NormalizePaths(DirectoryPathInput.Normalize);
+        RequireDistinctSpoolRoots(endpointJobRoots);
         if (!string.IsNullOrWhiteSpace(profilesFolder))
             profilesFolder = DirectoryPathInput.Normalize(profilesFolder);
         if (!string.IsNullOrWhiteSpace(scratchFolder))
@@ -236,6 +241,7 @@ static async Task<int> RunOrchestratorAsync(
     var endpointExecutorOptions = new EndpointCoordinatedStagedExecutorOptions
     {
         DeferBatchObservation = true,
+        PathNamespaces = endpointPaths,
         DestinationStagingRoot = string.IsNullOrWhiteSpace(destinationStagingRoot)
             ? null
             : destinationStagingRoot
@@ -305,7 +311,8 @@ static async Task<int> RunOrchestratorAsync(
         endpointWorkClient,
         clock,
         endpointExecutorOptions,
-        pauseController);
+        pauseController,
+        fileSystem: fs);
     var executor = new ResumableStagedExecutor(innerExecutor, clock);
     var reportBuilder = new ReportBuilder(clock);
     var mdWriter = new MarkdownReportWriter();
@@ -319,7 +326,8 @@ static async Task<int> RunOrchestratorAsync(
     var setupWorkGate = new FileSetupWorkGate(submitFolder);
     var processor = new OrchestratorPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
-        destinationSpaceScheduler, clock, setupWorkGate, planSafetyGuard, performanceHistoryStore, performanceObservationBuilder);
+        destinationSpaceScheduler, clock, setupWorkGate, planSafetyGuard, performanceHistoryStore,
+        performanceObservationBuilder, endpointPaths);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
         clock, endpointJobRoots, endpointAvailability);
@@ -355,7 +363,7 @@ static async Task<int> RunOrchestratorAsync(
     var preparationControl = new PreparationControlLedger(wizardTaskStore, clock);
     var endpointPreparationWorker = new FileEndpointRunPreparationWorker(
         endpointJobRoots, endpointWorkArtifactStore, endpointWorkTrust, clock,
-        OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl);
+        OrchestratorIdentity.Parse(orchestratorId), preparationControl: preparationControl, endpointPaths: endpointPaths);
     FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
         wizardWorkspace.ResolveScratchFolder(),
         SetupDataResetTargetKind.WizardScratch,
@@ -394,8 +402,10 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<IJobGroupStore>(jobGroupStore);
     builder.Services.AddSingleton<ISetupWorkGate>(setupWorkGate);
     builder.Services.AddSingleton<IJobAdmissionQueue>(submitQueue);
+    builder.Services.AddSingleton(endpointPaths);
     builder.Services.AddSingleton<JobAdmissionService>();
     builder.Services.AddSingleton<OrchestratorStatusQueries>();
+    builder.Services.AddSingleton<JobProgressRepairQueue>();
     builder.Services.AddSingleton<OrchestratorControlService>();
     builder.Services.AddSingleton<IFileSystem>(fs);
     builder.Services.AddSingleton<ISyncPlanReader>(planReader);
@@ -440,6 +450,7 @@ static async Task<int> RunOrchestratorAsync(
     builder.Services.AddSingleton<OrchestratorHostedService>();
     builder.Services.AddHostedService(sp => sp.GetRequiredService<OrchestratorHostedService>());
     builder.Services.AddHostedService<WizardTaskHostedService>();
+    builder.Services.AddHostedService<JobProgressRepairHostedService>();
     builder.Services.AddSingleton<IEndpointOperatorControlClient>(endpointWorkClient);
     builder.Services.AddHostedService<OrchestratorControlDelivery>();
     builder.Services.AddHostedService(_ => endpointMonitor);
@@ -507,6 +518,7 @@ static async Task<int> RunEndpointAsync(
         if (localEndpointRoots is not null)
         {
             localEndpointRoots = localEndpointRoots.NormalizePaths(DirectoryPathInput.Normalize);
+            RequireDistinctSpoolRoots(localEndpointRoots);
         }
         else
         {
@@ -636,6 +648,17 @@ static EndpointJobRootMap SelectEndpointJobRootMap(
 static bool HasEndpointJobRoot(EndpointJobRootMap map, EndpointIdentity endpointId) =>
     map.RootsByEndpointId.ContainsKey(endpointId.Value);
 
+static void RequireDistinctSpoolRoots(EndpointJobRootMap map)
+{
+    var roots = map.RootsByEndpointId.Values.Select(Path.GetFullPath).ToArray();
+    for (var index = 0; index < roots.Length; index++)
+    {
+        var root = new PathAllowlist([roots[index]]);
+        if (roots.Where((_, otherIndex) => otherIndex != index).Any(root.IsAllowed))
+            throw new ArgumentException("Each endpoint role requires a separate, non-overlapping spool root.");
+    }
+}
+
 static string BuildSanitizedCommandLine()
 {
     var args = Environment.GetCommandLineArgs();
@@ -706,6 +729,7 @@ public sealed class ServiceHostConfig
     public string? Role { get; init; }
     public string? SubmitFolder { get; init; }
     public Dictionary<string, string>? EndpointJobRoots { get; init; }
+    public EndpointPathMapping[]? EndpointPathMappings { get; init; }
     public string? JobsRoot { get; init; }
     public string? Jobs { get; init; }
     public string[]? Allowlist { get; init; }

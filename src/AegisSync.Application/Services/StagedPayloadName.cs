@@ -18,6 +18,13 @@ public static class StagedPayloadName
     public static bool HasReservedSuffix(string fileName) =>
         fileName.EndsWith(Suffix, StringComparison.Ordinal);
 
+    // Keep an isolated, bounded file name beside the final file, even for long relative paths.
+    public static string GenerateDiagnostic(string runId, string actionId)
+    {
+        var digest = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(actionId));
+        return $"{Sanitize(runId)}.{Convert.ToHexStringLower(digest)}{Suffix}";
+    }
+
     private static string Sanitize(string input)
     {
         var sb = new System.Text.StringBuilder(input.Length);

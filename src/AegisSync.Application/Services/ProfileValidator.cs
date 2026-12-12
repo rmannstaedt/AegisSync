@@ -36,6 +36,14 @@ public static class ProfileValidator
         // Per-pair checks.
         foreach (var pair in profile.FolderPairs)
         {
+            if (pair.IsEnabled && !ManagedEndpointRoles.MatchesConfiguredPair(pair))
+            {
+                results.Add(new PreflightCheckResult(
+                    PreflightSeverity.Error, "PROFILE_PAIR_ENDPOINTS_UNSUPPORTED",
+                    $"Folder pair '{pair.Id}' must use FIREBIRD on the left and AEGIS on the right.",
+                    Subject: pair.Id));
+            }
+
             if (string.IsNullOrWhiteSpace(pair.Id))
             {
                 results.Add(new PreflightCheckResult(

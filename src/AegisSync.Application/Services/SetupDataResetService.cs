@@ -36,7 +36,15 @@ public sealed class SetupDataResetService(
         if (!string.Equals(revision, request.PreviewRevision, StringComparison.Ordinal))
             return new SetupDataResetResult("stale-clear-preview", [], [], []);
 
-        return await CleanAsync(targets, revision, cancellationToken);
+        try
+        {
+            return await CleanAsync(targets, revision, cancellationToken);
+        }
+        finally
+        {
+            // A probe that started during cleanup must also reacquire and review its inputs.
+            await gate.AdvanceRevisionAsync(CancellationToken.None);
+        }
     }
 
     public async Task<SetupDataResetPreviewResult> PreviewAsync(
@@ -70,6 +78,7 @@ public sealed class SetupDataResetService(
         try
         {
             await journal.SaveAsync(operation, cancellationToken);
+            await gate.AdvanceRevisionAsync(cancellationToken);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

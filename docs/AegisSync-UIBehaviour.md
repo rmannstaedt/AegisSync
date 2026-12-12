@@ -274,7 +274,9 @@ detail. Deep verification shows up to 256 issues in Jobs and records the full li
 
 ### UI-STATUS-003 — Endpoint status is visible
 
-The UI should display relevant orchestrator service and endpoint service availability/status.
+The status bar shows Orchestrator connection state and endpoint spool reachability separately.
+Spool reachability describes access from the Orchestrator. Use operation progress or endpoint logs
+to establish whether a worker is processing requests.
 
 ### UI-STATUS-004 — Copy success and verification success are distinct
 
@@ -301,6 +303,8 @@ they must not affect approval, verification, or safety decisions.
 The [adaptive ETA design](AegisSync-Performance-Evaluation-Design.md#28-adaptive-eta-from-normal-runs)
 uses a whole-run snapshot and requests row details on demand. While waiting for enough live
 evidence, show `Estimating…` or label a provisional estimate based on matching history.
+If the progress checkpoint is unavailable, job lifecycle status remains visible while progress is
+rebuilt in the background. Whole-group metrics wait for the missing child snapshots.
 Use the reported phase state when work is paused, waiting for an endpoint, or writing reports.
 Visible surfaces slow refreshes from 2 seconds to 5, 10, and 30 seconds when unchanged. Closing or
 hiding the surface cancels its pending poll. A retained run resumes observation with its own cursor
@@ -386,6 +390,7 @@ not through a separate UI-only settings file. Save failures and validation probl
 to the user. Each suspicious-plan guard field must explain its default and that `0 = disabled` for
 that guard; the destination free-space buffer must explain that `0` removes only the extra buffer
 and does not disable destination-space proof.
+If another operator saves first, display the conflict and let the user reload the latest settings.
 
 ## Setup cleanup behaviour
 
@@ -421,7 +426,10 @@ place; a valid marker remains when the root is kept so a later cleanup can still
 
 ### UI-REPORT-001 — Reports are easy to open
 
-After a run completes, the UI should provide a clear way to open the final report.
+After completion, `Open report` downloads the published Markdown through the Orchestrator and
+opens a local copy. Group details provide `Open report` on each terminal folder-pair row. Deep
+verification opens the report for the completed task. Retrieval failures remain visible in the UI.
+Explicit artifact-folder commands use the current user's filesystem access.
 
 ### UI-REPORT-002 — Report history is available later
 

@@ -299,7 +299,7 @@ public class OneWayLeftToRightPlanGeneratorTests
             leftRoot: @"C:\Left", rightRoot: @"C:\Right",
             runIdCandidate: "fixed-run");
 
-        Assert.Equal("1", plan.SchemaVersion);
+        Assert.Equal(SyncPlan.CurrentSchemaVersion, plan.SchemaVersion);
         Assert.Equal("fixed-run", plan.RunIdCandidate);
         Assert.Equal(@"C:\Left", plan.LeftRoot);
         Assert.Equal(@"C:\Right", plan.RightRoot);

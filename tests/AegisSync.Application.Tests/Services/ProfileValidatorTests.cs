@@ -10,6 +10,22 @@ public class ProfileValidatorTests
     };
 
     [Fact]
+    public void Validate_AlternateEndpointAssignment_IsRejected()
+    {
+        var profile = Build(new FolderPair
+        {
+            Id = "swapped",
+            LeftPath = @"C:\Left",
+            RightPath = @"D:\Right",
+            LeftEndpointId = ManagedEndpointRoles.DestinationId,
+            RightEndpointId = ManagedEndpointRoles.SourceId
+        });
+
+        Assert.Contains(ProfileValidator.Validate(profile),
+            result => result is { Code: "PROFILE_PAIR_ENDPOINTS_UNSUPPORTED", Severity: PreflightSeverity.Error });
+    }
+
+    [Fact]
     public void Validate_EmptyProfile_Warns()
     {
         var profile = Build();

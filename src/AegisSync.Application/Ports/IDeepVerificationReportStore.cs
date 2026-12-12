@@ -7,6 +7,9 @@ public interface IDeepVerificationReportStore
         string markdown,
         string json,
         CancellationToken cancellationToken = default);
+
+    /// <summary>Open Markdown from the task's report directory. The caller owns the stream.</summary>
+    Stream? OpenMarkdown(string outputFolder) => null;
 }
 
 public sealed record DeepVerificationReportArtifacts(

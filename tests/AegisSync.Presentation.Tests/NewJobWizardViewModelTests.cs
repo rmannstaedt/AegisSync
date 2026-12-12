@@ -727,6 +727,29 @@ public sealed class NewJobWizardViewModelTests
     }
 
     [Fact]
+    public async Task Submit_RetrySingleRunReusesTheReviewedRequestId()
+    {
+        var client = new FakeOrchestratorControlClient { DropNextSingleReply = true };
+        var vm = new NewJobWizardViewModel(client)
+        {
+            CurrentStep = WizardStep.Submit,
+            JobName = "Photos",
+            PlanPath = @"C:\plan.json"
+        };
+
+        await vm.SubmitAsync();
+        var first = Assert.Single(client.Submissions);
+        Assert.NotEqual(Guid.Empty, first.RequestId);
+        Assert.Null(vm.LastSubmittedRunId);
+
+        await vm.SubmitAsync();
+
+        Assert.Equal(2, client.Submissions.Count);
+        Assert.Equal(first.RequestId, client.Submissions[1].RequestId);
+        Assert.NotNull(vm.LastSubmittedRunId);
+    }
+
+    [Fact]
     public async Task Submit_ReviewedPlan_StaysOnReviewPlanAndAppliesLiveExecutionState()
     {
         var client = new FakeOrchestratorControlClient();

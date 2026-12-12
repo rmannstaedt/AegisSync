@@ -757,25 +757,32 @@ public sealed class EndpointWorkServiceTests
         Assert.Contains("Source proof", result.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public async Task ProcessOneAsync_DestinationBatchFinalizesAfterMatchingSourceProofAndChecksum()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProcessOneAsync_DestinationBatchFinalizesAfterMatchingSourceProofAndChecksum(bool distinctSourcePaths)
     {
         var fs = new FakeFileSystem();
         var artifacts = new FakeEndpointWorkArtifactStore();
         var proofPath = EndpointJobLayout.EndpointSourceProofPath(JobsRoot, "op-source-proof", "act-0001");
+        var sourceView = distinctSourcePaths
+            ? new EndpointTransferPathView(@"\\aegis\mirror\.AegisSyncStaging\a.bin", @"\\aegis\mirror\Right\a.bin")
+            : null;
         var request = Sign(DestinationBatchRequest("op-dest-proof") with
         {
             Items =
             [
                 DestinationBatchRequest("op-dest-proof").Items![0] with
                 {
-                    SourceProofPath = proofPath
+                    SourceProofPath = proofPath,
+                    SourcePathView = sourceView
                 }
             ]
         });
-        await artifacts.WriteSourceProofAsync(
-            SourceProofFor(request, request.Items![0], "abc"),
-            proofPath);
+        var proof = SourceProofFor(request, request.Items![0], "abc");
+        if (sourceView is not null)
+            proof = proof with { StagedPayloadPath = sourceView.StagedPayloadPath, FinalDestinationPath = sourceView.DestinationPath };
+        await artifacts.WriteSourceProofAsync(proof, proofPath);
         fs.AddFile(@"H:\.AegisSyncStaging\a.bin", "alpha"u8.ToArray(), Now);
         Queue(artifacts, fs, request);
         var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"));

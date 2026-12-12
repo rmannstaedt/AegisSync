@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Commands;
 
+// Binds diagnostic execution options and prints the outcome from the application lifecycle service.
 public static class ExecuteCommand
 {
     public static Command Build(
@@ -51,7 +52,7 @@ public static class ExecuteCommand
             {
                 plan = await planReader.ReadAsync(planFile.FullName, ct);
             }
-            catch (OperationCanceledException) { throw; }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return 130; }
             catch (Exception ex)
             {
                 Console.Error.WriteLine($"Could not read plan: {ex.Message}");
@@ -81,25 +82,26 @@ public static class ExecuteCommand
                     return 1;
                 }
             }
-            var job = await executionStore.CreateJobAsync(plan, profileId: null, cancellationToken: ct);
-            await executionStore.UpdateStatusAsync(job, JobStatus.Running, ct);
+            var service = new DiagnosticRunService(
+                executionStore, localExecutor, clock ?? new SystemClock(), reportBuilder, mdWriter, jsonWriter);
+            RunReport report;
+            try
+            {
+                await service.RecoverInterruptedAsync(ct);
+                report = await service.ExecuteAsync(plan, job =>
+                {
+                    Console.WriteLine($"Job folder: {job.JobFolder}");
+                    Console.WriteLine($"Mode:       {modeText}");
+                    Console.WriteLine($"Executing {plan.Actions.Count} action(s) ...");
+                }, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                return 130;
+            }
 
-            Console.WriteLine($"Job folder: {job.JobFolder}");
-            Console.WriteLine($"Mode:       {modeText}");
-            Console.WriteLine($"Executing {plan.Actions.Count} action(s) ...");
-
-            await localExecutor.ExecuteAsync(job, ct);
-
-            var states = await CurrentStateReplay.ReplayAsync(plan, job.EventLog, ct);
-            await executionStore.WriteCurrentStateAsync(job, states, ct);
-
-            var report = await reportBuilder.BuildAsync(job, ct);
-            await executionStore.WriteReportAsync(job, "report.md", mdWriter.Render(report), ct);
-            await executionStore.WriteReportAsync(job, "report.json", jsonWriter.Render(report), ct);
-            var terminalStatus = JobOutcomeClassifier.TerminalStatusFor(report);
-            await executionStore.UpdateStatusAsync(job, terminalStatus, ct);
-
-            Console.WriteLine($"Run id:    {job.RunId}");
+            Console.WriteLine($"Run id:    {report.RunId}");
+            Console.WriteLine($"Status:    {report.TerminalStatus}");
             Console.WriteLine($"Planned:   {report.Summary.Planned}");
             Console.WriteLine($"Finalized: {report.Summary.Finalized}");
             Console.WriteLine($"Reported:  {report.Summary.Reported}");
@@ -107,7 +109,12 @@ public static class ExecuteCommand
             Console.WriteLine($"Failed:    {report.Summary.Failed}");
             Console.WriteLine($"Verif.fail:{report.Summary.VerificationFailed}");
 
-            return terminalStatus == JobStatus.Failed ? 2 : 0;
+            return report.TerminalStatus switch
+            {
+                JobStatus.Cancelled => 130,
+                JobStatus.Failed => 2,
+                _ => 0
+            };
         });
         return cmd;
     }

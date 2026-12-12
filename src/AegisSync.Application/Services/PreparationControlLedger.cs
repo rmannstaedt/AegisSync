@@ -1,9 +1,13 @@
 namespace AegisSync.Application;
 
-public sealed record PreparationControlTarget(string EndpointId, string OperationId, bool Acknowledged = false);
+// Identifies published endpoint work and records a stop that can be delivered after restart.
+public sealed record PreparationControlTarget(
+    string EndpointId, string OperationId, bool Acknowledged = false, DateTimeOffset? CancellationRequestedAt = null);
 
+// Keeps cleanup obligations even after the wizard has published a partial result.
 public sealed record PreparationControlTask(
-    string TaskId, DateTimeOffset? CancellationRequestedAt, IReadOnlyList<PreparationControlTarget> Targets);
+    string TaskId, DateTimeOffset? CancellationRequestedAt, IReadOnlyList<PreparationControlTarget> Targets,
+    bool TaskEnded = false);
 
 public interface IPreparationControlStore
 {
@@ -28,7 +32,7 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
                 throw new OperationCanceledException("Cancellation was requested for this preparation.", cancellationToken);
 
             var target = new PreparationControlTarget(endpoint.Value, operation.Value);
-            if (!task.Targets.Contains(target))
+            if (!task.Targets.Any(existing => SameOperation(existing, target)))
                 Save(task with { Targets = [.. task.Targets, target] });
         }
     }
@@ -49,23 +53,61 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
             return _tasks.GetValueOrDefault(taskId)?.CancellationRequestedAt is not null;
     }
 
+    public void RequestTargetCancellation(string taskId, EndpointIdentity endpoint, EndpointOperationId operation)
+    {
+        lock (_gate)
+        {
+            var target = new PreparationControlTarget(endpoint.Value, operation.Value);
+            if (_tasks.TryGetValue(taskId, out var task))
+                Save(task with
+                {
+                    Targets = task.Targets.Select(current => SameOperation(current, target)
+                        ? current with { CancellationRequestedAt = current.CancellationRequestedAt ?? clock.UtcNow }
+                        : current).ToArray()
+                });
+        }
+    }
+
+    public bool HasPendingTargets(string taskId)
+    {
+        lock (_gate)
+            return _tasks.TryGetValue(taskId, out var task) && task.Targets.Any(target => NeedsCancellation(task, target));
+    }
+
+    public bool HasRegisteredTargets(string taskId)
+    {
+        lock (_gate)
+            return _tasks.GetValueOrDefault(taskId)?.Targets.Count is > 0;
+    }
+
     public IReadOnlyList<PreparationControlTask> Pending()
     {
         lock (_gate)
-            return _tasks.Values.Where(task => task.CancellationRequestedAt is not null).ToArray();
+            return _tasks.Values
+                .Where(task => task.CancellationRequestedAt is not null || task.Targets.Any(target => NeedsCancellation(task, target)))
+                .Select(task => task.CancellationRequestedAt is not null ? task : task with
+                {
+                    Targets = task.Targets.Where(target => NeedsCancellation(task, target)).ToArray()
+                }).ToArray();
     }
 
     public void Acknowledge(string taskId, PreparationControlTarget target)
     {
         lock (_gate)
         {
-            if (_tasks.TryGetValue(taskId, out var task) && task.CancellationRequestedAt is not null &&
-                task.Targets.Contains(target))
-                Save(task with
-                {
-                    Targets = task.Targets.Select(current =>
-                        current == target ? current with { Acknowledged = true } : current).ToArray()
-                });
+            if (!_tasks.TryGetValue(taskId, out var task) ||
+                !task.Targets.Any(current => SameOperation(current, target) && NeedsCancellation(task, current)))
+                return;
+
+            var updated = task with
+            {
+                Targets = task.Targets.Select(current =>
+                    SameOperation(current, target) ? current with { Acknowledged = true } : current).ToArray()
+            };
+            if (updated.TaskEnded && !updated.Targets.Any(current => NeedsCancellation(updated, current)))
+                Remove(taskId);
+            else
+                Save(updated);
         }
     }
 
@@ -80,12 +122,29 @@ public sealed class PreparationControlLedger(IPreparationControlStore store, ICl
     {
         lock (_gate)
         {
-            if (!_tasks.ContainsKey(taskId))
+            if (!_tasks.TryGetValue(taskId, out var task))
                 return;
-            var next = new Dictionary<string, PreparationControlTask>(_tasks, StringComparer.Ordinal);
-            next.Remove(taskId);
-            Commit(next);
+
+            var pending = task.Targets.Where(target => NeedsCancellation(task, target)).ToArray();
+            if (pending.Length == 0)
+                Remove(taskId);
+            else
+                Save(task with { Targets = pending, TaskEnded = true });
         }
+    }
+
+    private static bool SameOperation(PreparationControlTarget left, PreparationControlTarget right) =>
+        string.Equals(left.EndpointId, right.EndpointId, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(left.OperationId, right.OperationId, StringComparison.Ordinal);
+
+    private static bool NeedsCancellation(PreparationControlTask task, PreparationControlTarget target) =>
+        !target.Acknowledged && (task.CancellationRequestedAt is not null || target.CancellationRequestedAt is not null);
+
+    private void Remove(string taskId)
+    {
+        var next = new Dictionary<string, PreparationControlTask>(_tasks, StringComparer.Ordinal);
+        next.Remove(taskId);
+        Commit(next);
     }
 
     private PreparationControlTask GetOrCreate(string taskId) =>

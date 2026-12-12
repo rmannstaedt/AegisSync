@@ -67,6 +67,7 @@ public sealed class FileSystemJobStore : IJobStore
             RunId = runId,
             CreatedAt = _clock.UtcNow,
             ProfileId = profileId,
+            JobDefinitionId = plan.JobDefinitionId,
             DisplayName = string.IsNullOrWhiteSpace(displayName) ? null : displayName.Trim(),
             FolderPairId = string.IsNullOrWhiteSpace(folderPairId) ? null : folderPairId.Trim(),
             Status = JobStatus.Created,
@@ -177,7 +178,7 @@ public sealed class FileSystemJobStore : IJobStore
                     ? checkpoint
                     : null;
             }
-            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
                 return null;
             }
@@ -199,7 +200,16 @@ public sealed class FileSystemJobStore : IJobStore
     public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        var path = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId), ".run-writer.lock");
+        var jobFolder = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId));
+        var path = Path.Combine(jobFolder, ".run-writer.lock");
+        if (_owner == JobOwner.Diagnostic)
+        {
+            FileSystemSetupDataOwnershipMarkerStore.EnsureCreatedOwnedRoot(
+                _root, SetupDataResetTargetKind.JobsRoot, "CLI diagnostic job root.", _clock.UtcNow);
+            var writers = Path.Combine(_root, ".aegissync-diagnostic-writers");
+            Directory.CreateDirectory(writers);
+            path = Path.Combine(writers, runId + ".lock");
+        }
         FileStream lease;
         try
         {
@@ -212,7 +222,7 @@ public sealed class FileSystemJobStore : IJobStore
 
         try
         {
-            JsonlActionEventLog.DiscardIncompleteTail(Path.Combine(Path.GetDirectoryName(path)!, "action-events.jsonl"));
+            JsonlActionEventLog.DiscardIncompleteTail(Path.Combine(jobFolder, "action-events.jsonl"));
             return Task.FromResult<IAsyncDisposable?>(lease);
         }
         catch
@@ -352,6 +362,39 @@ public sealed class FileSystemJobStore : IJobStore
             cancellationToken);
     }
 
+    public async Task<Stream?> OpenPublishedMarkdownAsync(string runId, CancellationToken cancellationToken)
+    {
+        var directory = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId));
+        var job = await ReadJobJsonAsync(directory, cancellationToken);
+        if (job.Owner != _owner || !JobStatuses.IsTerminal(job.Status) || job.CompletionRevision is not { } revision)
+            return null;
+
+        var stream = MarkdownReportFile.TryOpen(Path.Combine(directory, "reports", "report.md"));
+        if (stream is null)
+            return null;
+
+        var matchingHeader = false;
+        try
+        {
+            // Validate only the bounded header, then hand the same open stream to the HTTP response.
+            var prefix = new byte[1024];
+            var bytes = await stream.ReadAtLeastAsync(prefix, prefix.Length, false, cancellationToken);
+            var lines = Encoding.UTF8.GetString(prefix, 0, bytes).Split('\n', StringSplitOptions.TrimEntries);
+            if (!lines.Contains(MarkdownReportWriter.RevisionLine(revision), StringComparer.Ordinal) ||
+                !lines.Contains(MarkdownReportWriter.StatusLine(job.Status), StringComparer.Ordinal))
+                return null;
+
+            stream.Position = 0;
+            matchingHeader = true;
+            return stream;
+        }
+        finally
+        {
+            if (!matchingHeader)
+                await stream.DisposeAsync();
+        }
+    }
+
     private IReadOnlyList<JobSummary> EnumerateSummaries(Func<JobSummary, bool>? filter)
     {
         var summaries = new List<JobSummary>();
@@ -390,7 +433,8 @@ public sealed class FileSystemJobStore : IJobStore
                     profileId,
                     failedActions,
                     verificationFailedActions,
-                    ReadOwner(root));
+                    ReadOwner(root),
+                    root.TryGetProperty("jobDefinitionId", out var definitionId) ? definitionId.GetString() : null);
                 if (filter is null || filter(summary))
                     summaries.Add(summary);
             }
@@ -410,6 +454,7 @@ public sealed class FileSystemJobStore : IJobStore
             runId = metadata.RunId,
             createdAt = metadata.CreatedAt,
             profileId = metadata.ProfileId,
+            jobDefinitionId = metadata.JobDefinitionId,
             displayName = metadata.DisplayName,
             folderPairId = metadata.FolderPairId,
             status = metadata.Status.ToString(),
@@ -431,7 +476,9 @@ public sealed class FileSystemJobStore : IJobStore
                     executorKind = metadata.ExecutionDispatchProof.ExecutorKind,
                     planRevision = metadata.ExecutionDispatchProof.PlanRevision,
                     safetyAssessmentRevision = metadata.ExecutionDispatchProof.SafetyAssessmentRevision,
-                    endpointOperationIds = metadata.ExecutionDispatchProof.EndpointOperationIds
+                    endpointOperationIds = metadata.ExecutionDispatchProof.EndpointOperationIds,
+                    pathReservation = metadata.ExecutionDispatchProof.PathReservation,
+                    volumeReservations = metadata.ExecutionDispatchProof.VolumeReservations
                 }
         };
         await WriteJsonAtomicallyAsync(Path.Combine(jobFolder, "job.json"), dto, ct);
@@ -508,6 +555,7 @@ public sealed class FileSystemJobStore : IJobStore
             CreatedAt = root.GetProperty("createdAt").GetDateTimeOffset(),
             ProfileId = root.TryGetProperty("profileId", out var pid) && pid.ValueKind == JsonValueKind.String
                 ? pid.GetString() : null,
+            JobDefinitionId = root.TryGetProperty("jobDefinitionId", out var definitionId) ? definitionId.GetString() : null,
             DisplayName = root.TryGetProperty("displayName", out var dn) && dn.ValueKind == JsonValueKind.String
                 ? dn.GetString() : null,
             FolderPairId = root.TryGetProperty("folderPairId", out var fpid) && fpid.ValueKind == JsonValueKind.String
@@ -595,7 +643,13 @@ public sealed class FileSystemJobStore : IJobStore
             PlanRevision = proofElement.TryGetProperty("planRevision", out var revision) ? revision.GetString() : null,
             SafetyAssessmentRevision = proofElement.TryGetProperty("safetyAssessmentRevision", out var assessment)
                 ? assessment.GetString() : null,
-            EndpointOperationIds = ReadEndpointOperationIds(proofElement)
+            EndpointOperationIds = ReadEndpointOperationIds(proofElement),
+            PathReservation = proofElement.TryGetProperty("pathReservation", out var paths)
+                ? paths.Deserialize<JobPathReservation>(Options)
+                : null,
+            VolumeReservations = proofElement.TryGetProperty("volumeReservations", out var volumes)
+                ? volumes.Deserialize<JobVolumeReservation[]>(Options) ?? []
+                : []
         };
 
         return proof.Validate();

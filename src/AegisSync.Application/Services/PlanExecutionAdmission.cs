@@ -5,7 +5,7 @@ public sealed record PlanAdmissionRejection(
     string Message,
     object? Findings = null);
 
-public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard)
+public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, EndpointPathNamespaces? endpointPaths = null)
 {
     public PlanAdmissionRejection? CheckReviewed(
         SyncPlan plan,
@@ -15,6 +15,10 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard)
     {
         if (CheckShape(plan, endpointExecution) is { } invalid)
             return invalid;
+
+        if (endpointExecution && endpointPaths is not null &&
+            !string.Equals(plan.EndpointPathRevision, endpointPaths.Revision, StringComparison.Ordinal))
+            return Invalid("Endpoint path mappings changed. Prepare and review the plan again.");
 
         if (CheckRevision(plan, revision) is { } stale)
             return stale;
@@ -42,14 +46,19 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard)
         if (!plans.Any(DestinationSpaceScheduler.HasSpaceAffectingActions))
             return null;
 
-        var space = scheduler.Schedule(plans);
-        return space.IsSafe && !space.RequiresReordering
+        return CheckDestinationSpace(scheduler.Schedule(plans));
+    }
+
+    internal static PlanAdmissionRejection? CheckDestinationSpace(DestinationSpaceScheduleResult space) =>
+        space.IsSafe && !space.RequiresReordering
             ? null
             : new("destination-space", DestinationSpaceScheduler.FormatBlockReason(space), space.Findings);
-    }
 
     public static PlanAdmissionRejection? CheckShape(SyncPlan plan, bool endpointExecution)
     {
+        if (endpointExecution && CheckManagedBinding(plan) is { } binding)
+            return binding;
+
         if (plan.SyncMode is not (SyncMode.OneWayLeftToRight or SyncMode.VerifyOnly))
             return Invalid($"Sync mode '{plan.SyncMode}' cannot be executed.");
         if (!Enum.IsDefined(plan.CompareMode))
@@ -87,13 +96,20 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard)
                 return Invalid($"Action '{action.ActionId}' is missing a valid destination size or timestamp for overwrite.");
         }
 
-        if (copyPaths.Count > 0 &&
-            (new PathAllowlist([plan.LeftRoot]).IsAllowed(plan.RightRoot) ||
-             new PathAllowlist([plan.RightRoot]).IsAllowed(plan.LeftRoot)))
-            return Invalid("Copy source and destination roots must not overlap.");
-
-        return null;
+        return copyPaths.Count > 0 ? CheckRootOverlap(plan) : null;
     }
+
+    internal static PlanAdmissionRejection? CheckRootOverlap(SyncPlan plan) =>
+        new PathAllowlist([plan.LeftRoot]).IsAllowed(plan.RightRoot) ||
+        new PathAllowlist([plan.RightRoot]).IsAllowed(plan.LeftRoot)
+            ? Invalid("Copy source and destination roots must not overlap.")
+            : null;
+
+    internal static PlanAdmissionRejection? CheckManagedBinding(SyncPlan plan) =>
+        plan.SchemaVersion == SyncPlan.CurrentSchemaVersion &&
+        ManagedEndpointRoles.Matches(plan.LeftEndpointId, plan.RightEndpointId)
+            ? null
+            : Invalid("The plan must bind FIREBIRD and AEGIS to the reviewed roots. Prepare and review it again.");
 
     public static PlanAdmissionRejection? CheckGroupPaths(IReadOnlyList<SyncPlan> plans)
     {

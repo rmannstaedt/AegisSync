@@ -2,6 +2,61 @@ namespace AegisSync.Service.Tests;
 
 public sealed class LargePlanProgressProjectionTests
 {
+    [Fact]
+    public async Task MissingCheckpointServesMetadataWhileTheJournalIsUnavailableAndThenRecovers()
+    {
+        await using var host = await OrchestratorHttpHostFixture.StartAsync();
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+        var ct = limit.Token;
+        var job = await host.JobStore.CreateJobAsync(new SyncPlan
+        {
+            RunIdCandidate = "checkpoint-repair",
+            LeftRoot = Path.Combine(host.JobsRoot, "source"),
+            RightRoot = Path.Combine(host.JobsRoot, "destination"),
+            SyncMode = SyncMode.OneWayLeftToRight,
+            Actions =
+            [
+                new SyncAction
+                {
+                    ActionId = "act-1",
+                    RelativePath = RelativeFilePath.Parse("file.bin"),
+                    Type = SyncActionType.CopyNew,
+                    Reason = ActionReason.MissingRight,
+                    ExpectedSizeBytes = 8192
+                }
+            ]
+        }, cancellationToken: ct);
+        await job.EventLog.AppendAsync(new ActionEvent
+        {
+            ActionId = "act-1", FromState = ActionState.Approved, ToState = ActionState.Finalized,
+            Timestamp = DateTimeOffset.UtcNow
+        }, ct);
+        File.Delete(Path.Combine(job.JobFolder, "progress.json"));
+
+        using (File.Open(Path.Combine(job.JobFolder, "plan.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            for (var index = 0; index < 3; index++)
+            {
+                var status = Assert.IsType<JobStatusDto>(await client.GetJobAsync(job.RunId, ct));
+                Assert.Equal(1, status.TotalActions);
+                Assert.Null(status.ExecutionProgress);
+            }
+        }
+
+        while (true)
+        {
+            var status = Assert.IsType<JobStatusDto>(await client.GetJobAsync(job.RunId, ct));
+            if (status.ExecutionProgress is { } progress)
+            {
+                Assert.Equal(8192, progress.TotalCopyBytes);
+                Assert.Equal(1, status.Finalized);
+                break;
+            }
+            await Task.Delay(100, ct);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

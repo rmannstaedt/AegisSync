@@ -88,6 +88,11 @@ The UI surfaces the skipped-pair warning before `Run` can be used, either on the
 on the automatically revealed Plan review summary/warning area; the user chooses whether to run the
 successful pairs.
 
+Preparation records every dispatched endpoint operation durably. A timed-out pair requests
+cancellation for its own operations. The Orchestrator can present completed pairs for review
+while it delivers pending cancellation to an unavailable endpoint. On restart, the owner of the
+submit folder recovers interrupted preparation and continues delivering the outstanding controls.
+
 The preparation scheduler is endpoint-owned:
 
 - same-volume work on an endpoint is sequential;
@@ -118,7 +123,11 @@ Presentation owns ViewModels. Executable projects wire dependencies.
 
 ## Endpoint-work lifecycle
 
-Review returns a revision derived from the plan's roots, modes, actions, choices, and preconditions.
+Review returns a revision derived from the plan's roots, modes, actions, choices, preconditions,
+and endpoint binding. The managed left side is FIREBIRD and the right side is AEGIS. Plan schema
+2 records the binding, named-job identity when present, and the path-mapping revision. Endpoint
+work schema 2 signs the role-specific paths. The endpoint opens those paths in its own namespace.
+The Orchestrator imports endpoint manifests by operation identity and restores the logical plan roots.
 Changing choices creates a new revision. For service submission the Orchestrator validates the
 revision and publishes a sealed plan in its submit folder before publishing the version 2 queue
 record. The worker verifies the snapshot and any approved suspicious-batch findings before
@@ -201,6 +210,10 @@ Saved job edits and deletes carry the revision read by the operator. The Orchest
 that revision under the setup work gate and publishes a complete replacement profile atomically.
 A stale edit or delete returns a conflict. Endpoint control replies include the effective intent
 and its revision for each affected run.
+The Orchestrator assigns a durable definition identity on creation and keeps it across edits.
+Preparation and approval carry this identity so a recreated name starts a fresh history. Deep
+verification retains the definition loaded when the task was accepted. Runtime settings also use
+optimistic revision checks so two operators can detect simultaneous edits.
 
 ### Progress observation
 
@@ -210,6 +223,9 @@ Orchestrator polls coalesced worker timestamps and settled counts separately. Ag
 read those snapshots and the committed queued-child totals. Row inspection uses bounded pages
 with byte-position cursors. Deferred row reconciliation reads the recent journal tail after
 building the active run's lookup. Final reconciliation uses the full durable evidence.
+If the progress checkpoint is absent or unreadable, status still returns lifecycle metadata.
+It queues one coalesced rebuild under the run writer lease with bounded journal pages. Group
+progress is unavailable until every contributing child has a valid checkpoint.
 
 Visible Review and Jobs consume the same status queries. Opening a retained Review creates an
 observer tied to that run ID. The draft's approval and preparation lifecycle stays independent.
@@ -232,6 +248,8 @@ targets can be admitted together. The Orchestrator stages each child's approved 
 envelope before atomically publishing `Jobs/_groups/<groupId>/group.json`. The worker requires
 that commit record before it claims a child. Retry with the same request ID and approved content
 returns the original group and child run IDs. Each admitted child has its own execution outcome.
+A single reviewed submission uses the same durable receipt with one child and appears as a single
+run. Retries reuse their request ID. Different reviewed content for that ID returns a conflict.
 
 All Orchestrator submissions share the execution admission check, including separately submitted
 runs. Under the setup work gate, the first dispatch publishes a durable job and dispatch proof
@@ -239,6 +257,11 @@ that reserve its configured source roots and approved write targets. A conflicti
 failed job before it can dispatch endpoint work. Shared reads can proceed when the approved
 writes are disjoint and stay outside the other runs' source roots. The reservation survives pause,
 deferment, and restart and ends when the job reaches a terminal state.
+The admission gate also reconciles destination capacity against reservations in existing dispatch
+proofs. The Orchestrator probes capacity before entering the gate and accounts for runs that may
+have written bytes since the probe. It combines work on the same resolved storage volume, including
+supported Windows mount and junction targets. The total staged-byte allowance remains reserved
+until settlement because source work can stage ahead of destination verification.
 
 One worker owns recovery and claim processing for a submit folder at a time. A claimed job is
 published with its plan and dispatch proof together. If the worker exits before the job is
@@ -257,6 +280,7 @@ Orchestrator recovery:
   artifacts;
 - treats still-running endpoint buckets as running rather than failed;
 - continues checking deferred source and destination batches while the service runs;
+- gives each deferred run its own observation slot within the bounded pool;
 - writes the final reports before recording terminal status for the control surface;
 - never invents success without durable endpoint item/result proof;
 - records failed submissions when submit claims cannot safely become jobs.
@@ -265,9 +289,12 @@ The Orchestrator acquires a filesystem writer lease per run before it changes th
 publishes completion. Observation routes read the journal and the published revision. Completion
 records a pending revision and makes its terminal status visible after the action snapshot and
 both final reports are durable. A restarted writer can finish that same revision.
+An authorized local control client can stream published Markdown for that revision or for a
+completed deep-verification task. The workstation saves a local copy for the viewer.
 
 Endpoint recovery:
 
+- takes an exclusive lease on its spool before reclaiming requests and holds it through shutdown;
 - inspects local endpoint-work roots;
 - recovers a destination rename using the verified file identity recorded before the move;
 - recovers valid claimed work without counting process-down recovery as a row failure attempt;

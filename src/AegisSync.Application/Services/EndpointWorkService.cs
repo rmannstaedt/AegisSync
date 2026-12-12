@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Claims, authorizes, and settles endpoint work under the spool's exclusive owner.
 public sealed class EndpointWorkService : IEndpointWorkProcessor
 {
     private const int BatchProgressResultWindowSize = 256;
@@ -10,7 +11,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 
     private readonly IFileSystem _fs;
     private readonly IHashCalculator _hashCalculator;
-    private readonly ScanService _scanService;
+    private readonly EndpointPreparationWork _preparation;
     private readonly IEndpointWorkArtifactStore _artifacts;
     private readonly IEndpointWorkTrustService _trustService;
     private readonly IClock _clock;
@@ -21,6 +22,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
     private readonly TimeProvider _time;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, EndpointOperationTiming> _timings = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, long> _lastBatchProgress = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, byte> _activeClaims = new();
     private readonly System.Collections.Concurrent.ConcurrentDictionary<
         EndpointOperationId, (EndpointRequestStamp Stamp, EndpointWorkRequest AuthorizedRequest)> _waitingRequests = new();
 
@@ -37,13 +39,13 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
     {
         _fs = fs;
         _hashCalculator = hashCalculator;
-        _scanService = scanService;
         _artifacts = artifacts;
         _trustService = trustService;
         _clock = clock;
         _options = options ?? new EndpointWorkServiceOptions();
         _volumeScheduler = volumeScheduler ?? InlineEndpointVolumeWorkScheduler.Instance;
         _time = timeProvider ?? TimeProvider.System;
+        _preparation = new EndpointPreparationWork(fs, scanService, artifacts, clock, _time);
         _finalization = new EndpointFinalization(fs, hashCalculator, artifacts);
         _operatorControl = new EndpointOperationControl(fs, artifacts, trustService);
     }
@@ -63,6 +65,23 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             return null;
 
         var operationId = OperationIdFromRequestPath(requestPath);
+        if (!_activeClaims.TryAdd(operationId, 0))
+            return null;
+
+        try
+        {
+            return await ProcessClaimAsync(endpointJobsFolder, requestPath, operationId, endpointId, pathPolicy, cancellationToken);
+        }
+        finally
+        {
+            _activeClaims.TryRemove(operationId, out _);
+        }
+    }
+
+    private async Task<ProcessOutcome?> ProcessClaimAsync(
+        string endpointJobsFolder, string requestPath, EndpointOperationId operationId, EndpointIdentity endpointId,
+        IPathAllowlist pathPolicy, CancellationToken cancellationToken)
+    {
         string workingPath;
         try
         {
@@ -175,10 +194,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             var workToken = workStop.Token;
             return request.OperationKind switch
             {
-                EndpointOperationKind.FileStats =>
-                    await ProcessFileStatsAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
-                EndpointOperationKind.EnumerateAndHash =>
-                    await ProcessEnumerateAndHashAsync(endpointJobsFolder, request, workingPath, pathPolicy, workToken),
+                EndpointOperationKind.FileStats or EndpointOperationKind.EnumerateAndHash =>
+                    await ProcessPreparationAsync(endpointJobsFolder, request, workingPath, pathPolicy, workToken),
                 EndpointOperationKind.SourceTransfer =>
                     await ProcessSourceTransferAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
                 EndpointOperationKind.SourceTransferBatch =>
@@ -290,183 +307,36 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         return new ProcessOutcome(result.Status, null, request.OperationId.Value, result.Message ?? result.Status.ToString());
     }
 
-    private async Task<ProcessOutcome> ProcessFileStatsAsync(
-        string endpointJobsFolder,
-        EndpointWorkRequest request,
-        string workingPath,
-        IPathAllowlist pathPolicy,
-        CancellationToken cancellationToken)
+    private async Task<ProcessOutcome> ProcessPreparationAsync(
+        string jobsRoot, EndpointWorkRequest request, string workingPath, IPathAllowlist pathPolicy, CancellationToken ct)
     {
         if (!pathPolicy.IsAllowed(request.RootPath!))
         {
-            return await RejectAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                "Root path is outside endpoint path policy.",
-                EndpointFailureKind.PathPolicyRejected,
-                cancellationToken);
+            return await RejectAsync(jobsRoot, request, workingPath, "Root path is outside endpoint path policy.",
+                EndpointFailureKind.PathPolicyRejected, ct);
         }
 
-        return await RunScheduledAsync(
-            request,
-            request.RootPath!,
-            EndpointVolumeWorkLaneKind.MetadataEnumeration,
-            async scheduledToken =>
-            {
-                if (!_fs.DirectoryExists(request.RootPath!))
-                {
-                    if (!request.AllowMissingAsEmpty)
-                    {
-                        return await FailAsync(
-                            endpointJobsFolder,
-                            request,
-                            workingPath,
-                            "Root path was missing and cannot be treated as empty.",
-                            actualChecksum: null,
-                            actualSize: null,
-                            movePayload: false,
-                            scheduledToken);
-                    }
-
-                    await RecordResultAsync(
-                        endpointJobsFolder,
-                        request.OperationId,
-                        request.EndpointId,
-                        EndpointOperationStatus.Succeeded,
-                        "Root path was missing and treated as empty.",
-                        failed: false,
-                        failureKind: null,
-                        cancellationToken: scheduledToken,
-                        fileCount: 0,
-                        errorCount: 0,
-                        totalBytes: 0);
-                    MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
-                    return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "File stats complete.");
-                }
-
-                var summary = await _scanService.EstimateWorkAsync(request.RootPath!, scheduledToken);
-                await RecordResultAsync(
-                    endpointJobsFolder,
-                    request.OperationId,
-                    request.EndpointId,
-                    EndpointOperationStatus.Succeeded,
-                    "File stats complete.",
-                    failed: false,
-                    failureKind: null,
-                    cancellationToken: scheduledToken,
-                    fileCount: summary.FileCount,
-                    errorCount: summary.ErrorCount,
-                    totalBytes: summary.TotalBytes);
-                MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
-                return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "File stats complete.");
-            },
-            cancellationToken);
-    }
-
-    private async Task<ProcessOutcome> ProcessEnumerateAndHashAsync(
-        string endpointJobsFolder,
-        EndpointWorkRequest request,
-        string workingPath,
-        IPathAllowlist pathPolicy,
-        CancellationToken cancellationToken)
-    {
-        if (!pathPolicy.IsAllowed(request.RootPath!))
+        return await RunScheduledAsync(request, request.RootPath!, EndpointPreparationWork.LaneFor(request), async scheduledToken =>
         {
-            return await RejectAsync(
-                endpointJobsFolder,
-                request,
-                workingPath,
-                "Root path is outside endpoint path policy.",
-                EndpointFailureKind.PathPolicyRejected,
-                cancellationToken);
-        }
-
-        return await RunScheduledAsync(
-            request,
-            request.RootPath!,
-            PreparationLaneKind(request),
-            async scheduledToken =>
+            var result = await _preparation.ExecuteAsync(jobsRoot, request, scheduledToken);
+            if (result is null)
             {
-                var manifestPath = EndpointJobLayout.CompletedEndpointWorkManifestPath(
-                    endpointJobsFolder,
-                    request.OperationId.Value);
-                ScanSummary summary;
-                if (!_fs.DirectoryExists(request.RootPath!))
-                {
-                    if (!request.AllowMissingAsEmpty)
-                    {
-                        return await FailAsync(
-                            endpointJobsFolder,
-                            request,
-                            workingPath,
-                            "Root path was missing and cannot be treated as empty.",
-                            actualChecksum: null,
-                            actualSize: null,
-                            movePayload: false,
-                            scheduledToken);
-                    }
+                return await FailAsync(jobsRoot, request, workingPath,
+                    "Root path was missing and cannot be treated as empty.",
+                    actualChecksum: null, actualSize: null, movePayload: false, scheduledToken);
+            }
 
-                    summary = await _scanService.WriteEmptyManifestAsync(
-                        ScanRequestFor(request, manifestPath),
-                        scheduledToken);
-                }
-                else
-                {
-                    var progress = new ScanToEndpointWorkProgressAdapter(
-                        endpointJobsFolder,
-                        request,
-                        _artifacts,
-                        _clock,
-                        _time,
-                        scheduledToken);
-                    summary = await _scanService.ScanAsync(
-                        ScanRequestFor(request, manifestPath),
-                        scheduledToken,
-                        progress);
-                    progress.Complete();
-                }
-
-                await RecordResultAsync(
-                    endpointJobsFolder,
-                    request.OperationId,
-                    request.EndpointId,
-                    EndpointOperationStatus.Succeeded,
-                    "Endpoint manifest prepared.",
-                    failed: false,
-                    failureKind: null,
-                    cancellationToken: scheduledToken,
-                    manifestPath: manifestPath,
-                    fileCount: summary.FileCount,
-                    errorCount: summary.ErrorCount,
-                    totalBytes: summary.TotalBytes);
-                MoveRequestToTerminalFolder(endpointJobsFolder, workingPath, request.OperationId, failed: false);
-                return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, "Endpoint manifest prepared.");
-            },
-            cancellationToken);
+            await RecordResultAsync(jobsRoot, request.OperationId, request.EndpointId, EndpointOperationStatus.Succeeded,
+                result.Message, failed: false, failureKind: null, cancellationToken: scheduledToken,
+                manifestPath: result.ManifestPath, fileCount: result.Summary.FileCount,
+                errorCount: result.Summary.ErrorCount, totalBytes: result.Summary.TotalBytes);
+            MoveRequestToTerminalFolder(jobsRoot, workingPath, request.OperationId, failed: false);
+            var outcomeMessage = request.OperationKind == EndpointOperationKind.FileStats ? "File stats complete." : result.Message;
+            return new ProcessOutcome(EndpointOperationStatus.Succeeded, null, request.OperationId.Value, outcomeMessage);
+        }, ct);
     }
 
-    private static ScanRequest ScanRequestFor(EndpointWorkRequest request, string manifestPath) =>
-        new(
-            RootPath: request.RootPath!,
-            OutputPath: manifestPath,
-            FolderPairId: request.FolderPairId!,
-            RunId: request.OperationId.Value,
-            ComputeHash: request.ComputeHash,
-            HashRelativePaths: request.HashRelativePaths);
-
-    private Task<ProcessOutcome> RunScheduledAsync(
-        EndpointWorkRequest request,
-        string localPath,
-        EndpointVolumeWorkLaneKind laneKind,
-        Func<CancellationToken, Task<ProcessOutcome>> work,
-        CancellationToken cancellationToken) =>
-        _volumeScheduler.RunAsync(
-            new EndpointVolumeWorkItem(request.OperationId, request.OperationKind, localPath, laneKind),
-            work,
-            cancellationToken);
-
-    private Task<T> RunScheduledItemAsync<T>(
+    private Task<T> RunScheduledAsync<T>(
         EndpointWorkRequest request,
         string localPath,
         EndpointVolumeWorkLaneKind laneKind,
@@ -476,11 +346,6 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             new EndpointVolumeWorkItem(request.OperationId, request.OperationKind, localPath, laneKind),
             work,
             cancellationToken);
-
-    private static EndpointVolumeWorkLaneKind PreparationLaneKind(EndpointWorkRequest request) =>
-        request.ComputeHash || request.HashRelativePaths is { Count: > 0 }
-            ? EndpointVolumeWorkLaneKind.ContentHash
-            : EndpointVolumeWorkLaneKind.MetadataEnumeration;
 
     private async Task<ProcessOutcome> ProcessSourceTransferAsync(
         string endpointJobsFolder,
@@ -502,7 +367,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 
         var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
             request.DestinationPath!,
-            _options.DestinationStagingRoot);
+            _options.DestinationStagingRoot, _fs);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(request.StagedPayloadPath!))
         {
             return await RejectAsync(
@@ -683,7 +548,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 
         var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
             request.DestinationPath!,
-            _options.DestinationStagingRoot);
+            _options.DestinationStagingRoot, _fs);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(request.StagedPayloadPath!))
         {
             return await RejectAsync(
@@ -1078,7 +943,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 
         var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
             item.DestinationPath!,
-            _options.DestinationStagingRoot);
+            _options.DestinationStagingRoot, _fs);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(item.StagedPayloadPath!))
         {
             return RejectedItem(
@@ -1090,7 +955,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         if (pathPolicy.RestrictedModeEnabled && !pathPolicy.IsAllowed(item.StagedPayloadPath!))
             return RejectedItem(item, "Staged payload is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
 
-        return await RunScheduledItemAsync(
+        return await RunScheduledAsync(
             request,
             item.SourcePath!,
             EndpointVolumeWorkLaneKind.ContentHash,
@@ -1342,7 +1207,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
 
         var stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
             item.DestinationPath!,
-            _options.DestinationStagingRoot);
+            _options.DestinationStagingRoot, _fs);
         if (!new PathAllowlist([stagingRoot]).IsAllowed(item.StagedPayloadPath!))
         {
             return RejectedItem(
@@ -1354,7 +1219,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         if (pathPolicy.RestrictedModeEnabled && !pathPolicy.IsAllowed(item.StagedPayloadPath!))
             return RejectedItem(item, "Staged payload is outside endpoint path policy.", EndpointFailureKind.PathPolicyRejected);
 
-        return await RunScheduledItemAsync(
+        return await RunScheduledAsync(
             request,
             item.DestinationPath!,
             EndpointVolumeWorkLaneKind.ContentHash,
@@ -1729,8 +1594,10 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         proof.DestinationSide == item.DestinationSide &&
         Equals(proof.SourceEndpointId, request.SourceEndpointId) &&
         Equals(proof.DestinationEndpointId, request.DestinationEndpointId) &&
-        string.Equals(proof.StagedPayloadPath, item.StagedPayloadPath, StringComparison.OrdinalIgnoreCase) &&
-        string.Equals(proof.FinalDestinationPath, item.DestinationPath, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(proof.StagedPayloadPath, item.SourcePathView?.StagedPayloadPath ?? item.StagedPayloadPath,
+            StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(proof.FinalDestinationPath, item.SourcePathView?.DestinationPath ?? item.DestinationPath,
+            StringComparison.OrdinalIgnoreCase) &&
         proof.FinalSizeBytes == item.ExpectedSizeBytes &&
         (string.IsNullOrWhiteSpace(item.ExpectedChecksum) ||
          string.Equals(proof.Checksum, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase)) &&
@@ -2195,6 +2062,10 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         foreach (var path in _fs.EnumerateFiles(incomingDir, "*.endpoint-work.json"))
         {
             var operation = OperationIdFromRequestPath(path);
+            // An operation can be requeued before its watcher and control acknowledgement have drained.
+            if (_activeClaims.ContainsKey(operation))
+                continue;
+
             var control = await _operatorControl.ReadAsync(jobsRoot, operation, endpoint, cancellationToken);
             if (control?.ControlMode == JobControlMode.Pause && _artifacts.ResultExists(
                     EndpointJobLayout.CompletedEndpointWorkResultPath(jobsRoot, control.OperationId.Value)))
@@ -2232,151 +2103,6 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         catch
         {
             // Failure result remains the durable evidence.
-        }
-    }
-
-    private sealed class ScanToEndpointWorkProgressAdapter : IProgress<ScanProgress>
-    {
-        private const int ActivityBatchSize = 128;
-        private static readonly TimeSpan PublishInterval = TimeSpan.FromMilliseconds(500);
-        private readonly object _gate = new();
-        private readonly EndpointWorkRequest _request;
-        private readonly IEndpointWorkArtifactStore _artifacts;
-        private readonly IClock _clock;
-        private readonly TimeProvider _time;
-        private readonly CancellationToken _cancellationToken;
-        private readonly string _progressPath;
-        private readonly string _activityPath;
-        private readonly HashSet<string>? _hashRelativePaths;
-        private readonly List<EndpointWorkActivity> _pendingActivity = new(ActivityBatchSize);
-        private long _sequence = 1;
-        private long _activitySequence;
-        private string? _currentPath;
-        private int _lastCheckedFileCount;
-        private long? _lastPublish;
-        private ScanProgress? _latest;
-
-        public ScanToEndpointWorkProgressAdapter(
-            string endpointJobsFolder,
-            EndpointWorkRequest request,
-            IEndpointWorkArtifactStore artifacts,
-            IClock clock,
-            TimeProvider time,
-            CancellationToken cancellationToken)
-        {
-            _request = request;
-            _artifacts = artifacts;
-            _clock = clock;
-            _time = time;
-            _cancellationToken = cancellationToken;
-            var working = EndpointJobLayout.Working(endpointJobsFolder);
-            _progressPath = Path.Combine(working, EndpointJobLayout.EndpointWorkProgressFileName(request.OperationId.Value));
-            _activityPath = Path.Combine(working, EndpointJobLayout.EndpointWorkActivityFileName(request.OperationId.Value));
-            _hashRelativePaths = request.HashRelativePaths is null
-                ? null
-                : new HashSet<string>(request.HashRelativePaths, StringComparer.OrdinalIgnoreCase);
-        }
-
-        public void Report(ScanProgress value)
-        {
-            lock (_gate)
-            {
-                // A concurrent metadata estimate can arrive after a newer scan callback.
-                if (value.FilesProcessed < _latest?.FilesProcessed)
-                    return;
-
-                _latest = value;
-                if (value.CurrentPath is { Length: > 0 } path &&
-                    (_request.ComputeHash || _hashRelativePaths?.Contains(path) == true))
-                {
-                    if (!string.Equals(path, _currentPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        _currentPath = path;
-                        AddActivity(path, "Hashing", "Endpoint-local deep verification hashing.");
-                    }
-
-                    if (value.CurrentItemBytesProcessed == 0 && value.CurrentItemTotalBytes is null &&
-                        value.FilesProcessed > _lastCheckedFileCount)
-                    {
-                        _lastCheckedFileCount = value.FilesProcessed;
-                        AddActivity(path, "Checked", "Endpoint-local deep verification checked.");
-                    }
-                }
-
-                if (_lastPublish is null || _time.GetElapsedTime(_lastPublish.Value) >= PublishInterval)
-                    Publish();
-            }
-        }
-
-        public void Complete()
-        {
-            lock (_gate)
-                Publish();
-        }
-
-        private void Publish()
-        {
-            _lastPublish = _time.GetTimestamp();
-            FlushActivity();
-            if (_latest is not { } value)
-                return;
-
-            try
-            {
-                _artifacts.WriteProgressAsync(new EndpointWorkProgress
-                {
-                    OperationId = _request.OperationId,
-                    EndpointId = _request.EndpointId,
-                    Status = EndpointOperationStatus.Running,
-                    SequenceNumber = ++_sequence,
-                    FilesDiscovered = value.TotalFilesExpected ?? value.FilesProcessed,
-                    FilesProcessed = value.FilesProcessed,
-                    BytesProcessed = value.BytesProcessed,
-                    TotalBytesExpected = value.TotalBytesExpected,
-                    CurrentPath = value.CurrentPath,
-                    Message = value.Stage,
-                    UpdatedAt = _clock.UtcNow
-                }, _progressPath, _cancellationToken).GetAwaiter().GetResult();
-            }
-            catch (Exception ex) when (IsProgressArtifactAccessError(ex))
-            {
-                // Terminal results and manifests remain authoritative.
-            }
-        }
-
-        private void AddActivity(string path, string state, string message)
-        {
-            _pendingActivity.Add(new EndpointWorkActivity
-            {
-                OperationId = _request.OperationId,
-                EndpointId = _request.EndpointId,
-                SequenceNumber = ++_activitySequence,
-                RelativePath = path,
-                State = state,
-                Message = message,
-                Timestamp = _clock.UtcNow
-            });
-            if (_pendingActivity.Count == ActivityBatchSize)
-                FlushActivity();
-        }
-
-        private void FlushActivity()
-        {
-            if (_pendingActivity.Count == 0)
-                return;
-
-            try
-            {
-                _artifacts.AppendActivityAsync(_pendingActivity, _activityPath, _cancellationToken).GetAwaiter().GetResult();
-            }
-            catch (Exception ex) when (IsProgressArtifactAccessError(ex))
-            {
-                // Activity is best-effort. Keep hashing when the journal cannot be written.
-            }
-            finally
-            {
-                _pendingActivity.Clear();
-            }
         }
     }
 

@@ -20,6 +20,27 @@ public sealed class ReportsListViewModelTests
         await vm.RefreshAsync();
 
         Assert.Equal(["run-1", "run-3"], vm.Reports.Select(r => r.RunId).ToArray());
+        Assert.Equal("Cancelled", vm.Reports[1].Outcome);
+    }
+
+    [Fact]
+    public async Task OpenSelectedReport_DownloadsEvenWhenTheServicePathIsUnavailableAndSurfacesFailure()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var report = MakeReport("run-1", finalized: 1, failed: 0);
+        var summary = new JobSummaryDto("run-1", Now, Now, JobStatus.Completed, @"X:\Private\run-1");
+        var opener = new RecordingReportOpener();
+        var vm = new ReportsListViewModel(client, opener) { SelectedReport = new ReportRowViewModel(summary, report) };
+
+        await vm.OpenSelectedReportAsync();
+        Assert.Contains("Report is unavailable", vm.ErrorMessage);
+        Assert.Empty(opener.Opened);
+        client.MarkdownReports[("run-1", false)] = "# Published report";
+
+        await vm.OpenSelectedReportAsync();
+
+        Assert.Null(vm.ErrorMessage);
+        Assert.Equal(("report.md", "# Published report"), Assert.Single(opener.Opened));
     }
 
     [Fact]
@@ -64,4 +85,20 @@ public sealed class ReportsListViewModelTests
             Reported = 0
         }
     };
+}
+
+// Records the bytes that would reach the external viewer after a successful download.
+internal sealed class RecordingReportOpener : IFileOpener
+{
+    public List<(string Name, string Markdown)> Opened { get; } = [];
+
+    public async Task OpenDownloadedReportAsync(
+        string fileName, Func<Stream, CancellationToken, Task> download, CancellationToken cancellationToken)
+    {
+        using var buffer = new MemoryStream();
+        await download(buffer, cancellationToken);
+        Opened.Add((fileName, System.Text.Encoding.UTF8.GetString(buffer.ToArray())));
+    }
+
+    public void RevealInFolder(string path) => throw new InvalidOperationException("This test uses the report download.");
 }

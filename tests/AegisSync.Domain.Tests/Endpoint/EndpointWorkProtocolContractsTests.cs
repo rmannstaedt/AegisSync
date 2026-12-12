@@ -9,7 +9,7 @@ public sealed class EndpointWorkProtocolContractsTests
     {
         var request = PreparationRequest().Validate();
 
-        Assert.Equal("1", request.SchemaVersion);
+        Assert.Equal(EndpointWorkRequest.CurrentSchemaVersion, request.SchemaVersion);
         Assert.Equal(EndpointOperationKind.EnumerateAndHash, request.OperationKind);
         Assert.Equal("orchestrator", request.OrchestratorId.Value);
         Assert.Equal("firebird", request.EndpointId.Value);
@@ -303,7 +303,7 @@ public sealed class EndpointWorkProtocolContractsTests
             CreatedAt = Now
         }.Validate();
 
-        Assert.Equal("1", marker.SchemaVersion);
+        Assert.Equal(EndpointWorkRequest.CurrentSchemaVersion, marker.SchemaVersion);
         Assert.Equal(EndpointWorkArtifactOwner.Orchestrator, marker.Owner);
     }
 

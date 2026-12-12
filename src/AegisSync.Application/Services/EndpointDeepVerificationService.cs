@@ -2,9 +2,6 @@ namespace AegisSync.Application;
 
 public sealed class EndpointDeepVerificationService
 {
-    private const string DefaultLeftEndpointId = "firebird";
-    private const string DefaultRightEndpointId = "aegis";
-
     private readonly IEndpointRunPreparationWorker _endpointWorker;
     private readonly IEndpointManifestImporter _manifestImporter;
     private readonly IManifestReader _manifestReader;
@@ -32,6 +29,10 @@ public sealed class EndpointDeepVerificationService
         var pairs = profile.FolderPairs
             .Where(pair => pair.IsEnabled)
             .ToArray();
+        if (pairs.Any(pair => !ManagedEndpointRoles.MatchesConfiguredPair(pair)))
+            throw new WizardEngineValidationException(
+                "unsupported-endpoint-assignment", "Deep verification requires FIREBIRD on the left and AEGIS on the right.");
+
         var effectiveRunId = string.IsNullOrWhiteSpace(runId)
             ? Guid.NewGuid().ToString("N")
             : runId;
@@ -163,17 +164,16 @@ public sealed class EndpointDeepVerificationService
         var selectedPairs = hashPathsByPairId is null
             ? pairs
             : pairs.Where(pair => hashPathsByPairId.TryGetValue(pair.Id, out var paths) && paths.Count > 0).ToArray();
-        var leftGroups = selectedPairs.GroupBy(
-            pair => string.IsNullOrWhiteSpace(pair.LeftEndpointId) ? DefaultLeftEndpointId : pair.LeftEndpointId!,
-            StringComparer.Ordinal);
-        var rightGroups = selectedPairs.GroupBy(
-            pair => string.IsNullOrWhiteSpace(pair.RightEndpointId) ? DefaultRightEndpointId : pair.RightEndpointId!,
-            StringComparer.Ordinal);
+        if (selectedPairs.Count == 0)
+            return [];
 
-        return leftGroups
-            .Select(group => BuildEndpointRequest(runId, phase, group.Key, EndpointSide.Left, group, scratch, hashPathsByPairId))
-            .Concat(rightGroups.Select(group => BuildEndpointRequest(runId, phase, group.Key, EndpointSide.Right, group, scratch, hashPathsByPairId)))
-            .ToArray();
+        return
+        [
+            BuildEndpointRequest(runId, phase, ManagedEndpointRoles.SourceId, EndpointSide.Left,
+                selectedPairs, scratch, hashPathsByPairId),
+            BuildEndpointRequest(runId, phase, ManagedEndpointRoles.DestinationId, EndpointSide.Right,
+                selectedPairs, scratch, hashPathsByPairId)
+        ];
     }
 
     private EndpointRunPreparationRequest BuildEndpointRequest(

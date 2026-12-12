@@ -165,12 +165,16 @@ aegissync execute --plan "C:\Tmp\plan.json"
 aegissync report --job <runId>
 ```
 
-The local `execute` command is a diagnostic/dev path. Service-owned execution should use the
-orchestrator and endpoints.
+The local `execute` command is a diagnostic path. Service-owned execution uses the Orchestrator
+and endpoints. To stop a diagnostic run, press Ctrl+C and wait for `Cancelled` and exit code `130`
+while it publishes the action snapshot and both final reports. The next valid `execute` against that jobs
+root records a cancelled outcome for unfinished diagnostic runs whose writer has exited. Use
+`status --job <runId>` and `report --job <runId>` to inspect the result.
 
 ## Local service workflow
 
-Run three service processes:
+Managed work uses FIREBIRD for the authoritative left side and AEGIS for right-side verification
+and finalization. Run three service processes using matching builds.
 
 ```powershell
 AegisSync.Service --role endpoint --console --jobs "C:\Tmp\AegisDemo\FirebirdEndpointJobs" --endpoint-id firebird --orchestrator-id local-orchestrator --pairing-key "local-dev-pairing-key"
@@ -253,6 +257,32 @@ verification. To test Orchestrator recovery, call `Restart-AcceptanceService Orc
 Use an unused selector if another Orchestrator is already using 51428. Keep the dated root and
 its logs until the run IDs, hashes, and report outcomes are recorded.
 
+### Separate-machine paths and staging
+
+Use the path visible to the Orchestrator in the named job and its reviewed plan. For endpoints
+that address the same storage under different names, set `EndpointPathMappings` in the
+Orchestrator's service JSON. The most specific matching root wins. UNC paths can also be used
+as-is by multiple identities when they refer to the same storage and those identities have access.
+For example, the Orchestrator and FIREBIRD can see the destination as `\\AEGIS\Mirror`, while
+AEGIS opens the same destination locally as `E:\Mirror`.
+
+```json
+{
+  "EndpointPathMappings": [
+    { "EndpointId": "firebird", "OrchestratorRoot": "\\\\FIREBIRD\\Input", "EndpointRoot": "D:\\Input" },
+    { "EndpointId": "aegis", "OrchestratorRoot": "\\\\AEGIS\\Mirror", "EndpointRoot": "E:\\Mirror" }
+  ]
+}
+```
+
+For share roots below a volume root, configure `--destination-staging-root` as a directory on
+the final destination volume. Give each service the same staging directory expressed in its own
+namespace. In this example the Orchestrator and FIREBIRD use `\\AEGIS\Mirror\.AegisSyncStaging`
+and AEGIS uses `E:\Mirror\.AegisSyncStaging`. Keep separate UNC names for the same storage
+consistent across Orchestrator job definitions so admission can identify shared capacity. AEGIS
+also needs to read FIREBIRD's proof spool. Map that spool's proof path if AEGIS addresses it
+through a different name. Re-prepare and review the plan after changing mappings.
+
 ### Shared-workstation control
 
 Set `OperatorGroup` in the Orchestrator service JSON to the Windows group entitled to use the
@@ -266,6 +296,10 @@ rights required for intake and results. The `control` folder has the Orchestrato
 is readable by its endpoint. The destination endpoint also reads FIREBIRD's source proofs.
 Pairing keys and spool write privileges belong to the service identities. Shared mode verifies
 configured directory owners and writers before admitting work on that root.
+
+Operators can open published run and deep-verification reports through the named pipe. WPF opens
+a copy in the current user's temporary directory. In a grouped run, each folder-pair row opens
+its own report. Opening an artifact folder separately uses the caller's filesystem permissions.
 
 ## Endpoint-work artifacts
 
@@ -287,6 +321,9 @@ The orchestrator publishes signed source and destination requests up front after
 endpoint claims requests, writes progress/activity/item state/source proof artifacts, retries real
 item failures according to policy, and publishes one terminal result. The orchestrator reconciles
 durable job state from endpoint item state, source proof, and terminal result evidence.
+Use a distinct spool for each endpoint. A worker holds the spool lease through shutdown cleanup.
+The status bar indicates spool reachability from the Orchestrator. Use the endpoint consoles or
+logs to confirm the workers are running and claiming work.
 
 ## Performance-history artifacts
 
@@ -326,7 +363,9 @@ generate and confirm a fresh preview. Cleanup records are stored in the submit f
 
 - Two-way sync is not implemented.
 - Delete/quarantine/rename action phases are future work.
-- Bounded concurrent execution is future work.
+- Disjoint approved work can proceed concurrently within bounded scheduling lanes. Admission
+  reserves overlapping paths and destination capacity while a run is active. The capacity
+  allowance is conservative while verification catches up with staging.
 - Endpoint preparation now uses folder-pair/root-granular work, endpoint-owned volume scheduling,
   pair-level orchestration, and separate metadata-scan/content-hash progress. Metadata enumeration
   uses a distinct priority lane and does not wait behind same-volume content hashing.

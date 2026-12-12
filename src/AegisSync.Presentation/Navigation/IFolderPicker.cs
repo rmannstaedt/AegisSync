@@ -8,10 +8,13 @@ public interface IFolderPicker
     Task<string?> PickFolderAsync(string? title = null, string? initialPath = null);
 }
 
+// Gives report view models access to the desktop without using private service artifact paths.
 public interface IFileOpener
 {
-    /// <summary>Open a file with the OS-default handler.</summary>
-    void OpenFile(string path);
+    /// <summary>Write a local copy, then open it with the OS-default handler.</summary>
+    Task OpenDownloadedReportAsync(
+        string fileName, Func<Stream, CancellationToken, Task> download, CancellationToken cancellationToken);
+
     /// <summary>Reveal a file in its containing folder (Explorer on Windows).</summary>
     void RevealInFolder(string path);
 }

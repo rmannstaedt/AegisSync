@@ -136,26 +136,22 @@ public sealed class OrchestratorHostedService : BackgroundService
         }
     }
 
-    private async Task ObserveDeferredJobsAsync(IReadOnlyList<string> endpointRoots, CancellationToken ct)
+    private Task ObserveDeferredJobsAsync(IReadOnlyList<string> endpointRoots, CancellationToken ct)
     {
         var interval = _options.DeferredCompletionPollInterval > TimeSpan.Zero
             ? _options.DeferredCompletionPollInterval
             : TimeSpan.FromMilliseconds(50);
-        using var timer = new PeriodicTimer(interval);
-        while (await timer.WaitForNextTickAsync(ct))
-        {
-            if (_deferredRunIds.IsEmpty)
-                continue;
-
-            var report = await _jobRecovery.CompleteDeferredJobsAsync(_deferredRunIds.Keys.ToArray(), endpointRoots, ct);
-            foreach (var job in report.Jobs)
+        return DeferredRunObserver.RunAsync(_deferredRunIds, interval, capacity: 4,
+            async (runId, token) =>
             {
+                var report = await _jobRecovery.CompleteDeferredJobsAsync([runId], endpointRoots, token);
+                var job = report.Jobs.SingleOrDefault();
+                if (job is null)
+                    return false;
                 Console.WriteLine($"[orchestrator] Deferred runId={job.RunId} outcome={job.Outcome}: {job.Message}");
-                if (job.Outcome is RecoveryOutcome.Completed or RecoveryOutcome.Cancelled or RecoveryOutcome.ExecuteFailed or
-                    RecoveryOutcome.SkippedOwnership)
-                    _deferredRunIds.TryRemove(job.RunId, out _);
-            }
-        }
+                return job.Outcome is RecoveryOutcome.Completed or RecoveryOutcome.Cancelled or RecoveryOutcome.ExecuteFailed or
+                    RecoveryOutcome.SkippedOwnership;
+            }, ct);
     }
 
     private async Task WaitForApplicationStartedAsync(CancellationToken stoppingToken)

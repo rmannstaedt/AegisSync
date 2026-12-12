@@ -142,6 +142,20 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return await response.Content.ReadFromJsonAsync<RunReport>(JsonOptions, cancellationToken);
     }
 
+    public Task DownloadRunMarkdownAsync(string runId, Stream destination, CancellationToken cancellationToken = default) =>
+        DownloadMarkdownAsync($"jobs/{Uri.EscapeDataString(runId)}/report/markdown", destination, cancellationToken);
+
+    public Task DownloadDeepVerificationMarkdownAsync(
+        string taskId, Stream destination, CancellationToken cancellationToken = default) =>
+        DownloadMarkdownAsync($"wizard/tasks/{Uri.EscapeDataString(taskId)}/report/markdown", destination, cancellationToken);
+
+    private async Task DownloadMarkdownAsync(string path, Stream destination, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync(path, HttpCompletionOption.ResponseHeadersRead, ct);
+        await EnsureSuccessStatusCodeAsync(response, ct);
+        await response.Content.CopyToAsync(destination, ct);
+    }
+
     public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
     {
         var response = await PostJsonAsync("jobs/submit", request, cancellationToken);

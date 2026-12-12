@@ -26,6 +26,10 @@ public interface IOrchestratorControlClient
     Task<JobReviewPlansDto?> GetReviewPlansAsync(string runId, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<ActionEventDto>> GetEventsAsync(string runId, int since = 0, CancellationToken cancellationToken = default);
     Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default);
+
+    Task DownloadRunMarkdownAsync(string runId, Stream destination, CancellationToken cancellationToken = default);
+
+    Task DownloadDeepVerificationMarkdownAsync(string taskId, Stream destination, CancellationToken cancellationToken = default);
     Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default);
     Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken cancellationToken = default);
     Task<JobControlResult> CancelAsync(string runId, CancellationToken cancellationToken = default);
@@ -96,6 +100,7 @@ public sealed record OrchestratorHealth(
 
 public sealed record RuntimeConfigurationDto
 {
+    public string? Revision { get; init; }
     public PlanSafetyGuardOptions PlanSafety { get; init; } = new();
     public DestinationSpaceSchedulerOptions DestinationSpace { get; init; } = new();
     public UserInterfaceOptions UserInterface { get; init; } = new();
@@ -125,7 +130,8 @@ public sealed record JobSummaryDto(
     string? JobDefinitionName = null,
     bool IsPaused = false,
     int FailedActions = 0,
-    int VerificationFailedActions = 0);
+    int VerificationFailedActions = 0,
+    string? JobDefinitionId = null);
 
 public sealed record JobStatusDto(
     string RunId,
@@ -147,7 +153,8 @@ public sealed record JobStatusDto(
     JobExecutionProgressDto? ExecutionProgress = null,
     IReadOnlyList<DestinationVolumeFreeSpaceDto>? DestinationFreeSpace = null,
     int Finalizing = 0,
-    string? ControlPhase = null);
+    string? ControlPhase = null,
+    string? JobDefinitionId = null);
 
 public sealed record DestinationVolumeFreeSpaceDto(
     string Volume,
@@ -157,7 +164,8 @@ public sealed record JobRunDefinitionDto(
     string RunId,
     string DisplayName,
     string? JobDefinitionName,
-    IReadOnlyList<FolderPairDto> FolderPairs);
+    IReadOnlyList<FolderPairDto> FolderPairs,
+    string? JobDefinitionId = null);
 
 public sealed record JobGroupSummaryDto(
     string GroupId,
@@ -170,7 +178,8 @@ public sealed record JobGroupSummaryDto(
     string? JobDefinitionName = null,
     JobExecutionProgressDto? ExecutionProgress = null,
     bool IsPaused = false,
-    string? ControlPhase = null);
+    string? ControlPhase = null,
+    string? JobDefinitionId = null);
 
 public sealed record JobGroupChildDto(
     string RunId,
@@ -218,7 +227,8 @@ public sealed record SubmitDto(
     string? JobName = null,
     string? FolderPairId = null,
     string? PlanRevision = null,
-    string? SafetyAssessmentRevision = null);
+    string? SafetyAssessmentRevision = null,
+    Guid RequestId = default);
 
 public sealed record SubmitResultDto(string RunId, string SubmitFile);
 
@@ -292,7 +302,8 @@ public sealed record WizardTaskDto(
     RunPreparationResultDto? RunPreparationResult = null,
     RunPreparationSnapshotDto? PreparationSnapshot = null,
     IReadOnlyList<WizardTaskActivityDto>? Activity = null,
-    RunPreparationProgressDto? RunPreparationProgress = null);
+    RunPreparationProgressDto? RunPreparationProgress = null,
+    string? JobDefinitionId = null);
 
 public sealed record WizardTaskActivityDto(
     int Index,
@@ -387,7 +398,8 @@ public sealed record PreflightIssueDto(
 public sealed record DestinationSpaceCheckRequestDto(
     IReadOnlyList<PlanApprovalRequestDto> Plans);
 
-public sealed record DeepVerificationRequestDto(string ProfileName);
+// Selects the saved definition for a standalone verification and can pin a previously seen identity.
+public sealed record DeepVerificationRequestDto(string ProfileName, string? JobDefinitionId = null);
 
 public sealed record DeepVerificationResultDto(
     string RunId,
@@ -422,7 +434,8 @@ public sealed record ProfileSummaryDto(
     string Id,
     string DisplayName,
     int FolderPairCount,
-    string? Revision = null);
+    string? Revision = null,
+    string? DefinitionId = null);
 
 public sealed record ProfileDto(
     string SchemaVersion,
@@ -450,4 +463,5 @@ public sealed record EndpointDefinitionDto(string Id, string MachineName);
 
 public sealed record SaveProfileRequestDto(string Name, ProfileDto Profile, string? ExpectedRevision = null);
 
-public sealed record SaveProfileResultDto(string Name, string Path, string Revision);
+// Returns the server-assigned identity and the revision needed for the next edit.
+public sealed record SaveProfileResultDto(string Name, string Path, string Revision, string? DefinitionId = null);

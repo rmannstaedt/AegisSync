@@ -40,7 +40,11 @@ public sealed class EndpointManifestImporter : IEndpointManifestImporter
             $"{Guid.NewGuid():N}.imported.manifest.jsonl");
 
         await using var session = _writer.Open(importedPath);
-        await session.WriteHeaderAsync(document.Header, cancellationToken);
+        // Validate the endpoint-local root first, then preserve the reviewed address in the plan.
+        await session.WriteHeaderAsync(document.Header with
+        {
+            RootPath = manifest.ReviewedRootPath ?? document.Header.RootPath
+        }, cancellationToken);
         foreach (var entry in document.Entries)
             await session.WriteFileEntryAsync(entry, cancellationToken);
         foreach (var error in document.Errors)

@@ -55,11 +55,22 @@ public partial class ReportsListViewModel : ObservableObject
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedReport))]
-    public void OpenSelectedReport()
+    public async Task OpenSelectedReportAsync(CancellationToken ct = default)
     {
-        if (SelectedReport is null || _fileOpener is null) return;
-        var path = System.IO.Path.Combine(SelectedReport.Summary.JobFolder, "reports", "report.md");
-        _fileOpener.OpenFile(path);
+        if (SelectedReport is not { RunId: var runId } || _fileOpener is null)
+            return;
+
+        ErrorMessage = null;
+        try
+        {
+            await _fileOpener.OpenDownloadedReportAsync("report.md",
+                (stream, token) => _client.DownloadRunMarkdownAsync(runId, stream, token), ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            ErrorMessage = $"Could not open the report. {ex.Message}";
+        }
     }
 
     [RelayCommand(CanExecute = nameof(HasSelectedReport))]
@@ -92,8 +103,12 @@ public sealed class ReportRowViewModel
     public string RunId => Summary.RunId;
     public int Finalized => Report.Summary.Finalized;
     public int Failed => Report.Summary.Failed;
-    public string Outcome =>
-        Report.Summary.Failed == 0 && Report.Summary.VerificationFailed == 0
-            ? Report.Summary.Skipped > 0 ? "Succeeded (with warnings)" : "Succeeded"
-            : "Failed";
+    public string Outcome => (Report.TerminalStatus ?? Summary.Status) switch
+    {
+        JobStatus.Cancelled => "Cancelled",
+        JobStatus.Failed => "Failed",
+        _ when Report.Summary.Failed > 0 || Report.Summary.VerificationFailed > 0 => "Failed",
+        _ when Report.Summary.Skipped > 0 => "Succeeded (with warnings)",
+        _ => "Succeeded"
+    };
 }

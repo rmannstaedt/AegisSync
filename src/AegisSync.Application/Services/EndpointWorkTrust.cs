@@ -48,6 +48,8 @@ public static class EndpointWorkTrustCanonicalizer
             Text(item.DestinationPath),
             Text(item.StagedPayloadPath),
             Text(item.SourceProofPath),
+            Text(item.SourcePathView?.StagedPayloadPath),
+            Text(item.SourcePathView?.DestinationPath),
             Number(item.ExpectedSizeBytes),
             Instant(item.ExpectedLastModifiedUtc),
             Text(item.ExpectedChecksum),

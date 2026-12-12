@@ -23,16 +23,38 @@ internal sealed class WpfFolderPicker : IFolderPicker
     }
 }
 
+// Gives the viewer a local, per-user report copy after the authorized download has completed.
 internal sealed class WpfFileOpener : IFileOpener
 {
-    public void OpenFile(string path)
+    public async Task OpenDownloadedReportAsync(
+        string fileName, Func<Stream, CancellationToken, Task> download, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return;
-        Process.Start(new ProcessStartInfo
+        var directory = Directory.CreateTempSubdirectory("AegisSync-report-");
+        var path = Path.Combine(directory.FullName, Path.GetFileName(fileName));
+        try
         {
-            FileName = path,
-            UseShellExecute = true
-        });
+            await using (var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None,
+                4096, useAsync: true))
+            {
+                await download(stream, cancellationToken);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
+            using var viewer = Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true });
+        }
+        catch
+        {
+            try
+            {
+                File.Delete(path);
+                directory.Delete();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Preserve the download or launch error for the view model.
+            }
+            throw;
+        }
     }
 
     public void RevealInFolder(string path)

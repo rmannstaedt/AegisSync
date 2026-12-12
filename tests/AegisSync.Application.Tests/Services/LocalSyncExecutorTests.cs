@@ -45,6 +45,9 @@ public class LocalSyncExecutorTests
         Actions = actions
     };
 
+    private static string DiagnosticStagingPath(JobHandle job) =>
+        Path.Combine(job.Plan.RightRoot, StagedPayloadName.GenerateDiagnostic(job.RunId, Assert.Single(job.Plan.Actions).ActionId));
+
     private static string ExpectedSha(byte[] bytes) =>
         Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
 
@@ -74,7 +77,7 @@ public class LocalSyncExecutorTests
 
         Assert.True(fs.HasFile(@"C:\Right\a.txt"));
         Assert.Equal(T1, fs.TryGetMetadata(@"C:\Right\a.txt")?.LastModifiedUtc);
-        Assert.False(fs.HasFile(@"C:\Right\a.txt.aegissync-part"));
+        Assert.False(fs.HasFile(DiagnosticStagingPath(job)));
         // BR-FILE-001: left is unchanged.
         Assert.Equal(bytes, fs.GetContent(@"C:\Left\a.txt"));
         // Last event reaches Finalized.
@@ -311,7 +314,7 @@ public class LocalSyncExecutorTests
         await executor.ExecuteAsync(job);
 
         Assert.False(fs.HasFile(@"C:\Right\a.txt"));
-        Assert.False(fs.HasFile(@"C:\Right\a.txt.aegissync-part"));
+        Assert.False(fs.HasFile(DiagnosticStagingPath(job)));
         var last = log.Events[^1];
         Assert.Equal(ActionState.DestinationVerificationFailed, last.ToState);
     }
@@ -340,9 +343,9 @@ public class LocalSyncExecutorTests
 
         await executor.ExecuteAsync(job);
 
-        Assert.Contains(@"C:\Right\a.txt.aegissync-part", hasher.RequestedPaths);
+        Assert.Contains(DiagnosticStagingPath(job), hasher.RequestedPaths);
         Assert.False(fs.HasFile(@"C:\Right\a.txt"));
-        Assert.False(fs.HasFile(@"C:\Right\a.txt.aegissync-part"));
+        Assert.False(fs.HasFile(DiagnosticStagingPath(job)));
         var last = log.Events[^1];
         Assert.Equal(ActionState.DestinationVerificationFailed, last.ToState);
         Assert.Contains("bad-destination-hash", last.Message);

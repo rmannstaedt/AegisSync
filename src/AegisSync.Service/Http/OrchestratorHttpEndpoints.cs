@@ -81,7 +81,9 @@ public static class OrchestratorHttpEndpoints
                 RunId: group.GroupId,
                 DisplayName: string.IsNullOrWhiteSpace(displayName) ? $"Job group {ShortRunId(group.GroupId)}" : displayName,
                 JobDefinitionName: jobDefinitionName,
-                FolderPairs: pairs));
+                FolderPairs: pairs,
+                JobDefinitionId: group.Children.Select(child => child.JobDefinitionId).Distinct(StringComparer.Ordinal)
+                    .Take(2).ToArray() is [var definitionId] ? definitionId : null));
         });
 
         app.MapGet("/job-groups/{groupId}/review-plans", async (
@@ -189,8 +191,9 @@ public static class OrchestratorHttpEndpoints
                 JobDefinitionName: job.Metadata.ProfileId,
                 FolderPairs:
                 [
-                    ToFolderPairDto(job.Plan, "pair-1", "Pair 1")
-                ]));
+                     ToFolderPairDto(job.Plan, "pair-1", "Pair 1")
+                 ],
+                 JobDefinitionId: job.Metadata.JobDefinitionId));
         });
 
         app.MapGet("/jobs/{runId}/review-plans", async (
@@ -260,6 +263,24 @@ public static class OrchestratorHttpEndpoints
                 (job.Metadata.CompletionRevision is not null && report.TerminalStatus != job.Metadata.Status))
                 return Results.NotFound(new { error = "no-report-yet", runId });
             return Results.Ok(report);
+        });
+
+        app.MapGet("/jobs/{runId}/report/markdown", async (
+            string runId, IJobStore jobStore, CancellationToken ct) =>
+        {
+            if (!EndpointJobLayout.IsSafeSegment(runId))
+                return Results.NotFound(new { error = "unknown-run-id", runId });
+            try
+            {
+                var report = await jobStore.OpenPublishedMarkdownAsync(runId, ct);
+                return report is null
+                    ? Results.NotFound(new { error = "no-report-yet", runId })
+                    : Results.File(report, "text/markdown; charset=utf-8");
+            }
+            catch (Exception ex) when (IsJobArtifactNotMaterialized(ex))
+            {
+                return Results.NotFound(new { error = "unknown-run-id", runId });
+            }
         });
 
         app.MapPost("/jobs/submit", (

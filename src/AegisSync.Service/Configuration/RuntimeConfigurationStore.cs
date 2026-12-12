@@ -19,7 +19,7 @@ public sealed class RuntimeConfigurationStore :
     public RuntimeConfigurationStore(string configPath, RuntimeConfigurationDto initialConfiguration)
     {
         _configPath = configPath;
-        _current = initialConfiguration.Validate();
+        _current = initialConfiguration.Validate() with { Revision = Guid.NewGuid().ToString("N") };
     }
 
     public PlanSafetyGuardOptions PlanSafetyOptions => GetSnapshot().PlanSafety;
@@ -33,14 +33,18 @@ public sealed class RuntimeConfigurationStore :
         }
     }
 
-    public RuntimeConfigurationDto Update(RuntimeConfigurationDto configuration, CancellationToken ct = default)
+    public RuntimeConfigurationDto? Update(RuntimeConfigurationDto configuration, CancellationToken ct = default)
     {
         var normalized = configuration.Validate();
         lock (_gate)
         {
-            Persist(normalized, ct);
-            _current = normalized;
-            return _current;
+            if (!string.Equals(normalized.Revision, _current.Revision, StringComparison.Ordinal))
+                return null;
+
+            var updated = normalized with { Revision = Guid.NewGuid().ToString("N") };
+            Persist(updated, ct);
+            _current = updated;
+            return updated;
         }
     }
 

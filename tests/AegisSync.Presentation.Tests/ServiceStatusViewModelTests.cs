@@ -10,7 +10,7 @@ public sealed class ServiceStatusViewModelTests
         await vm.RefreshAsync();
         Assert.Equal(OrchestratorConnectionState.Ok, vm.OrchestratorState);
         Assert.Contains("orchestrator", vm.OrchestratorMessage);
-        Assert.Contains("endpoints", vm.OrchestratorMessage);
+        Assert.Contains("configured spools", vm.OrchestratorMessage);
         Assert.NotNull(vm.LastSuccessAt);
     }
 

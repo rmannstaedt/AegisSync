@@ -2,6 +2,10 @@ namespace AegisSync.Infrastructure;
 
 public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificationMarkdownReportWriter
 {
+    internal static string RevisionLine(Guid revision) => $"- **Completion revision** `{revision}`";
+
+    internal static string StatusLine(JobStatus status) => $"- **Run status** {status}";
+
     public string Render(RunReport report)
     {
         var sb = new StringBuilder();
@@ -11,9 +15,9 @@ public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificat
         sb.AppendLine($"- **Run id**: `{report.RunId}`");
         sb.AppendLine($"- **Generated**: {report.GeneratedAt:O}");
         if (report.CompletionRevision is { } revision)
-            sb.AppendLine($"- **Completion revision** `{revision}`");
+            sb.AppendLine(RevisionLine(revision));
         if (report.TerminalStatus is { } status)
-            sb.AppendLine($"- **Run status** {status}");
+            sb.AppendLine(StatusLine(status));
         sb.AppendLine($"- **Sync mode**: {report.SyncMode}");
         sb.AppendLine($"- **Compare mode**: {report.CompareMode}");
         sb.AppendLine($"- **Left root**: `{report.LeftRoot}`");

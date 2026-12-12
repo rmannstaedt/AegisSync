@@ -95,8 +95,14 @@ On startup, the orchestrator:
 The Orchestrator makes an initial observation after delivering a batch, then releases the dispatch
 worker while endpoint work remains pending. Background recovery restores tracking from nonterminal
 job records. Local control and admission start independently of the remote exchange roots. Each
-root has a separate readiness probe and retries after a connection outage. The local health
-response includes endpoint reachability alongside the Orchestrator's local recovery state.
+root has a separate reachability probe and retries after a connection outage. The local health
+response reports spool access alongside the Orchestrator's local recovery state. A worker can
+still be stopped while its spool is reachable. A stalled observation occupies one bounded slot
+and allows other runs to complete their own observation passes.
+
+The Orchestrator worker that owns the submit folder reconciles interrupted wizard preparations at
+startup. Timed-out operations keep their cancellation records independently of other folder pairs.
+A responsive endpoint can acknowledge cancellation while another endpoint is still reconnecting.
 
 The Orchestrator signs and saves both endpoint requests before either is delivered. Recovery checks
 the saved requests against the approved work, then delivers any missing request with the original
@@ -121,6 +127,8 @@ The progress checkpoint is a read model. It records a journal byte position and 
 accepted worker timing generation and sequence. A replaced or truncated cursor starts a bounded
 replay from zero. The Orchestrator can rebuild progress from its journal and current worker
 snapshots. Final verification, outcomes, and report revisions use durable evidence.
+Status queries serve lifecycle metadata while the checkpoint is unavailable. A coalesced background
+rebuild under the run's writer lease replays the journal in bounded pages.
 Review shows `Run succeeded.` when its next status refresh observes a successful terminal run.
 It reads the action journal after observing terminal status and keeps polling while another event
 page is available. The final row events remain available in the journal and the final reports.

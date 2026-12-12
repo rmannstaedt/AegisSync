@@ -30,6 +30,8 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public HashSet<string> EventRunsThatThrow { get; } = new(StringComparer.Ordinal);
     public List<(string RunId, int Since)> EventRequests { get; } = [];
     public Dictionary<string, RunReport> ReportsByRun { get; } = new(StringComparer.Ordinal);
+    public Dictionary<(string Id, bool Deep), string> MarkdownReports { get; } = [];
+    public List<(string Id, bool Deep)> MarkdownRequests { get; } = [];
     public Dictionary<string, TaskCompletionSource> JobStatusDelayGates { get; } = new(StringComparer.Ordinal);
     public Dictionary<string, TaskCompletionSource> JobStatusRequestedSignals { get; } = new(StringComparer.Ordinal);
     public List<string> CancelledJobStatusRequests { get; } = [];
@@ -139,9 +141,31 @@ public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
     public Task<RunReport?> GetReportAsync(string runId, CancellationToken cancellationToken = default) =>
         Task.FromResult(ReportsByRun.TryGetValue(runId, out var r) ? r : null);
 
+    public Task DownloadRunMarkdownAsync(string runId, Stream destination, CancellationToken cancellationToken = default) =>
+        DownloadMarkdownAsync(runId, false, destination, cancellationToken);
+
+    public Task DownloadDeepVerificationMarkdownAsync(
+        string taskId, Stream destination, CancellationToken cancellationToken = default) =>
+        DownloadMarkdownAsync(taskId, true, destination, cancellationToken);
+
+    private async Task DownloadMarkdownAsync(string id, bool deep, Stream destination, CancellationToken ct)
+    {
+        MarkdownRequests.Add((id, deep));
+        if (!MarkdownReports.TryGetValue((id, deep), out var content))
+            throw new HttpRequestException("Report is unavailable.");
+        await destination.WriteAsync(System.Text.Encoding.UTF8.GetBytes(content), ct);
+    }
+
+    public bool DropNextSingleReply { get; set; }
+
     public Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken cancellationToken = default)
     {
         Submissions.Add(request);
+        if (DropNextSingleReply)
+        {
+            DropNextSingleReply = false;
+            return Task.FromException<SubmitResultDto>(new HttpRequestException("Test dropped the reply."));
+        }
         var runId = Guid.NewGuid().ToString("N");
         return Task.FromResult(new SubmitResultDto(runId, $"submit/{runId}.submit.json"));
     }

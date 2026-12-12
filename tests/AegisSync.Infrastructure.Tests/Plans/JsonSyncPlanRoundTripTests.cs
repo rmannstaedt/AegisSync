@@ -28,14 +28,25 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
 
         var read = await _reader.ReadAsync(path);
 
-        Assert.Equal("1", read.SchemaVersion);
+        Assert.Equal(SyncPlan.CurrentSchemaVersion, read.SchemaVersion);
         Assert.Equal(plan.RunIdCandidate, read.RunIdCandidate);
         Assert.Equal(plan.LeftRoot, read.LeftRoot);
         Assert.Equal(plan.RightRoot, read.RightRoot);
+        Assert.Equal(ManagedEndpointRoles.SourceId, read.LeftEndpointId);
+        Assert.Equal(ManagedEndpointRoles.DestinationId, read.RightEndpointId);
         Assert.Equal(plan.SyncMode, read.SyncMode);
         Assert.Equal(plan.CompareMode, read.CompareMode);
         Assert.Equal(plan.GeneratedAt, read.GeneratedAt);
         Assert.Empty(read.Actions);
+    }
+
+    [Fact]
+    public async Task ReadAsync_WithoutEndpointBinding_RejectsPlan()
+    {
+        var path = PlanPath();
+        await File.WriteAllTextAsync(path, """{"schemaVersion":"2","rightEndpointId":"aegis"}""");
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(path));
     }
 
     [Fact]
@@ -120,7 +131,7 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
 
         var json = await File.ReadAllTextAsync(path);
         Assert.Contains("\"schemaVersion\"", json);
-        Assert.Contains("\"1\"", json);
+        Assert.Contains($"\"{SyncPlan.CurrentSchemaVersion}\"", json);
     }
 
     [Fact]
@@ -189,7 +200,9 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         var path = PlanPath();
         const string invalid = """
             {
-              "schemaVersion": "1",
+              "schemaVersion": "2",
+              "leftEndpointId": "firebird",
+              "rightEndpointId": "aegis",
               "runIdCandidate": "r",
               "leftRoot": "L",
               "rightRoot": "R",
@@ -219,7 +232,9 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         var path = PlanPath();
         const string legacy = """
             {
-              "schemaVersion": "1",
+              "schemaVersion": "2",
+              "leftEndpointId": "firebird",
+              "rightEndpointId": "aegis",
               "runIdCandidate": "r",
               "leftRoot": "L",
               "rightRoot": "R",
@@ -280,7 +295,9 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         var approval = field == "approval" ? "999" : "Process";
         var json = $$"""
             {
-              "schemaVersion": "1",
+              "schemaVersion": "2",
+              "leftEndpointId": "firebird",
+              "rightEndpointId": "aegis",
               "runIdCandidate": "r",
               "leftRoot": "L",
               "rightRoot": "R",
@@ -310,7 +327,9 @@ public sealed class JsonSyncPlanRoundTripTests : IDisposable
         var path = PlanPath();
         const string missing = """
             {
-              "schemaVersion": "1",
+              "schemaVersion": "2",
+              "leftEndpointId": "firebird",
+              "rightEndpointId": "aegis",
               "runIdCandidate": "r",
               "leftRoot": "L",
               "rightRoot": "R",

@@ -10,6 +10,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
     private readonly TimeSpan _pickupTimeout;
     private readonly TimeSpan _pollInterval;
     private readonly PreparationControlLedger? _preparationControl;
+    private readonly EndpointPathNamespaces _endpointPaths;
 
     public FileEndpointRunPreparationWorker(
         EndpointJobRootMap endpointJobRoots,
@@ -19,7 +20,8 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         OrchestratorIdentity orchestratorId,
         TimeSpan? pickupTimeout = null,
         TimeSpan? pollInterval = null,
-        PreparationControlLedger? preparationControl = null)
+        PreparationControlLedger? preparationControl = null,
+        EndpointPathNamespaces? endpointPaths = null)
     {
         _endpointJobRoots = endpointJobRoots ?? throw new ArgumentNullException(nameof(endpointJobRoots));
         _artifactStore = artifactStore ?? throw new ArgumentNullException(nameof(artifactStore));
@@ -29,6 +31,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
         _pickupTimeout = pickupTimeout ?? TimeSpan.FromMinutes(5);
         _pollInterval = pollInterval ?? TimeSpan.FromMilliseconds(250);
         _preparationControl = preparationControl;
+        _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
     }
 
     public async Task<EndpointPreparationResult> PrepareAsync(
@@ -72,7 +75,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 RunId = request.WizardTaskId,
                 Side = request.Side,
                 FolderPairId = preparationRoot.FolderPairId,
-                RootPath = preparationRoot.RootPath,
+                RootPath = _endpointPaths.Resolve(request.EndpointId, preparationRoot.RootPath),
                 AllowMissingAsEmpty = preparationRoot.AllowMissingAsEmpty,
                 ComputeHash = request.Hash,
                 HashRelativePaths = preparationRoot.HashRelativePaths,
@@ -112,7 +115,9 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                     failure);
             }
 
-            if (string.IsNullOrWhiteSpace(result.ManifestPath) ||
+            var manifestPath = EndpointJobLayout.CompletedEndpointWorkManifestPath(root, result.OperationId.Value);
+            if (!string.Equals(Path.GetFileName(result.ManifestPath), Path.GetFileName(manifestPath),
+                    StringComparison.OrdinalIgnoreCase) ||
                 result.FileCount is null ||
                 result.ErrorCount is null ||
                 result.TotalBytes is null)
@@ -133,12 +138,13 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 request.EndpointId,
                 request.Side,
                 preparationRoot.FolderPairId,
-                preparationRoot.RootPath,
-                result.ManifestPath,
+                _endpointPaths.Resolve(request.EndpointId, preparationRoot.RootPath),
+                manifestPath,
                 result.FileCount.Value,
                 result.ErrorCount.Value,
                 result.TotalBytes.Value,
-                result.CompletedAt));
+                result.CompletedAt,
+                preparationRoot.RootPath));
         }
 
         return new EndpointPreparationResult(
@@ -303,6 +309,9 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 }
                 else if (!wasPickedUp && DateTimeOffset.UtcNow >= pickupDeadline)
                 {
+                    if (request.RunId is { } taskId)
+                        _preparationControl?.RequestTargetCancellation(taskId, request.EndpointId, operationId);
+
                     return new EndpointWorkResult
                     {
                         OperationId = operationId,

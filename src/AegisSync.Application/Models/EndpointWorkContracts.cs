@@ -71,7 +71,8 @@ public sealed record EndpointManifestResult(
     int FileCount,
     int ErrorCount,
     long TotalBytes,
-    DateTimeOffset CompletedAt);
+    DateTimeOffset CompletedAt,
+    string? ReviewedRootPath = null);
 
 public sealed record EndpointPreparationResult(
     EndpointOperationId OperationId,
@@ -102,7 +103,8 @@ public sealed record EndpointManifestImportResult(
 public sealed record RunPreparationRequestDto(
     string? JobName,
     IReadOnlyList<RunPreparationFolderPairDto> FolderPairs,
-    string? JobDefinitionName = null);
+    string? JobDefinitionName = null,
+    string? JobDefinitionId = null);
 
 public sealed record RunPreparationFolderPairDto(
     string Id,
