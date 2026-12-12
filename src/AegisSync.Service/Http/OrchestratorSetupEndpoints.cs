@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Http;
 
+// Exposes setup preview and cleanup through the local orchestrator control surface.
 public static class OrchestratorSetupEndpoints
 {
     public static void MapAll(WebApplication app)

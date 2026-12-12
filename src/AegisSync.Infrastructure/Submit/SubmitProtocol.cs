@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Describes the sealed plan and reviewed revision admitted by the orchestrator queue.
 /// <summary>
 /// File-based submit protocol: the CLI drops a *.submit.json in the submit folder;
 /// the orchestrator service picks it up and executes the plan.
@@ -19,6 +20,7 @@ public sealed record SubmitRequest
     public string? GroupId { get; init; }
 }
 
+// Seals reviewed plans and reads the durable envelopes used by the orchestrator queue.
 public static class SubmitProtocol
 {
     public const string ApprovedSchemaVersion = "2";
@@ -163,8 +165,10 @@ public static class SubmitProtocol
     }
 }
 
+// Associates a queue claim with the request recovered from its processing artifact.
 public sealed record ClaimedSubmitRequest(SubmitRequest Request, string ProcessingPath);
 
+// Owns staging, claim, acknowledgement and recovery paths for file-based submissions.
 public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQueue
 {
     private const string FailedSubmissionsDir = "failed-submissions";
@@ -287,6 +291,7 @@ public sealed class FileSubmitQueue : ISubmitPlanReferenceReader, IJobAdmissionQ
             .ToArray();
     }
 
+    // A grouped child is eligible for a claim only after the group receipt makes its staged submission visible.
     public async Task<ClaimedSubmitRequest?> TryClaimAsync(
         string submitFilePath,
         CancellationToken cancellationToken = default)

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Translates approved work into role-specific endpoint batches and records observed action outcomes.
 public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedStagedPlanExecutor
 {
     private readonly IEndpointExecutionWorkClient _endpointClient;
@@ -122,6 +123,10 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         CancellationToken cancellationToken)
     {
         dispatchPreconditions.Validate();
+        if (_fileSystem is not null &&
+            PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [job.Plan], _options.DestinationStagingRoot,
+                endpointExecution: true) is { } writeConflict)
+            throw new InvalidOperationException(writeConflict.Message);
         var actionsById = actions.ToDictionary(action => action.ActionId, StringComparer.Ordinal);
 
         foreach (var action in actions)
@@ -767,6 +772,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             Approval: not PlanActionApproval.Ignore
         };
 
+    // Keeps the approved row, both endpoint path views, and source proof address together during dispatch.
     private sealed record CopyBatchItemPlan(
         SyncAction Action,
         EndpointTransferPathView SourceView,

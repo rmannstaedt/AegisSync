@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks which workloads qualify for history and how samples affect later estimates.
 public sealed class PerformanceHistoryPolicyTests
 {
     private static readonly DateTimeOffset StartedAt = new(2026, 6, 13, 10, 0, 0, TimeSpan.Zero);

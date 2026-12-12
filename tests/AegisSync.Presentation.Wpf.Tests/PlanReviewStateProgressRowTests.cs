@@ -9,6 +9,7 @@ using AegisSync.Presentation.Wpf.Views;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Verifies plan review state progress row behavior against its callers' expectations.
 public sealed class PlanReviewStateProgressRowTests
 {
     [Fact]

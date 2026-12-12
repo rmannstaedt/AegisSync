@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks profile round trips and rejection of invalid stored enum values.
 public sealed class JsonProfileRepositoryTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

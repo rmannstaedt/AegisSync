@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests.Services;
 
+// Verifies endpoint coordinated staged executor behavior against its callers' expectations.
 public sealed class EndpointCoordinatedStagedExecutorTests
 {
     private const string LeftRoot = @"C:\Left";
@@ -861,6 +862,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
             ChecksumAlgorithm: request.PlanProof.ExpectedChecksumAlgorithm,
             FinalSizeBytes: request.PlanProof.ExpectedSizeBytes);
 
+    // Records endpoint execution work client interactions so the test can assert what was sent.
     private sealed class RecordingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
     {
         private readonly Dictionary<EndpointOperationId, EndpointExecutionStatusSnapshot> _statuses = [];
@@ -1050,6 +1052,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         }
     }
 
+    // Controls timestamps in endpoint coordinated staged executor so the test can check time-dependent behavior.
     private sealed class AdvancingClock(DateTimeOffset initial) : IClock
     {
         private DateTimeOffset _now = initial;
@@ -1064,6 +1067,7 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         }
     }
 
+    // Holds endpoint execution work client work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingEndpointExecutionWorkClient : IEndpointExecutionWorkClient
     {
         private EndpointExecutionStatusSnapshot? _status;

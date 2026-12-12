@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies file endpoint run preparation worker behavior against its callers' expectations.
 public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 4, 23, 0, 0, TimeSpan.Zero);
@@ -471,11 +472,13 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
             Timestamp = Now.AddMilliseconds(sequence)
         };
 
+    // Provides a controllable clock so the test can exercise its caller in isolation.
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {
         public DateTimeOffset UtcNow { get; } = now;
     }
 
+    // Records progress interactions so the test can assert what was sent.
     private sealed class RecordingProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);

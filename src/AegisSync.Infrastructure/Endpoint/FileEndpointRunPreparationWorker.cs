@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Dispatches per-root preparation work and aggregates its endpoint progress.
 public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWorker
 {
     private readonly EndpointJobRootMap _endpointJobRoots;
@@ -460,20 +461,24 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                File.Exists(Path.Combine(EndpointJobLayout.Incoming(root), requestFileName));
     }
 
+    // Invokes the workflow's progress callback inline so observations stay ordered with the work.
     private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);
     }
 
+    // Keeps root preparation work information together while file endpoint run preparation worker processes it.
     private sealed record RootPreparationWork(
         EndpointPreparationRoot Root,
         EndpointWorkRequest Request,
         DateTimeOffset StartedAt);
 
+    // Records the result of root preparation for downstream decisions.
     private sealed record RootPreparationResult(
         EndpointPreparationRoot Root,
         EndpointWorkResult Result);
 
+    // Keeps root progress aggregator information together while file endpoint run preparation worker processes it.
     private sealed class RootProgressAggregator(
         EndpointOperationId operationId,
         EndpointIdentity endpointId,

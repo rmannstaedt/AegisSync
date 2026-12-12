@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for plan and translates the result to console output and an exit code.
 public static class PlanCommand
 {
     public static Command Build(
@@ -61,27 +62,21 @@ public static class PlanCommand
                 return 1;
             }
 
-            var leftDoc = await manifestReader.ReadAsync(left.FullName, ct);
-            var rightDoc = await manifestReader.ReadAsync(right.FullName, ct);
-
-            DiffResult diff;
+            SyncPlan plan;
             try
             {
-                diff = compareMode == CompareMode.Fast
-                    ? new FastComparer().Compare(leftDoc.Entries, rightDoc.Entries)
-                    : new ChecksumComparer().Compare(leftDoc.Entries, rightDoc.Entries);
+                var leftDoc = await manifestReader.ReadAsync(left.FullName, ct);
+                var rightDoc = await manifestReader.ReadAsync(right.FullName, ct);
+                var diff = ManifestComparison.Compare(leftDoc, rightDoc, compareMode.Value);
+                plan = new OneWayLeftToRightPlanGenerator(clock).Generate(
+                    diff, syncMode.Value, leftDoc.Header.RootPath, rightDoc.Header.RootPath);
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException
+                or UnauthorizedAccessException or NotSupportedException)
             {
                 Console.Error.WriteLine($"Compare failed: {ex.Message}");
                 return 2;
             }
-
-            var plan = new OneWayLeftToRightPlanGenerator(clock).Generate(
-                diff,
-                syncMode.Value,
-                leftRoot: leftDoc.Header.RootPath,
-                rightRoot: rightDoc.Header.RootPath);
 
             await planWriter.WriteAsync(plan, outFile.FullName, ct);
 

@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Formats workload, throughput and uncertainty for the progress displays.
 internal static class ExecutionProgressDisplayFormatter
 {
     public static bool HasMeaningfulProgress(JobExecutionProgressDto? progress) =>
@@ -410,6 +411,7 @@ internal static class ExecutionProgressDisplayFormatter
     private static string FormatDisplayBytes(long bytes) =>
         bytes <= 0 ? "0 bytes" : PlanReviewDisplayFormatter.FormatDisplayBytes(bytes);
 
+    // Defines the execution phases for progress.
     private enum ProgressPhase
     {
         Copy,

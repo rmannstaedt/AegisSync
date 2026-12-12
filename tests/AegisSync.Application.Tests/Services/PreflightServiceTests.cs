@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks root availability and other conditions that affect preparation or execution.
 public class PreflightServiceTests
 {
     private static SyncProfile Build(params FolderPair[] pairs) => new()

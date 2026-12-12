@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Defines the scope of checksum verification requested for a folder pair.
 public enum VerificationMode
 {
     ModifiedAndNewFilesOnly,    // default (SR-VERIFY-002)

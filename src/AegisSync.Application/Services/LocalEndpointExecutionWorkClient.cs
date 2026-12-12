@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Exercises endpoint coordination against a local processor without a remote spool.
 public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkClient
 {
     private readonly IFileSystem _fs;
@@ -557,6 +558,7 @@ public sealed class LocalEndpointExecutionWorkClient : IEndpointExecutionWorkCli
         catch { /* best-effort cleanup for failed local endpoint work */ }
     }
 
+    // Carries immediate progress observations for status and work estimates.
     private sealed class ImmediateProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);

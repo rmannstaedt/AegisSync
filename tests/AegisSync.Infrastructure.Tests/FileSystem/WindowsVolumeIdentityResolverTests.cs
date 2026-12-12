@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies windows volume identity resolver behavior against its callers' expectations.
 public sealed class WindowsVolumeIdentityResolverTests
 {
     [Fact]

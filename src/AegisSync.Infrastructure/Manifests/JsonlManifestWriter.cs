@@ -1,7 +1,9 @@
 namespace AegisSync.Infrastructure;
 
+// Creates the stream used to record discovery and write a completion footer.
 public sealed class JsonlManifestWriter : IManifestWriter
 {
+    // Records are visible during discovery. The footer is the producer's completion record.
     public IManifestWriteSession Open(string outputPath)
     {
         var directory = Path.GetDirectoryName(outputPath);
@@ -20,6 +22,7 @@ public sealed class JsonlManifestWriter : IManifestWriter
     }
 }
 
+// Keeps the manifest stream open across the header, file and error records and footer.
 internal sealed class JsonlWriteSession : IManifestWriteSession
 {
     private readonly FileStream _stream;

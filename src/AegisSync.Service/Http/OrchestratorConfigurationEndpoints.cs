@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Http;
 
+// Maps configuration queries and revision-aware updates to the runtime settings store.
 public static class OrchestratorConfigurationEndpoints
 {
     public static void MapAll(WebApplication app)

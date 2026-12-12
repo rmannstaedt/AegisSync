@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks artifact names and operation paths for valid and invalid identifiers.
 public class EndpointJobLayoutTests
 {
     [Theory]

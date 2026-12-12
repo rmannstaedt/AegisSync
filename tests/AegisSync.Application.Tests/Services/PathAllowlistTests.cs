@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks containment boundaries between allowed roots and unrelated paths.
 public class PathAllowlistTests
 {
     [Fact]

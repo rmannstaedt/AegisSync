@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks invalid definitions and required managed endpoint bindings.
 public class ProfileValidatorTests
 {
     private static SyncProfile Build(params FolderPair[] pairs) => new()

@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Checks navigation and the shell's response to run and definition requests.
 public sealed class MainWindowViewModelTests
 {
     [Theory]

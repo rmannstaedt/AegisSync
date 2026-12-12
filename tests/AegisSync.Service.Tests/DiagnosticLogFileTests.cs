@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Tests;
 
+// Verifies diagnostic log file behavior against its callers' expectations.
 public sealed class DiagnosticLogFileTests
 {
     [Fact]

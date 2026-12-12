@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Stages approved plans and submit envelopes before the admission receipt makes them runnable.
 public interface IJobAdmissionQueue
 {
     string ApprovedPlanPath(string runId);

@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Refreshes the wizard task list and submits operator cancellation through the control client.
 public partial class WizardTasksViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;
@@ -97,6 +98,7 @@ public partial class WizardTasksViewModel : ObservableObject
     }
 }
 
+// Projects wizard task into a row for WPF binding.
 public sealed class WizardTaskRowViewModel
 {
     public WizardTaskRowViewModel(WizardTaskDto task)

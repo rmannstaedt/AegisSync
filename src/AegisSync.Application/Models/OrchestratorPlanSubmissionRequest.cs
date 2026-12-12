@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Identifies the approved plan revision and the queue entry that owns its run.
 public sealed record OrchestratorPlanSubmissionRequest
 {
     public required string RunId { get; init; }

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Projects durable job outcomes and progress for the control surface without owning execution.
 public sealed class OrchestratorStatusQueries(
     IJobStore jobs,
     IJobGroupStore groups,
@@ -223,5 +224,6 @@ public sealed class OrchestratorStatusQueries(
         catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException) { return null; }
     }
 
+    // Keeps space sample information together while orchestrator status queries processes it.
     private sealed record SpaceSample(long? Bytes, DateTimeOffset NextProbe, bool InFlight);
 }

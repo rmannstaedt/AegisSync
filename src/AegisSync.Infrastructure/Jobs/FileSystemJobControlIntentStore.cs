@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Stores durable operator intents for delivery after an orchestrator restart.
 public sealed class FileSystemJobControlIntentStore(string jobsRoot) : IJobControlIntentStore
 {
     private readonly string _path = Path.Combine(jobsRoot, ".aegissync-control", "intents.json");

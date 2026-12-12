@@ -11,7 +11,14 @@ public interface IFileSystem
     FileObjectIdentity? TryGetFileIdentity(string absolutePath) => null;
     void MoveOnSameVolume(string fromPath, string toPath, bool overwrite, FileObjectIdentity? expectedIdentity = null) =>
         throw new NotSupportedException("Same-volume rename is not supported by this filesystem.");
+    // Keep the object actually displaced by an overwrite until the caller can verify its identity.
+    void ReplaceWithBackup(string stage, string destination, string backup,
+        VerifiedFile expectedStage, VerifiedFile expectedDestination) =>
+        throw new NotSupportedException("Verified replacement is not supported by this filesystem.");
+    bool TryDeleteVerifiedFile(string path, FileObjectIdentity expected) => false;
     void EnsureEndpointPayloadDirectory(string filePath) => EnsureDirectoryFor(filePath);
+    // Keep verified parents stable across diagnostic staging, rename and timestamp updates.
+    IDisposable? PinPayloadWritePath(string filePath) => null;
     void PreserveFailedEndpointPayload(string fromPath, string toPath) => Move(fromPath, toPath, overwrite: true);
     bool TrySetLastModifiedUtc(
         string absolutePath, FileObjectIdentity identity, DateTimeOffset lastModifiedUtc) => false;
@@ -47,15 +54,23 @@ public sealed record FileSystemStorageLocation(string VolumeKey, string VolumeRo
     }
 }
 
+// Captures a size and modification time for change detection.
 public sealed record FileMetadataSnapshot(long SizeBytes, DateTimeOffset LastModifiedUtc);
 
+// Signals that interrupted storage access may recover without charging an item failure attempt.
 public sealed class FileStorageUnavailableException(IOException innerException)
     : IOException(innerException.Message, innerException);
 
+// Identifies an underlying file object independently of its current path.
 public sealed record FileObjectIdentity(ulong Volume, ulong IdLow, ulong IdHigh);
 
+// Ties the metadata accepted by the application to a specific file object at the mutation boundary.
+public sealed record VerifiedFile(FileObjectIdentity Identity, FileMetadataSnapshot Metadata);
+
+// Reports staged bytes observed during a streaming copy.
 public sealed record CopyProgress(long BytesCopied, long? TotalBytes);
 
+// Returns bytes copied and any source checksum or instability observed during staging.
 public sealed record CopyOutcome(
     long SizeBytes,
     string? Hash,

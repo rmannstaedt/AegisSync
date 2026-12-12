@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Builds the available filters from the active review plans.
 internal static class PlanReviewFilterOptions
 {
     public static IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } =

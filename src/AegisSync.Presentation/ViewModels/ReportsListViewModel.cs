@@ -90,6 +90,7 @@ public partial class ReportsListViewModel : ObservableObject
     }
 }
 
+// Projects report into a row for WPF binding.
 public sealed class ReportRowViewModel
 {
     public ReportRowViewModel(JobSummaryDto summary, RunReport report)

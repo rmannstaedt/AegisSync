@@ -577,5 +577,6 @@ public sealed class HttpOrchestratorControlClient : IOrchestratorControlClient, 
         return string.IsNullOrWhiteSpace(value) ? null : value;
     }
 
+    // Reports wizard task cleanup outcomes returned over local control.
     private sealed record ClearWizardTasksResult(int Deleted);
 }

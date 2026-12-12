@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AegisSync.Service.Tests;
 
+// Verifies orchestrator control delivery behavior against its callers' expectations.
 public sealed class OrchestratorControlDeliveryTests
 {
     [Fact]
@@ -62,6 +63,7 @@ public sealed class OrchestratorControlDeliveryTests
             await Task.Delay(TimeSpan.FromMilliseconds(20), token);
     }
 
+    // Supplies stalled destination state for orchestrator control delivery.
     private sealed class StalledDestination(EndpointIdentity destination) : IEndpointOperatorControlClient
     {
         public TaskCompletionSource DestinationBlocked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

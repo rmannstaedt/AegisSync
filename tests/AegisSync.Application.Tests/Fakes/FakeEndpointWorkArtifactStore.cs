@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Provides a controllable endpoint work artifact store so the test can exercise its caller in isolation.
 public sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 {
     public Dictionary<string, EndpointWorkRequest> Requests { get; } = new(StringComparer.OrdinalIgnoreCase);

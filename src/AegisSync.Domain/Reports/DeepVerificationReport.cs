@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Collects pair-level verification evidence and totals for a completed diagnostic run.
 public sealed record DeepVerificationReport
 {
     public string SchemaVersion { get; init; } = "1";
@@ -11,6 +12,7 @@ public sealed record DeepVerificationReport
     public IReadOnlyList<DeepVerificationPairReport> Pairs { get; init; } = [];
 }
 
+// Collects deep verification totals for callers that need an overview.
 public sealed record DeepVerificationSummary
 {
     public required int PairCount { get; init; }
@@ -25,6 +27,7 @@ public sealed record DeepVerificationSummary
     public int Problems => Mismatched + OnlyInLeft + OnlyInRight + Unstable + Errors;
 }
 
+// Preserves observed differences and failures for one verified folder pair.
 public sealed record DeepVerificationPairReport
 {
     public required string PairId { get; init; }
@@ -35,6 +38,7 @@ public sealed record DeepVerificationPairReport
     public IReadOnlyList<DeepVerificationEntry> Entries { get; init; } = [];
 }
 
+// Carries one deep verification record for comparison or reporting.
 public sealed record DeepVerificationEntry
 {
     public required string RelativePath { get; init; }
@@ -50,6 +54,7 @@ public sealed record DeepVerificationEntry
     public string? Message { get; init; }
 }
 
+// Defines the lifecycle states for deep verification.
 public enum DeepVerificationStatus
 {
     Matched,
@@ -60,6 +65,7 @@ public enum DeepVerificationStatus
     Error
 }
 
+// Defines the direction values for deep verification.
 public enum DeepVerificationSide
 {
     Left,

@@ -5,6 +5,7 @@ using Microsoft.Win32;
 
 namespace AegisSync.Presentation.Wpf.Services;
 
+// Implements the presentation folder picker using the Windows dialog.
 internal sealed class WpfFolderPicker : IFolderPicker
 {
     public Task<string?> PickFolderAsync(string? title = null, string? initialPath = null)

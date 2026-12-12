@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies adaptive ETA estimator behavior against its callers' expectations.
 public sealed class AdaptiveEtaEstimatorTests
 {
     private static readonly DateTimeOffset Start = new(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);

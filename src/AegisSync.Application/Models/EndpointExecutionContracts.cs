@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Carries the admission proof required before publishing endpoint work.
 public sealed record EndpointExecutionDispatchPreconditions(
     bool DestinationSpaceProofSatisfied,
     bool PlanSafetyProofSatisfied,
@@ -16,6 +17,7 @@ public sealed record EndpointExecutionDispatchPreconditions(
     }
 }
 
+// Binds source size, time and any existing checksum to the approved action.
 public sealed record EndpointSourcePlanProof(
     long ExpectedSizeBytes,
     DateTimeOffset ExpectedLastModifiedUtc,
@@ -43,6 +45,7 @@ public sealed record EndpointSourcePlanProof(
     }
 }
 
+// Describes one approved source copy to the shared staging location.
 public sealed record EndpointSourcePushRequest(
     EndpointOperationId OperationId,
     EndpointIdentity SourceEndpointId,
@@ -83,6 +86,7 @@ public sealed record EndpointSourcePushRequest(
     }
 }
 
+// Defines one staged copy and the source evidence needed by the destination.
 public sealed record EndpointSourceTransferItem(
     string ActionId,
     RelativeFilePath RelativePath,
@@ -108,6 +112,7 @@ public sealed record EndpointSourceTransferItem(
     }
 }
 
+// Groups approved source copies under a single endpoint operation.
 public sealed record EndpointSourceTransferBatchRequest(
     EndpointOperationId OperationId,
     EndpointIdentity SourceEndpointId,
@@ -135,6 +140,7 @@ public sealed record EndpointSourceTransferBatchRequest(
     }
 }
 
+// Authorizes verification and finalization of one staged payload.
 public sealed record EndpointDestinationVerifyFinalizeRequest(
     EndpointOperationId OperationId,
     EndpointIdentity SourceEndpointId,
@@ -184,6 +190,7 @@ public sealed record EndpointDestinationVerifyFinalizeRequest(
     }
 }
 
+// Associates a destination path and overwrite preconditions with a staged payload and its proof.
 public sealed record EndpointDestinationVerifyFinalizeItem(
     string ActionId,
     RelativeFilePath RelativePath,
@@ -230,6 +237,7 @@ public sealed record EndpointDestinationVerifyFinalizeItem(
     }
 }
 
+// Groups authorized verification and finalization work for the destination endpoint.
 public sealed record EndpointDestinationVerifyFinalizeBatchRequest(
     EndpointOperationId OperationId,
     EndpointIdentity SourceEndpointId,
@@ -254,6 +262,7 @@ public sealed record EndpointDestinationVerifyFinalizeBatchRequest(
     }
 }
 
+// Defines the lifecycle states for endpoint execution.
 public enum EndpointExecutionStatus
 {
     Queued,
@@ -269,6 +278,7 @@ public enum EndpointExecutionStatus
     Rejected
 }
 
+// Defines the execution states that endpoint observations can advance and how they map to action states.
 public static class EndpointExecutionStatusRules
 {
     public static bool IsTerminal(EndpointExecutionStatus status) =>
@@ -331,6 +341,7 @@ public static class EndpointExecutionStatusRules
         };
 }
 
+// Describes one row's observed execution phase and any proof or failure.
 public sealed record EndpointExecutionItemStatus(
     string ActionId,
     RelativeFilePath RelativePath,
@@ -355,6 +366,7 @@ public sealed record EndpointExecutionItemStatus(
     }
 }
 
+// Projects observed endpoint execution for the orchestrator's state machine.
 public sealed record EndpointExecutionStatusSnapshot(
     EndpointOperationId OperationId,
     EndpointIdentity SourceEndpointId,
@@ -414,6 +426,7 @@ public sealed record EndpointExecutionStatusSnapshot(
     }
 }
 
+// Checks the direction and enum values shared by the source and destination execution contracts.
 internal static class EndpointExecutionValidation
 {
     public static void ValidateEnum<T>(T value, string parameterName)

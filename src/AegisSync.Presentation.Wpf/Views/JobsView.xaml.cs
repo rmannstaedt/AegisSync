@@ -13,6 +13,7 @@ using AegisSync.Presentation.Wpf.Services;
 
 namespace AegisSync.Presentation.Wpf.Views;
 
+// Coordinates WPF selection, editor focus and polling for the current jobs view.
 public partial class JobsView : UserControl
 {
     private const string PaneDragFormat = "AegisSync.JobsPane";
@@ -682,7 +683,7 @@ public partial class JobsView : UserControl
         if (_isRefreshing || _activeDetailsPoll is not null)
             return;
 
-        if (DataContext is not JobsListViewModel { Details: { IsRunning: true, IsLoading: false } details })
+        if (DataContext is not JobsListViewModel { Details: { NeedsActivityPolling: true, IsLoading: false } details })
             return;
 
         using var request = new CancellationTokenSource();
@@ -1052,12 +1053,14 @@ public partial class JobsView : UserControl
         return null;
     }
 
+    // Defines the unsaved inline edit action choices understood by the workflow.
     private enum UnsavedInlineEditAction
     {
         SwitchJob,
         CloseApplication
     }
 
+    // Defines the pane ID choices understood by the workflow.
     private enum PaneId
     {
         NamedJobs,

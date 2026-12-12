@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests.Services;
 
+// Checks that a configured staging root must share the destination volume.
 public sealed class DestinationVolumeStagingPathsTests
 {
     [Fact]

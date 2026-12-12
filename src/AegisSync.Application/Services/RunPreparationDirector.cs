@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AegisSync.Application;
 
+// Pipelines endpoint metadata and selective hashing into per-pair review plans.
 public sealed class RunPreparationDirector
 {
 
@@ -36,6 +37,7 @@ public sealed class RunPreparationDirector
         _logger = logger ?? NullLogger<RunPreparationDirector>.Instance;
     }
 
+    // A pair can advance once its own evidence is ready, independently of other endpoint roots.
     public async Task<RunPreparationResultDto> PrepareAsync(
         RunPreparationRequestDto request,
         WizardWorkspaceOptions workspace,
@@ -919,32 +921,39 @@ public sealed class RunPreparationDirector
     private static bool IsContentHashRequest(EndpointRunPreparationRequest request) =>
         request.Hash || request.Roots.Any(root => root.HashRelativePaths is { Count: > 0 });
 
+    // Identifies manifest so records and observations can be matched.
     private sealed record ManifestKey(string FolderPairId, EndpointSide Side);
 
+    // Keeps endpoint hash root selection information together while run preparation director processes it.
     private sealed record EndpointHashRootSelection(
         FolderPair Pair,
         EndpointSide Side,
         IReadOnlyList<string>? HashRelativePaths);
 
+    // Keeps hash path selection information together while run preparation director processes it.
     private sealed record HashPathSelection(
         IReadOnlyList<string> Left,
         IReadOnlyList<string> Right);
 
+    // Records the result of pipeline operation for downstream decisions.
     private sealed record PipelineOperationResult(
         EndpointRunPreparationRequest Request,
         EndpointPreparationResult? Result,
         EndpointFailureClassification? Failure);
 
+    // Records the result of plan operation for downstream decisions.
     private sealed record PlanOperationResult(
         string FolderPairId,
         PlanResultDto? Plan,
         EndpointFailureClassification? Failure);
 
+    // Invokes the workflow's progress callback inline so observations stay ordered with the work.
     private sealed class ActionProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
     }
 
+    // Tracks pair preparation between workflow transitions.
     private sealed class PairPreparationState(FolderPair pair)
     {
         public FolderPair Pair { get; } = pair;
@@ -972,6 +981,7 @@ public sealed class RunPreparationDirector
         }
     }
 
+    // Keeps snapshot tracker information together while run preparation director processes it.
     private sealed class SnapshotTracker
     {
         private readonly object _gate = new();
@@ -1259,6 +1269,7 @@ public sealed class RunPreparationDirector
             $"{endpointId}\u001F{side}";
     }
 
+    // Keeps endpoint tracker information together while run preparation director processes it.
     private sealed record EndpointTracker(
         string OperationId,
         string EndpointId,

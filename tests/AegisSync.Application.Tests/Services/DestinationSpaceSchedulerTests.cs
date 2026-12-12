@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies destination space scheduler behavior against its callers' expectations.
 public sealed class DestinationSpaceSchedulerTests
 {
     private const long MiB = 1024L * 1024;
@@ -40,6 +41,24 @@ public sealed class DestinationSpaceSchedulerTests
         Assert.True(result.IsSafe);
         Assert.False(result.RequiresReordering);
         Assert.Equal(["act-0001", "act-0002"], result.OrderedActions.Select(a => a.ActionId));
+    }
+
+    [Fact]
+    public void EndpointBatchReservesIncomingBytesWithoutRelyingOnEarlierOverwrites()
+    {
+        var scheduler = new DestinationSpaceScheduler(FileSystemWithSpace(@"C:\Dest", 6 * MiB + Buffer));
+        var seed = Plan(@"C:\Dest", "first.bin", 4 * MiB);
+        var first = seed.Actions[0] with { Type = SyncActionType.CopyOverwrite, ExpectedDestinationSizeBytes = 4 * MiB };
+        var plan = seed with
+        {
+            Actions = [first, first with { ActionId = "act-0002", RelativePath = RelativeFilePath.Parse("second.bin") }]
+        };
+
+        Assert.True(scheduler.Schedule(plan).IsSafe);
+
+        var result = scheduler.ScheduleEndpointBatches([plan]);
+        Assert.False(result.IsSafe);
+        Assert.Equal(2 * MiB, Assert.Single(result.Findings).MissingBytes);
     }
 
     [Fact]

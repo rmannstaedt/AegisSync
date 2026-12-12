@@ -2,6 +2,7 @@ using AegisSync.Infrastructure;
 
 namespace AegisSync.Cli.Tests;
 
+// Verifies submit command behavior against its callers' expectations.
 public sealed class SubmitCommandTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
@@ -43,12 +44,14 @@ public sealed class SubmitCommandTests : IDisposable
         Actions = []
     };
 
+    // Provides a controllable plan reader so the test can exercise its caller in isolation.
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
     {
         public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
             Task.FromResult(plan);
     }
 
+    // Allocates an isolated filesystem root and disposes the fixture after the test.
     private sealed class TempDirectory : IDisposable
     {
         public string Root { get; } = Path.Combine(

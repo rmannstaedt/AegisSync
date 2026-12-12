@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Maps endpoint identities to their distinct work spools, independent of the payload roots.
 public sealed class EndpointJobRootMap
 {
     private readonly IReadOnlyDictionary<string, string> _rootsByEndpointId;

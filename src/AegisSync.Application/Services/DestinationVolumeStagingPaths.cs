@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Selects the staging directory that shares a volume with a final destination.
 public static class DestinationVolumeStagingPaths
 {
     public const string StagingRootFolderName = ".AegisSyncStaging";

@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Records observed path and metadata with optional checksum proof.
 public sealed record ManifestFileEntry
 {
     public required RelativeFilePath RelativePath { get; init; }

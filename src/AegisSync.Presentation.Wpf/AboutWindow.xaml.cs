@@ -4,6 +4,7 @@ using System.Windows;
 
 namespace AegisSync.Presentation.Wpf;
 
+// Displays application identity and opens the embedded evaluation license for offline reading.
 public partial class AboutWindow : Window
 {
     public AboutWindow()

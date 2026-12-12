@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks manifest publication and readback using actual JSONL files.
 public sealed class JsonlManifestRoundTripTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
@@ -146,8 +147,8 @@ public sealed class JsonlManifestRoundTripTests : IDisposable
         var header = new ManifestHeader { RunId = "r", FolderPairId = "p", RootPath = @"C:\x" };
         var footer = new ManifestFooter
         {
-            TotalFiles = 42,
-            TotalErrors = 3,
+            TotalFiles = 0,
+            TotalErrors = 0,
             CompletedAt = new DateTimeOffset(2025, 6, 1, 13, 0, 0, TimeSpan.Zero)
         };
 
@@ -158,9 +159,25 @@ public sealed class JsonlManifestRoundTripTests : IDisposable
         }
 
         var doc = await _reader.ReadAsync(outPath);
-        Assert.Equal(42, doc.Footer.TotalFiles);
-        Assert.Equal(3, doc.Footer.TotalErrors);
+        Assert.Equal(0, doc.Footer.TotalFiles);
+        Assert.Equal(0, doc.Footer.TotalErrors);
         Assert.Equal(footer.CompletedAt, doc.Footer.CompletedAt);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task Reader_RejectsMissingFooterOrInconsistentCounts(bool writeFooter, int totalFiles)
+    {
+        var path = _dir.ManifestPath();
+        await using (var session = _writer.Open(path))
+        {
+            await session.WriteHeaderAsync(new ManifestHeader { RunId = "r", FolderPairId = "p", RootPath = @"C:\source" });
+            if (writeFooter)
+                await session.WriteFooterAsync(new ManifestFooter { TotalFiles = totalFiles });
+        }
+
+        await Assert.ThrowsAsync<InvalidDataException>(() => _reader.ReadAsync(path));
     }
 
     [Fact]

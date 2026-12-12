@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Configures endpoint identities, path views, staging and observation intervals for dispatch.
 public sealed class EndpointCoordinatedStagedExecutorOptions
 {
     public EndpointIdentity SourceEndpointId => ManagedEndpointRoles.Source;

@@ -4,6 +4,7 @@ namespace AegisSync.Application.Tests;
 // and an endpoint runner can run concurrently against the same fake state.
 public sealed class FakeFileSystem : IFileSystem
 {
+    // Provides a controllable file so the test can exercise its caller in isolation.
     public sealed class FakeFile
     {
         public required byte[] Content { get; set; }
@@ -20,6 +21,7 @@ public sealed class FakeFileSystem : IFileSystem
     public int CopyWithHashCallCount { get; private set; }
     public int CopyWithoutHashCallCount { get; private set; }
     public Action<string, string>? BeforeRename { get; set; }
+    public Action<string>? AfterDisplacingDestination { get; set; }
     public Action<string, string>? AfterRename { get; set; }
     public Action<string>? AfterSetTimestamp { get; set; }
     public Func<CancellationToken, Task>? BeforeCopyAsync { get; set; }
@@ -35,6 +37,29 @@ public sealed class FakeFileSystem : IFileSystem
         BeforeRename?.Invoke(fromPath, toPath);
         Move(fromPath, toPath, overwrite);
         AfterRename?.Invoke(fromPath, toPath);
+    }
+
+    public void ReplaceWithBackup(string stage, string destination, string backup,
+        VerifiedFile expectedStage, VerifiedFile expectedDestination)
+    {
+        BeforeRename?.Invoke(stage, destination);
+        lock (_lock)
+        {
+            if (TryGetFileIdentity(stage) != expectedStage.Identity || TryGetMetadata(stage) != expectedStage.Metadata ||
+                TryGetFileIdentity(destination) != expectedDestination.Identity || TryGetMetadata(destination) != expectedDestination.Metadata)
+                throw new NotSupportedException("A verified file changed before replacement.");
+
+            Move(destination, backup, overwrite: false);
+            AfterDisplacingDestination?.Invoke(destination);
+            Move(stage, destination, overwrite: false);
+        }
+        AfterRename?.Invoke(stage, destination);
+    }
+
+    public bool TryDeleteVerifiedFile(string path, FileObjectIdentity expected)
+    {
+        lock (_lock)
+            return TryGetFileIdentity(path) == expected && _files.Remove(path);
     }
 
     public bool TrySetLastModifiedUtc(

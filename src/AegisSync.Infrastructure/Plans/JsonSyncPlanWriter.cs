@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Publishes plan revisions in the inspectable JSON format consumed by admission.
 public sealed class JsonSyncPlanWriter : ISyncPlanWriter
 {
     private static readonly JsonSerializerOptions Options = new()

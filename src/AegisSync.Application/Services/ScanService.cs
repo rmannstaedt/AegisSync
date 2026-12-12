@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Streams metadata and optional hashes into a manifest with explicit error records.
 public sealed class ScanService
 {
     private readonly IFileSystemReader _reader;
@@ -216,11 +217,13 @@ public sealed class ScanService
         return new ScanSummary(FileCount: 0, ErrorCount: 0, TotalBytes: 0);
     }
 
+    // Invokes the workflow's progress callback inline so observations stay ordered with the work.
     private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);
     }
 
+    // Tracks scan progress between workflow transitions.
     private sealed class ScanProgressState(IProgress<ScanProgress>? progress)
     {
         private readonly object _gate = new();

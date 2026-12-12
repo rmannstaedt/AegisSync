@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies preflight free space behavior against its callers' expectations.
 public class PreflightFreeSpaceTests
 {
     private static SyncProfile ProfileWithPair(string left, string right, string id = "p") =>

@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Persists bounded performance observations independently of job evidence.
 public sealed class JsonPerformanceHistoryStore : IPerformanceHistoryStore
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> WriteLocks =

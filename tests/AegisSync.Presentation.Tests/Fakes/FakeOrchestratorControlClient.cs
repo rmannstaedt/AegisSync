@@ -2,12 +2,13 @@ using System.Net;
 
 namespace AegisSync.Presentation.Tests;
 
+// Provides a controllable orchestrator control client so the test can exercise its caller in isolation.
 public sealed class FakeOrchestratorControlClient : IOrchestratorControlClient
 {
     public OrchestratorHealth Health { get; set; } = new(
         Status: "ok",
         Role: "orchestrator",
-        Version: "0.92 beta",
+        Version: "0.93 beta",
         TopologyRole: "orchestrator",
         OrchestratorId: "orchestrator",
         EndpointId: "endpoint",

@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Records the run outcome, action evidence and publication revision for later inspection.
 public sealed record RunReport
 {
     // Reports v7: adds additive performance summary metadata.
@@ -18,6 +19,7 @@ public sealed record RunReport
     public IReadOnlyList<ActionReportEntry> Actions { get; init; } = [];
 }
 
+// Names the endpoint roles represented in the run's evidence.
 public sealed record RunReportTopology
 {
     public required string CoordinatorRole { get; init; }
@@ -26,6 +28,7 @@ public sealed record RunReportTopology
     public IReadOnlyList<string> DestinationEndpointIds { get; init; } = [];
 }
 
+// Collects run report totals for callers that need an overview.
 public sealed record RunReportSummary
 {
     public required int Planned { get; init; }
@@ -36,6 +39,7 @@ public sealed record RunReportSummary
     public required int Reported { get; init; }
 }
 
+// Collects run report performance totals for callers that need an overview.
 public sealed record RunReportPerformanceSummary
 {
     public required double TotalElapsedSeconds { get; init; }
@@ -51,6 +55,7 @@ public sealed record RunReportPerformanceSummary
     public bool IsAnomalous { get; init; }
 }
 
+// Compares observed execution with eligible history for the same workload.
 public sealed record RunReportPerformanceHistoricalComparison
 {
     public required int PriorSampleCount { get; init; }
@@ -60,6 +65,7 @@ public sealed record RunReportPerformanceHistoricalComparison
     public double? FinalizationOverheadDeltaPercent { get; init; }
 }
 
+// Carries one action report record for comparison or reporting.
 public sealed record ActionReportEntry
 {
     public required string ActionId { get; init; }

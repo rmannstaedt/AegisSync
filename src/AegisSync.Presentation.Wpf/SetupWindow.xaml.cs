@@ -5,6 +5,7 @@ using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf;
 
+// Displays cleanup previews and maps explicit user selections to view-model commands.
 public partial class SetupWindow : Window
 {
     public SetupWindow()

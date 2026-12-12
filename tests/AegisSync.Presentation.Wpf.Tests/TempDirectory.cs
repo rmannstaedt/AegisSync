@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Allocates an isolated filesystem root and disposes the fixture after the test.
 public sealed class TempDirectory : IDisposable
 {
     public TempDirectory()

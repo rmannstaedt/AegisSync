@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Combines durable job lifecycle and projected action state at one observation.
 public sealed record JobStatusSnapshot
 {
     public required string RunId { get; init; }

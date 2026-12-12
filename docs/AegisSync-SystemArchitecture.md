@@ -230,7 +230,8 @@ progress is unavailable until every contributing child has a valid checkpoint.
 Visible Review and Jobs consume the same status queries. Opening a retained Review creates an
 observer tied to that run ID. The draft's approval and preparation lifecycle stays independent.
 Review reads terminal status before deciding a page is the last one. Jobs keeps a bounded live
-window. The run journal and reports preserve the complete history.
+window and continues reading when a terminal job still has unread events. A grouped Jobs view
+checks the cursors for all children. The run journal and reports preserve the complete history.
 Worker timing supports [adaptive ETA](AegisSync-Performance-Evaluation-Design.md#28-adaptive-eta-from-normal-runs).
 
 Preparation treats transient endpoint reads and request-marker transitions as unknown until
@@ -257,11 +258,19 @@ that reserve its configured source roots and approved write targets. A conflicti
 failed job before it can dispatch endpoint work. Shared reads can proceed when the approved
 writes are disjoint and stay outside the other runs' source roots. The reservation survives pause,
 deferment, and restart and ends when the job reaches a terminal state.
+
+Admission also checks each write parent in the Orchestrator's filesystem view and rejects a
+parent that resolves outside the reviewed destination tree or into an authoritative source.
+FIREBIRD pins its write path into staging. AEGIS pins staging and final parents during commit
+in its own namespace. Deployments use direct payload paths and explicit mappings for the
+endpoint views. Use a consistent UNC address for the same shared storage.
+
 The admission gate also reconciles destination capacity against reservations in existing dispatch
 proofs. The Orchestrator probes capacity before entering the gate and accounts for runs that may
-have written bytes since the probe. It combines work on the same resolved storage volume, including
-supported Windows mount and junction targets. The total staged-byte allowance remains reserved
-until settlement because source work can stage ahead of destination verification.
+have written bytes since the probe. It combines work on the same resolved storage volume and
+requires room for all incoming payload bytes plus the configured buffer before approving an
+endpoint batch. The total staged-byte allowance remains reserved until settlement because source
+work can stage ahead of destination verification.
 
 One worker owns recovery and claim processing for a submit folder at a time. A claimed job is
 published with its plan and dispatch proof together. If the worker exits before the job is

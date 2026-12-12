@@ -9,6 +9,7 @@ using System.Windows.Media;
 
 namespace AegisSync.Presentation.Wpf.Converters;
 
+// Projects file and folder markers into WPF shell icons.
 public sealed class FileTypeIconConverter : IValueConverter
 {
     private const string FolderIconKey = "<folder>";
@@ -88,6 +89,7 @@ public sealed class FileTypeIconConverter : IValueConverter
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool DestroyIcon(IntPtr hIcon);
 
+    // Matches the Windows shell structure used to obtain icon information.
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct SHFILEINFO
     {

@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Adjusts the presentation refresh interval according to observed activity.
 public sealed class ProgressPollCadence
 {
     private static readonly int[] Seconds = [2, 5, 10, 30];

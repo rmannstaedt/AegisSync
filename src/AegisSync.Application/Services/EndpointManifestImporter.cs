@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Validates manifest identity before publishing the orchestrator's comparison input.
 public sealed class EndpointManifestImporter : IEndpointManifestImporter
 {
     private readonly IManifestReader _reader;

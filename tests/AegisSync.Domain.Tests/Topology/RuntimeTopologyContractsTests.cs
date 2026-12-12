@@ -1,5 +1,6 @@
 namespace AegisSync.Domain.Tests.Topology;
 
+// Checks artifact identity validation and allowed runtime operations.
 public sealed class RuntimeTopologyContractsTests
 {
     [Theory]

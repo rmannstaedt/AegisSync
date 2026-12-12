@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks how real filesystem observations are captured in a manifest.
 public sealed class ScanServiceIntegrationTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

@@ -5,6 +5,7 @@ using System.Windows.Media;
 
 namespace AegisSync.Presentation.Wpf.Converters;
 
+// Fits folder summary text to the available display width.
 public sealed class AdaptiveFolderSummaryTextConverter : IMultiValueConverter
 {
     private const double MinimumGap = 18;
@@ -53,6 +54,7 @@ public sealed class AdaptiveFolderSummaryTextConverter : IMultiValueConverter
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
         targetTypes.Select(_ => DependencyProperty.UnsetValue).ToArray();
 
+    // Keeps text measurer information together while adaptive folder summary text converter processes it.
     private sealed record TextMeasurer(
         CultureInfo Culture,
         FontFamily FontFamily,

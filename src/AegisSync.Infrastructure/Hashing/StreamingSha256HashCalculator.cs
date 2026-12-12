@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 
 namespace AegisSync.Infrastructure;
 
+// Hashes file content incrementally and checks for metadata drift before returning proof.
 public sealed class StreamingSha256HashCalculator(WindowsEndpointPathPolicy? restrictedPaths = null) : IHashCalculator
 {
     private const int BufferSize = 1024 * 1024; // 1 MiB

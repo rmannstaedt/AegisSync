@@ -1,7 +1,17 @@
 namespace AegisSync.Domain.Tests;
 
+// Checks relative name normalization, equality and rejection of unsafe names.
 public class RelativeFilePathTests
 {
+    [Fact]
+    public void Parse_PreservesLeadingSpacesInAnActualFileName()
+    {
+        var path = RelativeFilePath.Parse(" track.flac");
+
+        Assert.Equal(" track.flac", path.Value);
+        Assert.NotEqual(RelativeFilePath.Parse("track.flac"), path);
+    }
+
     [Theory]
     [InlineData("file.txt")]
     [InlineData("folder/file.txt")]

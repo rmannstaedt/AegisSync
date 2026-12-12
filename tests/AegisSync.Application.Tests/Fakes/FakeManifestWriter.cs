@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Provides a controllable manifest writer so the test can exercise its caller in isolation.
 public sealed class FakeManifestWriter : IManifestWriter
 {
     public ManifestHeader? WrittenHeader { get; private set; }
@@ -9,6 +10,7 @@ public sealed class FakeManifestWriter : IManifestWriter
 
     public IManifestWriteSession Open(string outputPath) => new Session(this);
 
+    // Captures each manifest record sent through the fake writer for later assertions.
     private sealed class Session(FakeManifestWriter owner) : IManifestWriteSession
     {
         public Task WriteHeaderAsync(ManifestHeader header, CancellationToken cancellationToken = default)

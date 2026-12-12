@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Supplies the shared text encoding used to write inspectable artifacts.
 internal static class Encodings
 {
     // UTF-8 without a byte-order mark. JSONL files conventionally have no BOM,

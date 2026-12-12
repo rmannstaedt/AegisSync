@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Roles;
 
+// Carries orchestrator storage roots, topology and observation settings to hosted services.
 public sealed class OrchestratorServiceOptions
 {
     public required string SubmitFolder { get; init; }
@@ -28,6 +29,7 @@ public sealed class OrchestratorServiceOptions
     public EndpointSpoolAvailability? EndpointAvailability { get; init; }
 }
 
+// Claims approved submissions and supervises deferred job observation.
 /// <summary>
 /// Orchestrator hosted service. On startup it runs job-level recovery, then watches the submit
 /// folder for *.submit.json files, loads each plan, executes it, writes reports, and removes the

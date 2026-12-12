@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Roles;
 
+// Publishes recovery state for health queries while startup reconciliation runs.
 public sealed class OrchestratorRecoveryStatus
 {
     private readonly object _gate = new();
@@ -43,4 +44,5 @@ public sealed class OrchestratorRecoveryStatus
     }
 }
 
+// Reports current startup recovery state independently of endpoint accessibility.
 public sealed record OrchestratorRecoverySnapshot(string Status, string? Message);

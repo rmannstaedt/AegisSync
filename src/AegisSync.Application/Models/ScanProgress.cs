@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Carries observed scan counts and work estimates while enumeration continues.
 public sealed record ScanProgress(
     int FilesProcessed,
     int ErrorCount,

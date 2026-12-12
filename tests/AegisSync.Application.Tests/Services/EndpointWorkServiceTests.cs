@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies endpoint work service behavior against its callers' expectations.
 public sealed class EndpointWorkServiceTests
 {
     private const string JobsRoot = @"H:\EndpointJobs";
@@ -515,6 +516,7 @@ public sealed class EndpointWorkServiceTests
 
     [Theory]
     [InlineData("before rename", false)]
+    [InlineData("after displacement", false)]
     [InlineData("after rename", false)]
     [InlineData("after timestamp", false)]
     [InlineData("after result", false)]
@@ -552,6 +554,11 @@ public sealed class EndpointWorkServiceTests
             if (crashAt == "after rename")
                 throw new OperationCanceledException();
         };
+        fs.AfterDisplacingDestination = destination =>
+        {
+            if (destination == item.DestinationPath && crashAt == "after displacement")
+                throw new OperationCanceledException();
+        };
         fs.AfterSetTimestamp = path =>
         {
             if (path == item.DestinationPath && crashAt == "after timestamp")
@@ -568,10 +575,16 @@ public sealed class EndpointWorkServiceTests
             service.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance));
         Assert.Contains(artifacts.FinalizationIntents.Values, intent => intent.ActionId == item.ActionId);
         fs.BeforeRename = null;
-        fs.AfterRename = (_, destination) =>
+        fs.AfterDisplacingDestination = null;
+        var rollbackRenames = 0;
+        fs.AfterRename = (source, destination) =>
         {
-            if (destination == item.DestinationPath)
+            if (destination != item.DestinationPath)
+                return;
+            if (source == item.StagedPayloadPath)
                 itemRenames++;
+            else
+                rollbackRenames++;
         };
         fs.AfterSetTimestamp = null;
         artifacts.AfterWriteResult = null;
@@ -596,8 +609,119 @@ public sealed class EndpointWorkServiceTests
         Assert.Equal(replaceDestination ? "other" : "alpha",
             System.Text.Encoding.UTF8.GetString(fs.GetContent(item.DestinationPath!)));
         Assert.Equal(replaceDestination && crashAt == "before rename" ? 0 : 1, itemRenames);
+        Assert.Equal(crashAt == "after displacement" ? 1 : 0, rollbackRenames);
         Assert.Equal(replaceDestination ? EndpointFailureKind.FinalizationAmbiguous : null, result.Items[0].FailureKind);
         Assert.Equal("beta"u8.ToArray(), fs.GetContent(original.Items[1].DestinationPath!));
+    }
+
+    [Fact]
+    public async Task DestinationRestartRejectsEarlierFinalizationIntentBeforeReplacingFiles()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var original = DestinationBatchRequest("op-unsupported-intent-version");
+        var item = original.Items![0] with
+        {
+            FinalizationMode = FinalizationMode.Overwrite,
+            ExpectedDestinationSizeBytes = 5,
+            ExpectedDestinationLastModifiedUtc = Now
+        };
+        var request = Sign(original with { Items = [item] });
+        fs.AddFile(item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        fs.AddFile(item.DestinationPath!, "prior"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        fs.BeforeRename = (_, _) => throw new OperationCanceledException();
+
+        var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance));
+
+        var intent = Assert.Single(artifacts.FinalizationIntents);
+        Assert.Equal(2, intent.Value.Version);
+        artifacts.FinalizationIntents[intent.Key] = intent.Value with { Version = 1 };
+        fs.BeforeRename = null;
+
+        await new EndpointWorkRecoveryService(fs, artifacts, new FakeClock(Now)).RecoverAsync(JobsRoot, request.EndpointId);
+        await BuildService(fs, artifacts, new FakeHashCalculator("abc"))
+            .ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, request.OperationId.Value));
+        Assert.Equal(EndpointFailureKind.FinalizationAmbiguous, Assert.Single(result.Items!).FailureKind);
+        Assert.Equal("prior"u8.ToArray(), fs.GetContent(item.DestinationPath!));
+        Assert.Equal("alpha"u8.ToArray(), fs.GetContent(item.StagedPayloadPath!));
+    }
+
+    [Fact]
+    public async Task DestinationReplacementRejectsAnObjectThatChangedAtTheMutationBoundary()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var original = DestinationBatchRequest("op-concurrent-destination-change");
+        var item = original.Items![0] with
+        {
+            FinalizationMode = FinalizationMode.Overwrite,
+            ExpectedDestinationSizeBytes = 5,
+            ExpectedDestinationLastModifiedUtc = Now
+        };
+        var request = Sign(original with { Items = [item] });
+        fs.AddFile(item.StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        fs.AddFile(item.DestinationPath!, "prior"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        fs.BeforeRename = (_, destination) => fs.AddFile(destination, "other"u8.ToArray(), Now);
+
+        await BuildService(fs, artifacts, new FakeHashCalculator("abc"))
+            .ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        var result = artifacts.ResultAt(EndpointJobLayout.FailedEndpointWorkFailurePath(JobsRoot, request.OperationId.Value));
+        Assert.Equal(EndpointFailureKind.FinalizationAmbiguous, Assert.Single(result.Items!).FailureKind);
+        Assert.Equal("other"u8.ToArray(), fs.GetContent(item.DestinationPath!));
+        Assert.Equal("alpha"u8.ToArray(), fs.GetContent(item.StagedPayloadPath!));
+    }
+
+    [Fact]
+    public async Task DestinationRestartWithCancelPreservesTheOutcomeOfARenameThatAlreadyOccurred()
+    {
+        var fs = new FakeFileSystem();
+        var artifacts = new FakeEndpointWorkArtifactStore();
+        var request = Sign(DestinationBatchRequest("op-between-rename-and-state"));
+        var items = request.Items!;
+        fs.AddFile(items[0].StagedPayloadPath!, "alpha"u8.ToArray(), Now);
+        fs.AddFile(items[1].StagedPayloadPath!, "beta"u8.ToArray(), Now);
+        Queue(artifacts, fs, request);
+        fs.AfterRename = (_, destination) =>
+        {
+            if (destination == items[0].DestinationPath)
+                throw new OperationCanceledException();
+        };
+        var service = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance));
+
+        fs.AfterRename = null;
+        var controlPath = EndpointJobLayout.ControlRequestPath(JobsRoot, request.OperationId.Value);
+        artifacts.Requests[controlPath] = Sign(new EndpointWorkRequest
+        {
+            OperationId = EndpointJobLayout.ControlTicket(request.OperationId, 1),
+            EndpointId = request.EndpointId,
+            OrchestratorId = request.OrchestratorId,
+            RunId = request.RunId,
+            RootPath = request.OperationId.Value,
+            OperationKind = EndpointOperationKind.CancelOperation,
+            ControlMode = JobControlMode.Cancel,
+            ControlRevision = 1,
+            RequestedAt = Now
+        });
+        fs.AddFile(controlPath, [], Now);
+
+        await new EndpointWorkRecoveryService(fs, artifacts, new FakeClock(Now)).RecoverAsync(JobsRoot, request.EndpointId);
+        await BuildService(fs, artifacts, new FakeHashCalculator("abc"))
+            .ProcessOneAsync(JobsRoot, request.EndpointId, UnrestrictedEndpointPathPolicy.Instance);
+
+        var result = artifacts.ResultAt(EndpointJobLayout.CompletedEndpointWorkResultPath(JobsRoot, request.OperationId.Value));
+        Assert.Equal(EndpointOperationStatus.Succeeded, result.Items![0].Status);
+        Assert.Equal(EndpointOperationStatus.Cancelled, result.Items[1].Status);
+        Assert.Equal("alpha"u8.ToArray(), fs.GetContent(items[0].DestinationPath!));
+        Assert.False(fs.FileExists(items[1].DestinationPath!));
     }
 
     [Fact]
@@ -943,6 +1067,7 @@ public sealed class EndpointWorkServiceTests
         Assert.Empty(hash.RequestedPaths);
     }
 
+    // Holds hash work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingHash(Func<CancellationToken, Task> wait) : IHashCalculator
     {
         public string AlgorithmName => "SHA-256";
@@ -1497,6 +1622,7 @@ public sealed class EndpointWorkServiceTests
             volumeScheduler: volumeScheduler,
             timeProvider: timeProvider);
 
+    // Provides predictable progress time values so assertions can depend on stable evidence.
     private sealed class FixedProgressTime : TimeProvider
     {
         public override long GetTimestamp() => 100;
@@ -1732,6 +1858,7 @@ public sealed class EndpointWorkServiceTests
     private static string ExpectedSourceStagedPath() =>
         Path.Combine(DestinationVolumeStagingPaths.ResolveStagingRoot(@"H:\Right\file.bin"), "incoming", "file.bin");
 
+    // Provides a controllable endpoint work artifact store so the test can exercise its caller in isolation.
     private sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     {
         public Dictionary<string, EndpointFinalizationIntent> FinalizationIntents { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -1955,6 +2082,7 @@ public sealed class EndpointWorkServiceTests
         }
     }
 
+    // Records endpoint volume work scheduler interactions so the test can assert what was sent.
     private sealed class RecordingEndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
     {
         public List<EndpointVolumeWorkItem> Items { get; } = [];
@@ -1969,6 +2097,7 @@ public sealed class EndpointWorkServiceTests
         }
     }
 
+    // Provides a controllable endpoint work trust service so the test can exercise its caller in isolation.
     private sealed class FakeEndpointWorkTrustService : IEndpointWorkTrustService
     {
         public bool RequiresAuthorization => true;

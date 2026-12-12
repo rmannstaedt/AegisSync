@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Carries a root-relative name in the format shared by plans, manifests and endpoint records.
 public sealed record RelativeFilePath : IComparable<RelativeFilePath>
 {
     public string Value { get; }
@@ -14,7 +15,8 @@ public sealed record RelativeFilePath : IComparable<RelativeFilePath>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        var normalized = path.Replace('\\', '/').Trim();
+        // A filesystem-derived name can begin with a space. Separator normalization preserves its spelling.
+        var normalized = path.Replace('\\', '/');
 
         // Leading slash → absolute root or UNC (e.g. "\\server\share\file" → "//server/share/file").
         if (normalized.StartsWith('/'))

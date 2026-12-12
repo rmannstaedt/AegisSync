@@ -545,8 +545,10 @@ public partial class ProfileEditorViewModel : ObservableObject
 
 }
 
+// Pairs a stored value with its friendly label in the job editor.
 public sealed record EditorChoiceOption(string Value, string Label);
 
+// Holds WPF editor values before translating them into a saved folder pair.
 public partial class EditableFolderPair : ObservableObject
 {
     [ObservableProperty] private string _id = "";

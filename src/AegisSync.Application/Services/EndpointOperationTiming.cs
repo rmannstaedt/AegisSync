@@ -50,6 +50,7 @@ internal sealed class EndpointOperationTiming(TimeProvider time)
         new(_generation, ++_sequence, new(_completed[0], _completed[1], _completed[2]),
             active?.Capture(bytes), Tally());
 
+    // Measures streaming and handling time for one endpoint attempt.
     internal sealed class Attempt(
         EndpointOperationTiming owner, TimeProvider time, long id, string actionId, long size)
     {

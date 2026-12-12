@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks durable submit envelopes and cancellation before publication.
 public sealed class SubmitProtocolTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

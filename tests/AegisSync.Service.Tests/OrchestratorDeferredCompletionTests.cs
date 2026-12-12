@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace AegisSync.Service.Tests;
 
+// Verifies orchestrator deferred completion behavior against its callers' expectations.
 public sealed class OrchestratorDeferredCompletionTests
 {
     [Fact]
@@ -239,6 +240,7 @@ public sealed class OrchestratorDeferredCompletionTests
             await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
     }
 
+    // Controls timestamps in orchestrator deferred completion so the test can check time-dependent behavior.
     private sealed class AdvancingClock : IClock
     {
         private readonly DateTimeOffset _startedAt = DateTimeOffset.UtcNow;

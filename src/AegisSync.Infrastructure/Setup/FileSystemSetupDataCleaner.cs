@@ -2,6 +2,7 @@ using System.Globalization;
 
 namespace AegisSync.Infrastructure;
 
+// Collects owned artifact identities for preview and rechecks them before deletion.
 public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
 {
     public Task<bool> HasValidOwnershipMarkerAsync(
@@ -448,6 +449,7 @@ public sealed class FileSystemSetupDataCleaner : ISetupDataCleaner
         return new MarkedChildRootPreview(entries, reason);
     }
 
+    // Keeps marked child root preview information together while file system setup data cleaner processes it.
     private sealed record MarkedChildRootPreview(
         IReadOnlyList<SetupDataResetPreviewItem> Entries,
         string? Reason);

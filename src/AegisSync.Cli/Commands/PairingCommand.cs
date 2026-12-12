@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for pairing and translates the result to console output and an exit code.
 public static class PairingCommand
 {
     public static Command Build()

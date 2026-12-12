@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace AegisSync.Application.Tests;
 
+// Verifies deep verification service behavior against its callers' expectations.
 public sealed class DeepVerificationServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 26, 12, 0, 0, TimeSpan.Zero);
@@ -151,6 +152,7 @@ public sealed class DeepVerificationServiceTests
             size,
             Now);
 
+    // Supplies repeatable rooted input without opening production data.
     private sealed class RootedReader(
         IReadOnlyDictionary<string, IReadOnlyList<FileSystemEntry>> entriesByRoot) : IFileSystemReader
     {

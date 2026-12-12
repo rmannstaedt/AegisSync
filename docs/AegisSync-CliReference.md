@@ -95,6 +95,9 @@ aegissync compare --left <left.jsonl> --right <right.jsonl> --mode <fast|checksu
 | `--mode` | yes | `fast` uses file size plus modified timestamp. `checksum` compares content hashes. |
 | `--out` | no | Optional JSON diff output path. |
 
+Both manifests must end with a completion footer whose counts match the records. An incomplete
+manifest or recorded scan error produces exit code `2` and no new diff.
+
 ## `plan`
 
 Generate a sync plan from two manifests.
@@ -110,6 +113,10 @@ aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|verif
 | `--mode` | yes | `oneway-lr` or `verify-only`. |
 | `--compare` | yes | `fast` or `checksum`. |
 | `--out` | yes | Output plan file. |
+
+`plan` requires complete, error-free manifests and returns exit code `2` if either scan is
+incomplete or reports errors. Re-scan the affected root before preparing an executable plan.
+Relative file names retain their spelling, including leading spaces.
 
 ## `profile`
 
@@ -160,8 +167,10 @@ the orchestrator plus endpoint services.
 
 The local engine executes the plan it reads when the command starts. Unsupported sync directions,
 copies in a verify-only plan, and overwrites without the planned destination size and timestamp
-fail admission. For valid overwrites, the local engine checks the destination again after staged
-verification and just before replacement.
+fail admission. Physical source and destination overlap also fails admission. On Windows, the
+executor rejects redirected write paths and checks both file objects at overwrite commit. It uses
+a same-volume retained path for the displaced file until completion is recorded. Inspect any
+`.aegissync-replaced` file left by an interrupted overwrite before cleaning it up.
 
 Ctrl+C ends the file operation and publishes a `Cancelled` diagnostic outcome with both final
 reports. Wait for exit code `130`. Staged bytes are scoped to the run. After an abrupt process

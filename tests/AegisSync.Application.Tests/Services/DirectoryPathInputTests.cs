@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks normalization of drive roots and rejection of ambiguous directory input.
 public class DirectoryPathInputTests
 {
     [Theory]

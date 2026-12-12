@@ -2,6 +2,7 @@ using AegisSync.Infrastructure;
 
 namespace AegisSync.Cli.Tests;
 
+// Checks diagnostic CLI admission, run identity, cancellation and exit outcomes.
 public sealed class ExecuteCommandTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 26, 12, 0, 0, TimeSpan.Zero);
@@ -330,12 +331,14 @@ public sealed class ExecuteCommandTests
     private static DestinationSpaceScheduler GenerousDestinationSpaceScheduler() =>
         new(new GenerousFileSystem());
 
+    // Provides a controllable plan reader so the test can exercise its caller in isolation.
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
     {
         public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
             Task.FromResult(plan);
     }
 
+    // Records job store interactions so the test can assert what was sent.
     private sealed class RecordingJobStore : IJobStore
     {
         public int CreatedJobs { get; private set; }
@@ -384,6 +387,7 @@ public sealed class ExecuteCommandTests
             throw new NotSupportedException();
     }
 
+    // Supplies successful job store state for execute command.
     private sealed class SuccessfulJobStore : IJobStore
     {
         private readonly InMemoryActionEventLog _eventLog = new();
@@ -460,6 +464,7 @@ public sealed class ExecuteCommandTests
             Task.CompletedTask;
     }
 
+    // Keeps action event log state in memory so tests can inspect its application-level effects.
     private sealed class InMemoryActionEventLog : IActionEventLog
     {
         private readonly List<ActionEvent> _events = [];
@@ -482,31 +487,37 @@ public sealed class ExecuteCommandTests
         }
     }
 
+    // Provides a controllable clock so the test can exercise its caller in isolation.
     private sealed class FakeClock : IClock
     {
         public DateTimeOffset UtcNow => Now;
     }
 
+    // Makes markdown report writer calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingMarkdownReportWriter : IMarkdownReportWriter
     {
         public string Render(RunReport report) => throw new NotSupportedException();
     }
 
+    // Makes JSON report writer calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingJsonReportWriter : IJsonReportWriter
     {
         public string Render(RunReport report) => throw new NotSupportedException();
     }
 
+    // Supplies no op markdown report writer state for execute command.
     private sealed class NoOpMarkdownReportWriter : IMarkdownReportWriter
     {
         public string Render(RunReport report) => "report";
     }
 
+    // Supplies no op JSON report writer state for execute command.
     private sealed class NoOpJsonReportWriter : IJsonReportWriter
     {
         public string Render(RunReport report) => "{}";
     }
 
+    // Makes hash calculator calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingHashCalculator : IHashCalculator
     {
         public string AlgorithmName => "TEST";
@@ -518,6 +529,7 @@ public sealed class ExecuteCommandTests
             throw new NotSupportedException();
     }
 
+    // Makes file system calls fail to detect unexpected use or exercise the failure boundary.
     private class ThrowingFileSystem : IFileSystem
     {
         public virtual bool FileExists(string absolutePath) => throw new NotSupportedException();
@@ -546,6 +558,7 @@ public sealed class ExecuteCommandTests
             throw new NotSupportedException();
     }
 
+    // Supplies generous file system state for execute command.
     private sealed class GenerousFileSystem : IFileSystem
     {
         public bool FileExists(string absolutePath) => false;

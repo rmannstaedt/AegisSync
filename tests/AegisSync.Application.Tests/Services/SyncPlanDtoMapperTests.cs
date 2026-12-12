@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies sync plan DTO mapper behavior against its callers' expectations.
 public sealed class SyncPlanDtoMapperTests
 {
     [Fact]

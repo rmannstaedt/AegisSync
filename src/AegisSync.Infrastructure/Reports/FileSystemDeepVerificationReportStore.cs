@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Publishes deep verification report artifacts and opens report files for streaming.
 public sealed class FileSystemDeepVerificationReportStore : IDeepVerificationReportStore
 {
     private const string MarkdownName = "deep-verification.md";

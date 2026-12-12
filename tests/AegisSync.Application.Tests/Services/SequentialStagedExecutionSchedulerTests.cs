@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks action order and operator control before another action starts.
 public sealed class SequentialStagedExecutionSchedulerTests
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 1, 12, 0, 0, TimeSpan.Zero);
@@ -100,6 +101,7 @@ public sealed class SequentialStagedExecutionSchedulerTests
             Reason = ActionReason.MissingRight
         }).ToArray();
 
+    // Holds second wait pause controller work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingSecondWaitPauseController : IJobPauseController
     {
         private readonly TaskCompletionSource _secondWaitEntered =
@@ -131,6 +133,7 @@ public sealed class SequentialStagedExecutionSchedulerTests
         public void ReleaseSecondWait() => _releaseSecondWait.TrySetResult();
     }
 
+    // Supplies cancel on second action gate controller state for sequential staged execution scheduler.
     private sealed class CancelOnSecondActionGateController : IJobPauseController
     {
         private int _cancelChecks;

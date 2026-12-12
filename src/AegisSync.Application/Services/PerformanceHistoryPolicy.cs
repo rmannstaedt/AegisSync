@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Admits representative observations and bounds their effect on future estimates.
 public static class PerformanceHistoryPolicy
 {
     public const int SchemaVersion = 2;

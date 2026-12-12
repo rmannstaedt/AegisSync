@@ -26,6 +26,7 @@ public class OrchestratorJobReconciliationService
         HasTerminalArtifact(EndpointCopyBatchOperations.SourceFor(runId), endpointJobRoots) &&
         HasTerminalArtifact(EndpointCopyBatchOperations.DestinationFor(runId), endpointJobRoots);
 
+    // Keeps progress observation information together while orchestrator job reconciliation service processes it.
     internal sealed record ProgressObservation(
         IReadOnlySet<string> Actions, EndpointWorkerTiming? Copy, EndpointWorkerTiming? Verify);
 
@@ -574,17 +575,20 @@ public class OrchestratorJobReconciliationService
         return operationId is null ? null : EndpointOperationId.Parse(operationId);
     }
 
+    // Associates terminal endpoint evidence with its durable location.
     private sealed record EndpointWorkResultArtifact(
         string EndpointJobRoot,
         EndpointOperationId OperationId,
         EndpointWorkResult Result);
 
+    // Defines the endpoint action evidence stage choices understood by the workflow.
     private enum EndpointActionEvidenceStage
     {
         Source,
         Destination
     }
 
+    // Carries endpoint proof that can advance a specific action during reconciliation.
     private sealed record EndpointActionEvidence(
         string Source,
         string EndpointJobRoot,
@@ -630,4 +634,5 @@ public class OrchestratorJobReconciliationService
     }
 }
 
+// Reports whether durable endpoint evidence advanced or settled the observed job state.
 public sealed record ReconciliationOutcome(int SynthesizedEventCount);

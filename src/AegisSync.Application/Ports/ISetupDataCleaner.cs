@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Previews owned artifacts and applies the approved cleanup scope.
 public interface ISetupDataCleaner
 {
     Task<bool> HasValidOwnershipMarkerAsync(
@@ -17,6 +18,7 @@ public interface ISetupDataCleaner
         CancellationToken cancellationToken = default);
 }
 
+// Persists cleanup attempts and progress for inspection after partial failure.
 public interface ISetupDataCleanupJournal
 {
     Task SaveAsync(SetupDataCleanupAttempt attempt, CancellationToken cancellationToken = default);

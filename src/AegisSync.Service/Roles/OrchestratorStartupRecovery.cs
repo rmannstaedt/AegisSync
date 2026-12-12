@@ -1,10 +1,12 @@
 namespace AegisSync.Service.Roles;
 
+// Defines the startup recovery boundary for queued and interrupted work.
 public interface IOrchestratorStartupRecovery
 {
     Task<IReadOnlyList<string>> RunAsync(CancellationToken ct);
 }
 
+// Reconciles claims and nonterminal runs before normal queue processing.
 public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
 {
     private readonly FileSubmitQueue _submitQueue;

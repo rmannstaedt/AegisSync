@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for preflight and translates the result to console output and an exit code.
 public static class PreflightCommand
 {
     public static Command Build(

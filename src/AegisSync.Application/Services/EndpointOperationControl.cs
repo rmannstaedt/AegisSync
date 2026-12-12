@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Observes authorized endpoint control and signals active work when it should stop.
 internal sealed class EndpointOperationControl(
     IFileSystem fileSystem, IEndpointWorkArtifactStore artifacts, IEndpointWorkTrustService trust)
 {

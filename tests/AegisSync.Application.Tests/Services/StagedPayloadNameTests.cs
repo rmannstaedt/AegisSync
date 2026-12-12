@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks that generated staging names stay safe and distinguishable from ordinary files.
 public class StagedPayloadNameTests
 {
     [Fact]

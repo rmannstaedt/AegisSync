@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Names one side of a folder pair and its endpoint-local discovery work.
 public sealed record EndpointPreparationRoot(
     string FolderPairId,
     string RootPath,
@@ -22,6 +23,7 @@ public sealed record EndpointPreparationRoot(
     }
 }
 
+// Requests endpoint-local metadata or checksum preparation for a set of roots.
 public sealed record EndpointRunPreparationRequest(
     EndpointOperationId OperationId,
     EndpointIdentity EndpointId,
@@ -46,6 +48,7 @@ public sealed record EndpointRunPreparationRequest(
     }
 }
 
+// Reports endpoint scan and checksum work without implying the manifest is complete.
 public sealed record EndpointPreparationProgress(
     EndpointOperationId OperationId,
     EndpointIdentity EndpointId,
@@ -61,6 +64,7 @@ public sealed record EndpointPreparationProgress(
     string? CurrentPath = null,
     IReadOnlyList<EndpointWorkActivity>? Activities = null);
 
+// Identifies a published endpoint manifest and the counts used to corroborate it.
 public sealed record EndpointManifestResult(
     EndpointOperationId OperationId,
     EndpointIdentity EndpointId,
@@ -74,6 +78,7 @@ public sealed record EndpointManifestResult(
     DateTimeOffset CompletedAt,
     string? ReviewedRootPath = null);
 
+// Reports manifest publication and endpoint preparation failures for one operation.
 public sealed record EndpointPreparationResult(
     EndpointOperationId OperationId,
     EndpointIdentity EndpointId,
@@ -82,6 +87,7 @@ public sealed record EndpointPreparationResult(
     IReadOnlyList<EndpointManifestResult> Manifests,
     EndpointFailureClassification? Failure = null);
 
+// Identifies an accepted endpoint operation and where its progress can be observed.
 public sealed record EndpointOperationSubmission(
     EndpointOperationId OperationId,
     EndpointIdentity EndpointId,
@@ -89,6 +95,7 @@ public sealed record EndpointOperationSubmission(
     EndpointOperationStatus Status,
     DateTimeOffset SubmittedAt);
 
+// Links a local comparison input to the endpoint artifact from which it was imported.
 public sealed record EndpointManifestImportResult(
     EndpointOperationId OperationId,
     EndpointIdentity EndpointId,
@@ -100,12 +107,14 @@ public sealed record EndpointManifestImportResult(
     int ErrorCount,
     long TotalBytes);
 
+// Identifies the saved job and folder pairs requested for preparation.
 public sealed record RunPreparationRequestDto(
     string? JobName,
     IReadOnlyList<RunPreparationFolderPairDto> FolderPairs,
     string? JobDefinitionName = null,
     string? JobDefinitionId = null);
 
+// Carries the paths, role bindings and compare choice for one requested pair.
 public sealed record RunPreparationFolderPairDto(
     string Id,
     string DisplayName,
@@ -117,12 +126,14 @@ public sealed record RunPreparationFolderPairDto(
     string SyncMode,
     string CompareMode);
 
+// Returns the reviewable plans and individual preparation outcomes.
 public sealed record RunPreparationResultDto(
     IReadOnlyList<PlanResultDto> Plans,
     PreflightResultDto Preflight,
     RunPreparationSnapshotDto Snapshot,
     IReadOnlyList<RunPreparationPairResultDto> PairResults);
 
+// Explains whether a pair produced a plan or needs attention before another run.
 public sealed record RunPreparationPairResultDto(
     string FolderPairId,
     string DisplayName,
@@ -133,6 +144,7 @@ public sealed record RunPreparationPairResultDto(
     string? FailureKind = null,
     string? FailureMessage = null);
 
+// Aggregates preparation progress across pairs for the wizard.
 public sealed record RunPreparationSnapshotDto(
     string RunId,
     string Status,
@@ -150,6 +162,7 @@ public sealed record RunPreparationSnapshotDto(
     long ContentBytesHashed = 0,
     long? ContentBytesExpected = null);
 
+// Projects preparation phases and workload for one endpoint.
 public sealed record RunPreparationEndpointSnapshotDto(
     string EndpointId,
     string Side,
@@ -170,6 +183,7 @@ public sealed record RunPreparationEndpointSnapshotDto(
     long ContentBytesHashed = 0,
     long? ContentBytesExpected = null);
 
+// Carries run preparation details across the call boundary so callers can report the failure.
 public sealed class RunPreparationException : Exception
 {
     public RunPreparationException(

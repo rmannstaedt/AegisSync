@@ -1,12 +1,15 @@
 namespace AegisSync.Application;
 
+// Explains why an approved plan cannot advance to execution.
 public sealed record PlanAdmissionRejection(
     string Code,
     string Message,
     object? Findings = null);
 
+// Checks plan shape, reviewed revision, safety findings and approved path conflicts before execution.
 public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, EndpointPathNamespaces? endpointPaths = null)
 {
+    // Admission binds the chosen actions and any safety override to the exact reviewed revision.
     public PlanAdmissionRejection? CheckReviewed(
         SyncPlan plan,
         string? revision,
@@ -41,12 +44,65 @@ public sealed class PlanExecutionAdmission(IPlanSafetyGuard safetyGuard, Endpoin
 
     public static PlanAdmissionRejection? CheckDestinationSpace(
         DestinationSpaceScheduler scheduler,
-        IReadOnlyList<SyncPlan> plans)
+        IReadOnlyList<SyncPlan> plans,
+        bool endpointBatches = false)
     {
         if (!plans.Any(DestinationSpaceScheduler.HasSpaceAffectingActions))
             return null;
 
-        return CheckDestinationSpace(scheduler.Schedule(plans));
+        return CheckDestinationSpace(endpointBatches ? scheduler.ScheduleEndpointBatches(plans) : scheduler.Schedule(plans));
+    }
+
+    // Check physical parents as well as approved root names. A nested mount or alias can change ownership.
+    public static PlanAdmissionRejection? CheckPhysicalWritePaths(
+        IFileSystem fileSystem, IReadOnlyList<SyncPlan> plans, string? endpointStagingRoot = null,
+        bool endpointExecution = false)
+    {
+        var copyPlans = plans.Where(DestinationSpaceScheduler.HasSpaceAffectingActions).ToArray();
+        if (copyPlans.Length == 0)
+            return null;
+
+        var physicalPaths = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var sources = plans.Select(plan => Resolve(plan.LeftRoot)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        foreach (var plan in copyPlans)
+        {
+            var right = Resolve(plan.RightRoot);
+            if (Overlaps(Resolve(plan.LeftRoot), right))
+                return Invalid("The physical copy source and destination roots overlap.");
+
+            foreach (var action in plan.Actions.Where(IsApprovedCopy))
+            {
+                var target = Path.Combine(plan.RightRoot, action.RelativePath.Value);
+                var directory = Path.GetDirectoryName(target)!;
+                var physicalDirectory = Resolve(directory);
+                var physicalTarget = Path.Combine(physicalDirectory, Path.GetFileName(target));
+                if (!PathAllowlist.Contains(right, physicalDirectory) || sources.Any(source => Overlaps(source, physicalTarget)))
+                    return Invalid($"Destination '{directory}' does not stay within the approved physical destination tree.");
+
+                if (endpointExecution)
+                {
+                    var staging = DestinationVolumeStagingPaths.ResolveStagingRoot(target, endpointStagingRoot, fileSystem);
+                    if (sources.Any(source => Overlaps(source, Resolve(staging))))
+                        return Invalid($"Staging root '{staging}' overlaps an authoritative source.");
+                }
+            }
+        }
+
+        return null;
+
+        static bool Overlaps(string left, string right) =>
+            PathAllowlist.Contains(left, right) || PathAllowlist.Contains(right, left);
+
+        string Resolve(string path)
+        {
+            if (!physicalPaths.TryGetValue(path, out var physical))
+            {
+                physical = PathAllowlist.Normalize(fileSystem.ResolveStorageLocation(path).CanonicalPath);
+                physicalPaths.Add(path, physical);
+            }
+            return physical;
+        }
     }
 
     internal static PlanAdmissionRejection? CheckDestinationSpace(DestinationSpaceScheduleResult space) =>

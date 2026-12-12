@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Groups performance history by comparable storage, workload and verification settings.
 public static class PerformanceHistoryKeyBuilder
 {
     public const string DefaultHashAlgorithm = "SHA-256";

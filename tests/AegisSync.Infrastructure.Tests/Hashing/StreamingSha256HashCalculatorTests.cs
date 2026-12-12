@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks the digest and stability result against real fixture files.
 public sealed class StreamingSha256HashCalculatorTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

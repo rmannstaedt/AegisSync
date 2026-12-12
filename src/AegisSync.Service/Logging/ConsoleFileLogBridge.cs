@@ -2,6 +2,7 @@ using System.Text;
 
 namespace AegisSync.Service.Logging;
 
+// Records console diagnostics alongside the process's normal console output.
 public static class ConsoleFileLogBridge
 {
     private static int _installed;
@@ -16,6 +17,7 @@ public static class ConsoleFileLogBridge
         Console.SetError(TextWriter.Synchronized(new TeeTextWriter(Console.Error, path, isError: true)));
     }
 
+    // Duplicates console messages into the process diagnostic log.
     private sealed class TeeTextWriter(TextWriter inner, string path, bool isError) : TextWriter
     {
         public override Encoding Encoding => inner.Encoding;

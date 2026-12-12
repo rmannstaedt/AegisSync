@@ -600,6 +600,7 @@ public static class OrchestratorEngineEndpoints
         return parsed;
     }
 
+    // Identifies the profile field and invalid value rejected by the control boundary.
     private sealed class ProfileDtoValidationException(string field, string? value, string message)
         : Exception(message)
     {

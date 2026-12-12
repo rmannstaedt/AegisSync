@@ -47,6 +47,7 @@ public sealed class EndpointPathNamespaces
 
     public string? Revision { get; }
 
+    // Only the most specific configured root applies. Unmapped UNC paths retain their shared namespace.
     public string Resolve(EndpointIdentity endpoint, string orchestratorPath)
     {
         if (!_mappings.TryGetValue(endpoint.Value, out var mappings))

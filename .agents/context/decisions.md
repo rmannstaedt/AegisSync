@@ -139,6 +139,9 @@ future safety and maintenance risk.
 architecture hardening stages may require current-format job and queue records, with no migration
 or compatibility reader for earlier job data. Retain any existing test evidence.
 
+2026-12-12 confirmation. No existing data or in-flight operations require cross-version support.
+Endpoint recovery uses version 2 finalization intents and preserves payload files when an unsupported version is read.
+
 Implications:
 
 - New docs and tests should describe only the three-role topology.

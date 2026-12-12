@@ -12,7 +12,8 @@ public static class ExecuteCommand
         IJsonReportWriter jsonWriter,
         IPlanSafetyGuard planSafetyGuard,
         DestinationSpaceScheduler destinationSpaceScheduler,
-        IClock? clock = null)
+        IClock? clock = null,
+        IFileSystem? fileSystem = null)
     {
         ArgumentNullException.ThrowIfNull(destinationSpaceScheduler);
 
@@ -60,6 +61,7 @@ public static class ExecuteCommand
             }
 
             var rejection = new PlanExecutionAdmission(planSafetyGuard).CheckExplicitPlan(plan, endpointExecution: false)
+                ?? (fileSystem is null ? null : PlanExecutionAdmission.CheckPhysicalWritePaths(fileSystem, [plan]))
                 ?? PlanExecutionAdmission.CheckDestinationSpace(destinationSpaceScheduler, [plan]);
             if (rejection is not null)
             {

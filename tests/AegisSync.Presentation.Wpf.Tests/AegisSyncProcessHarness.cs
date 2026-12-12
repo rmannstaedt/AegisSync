@@ -10,6 +10,7 @@ using AegisSync.Infrastructure;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Owns the isolated aegis sync process resources for the scenario.
 public sealed class AegisSyncProcessHarness : IAsyncDisposable
 {
     private readonly TempDirectory _temp = new();
@@ -340,8 +341,10 @@ public sealed class AegisSyncProcessHarness : IAsyncDisposable
         throw new TimeoutException($"Condition was not met within {timeout}.");
     }
 
+    // Supplies health DTO state for aegis sync process harness.
     private sealed record HealthDto(string Status, string Role, string Version);
 
+    // Supplies captured process state for aegis sync process harness.
     private sealed class CapturedProcess
     {
         private const int MaxLines = 200;

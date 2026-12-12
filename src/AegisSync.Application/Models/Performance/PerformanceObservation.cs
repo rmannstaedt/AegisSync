@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Associates observed execution costs with the run and workload that produced them.
 public sealed record PerformanceObservation(
     PerformanceHistoryKey Key,
     string RunId,

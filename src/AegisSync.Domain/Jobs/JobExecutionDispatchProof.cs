@@ -6,6 +6,7 @@ public sealed record JobVolumeReservation(string VolumeKey, long Bytes);
 // Physical root addresses observed before dispatch and used by later admissions.
 public sealed record JobPathReservation(string SourceRoot, string DestinationRoot);
 
+// Persists the approval and storage reservations that precede signed dispatch.
 public sealed record JobExecutionDispatchProof
 {
     public const string EndpointPreconditionedExecutorKind = "EndpointPreconditioned";

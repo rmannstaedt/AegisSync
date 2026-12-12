@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for status and translates the result to console output and an exit code.
 public static class StatusCommand
 {
     public static Command Build(IClock clock)

@@ -2,6 +2,7 @@ using System.IO;
 
 namespace AegisSync.Presentation.Wpf.Services;
 
+// Writes WPF diagnostic events without affecting service execution.
 public sealed class UiRuntimeLog
 {
     private const string Prefix = "aegissync-ui";
@@ -50,6 +51,7 @@ public sealed class UiRuntimeLog
 
     public void Write(string message) => _logFile.Append(message);
 
+    // Keeps runtime log file information together while UI runtime log processes it.
     private sealed class RuntimeLogFile(
         string directory,
         string prefix,

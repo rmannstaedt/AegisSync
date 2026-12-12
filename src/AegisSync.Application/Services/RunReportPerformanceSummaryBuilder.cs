@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Summarizes measured execution costs and the available historical comparison.
 public sealed class RunReportPerformanceSummaryBuilder
 {
     public RunReportPerformanceSummary? Build(

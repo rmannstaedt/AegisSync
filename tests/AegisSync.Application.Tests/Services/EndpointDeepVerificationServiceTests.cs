@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies endpoint deep verification service behavior against its callers' expectations.
 public sealed class EndpointDeepVerificationServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 6, 14, 0, 0, TimeSpan.Zero);
@@ -153,6 +154,7 @@ public sealed class EndpointDeepVerificationServiceTests
             });
     }
 
+    // Records endpoint run preparation worker interactions so the test can assert what was sent.
     private sealed class RecordingEndpointRunPreparationWorker(DateTimeOffset now) : IEndpointRunPreparationWorker
     {
         public List<EndpointRunPreparationRequest> Requests { get; } = [];
@@ -201,6 +203,7 @@ public sealed class EndpointDeepVerificationServiceTests
         }
     }
 
+    // Supplies echo manifest importer state for endpoint deep verification service.
     private sealed class EchoManifestImporter : IEndpointManifestImporter
     {
         public Task<EndpointManifestImportResult> ImportManifestAsync(
@@ -218,6 +221,7 @@ public sealed class EndpointDeepVerificationServiceTests
                 manifest.TotalBytes));
     }
 
+    // Supplies manifest reader by path state for endpoint deep verification service.
     private sealed class ManifestReaderByPath : IManifestReader
     {
         public Dictionary<string, ManifestDocument> Documents { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -226,6 +230,7 @@ public sealed class EndpointDeepVerificationServiceTests
             Task.FromResult(Documents[sourcePath]);
     }
 
+    // Records progress snapshots so the test can assert their values and order.
     private sealed class ProgressSpy<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);

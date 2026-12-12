@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Authenticates endpoint requests with the configured orchestrator identity and pairing key.
 public sealed class HmacEndpointWorkTrustService : IEndpointWorkTrustService
 {
     public const string DefaultAlgorithm = "HMAC-SHA256";

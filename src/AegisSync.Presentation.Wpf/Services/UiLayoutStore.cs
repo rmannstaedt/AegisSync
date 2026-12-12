@@ -3,6 +3,7 @@ using System.Text.Json;
 
 namespace AegisSync.Presentation.Wpf.Services;
 
+// Persists window, splitter and pane layout across WPF sessions.
 internal sealed class UiLayoutStore
 {
     private static readonly JsonSerializerOptions Options = new() { WriteIndented = true };
@@ -77,12 +78,14 @@ internal sealed class UiLayoutStore
     }
 }
 
+// Combines the shell and Jobs layout preferences persisted by the desktop.
 internal sealed class UiLayoutState
 {
     public WindowLayoutState Window { get; set; } = new();
     public JobsLayoutState Jobs { get; set; } = new();
 }
 
+// Stores window geometry and maximized state so the shell can restore placement.
 internal sealed class WindowLayoutState
 {
     public double? Left { get; set; }
@@ -92,6 +95,7 @@ internal sealed class WindowLayoutState
     public bool IsMaximized { get; set; }
 }
 
+// Stores Jobs pane, splitter and column placement across WPF sessions.
 internal sealed class JobsLayoutState
 {
     public double? JobsListWeight { get; set; }

@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies setup data reset service behavior against its callers' expectations.
 public sealed class SetupDataResetServiceTests
 {
     [Fact]
@@ -207,6 +208,7 @@ public sealed class SetupDataResetServiceTests
         return await service.ResetAsync(request with { PreviewRevision = preview.Revision });
     }
 
+    // Supplies setup gate state for setup data reset service.
     private sealed class SetupGate : ISetupWorkGate, IAsyncDisposable
     {
         public Task<IAsyncDisposable> EnterAsync(CancellationToken cancellationToken) =>
@@ -215,6 +217,7 @@ public sealed class SetupDataResetServiceTests
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
+    // Records journal interactions so the test can assert what was sent.
     private sealed class RecordingJournal : ISetupDataCleanupJournal
     {
         public List<SetupDataCleanupAttempt> Entries { get; } = [];
@@ -226,6 +229,7 @@ public sealed class SetupDataResetServiceTests
         }
     }
 
+    // Supplies admission queue state for setup data reset service.
     private sealed class AdmissionQueue(IReadOnlyList<string> accepted) : IJobAdmissionQueue
     {
         public string ApprovedPlanPath(string runId) => throw new NotSupportedException();
@@ -263,6 +267,7 @@ public sealed class SetupDataResetServiceTests
         PreflightResult: null,
         ErrorMessage: null);
 
+    // Records cleaner interactions so the test can assert what was sent.
     private sealed class RecordingCleaner : ISetupDataCleaner
     {
         private readonly SetupDataResetCleanupResult _result;
@@ -320,6 +325,7 @@ public sealed class SetupDataResetServiceTests
         }
     }
 
+    // Keeps wizard task store state in memory so tests can inspect its application-level effects.
     private sealed class InMemoryWizardTaskStore : IWizardTaskActivity
     {
         private readonly List<WizardTaskDto> _tasks = [];
@@ -331,6 +337,7 @@ public sealed class SetupDataResetServiceTests
 
     }
 
+    // Provides a controllable job store so the test can exercise its caller in isolation.
     private sealed class FakeJobStore(IReadOnlyList<JobSummary>? nonTerminalJobs = null) : IJobStore
     {
         public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>

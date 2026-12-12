@@ -3,6 +3,7 @@ namespace AegisSync.Presentation;
 // Each wizard step gets its own ViewModel. NewJobWizardViewModel coordinates step transitions
 // and shares per-pair state (left/right path, sync/compare mode) across steps.
 
+// Represents the pair selected or drafted for the current wizard run.
 public sealed class WizardPair
 {
     public string Id { get; init; } = "pair-1";
@@ -16,6 +17,7 @@ public sealed class WizardPair
     public string? ProfilePath { get; init; }
 }
 
+// Owns presentation state and transitions for the folder pairs wizard step.
 public partial class FolderPairsStepViewModel : ObservableObject
 {
     private readonly IFolderPicker? _folderPicker;
@@ -268,6 +270,7 @@ public partial class FolderPairsStepViewModel : ObservableObject
     }
 }
 
+// Owns presentation state and transitions for the preflight wizard step.
 public partial class PreflightStepViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;
@@ -466,6 +469,7 @@ public partial class PreflightStepViewModel : ObservableObject
     }
 }
 
+// Owns presentation state and transitions for the compare wizard step.
 public partial class CompareStepViewModel : ObservableObject
 {
     private const double SpeedSampleRetentionSeconds = 60;
@@ -496,7 +500,9 @@ public partial class CompareStepViewModel : ObservableObject
     private string? _lastPreparationDisplaySignature;
     private long _runPreparationSessionId;
 
+    // Keeps progress sample information together while compare step view model processes it.
     private readonly record struct ProgressSample(DateTimeOffset RecordedAt, long UnitsProcessed);
+    // Keeps preparation lane work information together while compare step view model processes it.
     private readonly record struct PreparationLaneWork(
         string Key,
         long UnitsProcessed,
@@ -1832,6 +1838,7 @@ public partial class CompareStepViewModel : ObservableObject
         sessionId == _runPreparationSessionId;
 }
 
+// Maintains plan review state and derives execution and safety information for the wizard.
 public partial class PlanReviewStepViewModel : ObservableObject
 {
     private IPlanSafetyGuard _safetyGuard = new SuspiciousBatchPlanSafetyGuard();
@@ -2571,6 +2578,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
 }
 
+// Exposes plan action review state and commands to WPF.
 public partial class PlanActionReviewViewModel : ObservableObject
 {
     private const double StateProgressSampleSeconds = 1.0;
@@ -2977,6 +2985,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
         OnPropertyChanged(nameof(StateHoverInfoText));
     }
 
+    // Keeps operation progress sample information together while plan action review view model processes it.
     private sealed record OperationProgressSample(DateTimeOffset Timestamp, long BytesProcessed);
 
     private string BuildDifferentReasonExplanation(string summary)
@@ -3195,8 +3204,11 @@ public partial class PlanActionReviewViewModel : ObservableObject
     }
 }
 
+// Pairs the plan action filter value with the label used by the selector.
 public sealed record PlanActionTypeFilterOption(string Value, string Label);
 
+// Pairs an approval filter value with the label displayed in review.
 public sealed record PlanActionDecisionOption(string Value, string Label);
 
+// Pairs a typed action reason with its label in the reason filter.
 public sealed record PlanActionReasonFilterOption(string Value, string Label);

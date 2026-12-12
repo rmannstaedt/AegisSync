@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Rejects unknown or numeric artifact enum values before they can select policy.
 public static class StrictEnumParser
 {
     public static T Parse<T>(string? value, string fieldName)

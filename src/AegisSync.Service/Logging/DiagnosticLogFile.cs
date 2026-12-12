@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Logging;
 
+// Manages the service diagnostic log and its rotation and retention.
 internal sealed class DiagnosticLogFile
 {
     private const string DefaultPrefix = "aegissync-service";

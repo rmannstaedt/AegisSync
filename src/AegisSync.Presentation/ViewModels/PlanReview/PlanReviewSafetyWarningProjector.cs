@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Projects safety findings into review and tracks the current assessment.
 internal static class PlanReviewSafetyWarningProjector
 {
     public static (string? WarningText, IReadOnlyDictionary<string, string> Assessments) Project(

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Groups similar file sizes for estimating stream and per-file costs.
 public enum FileSizeBucket
 {
     Tiny,
@@ -7,6 +8,7 @@ public enum FileSizeBucket
     Large
 }
 
+// Classifies file sizes consistently between performance measurement and estimation.
 public static class FileSizeBuckets
 {
     public const long TinyUpperExclusiveBytes = 64L * 1024L;

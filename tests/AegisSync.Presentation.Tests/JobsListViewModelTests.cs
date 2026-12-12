@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Checks definition and run selection and how refreshed data reaches the displayed rows.
 public sealed class JobsListViewModelTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
@@ -1317,6 +1318,7 @@ public sealed class JobsListViewModelTests
             "OneWayLeftToRight", "Checksum", "ModifiedAndNewFilesOnly",
             "ReportOnly", "LeaveUnresolved");
 
+    // Supplies delayed folder picker state for jobs list view model.
     private sealed class DelayedFolderPicker(string pickedPath) : IFolderPicker
     {
         private readonly TaskCompletionSource _complete =

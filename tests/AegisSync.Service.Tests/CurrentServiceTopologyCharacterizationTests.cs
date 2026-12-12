@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Tests;
 
+// Verifies current service topology characterization behavior against its callers' expectations.
 public sealed class CurrentServiceTopologyCharacterizationTests
 {
     [Fact]

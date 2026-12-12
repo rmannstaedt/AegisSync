@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Owns wizard operation lifetime, task snapshots and cancellation.
 public sealed class WizardTaskService : IWizardTaskActivity
 {
     private const int DeepVerificationActivityLimit = 256;
@@ -1031,11 +1032,13 @@ public sealed class WizardTaskService : IWizardTaskActivity
             _ => "Deep verification issue."
         };
 
+    // Invokes the workflow's progress callback inline so observations stay ordered with the work.
     private sealed class ActionProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);
     }
 
+    // Keeps running wizard task information together while wizard task service processes it.
     private sealed class RunningWizardTask(CancellationTokenSource cancellation) : IDisposable
     {
         public CancellationToken Token => cancellation.Token;

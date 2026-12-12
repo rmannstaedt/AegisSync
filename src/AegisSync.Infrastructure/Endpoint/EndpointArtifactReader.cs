@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Distinguishes temporarily unavailable endpoint artifacts from published results.
 internal static class EndpointArtifactReader
 {
     public static async Task<T?> ReadIfPresentAsync<T>(

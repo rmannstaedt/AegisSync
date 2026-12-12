@@ -1,9 +1,11 @@
 using System.Runtime.InteropServices;
+using System.ComponentModel;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 
 namespace AegisSync.Infrastructure;
 
+// Pins Windows payload paths and verifies each opened component against the applicable root scope.
 public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPathAllowlist
 {
     private readonly PathAllowlist _lexical = new(roots);
@@ -24,6 +26,7 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
         }
     }
 
+    // The caller holds the returned handles until path-based I/O can no longer traverse these components.
     public IDisposable Pin(string absolutePath, bool holdLeaf, bool createParents = false)
     {
         if (!OperatingSystem.IsWindows() || !_lexical.IsAllowed(absolutePath) ||
@@ -80,7 +83,7 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
         try
         {
             if (handle.IsInvalid)
-                throw new IOException($"Could not open restricted payload '{path}' (error {Marshal.GetLastWin32Error()}).");
+                throw new IOException($"Could not open payload '{path}'.", new Win32Exception(Marshal.GetLastWin32Error()));
             VerifyHandle(handle, path);
             if (!GetFileInformationByHandleEx(handle, 1, out var information, Marshal.SizeOf<StandardFileInfo>()) ||
                 information.NumberOfLinks != 1)
@@ -117,7 +120,7 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
                     handle.Dispose();
                     return null;
                 }
-                throw new IOException($"Could not establish the Windows identity of '{path}' (error {error}).");
+                throw new IOException($"Could not establish the Windows identity of '{path}'.", new Win32Exception(error));
             }
             VerifyHandle(handle, path);
             return handle;
@@ -151,6 +154,7 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
         path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + path[8..] :
         path.StartsWith(@"\\?\", StringComparison.Ordinal) ? path[4..] : path;
 
+    // Keeps verified path components open until their filesystem operation has finished.
     private sealed class HandleSet : IDisposable
     {
         private readonly List<SafeFileHandle> _handles = [];
@@ -170,6 +174,7 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
     private static extern uint GetFinalPathNameByHandle(
         SafeFileHandle handle, StringBuilder path, uint length, uint flags);
 
+    // Receives link and file-type information for an opened Windows object.
     [StructLayout(LayoutKind.Sequential)]
     private struct StandardFileInfo
     {

@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks staging, verification and overwrite preconditions for diagnostic execution.
 public class LocalSyncExecutorTests
 {
     private const string LeftRoot = @"C:\Left";

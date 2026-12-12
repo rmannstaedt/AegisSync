@@ -5,6 +5,7 @@ using System.Windows.Threading;
 
 namespace AegisSync.Presentation.Wpf.Services;
 
+// Captures dispatcher and process errors for desktop diagnostics.
 internal static class WpfCrashLog
 {
     private const string PathEnvironmentVariable = "AEGISSYNC_WPF_CRASH_LOG";

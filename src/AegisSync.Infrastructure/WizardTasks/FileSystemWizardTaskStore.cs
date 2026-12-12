@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Stores wizard task snapshots and cancellation records in the configured workspace.
 public sealed class FileSystemWizardTaskStore : IWizardTaskStore, IPreparationControlStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()

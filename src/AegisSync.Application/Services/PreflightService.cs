@@ -139,9 +139,12 @@ public sealed class PreflightService
 
     public IReadOnlyList<PreflightCheckResult> RunDestinationSpaceSchedule(
         IReadOnlyList<SyncPlan> plans,
-        string? subject = null)
+        string? subject = null,
+        bool endpointBatches = false)
     {
-        var schedule = _destinationSpaceScheduler.Schedule(plans);
+        var schedule = endpointBatches
+            ? _destinationSpaceScheduler.ScheduleEndpointBatches(plans)
+            : _destinationSpaceScheduler.Schedule(plans);
         var results = new List<PreflightCheckResult>();
 
         if (!schedule.IsSafe)
@@ -268,6 +271,7 @@ public sealed class PreflightService
         left > long.MaxValue - right ? long.MaxValue : left + right;
 }
 
+// Describes estimated new payload demand before checksum preparation starts.
 public sealed record DestinationCapacityEstimate(
     long RequiredBytes,
     string? Reason = null);

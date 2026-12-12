@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Verifies new job wizard view model behavior against its callers' expectations.
 public sealed class NewJobWizardViewModelTests
 {
     [Fact]
@@ -1119,7 +1120,7 @@ public sealed class NewJobWizardViewModelTests
             Health = new OrchestratorHealth(
                 "ok",
                 "orchestrator",
-                "0.92 beta")
+                "0.93 beta")
         };
 
         var vm = new NewJobWizardViewModel(client);
@@ -1136,7 +1137,7 @@ public sealed class NewJobWizardViewModelTests
             Health = new OrchestratorHealth(
                 "ok",
                 "orchestrator",
-                "0.92 beta",
+                "0.93 beta",
                 Configuration: new RuntimeConfigurationDto
                 {
                     PlanSafety = new PlanSafetyGuardOptions

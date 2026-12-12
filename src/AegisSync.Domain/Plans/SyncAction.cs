@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Binds a planned filesystem effect to its relative path, approval and preconditions.
 public sealed record SyncAction
 {
     // Stable per-plan identifier so event-log entries and reports can reference

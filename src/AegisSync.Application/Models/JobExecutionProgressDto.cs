@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Summarizes action counts, transfer and verification work, and estimate confidence for the UI.
 public sealed record JobExecutionProgressDto(
     long TotalCopyBytes,
     long CopiedBytes,
@@ -29,6 +30,7 @@ public sealed record JobExecutionProgressDto(
     ProgressEstimateSource CopyEstimateSource = ProgressEstimateSource.None,
     ProgressEstimateSource VerifyEstimateSource = ProgressEstimateSource.None);
 
+// Expresses how much evidence supports a time estimate.
 public enum EstimateConfidence
 {
     None,
@@ -37,6 +39,7 @@ public enum EstimateConfidence
     High
 }
 
+// Identifies the origin of the rates used for a remaining-time estimate.
 public enum ProgressEstimateSource
 {
     None,

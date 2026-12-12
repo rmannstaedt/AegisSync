@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Verifies reports list view model behavior against its callers' expectations.
 public sealed class ReportsListViewModelTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);

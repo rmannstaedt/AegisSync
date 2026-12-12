@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Reconstructs job status snapshots from the stored plan and action journal.
 public sealed class JobStatusService
 {
     private readonly IJobStore _jobStore;

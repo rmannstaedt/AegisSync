@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies durable job control behavior against its callers' expectations.
 public sealed class DurableJobControlTests : IDisposable
 {
     private readonly TempDirectory _directory = new();

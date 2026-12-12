@@ -1,10 +1,12 @@
 namespace AegisSync.Application;
 
+// Separates comparison-safe entries from rows that require explicit conflict reporting.
 public sealed record ManifestNameConflictClassification(
     IReadOnlyList<DiffEntry> ConflictEntries,
     IReadOnlyList<ManifestFileEntry> SafeLeft,
     IReadOnlyList<ManifestFileEntry> SafeRight);
 
+// Isolates path-name collisions before comparison would merge distinct files.
 public static class ManifestNameConflictClassifier
 {
     public const string BaseMessage =

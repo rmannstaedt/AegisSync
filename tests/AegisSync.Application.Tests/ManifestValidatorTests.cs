@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks case-only name collision groups across distinct and repeated paths.
 public class ManifestValidatorTests
 {
     [Fact]

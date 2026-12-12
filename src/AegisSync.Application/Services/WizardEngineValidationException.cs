@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Provides structured wizard input errors to the control surface.
 public sealed class WizardEngineValidationException : InvalidOperationException
 {
     public WizardEngineValidationException(string errorCode, string message, string? value = null)

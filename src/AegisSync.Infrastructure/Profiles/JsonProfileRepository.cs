@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Persists profiles and validates stored enum fields before workflow use.
 public sealed class JsonProfileRepository : IProfileRepository
 {
     private static readonly JsonSerializerOptions Options = new()

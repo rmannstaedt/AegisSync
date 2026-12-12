@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Projects current execution counts, rates and timing from plan and event evidence.
 public static class JobExecutionProgressCalculator
 {
     private static readonly TimeSpan AverageWindow = TimeSpan.FromMinutes(1);
@@ -689,19 +690,25 @@ public static class JobExecutionProgressCalculator
     private static double? ToMegabytesPerSecond(double? bytesPerSecond) =>
         bytesPerSecond is { } value && value > 0 ? value / Megabyte : null;
 
+    // Keeps copy sample information together while job execution progress calculator processes it.
     private sealed record CopySample(DateTimeOffset Timestamp, long BytesCopied);
 
+    // Keeps progress sample information together while job execution progress calculator processes it.
     private sealed record ProgressSample(long BytesCopied, long? TotalBytes);
 
+    // Keeps average rate information together while job execution progress calculator processes it.
     private sealed record AverageRate(double BytesPerSecond, double WindowSeconds);
 
+    // Keeps copy segment information together while job execution progress calculator processes it.
     private sealed record CopySegment(DateTimeOffset StartedAt, DateTimeOffset EndedAt, long Bytes)
     {
         public TimeSpan Duration => EndedAt - StartedAt;
     }
 
+    // Keeps ETA range information together while job execution progress calculator processes it.
     private sealed record EtaRange(double LowerSeconds, double UpperSeconds);
 
+    // Keeps action timing information together while job execution progress calculator processes it.
     private sealed class ActionTiming
     {
         private readonly SyncAction _action;

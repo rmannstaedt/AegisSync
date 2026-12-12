@@ -4,6 +4,7 @@ using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Verifies run preparation view model smoke behavior against its callers' expectations.
 public sealed class RunPreparationViewModelSmokeTests
 {
     [UiFact]

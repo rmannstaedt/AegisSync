@@ -6,6 +6,7 @@ using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf.Views;
 
+// Preserves visible folder context while the review grid scrolls or changes selection.
 internal static class PlanReviewViewportContext
 {
     public static void UpdateFromVisibleRows(DataGrid grid)

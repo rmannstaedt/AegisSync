@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Persists committed job groups and admission receipts used to recover retries and child membership.
 public interface IJobGroupStore
 {
     Task<JobGroupAdmission?> FindAdmissionAsync(string groupId, CancellationToken cancellationToken = default);
@@ -19,6 +20,7 @@ public interface IJobGroupStore
     Task<IReadOnlyList<JobGroupRecord>> ListAsync(CancellationToken cancellationToken = default);
 }
 
+// Stores committed run membership and its admission identity for deduplication and recovery.
 public sealed record JobGroupRecord(
     string GroupId,
     DateTimeOffset CreatedAt,
@@ -31,8 +33,10 @@ public sealed record JobGroupRecord(
     public bool IsSingleSubmission => GroupId.StartsWith(SingleSubmissionPrefix, StringComparison.Ordinal);
 }
 
+// Represents a prepared group and the identity used to commit or retry its admission.
 public sealed record JobGroupAdmission(JobGroupRecord Group, bool IsCommitted);
 
+// Identifies one child run and the exact plan associated with its queued work.
 public sealed record JobGroupChildRecord(
     string RunId,
     string PlanPath,
@@ -45,6 +49,7 @@ public sealed record JobGroupChildRecord(
     QueuedJobProgress? QueuedProgress = null,
     string? JobDefinitionId = null);
 
+// Carries approved work totals before a child job has published its own progress.
 public sealed record QueuedJobProgress(PhaseBacklog Backlog, PerformanceHistoryKey? HistoryKey)
 {
     public JobExecutionProgressDto ToProgress(DateTimeOffset now, PerformanceHistoryRecord? history)
@@ -56,6 +61,7 @@ public sealed record QueuedJobProgress(PhaseBacklog Backlog, PerformanceHistoryK
     }
 }
 
+// Derives a group lifecycle status from its children, including pending and failed work.
 public static class JobGroupStatus
 {
     public static JobStatus Aggregate(IEnumerable<JobStatus> childStatuses)

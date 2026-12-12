@@ -31,6 +31,8 @@ Endpoint durable state:
 - `working/*.<actionId>.endpoint-source-proof.json`;
 - `working/<operationId>/<actionId>.finalization-intent.json` destination commit evidence
   (single-file operations use `_single.finalization-intent.json`);
+- `<staged-path>.aegissync-replaced` on the destination volume when an overwrite has moved the
+  prior destination to a retained path;
 - `completed/<operationId>/result.json`;
 - `failed/<operationId>/failure.json`;
 - `failed/<operationId>/payload.aegissync-failed` when payload evidence is preserved.
@@ -67,17 +69,24 @@ safe.
 
 ### Destination rename recovery
 
-After local checksum verification, AEGIS flushes a finalization intent before renaming the staged file.
+After local checksum verification, AEGIS flushes a version 2 finalization intent before renaming the staged file.
 The intent identifies the verified file object, the prior destination object for an overwrite, the signed
 operation and attempt, the approved destination preconditions, and the expected payload and timestamp.
-The rename cannot fall back to a cross-volume copy.
+Recovery rejects an intent with any other version and preserves the payload files.
+The commit stays on the destination volume. For an overwrite, AEGIS opens and checks both
+objects, moves the approved prior destination to the retained path, then installs the verified
+stage only if the final name is vacant. The final name may be briefly absent between renames.
+If installation fails, AEGIS attempts to restore the prior file into a vacant final name.
 
-If staging still exists after an interruption, AEGIS checks both identities and the destination preconditions
-and re-verifies the staged checksum before retrying. If staging is gone, it can recover the completed rename
-only when the final file has the staged file's identity and expected size and checksum. It sets the approved
-timestamp on that file object and then publishes the normal endpoint outcome. An outcome already published
-is preserved on further restarts. A changed or unattributable destination is preserved and reported with
-`FinalizationAmbiguous` for inspection. Keep the intent with the request and outcome when investigating.
+On restart, if the stage and verified prior backup are both present and the final name is vacant,
+AEGIS restores the prior object before retrying or settling cancellation. If the stage is gone,
+it recovers a successful commit only when the final file has the staged identity, size and
+checksum, and an overwrite also has the expected prior identity at the retained path. AEGIS sets
+the approved timestamp on the verified file object and publishes the outcome. It removes the
+retained prior object only after success is durable and the backup can still be attributed to
+that commit. A changed or unattributable destination and its available evidence are preserved
+with `FinalizationAmbiguous`. Keep the request, intent, endpoint result and retained files when
+investigating.
 
 ## 5. Orchestrator recovery
 
@@ -160,7 +169,10 @@ the pause.
 
 The UI shows **Pausing**, **Resuming**, or **Cancelling** while the corresponding request is
 pending. Cancellation settles the endpoint operations before the Orchestrator writes final reports
-and publishes the cancelled run state. A later Pause or Resume receives the effective Cancel intent
+and publishes the cancelled run state. If a finalization intent already exists, the endpoint
+reconciles it before classifying the row. A verified commit stays successful inside the cancelled
+run. A partially moved prior object is restored when safe, and the untouched stage can remain
+cancelled. A later Pause or Resume receives the effective Cancel intent
 and its revision. The latest control revision survives restart. Start both
 roles and the Orchestrator from the same build because the signing format covers the new controls.
 

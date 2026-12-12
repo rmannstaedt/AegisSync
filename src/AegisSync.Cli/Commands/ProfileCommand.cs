@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for profile and translates the result to console output and an exit code.
 public static class ProfileCommand
 {
     public static Command Build(IProfileRepository repo)

@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies run preparation director behavior against its callers' expectations.
 public sealed class RunPreparationDirectorTests
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 4, 16, 0, 0, TimeSpan.Zero);
@@ -648,6 +649,7 @@ public sealed class RunPreparationDirectorTests
                 ["aegis"] = @"C:\AegisEndpointJobs"
             }));
 
+    // Records endpoint run preparation worker interactions so the test can assert what was sent.
     private sealed class RecordingEndpointRunPreparationWorker(DateTimeOffset now) : IEndpointRunPreparationWorker
     {
         private readonly object _gate = new();
@@ -867,6 +869,7 @@ public sealed class RunPreparationDirectorTests
             ChecksumAlgorithm = "SHA-256"
         };
 
+    // Supplies deterministic manifest importer state for run preparation director.
     private sealed class DeterministicManifestImporter : IEndpointManifestImporter
     {
         public string? InvalidFolderPairId { get; set; }
@@ -891,6 +894,7 @@ public sealed class RunPreparationDirectorTests
         }
     }
 
+    // Supplies repeatable worker manifest input without opening production data.
     private sealed class WorkerManifestReader(RecordingEndpointRunPreparationWorker worker) : IManifestReader
     {
         public Task<ManifestDocument> ReadAsync(
@@ -899,6 +903,7 @@ public sealed class RunPreparationDirectorTests
             Task.FromResult(worker.ReadManifest(sourcePath));
     }
 
+    // Supplies repeatable generated manifest input without opening production data.
     private sealed class GeneratedManifestReader : IManifestReader
     {
         public Task<ManifestDocument> ReadAsync(
@@ -950,6 +955,7 @@ public sealed class RunPreparationDirectorTests
         }
     }
 
+    // Records plan writer interactions so the test can assert what was sent.
     private sealed class RecordingPlanWriter : ISyncPlanWriter
     {
         private readonly object _gate = new();
@@ -985,12 +991,14 @@ public sealed class RunPreparationDirectorTests
         }
     }
 
+    // Provides a controllable plan reader so the test can exercise its caller in isolation.
     private sealed class StubPlanReader : ISyncPlanReader
     {
         public Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 
+    // Provides a controllable profile repository so the test can exercise its caller in isolation.
     private sealed class StubProfileRepository : IProfileRepository
     {
         public Task<SyncProfile> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
@@ -1003,6 +1011,7 @@ public sealed class RunPreparationDirectorTests
             throw new NotSupportedException();
     }
 
+    // Supplies capture progress state for run preparation director.
     private sealed class CaptureProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);

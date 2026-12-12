@@ -6,6 +6,7 @@ public class ExecutorOuterCatchStateTests
 {
     private static readonly DateTimeOffset Now = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
+    // Makes file system calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingFileSystem : IFileSystem
     {
         private readonly FakeFileSystem _inner;

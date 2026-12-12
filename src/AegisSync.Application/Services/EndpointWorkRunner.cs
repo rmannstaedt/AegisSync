@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Claims and processes one endpoint request from its assigned spool.
 public interface IEndpointWorkProcessor
 {
     Task<ProcessOutcome?> ProcessOneAsync(

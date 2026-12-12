@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks previewed cleanup scope and preservation of foreign or replaced entries.
 public sealed class FileSystemSetupDataCleanerTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

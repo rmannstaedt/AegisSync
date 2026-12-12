@@ -5,6 +5,7 @@ using System.Security.Principal;
 
 namespace AegisSync.Service.Tests;
 
+// Verifies orchestrator local channel behavior against its callers' expectations.
 public sealed class OrchestratorLocalChannelTests
 {
     [Fact]

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Writes terminal evidence and reports before publishing the completed job revision.
 internal sealed class JobCompletionService(
     IJobStore jobStore,
     IClock _clock,
@@ -9,6 +10,7 @@ internal sealed class JobCompletionService(
     IPerformanceHistoryStore? _performanceHistoryStore,
     PerformanceObservationBuilder _performanceObservationBuilder)
 {
+    // Write completion intent before the reports so recovery can finish a partially published outcome.
     public async Task<RunReport?> CompleteAsync(JobHandle job, JobStatus? requestedStatus, CancellationToken ct)
     {
         var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);

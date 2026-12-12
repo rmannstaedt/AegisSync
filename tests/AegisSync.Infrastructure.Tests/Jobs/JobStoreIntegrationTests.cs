@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies job store integration behavior against its callers' expectations.
 public sealed class JobStoreIntegrationTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

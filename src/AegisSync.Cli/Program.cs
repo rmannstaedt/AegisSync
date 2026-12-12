@@ -44,7 +44,7 @@ var diagnosticExecute = ExecuteCommand.Build(
     mdReportWriter,
     jsonReportWriter,
     planSafetyGuard,
-    destinationSpaceScheduler, clock);
+    destinationSpaceScheduler, clock, fs);
 rootCommand.Add(diagnosticExecute);
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter, clock, diagnosticStore));
 rootCommand.Add(SubmitCommand.Build(planReader, planSafetyGuard));

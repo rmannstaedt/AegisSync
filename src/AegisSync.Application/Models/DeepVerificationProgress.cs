@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Reports compared files and bytes while deep verification runs.
 public sealed record DeepVerificationProgress(
     string PairId,
     DeepVerificationSide Side,
@@ -11,6 +12,7 @@ public sealed record DeepVerificationProgress(
     int? TotalFilesExpected = null,
     IReadOnlyList<DeepVerificationActivity>? Activities = null);
 
+// Identifies the side and file involved in an observed verification step.
 public sealed record DeepVerificationActivity(
     string RelativePath,
     string State,

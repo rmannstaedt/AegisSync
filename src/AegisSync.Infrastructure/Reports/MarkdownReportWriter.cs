@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Renders human-readable run and deep verification reports with outcome and proof details.
 public sealed class MarkdownReportWriter : IMarkdownReportWriter, IDeepVerificationMarkdownReportWriter
 {
     internal static string RevisionLine(Guid revision) => $"- **Completion revision** `{revision}`";

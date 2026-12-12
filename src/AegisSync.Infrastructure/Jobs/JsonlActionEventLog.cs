@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Appends inspectable action events and supports ordered replay and bounded cursor reads.
 public sealed class JsonlActionEventLog : IActionEventLog
 {
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> WriteLocks =
@@ -80,6 +81,7 @@ public sealed class JsonlActionEventLog : IActionEventLog
         }
     }
 
+    // A byte cursor advances only over complete records so a concurrent append can be read on the next poll.
     public async Task<ActionEventPage> ReadPageAsync(
         long position, int limit, CancellationToken cancellationToken = default)
     {

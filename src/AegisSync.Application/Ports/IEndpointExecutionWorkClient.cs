@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Delivers approved copy work and observes endpoint execution without granting arbitrary filesystem operations.
 public interface IEndpointExecutionWorkClient
 {
     async Task DeliverCopyBatchAsync(

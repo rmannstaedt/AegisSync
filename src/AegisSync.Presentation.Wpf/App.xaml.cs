@@ -8,6 +8,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace AegisSync.Presentation.Wpf;
 
+// Composes and starts the WPF control surface and manages its host lifetime.
 public partial class App : System.Windows.Application
 {
     private IServiceProvider? _services;

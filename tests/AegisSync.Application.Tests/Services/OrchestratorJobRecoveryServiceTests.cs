@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies orchestrator job recovery service behavior against its callers' expectations.
 public sealed class OrchestratorJobRecoveryServiceTests
 {
     private const string Jobs = @"H:\AegisSyncJobs";
@@ -118,6 +119,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.Equal(JobStatus.Completed, (await store.LoadJobAsync(job.RunId)).Metadata.Status);
     }
 
+    // Supplies late failure executor state for orchestrator job recovery service.
     private sealed class LateFailureExecutor : IStagedPlanExecutor
     {
         public async Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default)
@@ -473,6 +475,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
             };
     }
 
+    // Records inner executor interactions so the test can assert what was sent.
     private sealed class RecordingInnerExecutor : IStagedPlanExecutor
     {
         public bool WasInvoked { get; private set; }
@@ -491,18 +494,21 @@ public sealed class OrchestratorJobRecoveryServiceTests
         }
     }
 
+    // Supplies user cancel executor state for orchestrator job recovery service.
     private sealed class UserCancelExecutor : IStagedPlanExecutor
     {
         public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default) =>
             throw new OperationCanceledException("Cancelled via control channel.");
     }
 
+    // Makes executor calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingExecutor(string message) : IStagedPlanExecutor
     {
         public Task ExecuteAsync(JobHandle job, string endpointJobsFolder, CancellationToken cancellationToken = default) =>
             throw new InvalidOperationException(message);
     }
 
+    // Supplies preconditioned recovery executor state for orchestrator job recovery service.
     private sealed class PreconditionedRecoveryExecutor : IEndpointPreconditionedStagedPlanExecutor
     {
         public string? RunId { get; private set; }
@@ -545,11 +551,13 @@ public sealed class OrchestratorJobRecoveryServiceTests
         public bool ThrowStillRunning { get; set; }
     }
 
+    // Supplies recovery fake markdown report writer state for orchestrator job recovery service.
     private sealed class RecoveryFakeMarkdownReportWriter : IMarkdownReportWriter
     {
         public string Render(RunReport report) => "md";
     }
 
+    // Supplies recovery fake JSON report writer state for orchestrator job recovery service.
     private sealed class RecoveryFakeJsonReportWriter : IJsonReportWriter
     {
         public string Render(RunReport report) => "{}";
@@ -668,6 +676,7 @@ public sealed class OrchestratorJobRecoveryServiceTests
             return publishedOutcome is null ? Task.CompletedTask : UpdateStatusAsync(job, completion.Status, cancellationToken);
         }
 
+        // Provides a controllable run writer so the test can exercise its caller in isolation.
         private sealed class TestRunWriter : IAsyncDisposable
         {
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;

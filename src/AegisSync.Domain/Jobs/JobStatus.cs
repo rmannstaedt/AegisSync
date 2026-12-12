@@ -18,6 +18,7 @@ public enum JobStatus
     Cancelled
 }
 
+// Identifies the lifecycle states after which the job no longer accepts execution controls.
 public static class JobStatuses
 {
     public static bool IsTerminal(JobStatus status) =>

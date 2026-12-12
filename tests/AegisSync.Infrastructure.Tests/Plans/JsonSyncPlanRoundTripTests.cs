@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks plan identity, action fields and version handling through JSON persistence.
 public sealed class JsonSyncPlanRoundTripTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

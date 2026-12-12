@@ -1,5 +1,6 @@
 namespace AegisSync.Domain.Tests;
 
+// Checks the synchronization and verification defaults used by new folder pairs.
 public class FolderPairDefaultsTests
 {
     [Fact]

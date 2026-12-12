@@ -76,6 +76,7 @@ public interface IOrchestratorControlClient
     Task DeleteProfileAsync(string name, string? expectedRevision, CancellationToken cancellationToken = default);
 }
 
+// Projects topology, configuration, recovery status and endpoint reachability for the operator.
 public sealed record OrchestratorHealth(
     string Status,
     string Role,
@@ -98,6 +99,7 @@ public sealed record OrchestratorHealth(
     string? RecoveryMessage = null,
     IReadOnlyDictionary<string, string>? EndpointReachability = null);
 
+// Carries versioned user and workflow settings through the control surface.
 public sealed record RuntimeConfigurationDto
 {
     public string? Revision { get; init; }
@@ -113,6 +115,7 @@ public sealed record RuntimeConfigurationDto
     };
 }
 
+// Carries operator display preferences used by the desktop application.
 public sealed record UserInterfaceOptions
 {
     public bool PlayCompletionSounds { get; init; } = true;
@@ -120,6 +123,7 @@ public sealed record UserInterfaceOptions
     public UserInterfaceOptions Validate() => this;
 }
 
+// Projects job identity, lifecycle and artifact references for list views.
 public sealed record JobSummaryDto(
     string RunId,
     DateTimeOffset CreatedAt,
@@ -133,6 +137,7 @@ public sealed record JobSummaryDto(
     int VerificationFailedActions = 0,
     string? JobDefinitionId = null);
 
+// Projects lifecycle, controls, action counts and execution progress for one run.
 public sealed record JobStatusDto(
     string RunId,
     JobStatus Status,
@@ -156,10 +161,12 @@ public sealed record JobStatusDto(
     string? ControlPhase = null,
     string? JobDefinitionId = null);
 
+// Reports the observed free space for a volume in the selected run.
 public sealed record DestinationVolumeFreeSpaceDto(
     string Volume,
     long? AvailableFreeBytes);
 
+// Carries the folder pairs and saved definition identity needed to prepare another run.
 public sealed record JobRunDefinitionDto(
     string RunId,
     string DisplayName,
@@ -167,6 +174,7 @@ public sealed record JobRunDefinitionDto(
     IReadOnlyList<FolderPairDto> FolderPairs,
     string? JobDefinitionId = null);
 
+// Projects committed membership and aggregated execution state for a grouped run.
 public sealed record JobGroupSummaryDto(
     string GroupId,
     DateTimeOffset CreatedAt,
@@ -181,6 +189,7 @@ public sealed record JobGroupSummaryDto(
     string? ControlPhase = null,
     string? JobDefinitionId = null);
 
+// Projects one group's child run and its status and artifact locations.
 public sealed record JobGroupChildDto(
     string RunId,
     string PlanPath,
@@ -194,18 +203,21 @@ public sealed record JobGroupChildDto(
     int VerificationFailedActions = 0,
     string? ControlPhase = null);
 
+// Returns the reviewed plans corresponding to a committed group for retained inspection.
 public sealed record JobReviewPlansDto(
     string RunId,
     string DisplayName,
     string? JobDefinitionName,
     IReadOnlyList<JobReviewPlanDto> Plans);
 
+// Associates a reviewed plan with the matching child and folder pair.
 public sealed record JobReviewPlanDto(
     int PlanIndex,
     string? FolderPairId,
     string FolderPairDisplayName,
     PlanResultDto Plan);
 
+// Projects an action transition and related work measurements for the control client.
 public sealed record ActionEventDto(
     int Index,
     string ActionId,
@@ -217,9 +229,11 @@ public sealed record ActionEventDto(
     long? BytesProcessed = null,
     long? TotalBytes = null);
 
+// Returns bounded action deltas and their cursor for incremental observation.
 public sealed record ActionEventPageDto(
     IReadOnlyList<ActionEventDto> Events, long NextPosition, bool HasMore, bool ResetRequired = false);
 
+// Requests admission of one approved plan with its revision and retry identity.
 public sealed record SubmitDto(
     string PlanPath,
     bool SafetyOverrideApproved = false,
@@ -230,10 +244,13 @@ public sealed record SubmitDto(
     string? SafetyAssessmentRevision = null,
     Guid RequestId = default);
 
+// Returns the run identifier assigned by submission admission.
 public sealed record SubmitResultDto(string RunId, string SubmitFile);
 
+// Requests a single durable admission for the ordered set of approved plans.
 public sealed record SubmitGroupDto(IReadOnlyList<SubmitGroupPlanDto> Plans, Guid RequestId);
 
+// Binds a group child to the plan revision, operator decisions and folder pair.
 public sealed record SubmitGroupPlanDto(
     string PlanPath,
     string? FolderPairId,
@@ -244,22 +261,27 @@ public sealed record SubmitGroupPlanDto(
     string? PlanRevision = null,
     string? SafetyAssessmentRevision = null);
 
+// Returns the committed group and its child run identifiers.
 public sealed record SubmitGroupResultDto(
     string GroupId,
     string GroupFolder,
     IReadOnlyList<SubmitResultDto> Children);
 
+// Returns the effective control state after applying a run or group command.
 public sealed record JobControlResult(
     string RunId, string Outcome, bool Paused, bool CancelRequested,
     IReadOnlyList<JobControlEffect>? EffectiveControls = null);
 
+// Identifies the control delivered or still pending for one run.
 public sealed record JobControlEffect(string RunId, JobControlMode? Mode, long? Revision, bool Acknowledged);
 
+// Returns the cleanup revision and proposed targets for user confirmation.
 public sealed record ClearAllDataPreviewDto(IReadOnlyList<ClearDataPathPreviewDto> Paths, string Revision)
 {
     public const string RevisionHeader = "X-AegisSync-Clear-Revision";
 }
 
+// Describes eligibility and owned entries for one cleanup target.
 public sealed record ClearDataPathPreviewDto(
     string Name,
     string Path,
@@ -270,12 +292,15 @@ public sealed record ClearDataPathPreviewDto(
     IReadOnlyList<ClearDataPreviewEntryDto> Entries,
     string? Reason = null);
 
+// Identifies a file or directory included in the cleanup preview.
 public sealed record ClearDataPreviewEntryDto(
     string Path,
     string Kind);
 
+// Returns per-target effects and the cleanup journal identity.
 public sealed record ClearAllDataResultDto(IReadOnlyList<ClearDataPathResultDto> Paths, Guid? OperationId = null);
 
+// Reports observed cleanup effects or rejection for one target.
 public sealed record ClearDataPathResultDto(
     string Name,
     string Path,
@@ -286,6 +311,7 @@ public sealed record ClearDataPathResultDto(
 
 // ── Wizard and profile DTOs ──────────────────────────────────────────────────
 
+// Projects a persisted wizard task and its outcome for the UI.
 public sealed record WizardTaskDto(
     string TaskId,
     string Kind,
@@ -305,6 +331,7 @@ public sealed record WizardTaskDto(
     RunPreparationProgressDto? RunPreparationProgress = null,
     string? JobDefinitionId = null);
 
+// Projects an observed task event for activity display.
 public sealed record WizardTaskActivityDto(
     int Index,
     DateTimeOffset Timestamp,
@@ -314,6 +341,7 @@ public sealed record WizardTaskActivityDto(
     string? Side = null,
     string? CompletedSides = null);
 
+// Reports the current phase and observed task progress.
 public sealed record WizardTaskProgressDto(
     string? Stage,
     int FilesProcessed,
@@ -325,6 +353,7 @@ public sealed record WizardTaskProgressDto(
     long? TotalBytesExpected = null,
     int? TotalFilesExpected = null);
 
+// Projects folder-pair preparation phases and endpoint workload for display.
 public sealed record RunPreparationProgressDto(
     long MetadataFilesScanned,
     long MetadataBytesScanned,
@@ -334,12 +363,14 @@ public sealed record RunPreparationProgressDto(
     long ContentBytesHashed = 0,
     long? ContentBytesExpected = null);
 
+// Identifies the two manifests and modes used to build a review plan.
 public sealed record PlanRequestDto(
     string LeftManifestPath,
     string RightManifestPath,
     string SyncMode,        // "OneWayLeftToRight" | "VerifyOnly"
     string CompareMode);    // "Fast" | "Checksum"
 
+// Returns the plan revision, actions and totals considered by review and admission.
 public sealed record PlanResultDto(
     string PlanPath,
     string LeftRoot,
@@ -355,6 +386,7 @@ public sealed record PlanResultDto(
     IReadOnlyList<PlanActionDto> Actions,
     string? PlanRevision = null);
 
+// Projects an action's path, approval state and source and destination evidence for review.
 public sealed record PlanActionDto(
     string ActionId,
     string RelativePath,
@@ -371,15 +403,18 @@ public sealed record PlanActionDto(
     string? ExpectedDestinationChecksum = null,
     string? ExpectedDestinationChecksumAlgorithm = null);
 
+// Binds explicit action choices to the exact plan revision the operator reviewed.
 public sealed record PlanApprovalRequestDto(
     string PlanPath,
     IReadOnlyList<PlanActionApprovalDto> Actions,
     string? PlanRevision = null);
 
+// Associates the operator's decision with a stable action ID.
 public sealed record PlanActionApprovalDto(
     string ActionId,
     string Approval);
 
+// Supplies profile and plan inputs for a preflight check.
 public sealed record PreflightRequestDto(
     string? ProfilePath,
     string? PlanPath,
@@ -387,20 +422,24 @@ public sealed record PreflightRequestDto(
     long? EstimatedDestinationBytes = null,
     string? EstimatedDestinationReason = null);
 
+// Returns preflight observations that the wizard uses to explain or block progression.
 public sealed record PreflightResultDto(IReadOnlyList<PreflightIssueDto> Issues);
 
+// Projects a preflight issue with its severity and affected subject.
 public sealed record PreflightIssueDto(
     string Severity,    // "Info" | "Warning" | "Error"
     string Code,
     string Message,
     string? Subject);
 
+// Supplies the reviewed plans to assess against available destination capacity.
 public sealed record DestinationSpaceCheckRequestDto(
     IReadOnlyList<PlanApprovalRequestDto> Plans);
 
 // Selects the saved definition for a standalone verification and can pin a previously seen identity.
 public sealed record DeepVerificationRequestDto(string ProfileName, string? JobDefinitionId = null);
 
+// Returns the verification totals and report handles produced by a wizard task.
 public sealed record DeepVerificationResultDto(
     string RunId,
     string OutputFolder,
@@ -417,6 +456,7 @@ public sealed record DeepVerificationResultDto(
     int Problems,
     IReadOnlyList<DeepVerificationIssueDto>? Issues = null);
 
+// Projects a file discrepancy or verification failure into the issue list.
 public sealed record DeepVerificationIssueDto(
     int Index,
     string PairId,
@@ -428,6 +468,7 @@ public sealed record DeepVerificationIssueDto(
     long? LeftSizeBytes = null,
     long? RightSizeBytes = null);
 
+// Identifies and versions a saved job definition for listing and selection.
 public sealed record ProfileSummaryDto(
     string Name,        // filename without .profile.json
     string Path,
@@ -437,6 +478,7 @@ public sealed record ProfileSummaryDto(
     string? Revision = null,
     string? DefinitionId = null);
 
+// Carries the saved job's stable identity, folder pairs and revision through the control boundary.
 public sealed record ProfileDto(
     string SchemaVersion,
     string Id,
@@ -445,6 +487,7 @@ public sealed record ProfileDto(
     IReadOnlyList<EndpointDefinitionDto> Endpoints,
     string? Revision = null);
 
+// Carries the roots, roles and synchronization choices for a saved folder pair.
 public sealed record FolderPairDto(
     string Id,
     string DisplayName,
@@ -459,8 +502,10 @@ public sealed record FolderPairDto(
     string DeletePolicy,
     string ConflictPolicy);
 
+// Associates a configured endpoint identity with its machine name.
 public sealed record EndpointDefinitionDto(string Id, string MachineName);
 
+// Binds a definition save to the exact revision the editor loaded.
 public sealed record SaveProfileRequestDto(string Name, ProfileDto Profile, string? ExpectedRevision = null);
 
 // Returns the server-assigned identity and the revision needed for the next edit.

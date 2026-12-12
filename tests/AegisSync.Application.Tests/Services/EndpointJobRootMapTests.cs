@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies endpoint job root map behavior against its callers' expectations.
 public sealed class EndpointJobRootMapTests
 {
     [Fact]

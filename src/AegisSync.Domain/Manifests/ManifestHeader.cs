@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Binds a manifest to the scan root, saved pair, run and schema.
 public sealed record ManifestHeader
 {
     public string SchemaVersion { get; init; } = "1";

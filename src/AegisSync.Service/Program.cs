@@ -327,7 +327,7 @@ static async Task<int> RunOrchestratorAsync(
     var processor = new OrchestratorPlanSubmissionService(
         jobStore, planReader, executor, reportBuilder, mdWriter, jsonWriter,
         destinationSpaceScheduler, clock, setupWorkGate, planSafetyGuard, performanceHistoryStore,
-        performanceObservationBuilder, endpointPaths);
+        performanceObservationBuilder, endpointPaths, fs, endpointExecutorOptions.DestinationStagingRoot);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
         clock, endpointJobRoots, endpointAvailability);
@@ -715,8 +715,10 @@ static string FormatCommandLineArgument(string value)
     return escaped.Any(char.IsWhiteSpace) ? $"\"{escaped}\"" : escaped;
 }
 
+// Associates a development endpoint role with the local spool passed at startup.
 readonly record struct LocalEndpointHostInput(string EndpointId, string JobsFolder);
 
+// Carries role, trust and storage settings loaded by service composition.
 public sealed class ServiceHostConfig
 {
     public string? OperatorGroup { get; set; }

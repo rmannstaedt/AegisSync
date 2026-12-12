@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks when suspicious-change findings block an approved plan.
 public sealed class PlanSafetyGuardTests
 {
     [Fact]

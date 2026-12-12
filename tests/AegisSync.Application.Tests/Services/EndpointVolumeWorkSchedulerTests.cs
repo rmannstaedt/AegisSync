@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks serialization within lanes, concurrency across lanes and cancellation cleanup.
 public sealed class EndpointVolumeWorkSchedulerTests
 {
     [Fact]
@@ -169,6 +170,7 @@ public sealed class EndpointVolumeWorkSchedulerTests
         Assert.Equal("second", await second.WaitAsync(TimeSpan.FromSeconds(5)));
     }
 
+    // Provides a controllable volume identity resolver so the test can exercise its caller in isolation.
     private sealed class StubVolumeIdentityResolver(params (string Path, string LaneKey)[] lanes)
         : IEndpointVolumeIdentityResolver
     {

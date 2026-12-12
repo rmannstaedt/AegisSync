@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests.Services;
 
+// Verifies endpoint work contract behavior against its callers' expectations.
 public sealed class EndpointWorkContractTests
 {
     [Fact]

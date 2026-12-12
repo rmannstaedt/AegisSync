@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Organizes review actions by folder while retaining their plan identity.
 internal static class PlanReviewTreeBuilder
 {
     public static PlanReviewTreeFolderNode Build(
@@ -54,12 +55,14 @@ internal static class PlanReviewTreeBuilder
     }
 }
 
+// Keys a folder node under its own review plan.
 internal sealed record PlanReviewTreeKey(
     int PlanIndex,
     string PlanPath,
     string LeftRoot,
     string RightRoot);
 
+// Collects direct and descendant actions while building folder review rows.
 internal sealed class PlanReviewTreeFolderNode
 {
     public PlanReviewTreeFolderNode(PlanReviewTreeKey planKey, string relativeFolderPath, int depth)

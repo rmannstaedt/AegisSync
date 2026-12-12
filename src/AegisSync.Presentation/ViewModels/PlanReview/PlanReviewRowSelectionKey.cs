@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Identifies a review row across refreshed projections.
 internal sealed record PlanReviewRowSelectionKey(
     SyncPlanRowKind Kind,
     string PlanPath,

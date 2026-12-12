@@ -1,5 +1,6 @@
 namespace AegisSync.Domain.Tests.Endpoint;
 
+// Checks required endpoint fields and rejection of unsupported or inconsistent requests.
 public sealed class EndpointWorkProtocolContractsTests
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 4, 13, 0, 0, TimeSpan.Zero);
