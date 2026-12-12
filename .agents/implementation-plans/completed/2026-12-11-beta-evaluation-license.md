@@ -3,7 +3,7 @@
 Status: Completed
 Created: 2026-12-11
 Last updated: 2026-12-11
-Owner/context: Ruben Mannstaedt / AegisSync
+Owner/context: Franz Ruben Mannstaedt / AegisSync
 Plan file: `.agents/implementation-plans/completed/2026-12-11-beta-evaluation-license.md`
 
 ## Goal and decisions
