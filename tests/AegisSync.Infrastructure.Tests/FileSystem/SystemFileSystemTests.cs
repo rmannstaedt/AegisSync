@@ -11,6 +11,31 @@ public sealed class SystemFileSystemTests : IDisposable
     public void Dispose() => _dir.Dispose();
 
     [Fact]
+    public async Task StorageLocation_AliasUsesTheSameCapacityAndReservationIdentity()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var original = Directory.CreateDirectory(Path.Combine(_dir.Root, "volume-data"));
+        var alias = Path.Combine(_dir.Root, "volume-alias");
+        await CreateJunctionAsync(alias, original.FullName);
+        try
+        {
+            var direct = _fs.ResolveStorageLocation(original.FullName);
+            var indirect = _fs.ResolveStorageLocation(alias);
+
+            Assert.Equal(direct.VolumeKey, indirect.VolumeKey, ignoreCase: true);
+            Assert.Equal(direct.CanonicalPath, indirect.CanonicalPath, ignoreCase: true);
+            Assert.True(_fs.GetAvailableFreeSpace(original.FullName) > 0);
+            Assert.True(_fs.GetAvailableFreeSpace(Path.Combine(alias, "yet-to-be-created")) > 0);
+        }
+        finally
+        {
+            Directory.Delete(alias);
+        }
+    }
+
+    [Fact]
     public void Exists_TrueForRealFile()
     {
         var path = _dir.CreateFile("a.txt", "hello");
@@ -121,20 +146,7 @@ public sealed class SystemFileSystemTests : IDisposable
         Directory.CreateDirectory(allowed);
         Directory.CreateDirectory(outside);
         var alias = Path.Combine(allowed, "alias");
-        var launch = new System.Diagnostics.ProcessStartInfo("powershell.exe")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardError = true
-        };
-        launch.ArgumentList.Add("-NoProfile");
-        launch.ArgumentList.Add("-Command");
-        launch.ArgumentList.Add("New-Item -ItemType Junction -Path $env:AEGISSYNC_TEST_JUNCTION -Target $env:AEGISSYNC_TEST_TARGET -ErrorAction Stop | Out-Null");
-        launch.Environment["AEGISSYNC_TEST_JUNCTION"] = alias;
-        launch.Environment["AEGISSYNC_TEST_TARGET"] = outside;
-        using var process = System.Diagnostics.Process.Start(launch)!;
-        await process.WaitForExitAsync();
-        Assert.True(process.ExitCode == 0, await process.StandardError.ReadToEndAsync());
+        await CreateJunctionAsync(alias, outside);
         try
         {
             var policy = new WindowsEndpointPathPolicy([allowed]);
@@ -147,6 +159,24 @@ public sealed class SystemFileSystemTests : IDisposable
         {
             Directory.Delete(alias);
         }
+    }
+
+    private static async Task CreateJunctionAsync(string alias, string target)
+    {
+        var launch = new System.Diagnostics.ProcessStartInfo("powershell.exe")
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardError = true
+        };
+        launch.ArgumentList.Add("-NoProfile");
+        launch.ArgumentList.Add("-Command");
+        launch.ArgumentList.Add("New-Item -ItemType Junction -Path $env:AEGISSYNC_TEST_JUNCTION -Target $env:AEGISSYNC_TEST_TARGET -ErrorAction Stop | Out-Null");
+        launch.Environment["AEGISSYNC_TEST_JUNCTION"] = alias;
+        launch.Environment["AEGISSYNC_TEST_TARGET"] = target;
+        using var process = System.Diagnostics.Process.Start(launch)!;
+        await process.WaitForExitAsync();
+        Assert.True(process.ExitCode == 0, await process.StandardError.ReadToEndAsync());
     }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", EntryPoint = "CreateHardLinkW",

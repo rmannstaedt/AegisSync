@@ -25,7 +25,11 @@ public sealed record JobGroupRecord(
     DateTimeOffset? LastUpdatedAt,
     string GroupFolder,
     IReadOnlyList<JobGroupChildRecord> Children,
-    string AdmissionFingerprint);
+    string AdmissionFingerprint)
+{
+    public const string SingleSubmissionPrefix = "single-";
+    public bool IsSingleSubmission => GroupId.StartsWith(SingleSubmissionPrefix, StringComparison.Ordinal);
+}
 
 public sealed record JobGroupAdmission(JobGroupRecord Group, bool IsCommitted);
 
@@ -38,7 +42,8 @@ public sealed record JobGroupChildRecord(
     string? JobName,
     string PlanRevision,
     string? SafetyAssessmentRevision,
-    QueuedJobProgress? QueuedProgress = null);
+    QueuedJobProgress? QueuedProgress = null,
+    string? JobDefinitionId = null);
 
 public sealed record QueuedJobProgress(PhaseBacklog Backlog, PerformanceHistoryKey? HistoryKey)
 {

@@ -20,9 +20,14 @@ public static class SubmitCommand
         {
             Description = "Submit through the authenticated local Windows control channel."
         };
+        var requestIdOption = new Option<Guid?>("--request-id", [])
+        {
+            Description = "Stable ID to reuse when retrying a submission over the local control channel."
+        };
         cmd.Add(planOption);
         cmd.Add(submitFolderOption);
         cmd.Add(controlOption);
+        cmd.Add(requestIdOption);
 
         cmd.SetAction(async (ParseResult pr, CancellationToken ct) =>
         {
@@ -62,11 +67,12 @@ public static class SubmitCommand
 
             if (pr.GetValue(controlOption) is { } address)
             {
+                var requestId = pr.GetValue(requestIdOption) ?? Guid.NewGuid();
                 try
                 {
                     using var client = new HttpOrchestratorControlClient(WindowsLocalControlChannel.LocalAddress(address));
                     var result = await client.SubmitAsync(new SubmitDto(planFile.FullName,
-                        PlanRevision: PlanRevision.Compute(plan)), ct);
+                        PlanRevision: PlanRevision.Compute(plan), RequestId: requestId), ct);
                     Console.WriteLine($"Run id:        {result.RunId}");
                     Console.WriteLine($"Plan:          {planFile.FullName}");
                     return 0;
@@ -74,8 +80,15 @@ public static class SubmitCommand
                 catch (Exception ex) when (ex is HttpRequestException or ArgumentException)
                 {
                     Console.Error.WriteLine($"Could not submit to the Orchestrator: {ex.Message}");
+                    Console.Error.WriteLine($"Submission request ID: {requestId:D}");
                     return 1;
                 }
+            }
+
+            if (pr.GetValue(requestIdOption) is not null)
+            {
+                Console.Error.WriteLine("--request-id requires --orchestrator-url.");
+                return 1;
             }
 
             var request = new SubmitRequest

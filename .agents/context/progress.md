@@ -38,6 +38,8 @@ Implemented for the current product surface:
 
 ## Recent implementation progress
 
+- The [endpoint identity, recovery, and operator workflows plan](../implementation-plans/completed/2026-12-12-endpoint-identity-recovery-and-operator-workflows.md) is complete. It binds roles and paths to approval, guards spool ownership and shared capacity, settles interrupted preparation, and keeps progress reads bounded. Single-run retries, saved-job identity, settings conflicts, diagnostic cancellation, and authorized report opening are covered. The .NET 11 build and 1,141 default tests passed, followed by the isolated preparation smoke test and opt-in deep-verification sample. Manual H: and separate-machine SMB acceptance remain pending.
+
 - The four [run coordination and endpoint recovery fixes](../implementation-plans/completed/2026-12-11-run-coordination-and-endpoint-recovery.md)
   are complete. Dispatch reserves paths across runs. Interrupted source staging waits and
   retries. Preparation cancellation settles endpoint work, and control delivery proceeds per

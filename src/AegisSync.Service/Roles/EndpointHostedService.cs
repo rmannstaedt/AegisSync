@@ -48,6 +48,8 @@ public sealed class EndpointHostedService : BackgroundService
             ? $"Restricted roots: {string.Join(" | ", pathPolicy.AllowedRoots)}"
             : "Restricted roots: (off)");
 
+        Console.WriteLine("[endpoint] Waiting for exclusive spool ownership ...");
+        await using var spoolLease = await FileEndpointSpoolLease.EnterAsync(_options.JobsFolder, stoppingToken);
         Console.WriteLine("[endpoint] Running startup recovery ...");
         try
         {

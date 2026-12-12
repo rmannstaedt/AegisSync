@@ -57,9 +57,10 @@ public sealed class DestinationSpaceScheduler
 
     public DestinationSpaceScheduleResult Schedule(IReadOnlyList<DestinationSpaceAction> actions)
     {
+        var directories = new Dictionary<string, (string ProbePath, string VolumeKey)>(StringComparer.OrdinalIgnoreCase);
         var modeled = actions
             .Where(IsSpaceAffecting)
-            .Select(ToModeledAction)
+            .Select(action => ToModeledAction(action, directories))
             .ToArray();
 
         if (modeled.Length == 0)
@@ -161,14 +162,27 @@ public sealed class DestinationSpaceScheduler
         action.Approval == PlanActionApproval.Process &&
         action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
 
-    private ModeledAction ToModeledAction(DestinationSpaceAction action)
-    {
-        var probePath = ResolveFreeSpaceProbePathForDestinationFile(action.DestinationPath);
-        var volumeKey = Path.GetPathRoot(probePath);
-        if (string.IsNullOrWhiteSpace(volumeKey))
-            volumeKey = probePath;
+    internal SyncPlan ResolveReservationRoots(SyncPlan plan) => HasSpaceAffectingActions(plan)
+        ? plan with
+        {
+            LeftRoot = _fileSystem.ResolveStorageLocation(plan.LeftRoot).CanonicalPath,
+            RightRoot = _fileSystem.ResolveStorageLocation(plan.RightRoot).CanonicalPath
+        }
+        : plan;
 
-        return new ModeledAction(action, probePath, volumeKey);
+    private ModeledAction ToModeledAction(
+        DestinationSpaceAction action, Dictionary<string, (string ProbePath, string VolumeKey)> directories)
+    {
+        var target = Path.GetFullPath(action.DestinationPath);
+        var parent = Path.GetDirectoryName(target) ?? target;
+        if (!directories.TryGetValue(parent, out var storage))
+        {
+            var probePath = ResolveFreeSpaceProbePath(parent);
+            storage = (probePath, _fileSystem.ResolveStorageLocation(probePath).VolumeKey);
+            directories.Add(parent, storage);
+        }
+
+        return new ModeledAction(action, storage.ProbePath, storage.VolumeKey);
     }
 
     private SimulationResult Simulate(
@@ -228,7 +242,8 @@ public sealed class DestinationSpaceScheduler
             MinimumFreeBytes: options.MinimumFreeBytes,
             MinimumProjectedFreeBytes: minimumFreeBytes,
             PeakStagingBytes: peakStagingBytes,
-            OrderedActionIds: orderedActions.Select(a => a.Action.ActionId).ToArray());
+            OrderedActionIds: orderedActions.Select(a => a.Action.ActionId).ToArray(),
+            TotalActionBytes: capacity.TotalActionBytes);
 
         return new SimulationResult(findings.Count == 0, volume, orderedActions, findings);
     }
@@ -371,19 +386,10 @@ public sealed class DestinationSpaceScheduler
                 a.VolumeKey))
             .ToArray();
 
-    private string ResolveFreeSpaceProbePathForDestinationFile(string destinationPath)
-    {
-        var fullPath = Path.IsPathRooted(destinationPath)
-            ? Path.GetFullPath(destinationPath)
-            : Path.GetFullPath(destinationPath);
-        var parent = Path.GetDirectoryName(fullPath);
-        return ResolveFreeSpaceProbePath(string.IsNullOrWhiteSpace(parent) ? fullPath : parent);
-    }
-
     private string ResolveFreeSpaceProbePath(string path)
     {
         var full = Path.IsPathRooted(path) ? path : Path.GetFullPath(path);
-        var candidate = full.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var candidate = Path.TrimEndingDirectorySeparator(full);
 
         while (!string.IsNullOrWhiteSpace(candidate))
         {
@@ -492,7 +498,8 @@ public sealed record DestinationSpaceVolumeSchedule(
     long MinimumFreeBytes,
     long MinimumProjectedFreeBytes,
     long PeakStagingBytes,
-    IReadOnlyList<string> OrderedActionIds);
+    IReadOnlyList<string> OrderedActionIds,
+    long TotalActionBytes = 0);
 
 public sealed record DestinationSpaceScheduleFinding(
     string Code,

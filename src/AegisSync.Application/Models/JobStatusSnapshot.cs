@@ -5,6 +5,7 @@ public sealed record JobStatusSnapshot
     public required string RunId { get; init; }
     public required DateTimeOffset CreatedAt { get; init; }
     public required string JobFolder { get; init; }
+    public required JobStatus Status { get; init; }
     public required int TotalActions { get; init; }
     public required int Approved { get; init; }
     public required int CopyingToStaging { get; init; }

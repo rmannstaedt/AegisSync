@@ -4,14 +4,17 @@ public static class DestinationVolumeStagingPaths
 {
     public const string StagingRootFolderName = ".AegisSyncStaging";
 
-    public static string ResolveStagingRoot(string finalDestinationPath, string? configuredStagingRoot = null)
+    public static string ResolveStagingRoot(
+        string finalDestinationPath, string? configuredStagingRoot = null, IFileSystem? fileSystem = null)
     {
-        var destinationRoot = Path.GetPathRoot(Path.GetFullPath(finalDestinationPath));
+        var target = Path.GetFullPath(finalDestinationPath);
+        var directory = Path.GetDirectoryName(target) ?? target;
+        var destination = fileSystem?.ResolveStorageLocation(directory) ?? FileSystemStorageLocation.FromPath(directory);
         if (!string.IsNullOrWhiteSpace(configuredStagingRoot))
         {
             var configured = Path.GetFullPath(configuredStagingRoot);
-            var configuredRoot = Path.GetPathRoot(configured);
-            if (!SameRoot(destinationRoot, configuredRoot))
+            var staging = fileSystem?.ResolveStorageLocation(configured) ?? FileSystemStorageLocation.FromPath(configured);
+            if (!string.Equals(destination.VolumeKey, staging.VolumeKey, StringComparison.OrdinalIgnoreCase))
             {
                 throw new InvalidOperationException(
                     $"Configured staging root '{configuredStagingRoot}' is not on the same volume as '{finalDestinationPath}'.");
@@ -20,7 +23,7 @@ public static class DestinationVolumeStagingPaths
             return configured;
         }
 
-        var root = destinationRoot;
+        var root = destination.VolumeRoot;
         if (string.IsNullOrEmpty(root))
             throw new InvalidOperationException(
                 $"Cannot determine volume root from '{finalDestinationPath}'.");
@@ -28,14 +31,4 @@ public static class DestinationVolumeStagingPaths
         return Path.Combine(root, StagingRootFolderName);
     }
 
-    private static bool SameRoot(string? left, string? right)
-    {
-        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right))
-            return false;
-
-        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        return comparer.Equals(
-            left.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-            right.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-    }
 }

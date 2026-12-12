@@ -227,6 +227,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 DestinationPath = item.FinalDestinationPath,
                 StagedPayloadPath = item.StagedPayloadPath,
                 SourceProofPath = item.SourceProofPath,
+                SourcePathView = item.SourcePathView,
                 ExpectedSizeBytes = item.ExpectedSizeBytes,
                 ExpectedLastModifiedUtc = item.ExpectedLastModifiedUtc,
                 ExpectedChecksum = item.ExpectedChecksum,

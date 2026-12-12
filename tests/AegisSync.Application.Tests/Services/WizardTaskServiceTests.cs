@@ -4,6 +4,42 @@ public sealed class WizardTaskServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 26, 12, 0, 0, TimeSpan.Zero);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Restart_RecoversPreparationAndWaitsForRegisteredEndpoint(bool cancellationWasAlreadyRequested)
+    {
+        var store = new InMemoryWizardTaskStore();
+        var clock = new FakeClock(Now);
+        const string taskId = "interrupted";
+        const string name = "prepared-job";
+        store.Save(new WizardTaskDto(
+            TaskId: taskId, Kind: "RunPreparation", Status: "Running", CreatedAt: Now, StartedAt: Now,
+            CompletedAt: null, Progress: new WizardTaskProgressDto("Hashing", 0, 0, 0, null),
+            PlanResult: null, PreflightResult: null, ErrorMessage: null, JobDefinitionName: name));
+        var beforeRestart = new PreparationControlLedger(store, clock);
+        beforeRestart.Register(taskId, ManagedEndpointRoles.Source, EndpointOperationId.Parse("pending-source"), default);
+        if (cancellationWasAlreadyRequested)
+            beforeRestart.RequestCancellation(taskId);
+
+        var controls = new PreparationControlLedger(store, clock);
+        var service = CreateService(new BlockingEndpointRunPreparationWorker(), store, preparationControl: controls);
+        service.RecoverInterruptedTasks(default);
+
+        Assert.Equal("Cancelling", service.Get(taskId)?.Status);
+        Assert.Contains(taskId, service.ListActiveTaskIds());
+        Assert.Equal("Shutting down", service.GetRunPreparationJobStatus(name));
+
+        var pending = Assert.Single(controls.Pending());
+        controls.Acknowledge(taskId, Assert.Single(pending.Targets));
+        service.FinishPreparationCancellation(taskId);
+
+        Assert.Equal("Cancelled", store.Read(taskId)?.Status);
+        Assert.Contains("restart", store.Read(taskId)?.ErrorMessage);
+        Assert.Empty(service.ListActiveTaskIds());
+        Assert.Null(service.GetRunPreparationJobStatus(name));
+    }
+
     [Fact]
     public async Task StopAsync_CancelsAndDrainsRunningWizardTasks()
     {
@@ -11,7 +47,7 @@ public sealed class WizardTaskServiceTests
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(worker, store);
 
-        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+        var task = service.StartDeepVerification("Data", DataProfile());
         await worker.WorkStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
@@ -31,7 +67,7 @@ public sealed class WizardTaskServiceTests
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(worker, store);
 
-        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+        var task = service.StartDeepVerification("Data", DataProfile());
 
         await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Failed");
 
@@ -51,7 +87,7 @@ public sealed class WizardTaskServiceTests
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(worker, store);
 
-        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+        var task = service.StartDeepVerification("Data", DataProfile());
 
         await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
 
@@ -75,7 +111,7 @@ public sealed class WizardTaskServiceTests
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(worker, store);
 
-        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+        var task = service.StartDeepVerification("Data", DataProfile());
 
         await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
 
@@ -101,7 +137,7 @@ public sealed class WizardTaskServiceTests
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(worker, store);
 
-        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+        var task = service.StartDeepVerification("Data", DataProfile());
 
         await worker.BothSidesReported.Task.WaitAsync(TimeSpan.FromSeconds(2));
 
@@ -122,7 +158,7 @@ public sealed class WizardTaskServiceTests
         var store = new InMemoryWizardTaskStore();
         var service = CreateService(worker, store, new MissingFileManifestReader());
 
-        var task = service.StartDeepVerification(new DeepVerificationRequestDto("Data"));
+        var task = service.StartDeepVerification("Data", DataProfile());
 
         await WaitUntilAsync(() => store.Read(task.TaskId)?.Status == "Succeeded");
 
@@ -231,7 +267,8 @@ public sealed class WizardTaskServiceTests
     private static WizardTaskService CreateService(
         IEndpointRunPreparationWorker worker,
         IWizardTaskStore store,
-        IManifestReader? deepVerificationManifestReader = null)
+        IManifestReader? deepVerificationManifestReader = null,
+        PreparationControlLedger? preparationControl = null)
     {
         var fs = new FakeFileSystem();
         fs.AddDirectory(@"C:\Data");
@@ -261,7 +298,6 @@ public sealed class WizardTaskServiceTests
                 ProfilesFolder: @"C:\Profiles"),
             fs,
             clock,
-            profiles,
             new EndpointDeepVerificationService(
                 worker,
                 new EchoManifestImporter(),
@@ -269,7 +305,8 @@ public sealed class WizardTaskServiceTests
                 clock),
             new StubDeepMarkdownReportWriter(),
             new StubDeepJsonReportWriter(),
-            new StubDeepVerificationReportStore());
+            new StubDeepVerificationReportStore(),
+            preparationControl: preparationControl);
     }
 
     private sealed class BlockingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
@@ -492,10 +529,17 @@ public sealed class WizardTaskServiceTests
         }
     }
 
-    private sealed class InMemoryWizardTaskStore : IWizardTaskStore
+    // Retains task and cancellation records so tests can create a fresh ledger from persisted state.
+    private sealed class InMemoryWizardTaskStore : IWizardTaskStore, IPreparationControlStore
     {
         private readonly object _gate = new();
         private readonly Dictionary<string, WizardTaskDto> _tasks = new(StringComparer.OrdinalIgnoreCase);
+        private IReadOnlyList<PreparationControlTask> _controls = [];
+
+        public IReadOnlyList<PreparationControlTask> ReadPreparationControls() => _controls;
+
+        public void SavePreparationControls(IReadOnlyCollection<PreparationControlTask> tasks) =>
+            _controls = tasks.ToArray();
 
         public WizardTaskDto? Read(string taskId)
         {
@@ -696,27 +740,29 @@ public sealed class WizardTaskServiceTests
             throw new NotSupportedException();
     }
 
+    private static SyncProfile DataProfile() => new()
+    {
+        Id = "Data",
+        Name = "Data",
+        FolderPairs =
+        [
+            new FolderPair
+            {
+                Id = "pair-1",
+                DisplayName = "Pair 1",
+                IsEnabled = true,
+                LeftPath = @"C:\Data",
+                RightPath = @"H:\Data",
+                SyncMode = SyncMode.OneWayLeftToRight,
+                CompareMode = CompareMode.Checksum
+            }
+        ]
+    };
+
     private sealed class StubProfileRepository : IProfileRepository
     {
         public Task<SyncProfile> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
-            Task.FromResult(new SyncProfile
-            {
-                Id = "Data",
-                Name = "Data",
-                FolderPairs =
-                [
-                    new FolderPair
-                    {
-                        Id = "pair-1",
-                        DisplayName = "Pair 1",
-                        IsEnabled = true,
-                        LeftPath = @"C:\Data",
-                        RightPath = @"H:\Data",
-                        SyncMode = SyncMode.OneWayLeftToRight,
-                        CompareMode = CompareMode.Checksum
-                    }
-                ]
-            });
+            Task.FromResult(DataProfile());
 
         public Task WriteAsync(
             SyncProfile profile,

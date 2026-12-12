@@ -853,7 +853,9 @@ public sealed class JobDetailsViewModelTests
             Finalized: 1, Skipped: 0, Failed: 0, VerificationFailed: 0,
             IsPaused: false, IsCancelRequested: false);
 
-        var vm = new JobDetailsViewModel(client);
+        var opener = new RecordingReportOpener();
+        client.MarkdownReports[("child-2", false)] = "# Child report";
+        var vm = new JobDetailsViewModel(client, opener);
         await vm.LoadGroupAsync("group-1");
 
         Assert.Equal(@"C:\Jobs", vm.JobFolder);
@@ -861,6 +863,32 @@ public sealed class JobDetailsViewModelTests
         Assert.Equal("Open artifact folders", vm.OpenJobFolderButtonText);
         Assert.Equal("Open report folder", vm.OpenReportButtonText);
         Assert.True(vm.HasReportFile);
+
+        await vm.OpenChildReportAsync(vm.GroupChildren[1]);
+
+        Assert.Equal(("child-2", false), Assert.Single(client.MarkdownRequests));
+        Assert.Equal(("report.md", "# Child report"), Assert.Single(opener.Opened));
+    }
+
+    [Fact]
+    public async Task OpenReport_UsesTheDeepVerificationTaskWhenItsResultIsPublished()
+    {
+        var client = new FakeOrchestratorControlClient();
+        var result = new DeepVerificationResultDto("verify-1", @"X:\private", @"X:\private\deep-verification.md",
+            @"X:\private\deep-verification.json", 1, 0, 0, 0, 0, 0, 0, 0, 0);
+        client.WizardTasks.Add(new WizardTaskDto("verify-1", "DeepVerification", "Succeeded", Now, Now, Now,
+            new WizardTaskProgressDto("Complete", 0, 0, 0, null), null, null, null, result));
+        client.MarkdownReports[("verify-1", true)] = "# Verification report";
+        var opener = new RecordingReportOpener();
+        var vm = new JobDetailsViewModel(client, opener);
+        await vm.LoadDeepVerificationAsync("verify-1");
+
+        await vm.OpenReportFileAsync();
+
+        Assert.True(vm.HasReportFile);
+        Assert.Null(vm.ReportOpenError);
+        Assert.Equal(("verify-1", true), Assert.Single(client.MarkdownRequests));
+        Assert.Equal(("deep-verification.md", "# Verification report"), Assert.Single(opener.Opened));
     }
 
     [Fact]

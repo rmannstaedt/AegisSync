@@ -11,22 +11,25 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
     private readonly IJobStore _jobStore;
     private readonly OrchestratorRecoveryStatus _status;
     private readonly ISetupWorkGate _workGate;
+    private readonly WizardTaskService? _wizardTasks;
 
     public OrchestratorStartupRecovery(
         FileSubmitQueue submitQueue,
         IJobStore jobStore,
         OrchestratorRecoveryStatus status,
-        ISetupWorkGate workGate)
+        ISetupWorkGate workGate,
+        WizardTaskService? wizardTasks = null)
     {
         _submitQueue = submitQueue;
         _jobStore = jobStore;
         _status = status;
         _workGate = workGate;
+        _wizardTasks = wizardTasks;
     }
 
     public async Task<IReadOnlyList<string>> RunAsync(CancellationToken ct)
     {
-        _status.MarkRecovering("Recovering local submit claims and queued runs.");
+        _status.MarkRecovering("Recovering local submit claims, queued runs, and interrupted preparation.");
         try
         {
             await RecoverSubmitClaimsAsync(ct);
@@ -46,6 +49,7 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
     private async Task RecoverSubmitClaimsAsync(CancellationToken ct)
     {
         await using var lease = await _workGate.EnterAsync(ct);
+        _wizardTasks?.RecoverInterruptedTasks(ct);
         foreach (var orphan in _submitQueue.ListOrphanedProcessingFiles())
         {
             try

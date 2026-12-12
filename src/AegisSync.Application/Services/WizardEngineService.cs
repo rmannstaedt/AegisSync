@@ -9,6 +9,7 @@ public sealed class WizardEngineService
     private readonly PreflightService _preflight;
     private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
+    private readonly EndpointPathNamespaces _endpointPaths;
 
     public WizardEngineService(
         IManifestReader manifestReader,
@@ -17,7 +18,8 @@ public sealed class WizardEngineService
         ISyncPlanReader planReader,
         PreflightService preflight,
         IFileSystem fileSystem,
-        IClock clock)
+        IClock clock,
+        EndpointPathNamespaces? endpointPaths = null)
     {
         _manifestReader = manifestReader;
         _planWriter = planWriter;
@@ -26,13 +28,15 @@ public sealed class WizardEngineService
         _preflight = preflight;
         _fileSystem = fileSystem;
         _clock = clock;
+        _endpointPaths = endpointPaths ?? EndpointPathNamespaces.Shared;
     }
 
     public async Task<PlanResultDto> PlanAsync(
         PlanRequestDto request,
         WizardWorkspaceOptions workspace,
         CancellationToken cancellationToken = default,
-        IProgress<string>? stageProgress = null)
+        IProgress<string>? stageProgress = null,
+        string? jobDefinitionId = null)
     {
         stageProgress?.Report("Reading manifests...");
         var leftDoc = await _manifestReader.ReadAsync(request.LeftManifestPath, cancellationToken);
@@ -64,7 +68,11 @@ public sealed class WizardEngineService
             diff,
             syncMode,
             leftDoc.Header.RootPath,
-            rightDoc.Header.RootPath);
+            rightDoc.Header.RootPath) with
+        {
+            EndpointPathRevision = _endpointPaths.Revision,
+            JobDefinitionId = jobDefinitionId
+        };
 
         var scratch = workspace.ResolveScratchFolder();
         _fileSystem.EnsureDirectory(scratch);

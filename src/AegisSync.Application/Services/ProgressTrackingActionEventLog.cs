@@ -17,6 +17,12 @@ public sealed class ProgressTrackingActionEventLog(
 
     public void InvalidateProgressCheckpoint() => _checkpoint = null;
 
+    internal async Task RebuildAsync(CancellationToken cancellationToken)
+    {
+        await RestoreAsync(cancellationToken);
+        await store.WriteAsync(_checkpoint!, cancellationToken);
+    }
+
     public async Task AppendAsync(ActionEvent ev, CancellationToken cancellationToken = default)
     {
         await RestoreAsync(cancellationToken);

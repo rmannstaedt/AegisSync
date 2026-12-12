@@ -20,58 +20,42 @@ public sealed class JobAdmissionService(
     IJobGroupStore groups,
     IJobAdmissionQueue queue,
     ISetupWorkGate gate,
-    IClock clock)
+    EndpointPathNamespaces? endpointPaths = null)
 {
-    private readonly PlanExecutionAdmission _admission = new(safetyGuard);
+    private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
 
     public async Task<SubmitResultDto> SubmitAsync(SubmitDto request, CancellationToken ct)
     {
-        await using var lease = await gate.EnterAsync(ct);
-        var assessment = request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null;
-        var plan = await ReadApprovedAsync(request.PlanPath, request.PlanRevision, assessment, ct);
-        CheckSpace([plan]);
-
-        var runId = Guid.NewGuid().ToString("N");
-        await queue.StageAsync(plan, new OrchestratorPlanSubmissionRequest
-        {
-            RunId = runId,
-            PlanPath = queue.ApprovedPlanPath(runId),
-            PlanRevision = request.PlanRevision,
-            SubmittedAt = clock.UtcNow,
-            SafetyOverrideApproved = assessment is not null,
-            SafetyAssessmentRevision = assessment,
-            JobDefinitionName = request.JobDefinitionName,
-            JobName = request.JobName,
-            FolderPairId = request.FolderPairId
-        }, ct);
-        return new SubmitResultDto(runId, queue.SubmitPath(runId, groupChild: false));
+        var plan = new SubmitGroupPlanDto(request.PlanPath, request.FolderPairId, DisplayName: null,
+            request.SafetyOverrideApproved, request.JobDefinitionName, request.JobName, request.PlanRevision,
+            request.SafetyAssessmentRevision);
+        var receipt = await SubmitPlansAsync([plan], request.RequestId, JobGroupRecord.SingleSubmissionPrefix, ct);
+        return receipt.Children.Single();
     }
 
-    public async Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken ct)
+    public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken ct) =>
+        SubmitPlansAsync(request.Plans, request.RequestId, "group-", ct);
+
+    private async Task<SubmitGroupResultDto> SubmitPlansAsync(
+        IReadOnlyList<SubmitGroupPlanDto> items, Guid requestId, string admissionPrefix, CancellationToken ct)
     {
-        if (request.RequestId == Guid.Empty)
-            throw new JobAdmissionException("request-id-required", "Group submission requires a stable request ID.");
-        if (request.Plans is not { Count: > 0 } || request.Plans.Any(plan => plan is null))
-            throw new JobAdmissionException("plans-required", "Group submission requires at least one plan.");
+        if (requestId == Guid.Empty)
+            throw new JobAdmissionException("request-id-required", "Submission requires a stable request ID.");
+        if (items is not { Count: > 0 } || items.Any(plan => plan is null))
+            throw new JobAdmissionException("plans-required", "Submission requires at least one plan.");
 
-        var groupId = $"group-{request.RequestId:N}";
-        var fingerprint = PlanRevision.ComputeGroupAdmission(request.Plans);
-        await using var lease = await gate.EnterAsync(ct);
-        var previous = await groups.FindAdmissionAsync(groupId, ct);
-        if (previous is not null)
-        {
-            if (!string.Equals(previous.Group.AdmissionFingerprint, fingerprint, StringComparison.Ordinal))
-                throw new JobAdmissionException("request-content-changed",
-                    "This request ID already belongs to different group content.", isConflict: true);
-            if (previous.IsCommitted)
-                return Receipt(previous.Group);
-        }
+        var groupId = $"{admissionPrefix}{requestId:N}";
+        var fingerprint = PlanRevision.ComputeGroupAdmission(items);
+        var setupRevision = await gate.ReadRevisionAsync(ct);
+        var previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
+        if (previous is { IsCommitted: true })
+            return Receipt(previous.Group);
 
-        var plans = new List<SyncPlan>(request.Plans.Count);
-        var children = new List<JobGroupChildRecord>(request.Plans.Count);
-        for (var index = 0; index < request.Plans.Count; index++)
+        var plans = new List<SyncPlan>(items.Count);
+        var children = new List<JobGroupChildRecord>(items.Count);
+        for (var index = 0; index < items.Count; index++)
         {
-            var item = request.Plans[index];
+            var item = items[index];
             var assessment = item.SafetyOverrideApproved ? item.SafetyAssessmentRevision : null;
             var plan = await ReadApprovedAsync(item.PlanPath, item.PlanRevision, assessment, ct);
             plans.Add(plan);
@@ -80,12 +64,16 @@ public sealed class JobAdmissionService(
                 runId, queue.ApprovedPlanPath(runId), item.FolderPairId, item.DisplayName,
                 item.JobDefinitionName, item.JobName, item.PlanRevision!, assessment,
                 new(JobProgressCheckpoint.MeasureBacklog(plan),
-                    PerformanceHistoryKeyBuilder.TryBuild(plan, item.JobDefinitionName, item.FolderPairId))));
+                    PerformanceHistoryKeyBuilder.TryBuild(plan, item.JobDefinitionName, item.FolderPairId)),
+                plan.JobDefinitionId));
         }
-        if (PlanExecutionAdmission.CheckGroupPaths(plans) is { } pathConflict)
-            throw new JobAdmissionException(pathConflict.Code, pathConflict.Message);
-        CheckSpace(plans);
+        CheckStorage(plans);
 
+        await using var lease = await gate.EnterAsync(ct);
+        await RequireSetupRevisionAsync(setupRevision, ct);
+        previous = await FindMatchingAdmissionAsync(groupId, fingerprint, ct);
+        if (previous is { IsCommitted: true })
+            return Receipt(previous.Group);
         if (previous is not null && !previous.Group.Children.SequenceEqual(children))
             throw new InvalidDataException("Staged group admission does not match the reviewed child plans.");
 
@@ -110,6 +98,24 @@ public sealed class JobAdmissionService(
 
         await groups.CommitAdmissionAsync(groupId, ct);
         return Receipt(group);
+    }
+
+    private async Task<JobGroupAdmission?> FindMatchingAdmissionAsync(string groupId, string fingerprint, CancellationToken ct)
+    {
+        var existing = await groups.FindAdmissionAsync(groupId, ct);
+        if (existing is not null && !string.Equals(
+                existing.Group.AdmissionFingerprint, fingerprint, StringComparison.Ordinal))
+            throw new JobAdmissionException("request-content-changed",
+                "This request ID already belongs to different group content.", isConflict: true);
+
+        return existing;
+    }
+
+    private async Task RequireSetupRevisionAsync(Guid expected, CancellationToken ct)
+    {
+        if (await gate.ReadRevisionAsync(ct) != expected)
+            throw new JobAdmissionException("setup-changed",
+                "Setup was cleared during admission. Prepare and review the plan again.", isConflict: true);
     }
 
     private SubmitGroupResultDto Receipt(JobGroupRecord group) => new(
@@ -139,8 +145,17 @@ public sealed class JobAdmissionService(
         return plan;
     }
 
-    private void CheckSpace(IReadOnlyList<SyncPlan> plans)
+    private void CheckStorage(IReadOnlyList<SyncPlan> plans)
     {
+        var reservationPlans = plans.Select(destinationSpace.ResolveReservationRoots).ToArray();
+        foreach (var plan in reservationPlans.Where(DestinationSpaceScheduler.HasSpaceAffectingActions))
+        {
+            if (PlanExecutionAdmission.CheckRootOverlap(plan) is { } overlap)
+                throw new JobAdmissionException(overlap.Code, overlap.Message);
+        }
+
+        if (PlanExecutionAdmission.CheckGroupPaths(reservationPlans) is { } conflict)
+            throw new JobAdmissionException(conflict.Code, conflict.Message);
         if (PlanExecutionAdmission.CheckDestinationSpace(destinationSpace, plans) is { } rejection)
             throw new JobAdmissionException(rejection.Code, rejection.Message, findings: rejection.Findings);
     }

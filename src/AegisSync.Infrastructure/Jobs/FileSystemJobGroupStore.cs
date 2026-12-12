@@ -145,6 +145,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
                 FolderPairId = c.FolderPairId,
                 DisplayName = c.DisplayName,
                 JobDefinitionName = c.JobDefinitionName,
+                JobDefinitionId = c.JobDefinitionId,
                 JobName = c.JobName,
                 PlanRevision = c.PlanRevision,
                 SafetyAssessmentRevision = c.SafetyAssessmentRevision,
@@ -206,7 +207,8 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
                 JobName: c.JobName,
                 PlanRevision: c.PlanRevision,
                 SafetyAssessmentRevision: c.SafetyAssessmentRevision,
-                QueuedProgress: c.QueuedProgress)).ToArray(),
+                QueuedProgress: c.QueuedProgress,
+                JobDefinitionId: c.JobDefinitionId)).ToArray(),
             AdmissionFingerprint: dto.AdmissionFingerprint);
 
     private sealed class JobGroupFileDto
@@ -226,6 +228,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         public string? FolderPairId { get; init; }
         public string? DisplayName { get; init; }
         public string? JobDefinitionName { get; init; }
+        public string? JobDefinitionId { get; init; }
         public string? JobName { get; init; }
         public string PlanRevision { get; init; } = "";
         public string? SafetyAssessmentRevision { get; init; }

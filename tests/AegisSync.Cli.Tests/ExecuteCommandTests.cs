@@ -1,3 +1,5 @@
+using AegisSync.Infrastructure;
+
 namespace AegisSync.Cli.Tests;
 
 public sealed class ExecuteCommandTests
@@ -81,14 +83,14 @@ public sealed class ExecuteCommandTests
         try
         {
             var jobsRoot = Path.Combine(root, "jobs");
-            var jobStore = new AegisSync.Infrastructure.FileSystemJobStore(jobsRoot, new FakeClock());
-        var command = ExecuteCommand.Build(
-            new FakePlanReader(EmptyPlan("plan-candidate")),
-            jobStore,
-            new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
-            new ReportBuilder(new FakeClock()),
-            new NoOpMarkdownReportWriter(),
-            new NoOpJsonReportWriter(),
+            var jobStore = new FileSystemJobStore(jobsRoot, new FakeClock(), JobOwner.Diagnostic);
+            var command = ExecuteCommand.Build(
+                new FakePlanReader(EmptyPlan("plan-candidate")),
+                jobStore,
+                new LocalSyncExecutor(new ThrowingFileSystem(), new ThrowingHashCalculator(), new FakeClock()),
+                new ReportBuilder(new FakeClock()),
+                new NoOpMarkdownReportWriter(),
+                new NoOpJsonReportWriter(),
                 new SuspiciousBatchPlanSafetyGuard(),
                 GenerousDestinationSpaceScheduler());
 
@@ -121,6 +123,123 @@ public sealed class ExecuteCommandTests
         {
             if (Directory.Exists(root))
                 Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task Execute_CancelledWhileWritingStaging_PublishesCancelledReportAndRemovesItsOwnStage()
+    {
+        using var root = new TestDirectory();
+        using var interrupt = new CancellationTokenSource();
+        var (plan, store, source) = await SeedCopyAsync(root.Path);
+        var action = Assert.Single(plan.Actions);
+        var otherStage = Path.Combine(plan.RightRoot, StagedPayloadName.GenerateDiagnostic("another-run", action.ActionId));
+        await File.WriteAllTextAsync(otherStage, "another run");
+        var neighbouringFile = Path.Combine(plan.RightRoot, "file.txt.aegissync-part");
+        await File.WriteAllTextAsync(neighbouringFile, "user data");
+
+        var command = ExecuteCommand.Build(new FakePlanReader(plan), store,
+            new LocalSyncExecutor(new CancellingCopyFileSystem(interrupt), new ThrowingHashCalculator(), new FakeClock()),
+            new ReportBuilder(new FakeClock()), new MarkdownReportWriter(), new JsonReportWriter(),
+            new SuspiciousBatchPlanSafetyGuard(), GenerousDestinationSpaceScheduler(), new FakeClock());
+
+        var result = await command.Parse("--plan plan.json").InvokeAsync(cancellationToken: interrupt.Token);
+
+        Assert.Equal(130, result);
+        var summary = Assert.Single(await store.ListJobsAsync());
+        Assert.Equal(JobStatus.Cancelled, summary.Status);
+        var status = Assert.Single(await new JobStatusService(store).GetSnapshotsAsync(summary.RunId));
+        Assert.Equal(JobStatus.Cancelled, status.Status);
+        var job = await store.LoadJobAsync(summary.RunId);
+        Assert.NotNull(job.Metadata.CompletionRevision);
+        var staged = Path.Combine(plan.RightRoot, StagedPayloadName.GenerateDiagnostic(job.RunId, action.ActionId));
+        Assert.NotEqual(otherStage, staged);
+        Assert.False(File.Exists(staged));
+        Assert.False(File.Exists(Path.Combine(plan.RightRoot, "file.txt")));
+        Assert.Equal("source payload", await File.ReadAllTextAsync(source));
+        Assert.Equal("user data", await File.ReadAllTextAsync(neighbouringFile));
+        Assert.Equal("another run", await File.ReadAllTextAsync(otherStage));
+        await using var opened = await store.OpenPublishedMarkdownAsync(job.RunId, CancellationToken.None);
+        Assert.NotNull(opened);
+        using var reader = new StreamReader(opened);
+        Assert.Contains("**Run status** Cancelled", await reader.ReadToEndAsync());
+        Assert.True(File.Exists(Path.Combine(job.JobFolder, "current-state.json")));
+        Assert.True(File.Exists(Path.Combine(job.JobFolder, "reports", "report.json")));
+    }
+
+    [Fact]
+    public async Task Execute_RecoversOnlyDiagnosticRunsWhoseWriterHasExited()
+    {
+        using var root = new TestDirectory();
+        var (plan, store, _) = await SeedCopyAsync(root.Path);
+        var executor = new LocalSyncExecutor(new SystemFileSystem(), new ThrowingHashCalculator(), new FakeClock());
+        var service = new DiagnosticRunService(store, executor, new FakeClock(), new ReportBuilder(new FakeClock()),
+            new MarkdownReportWriter(), new JsonReportWriter());
+        var action = Assert.Single(plan.Actions);
+        var staged = Path.Combine(plan.RightRoot, StagedPayloadName.GenerateDiagnostic(plan.RunIdCandidate, action.ActionId));
+
+        await using (var lease = await store.TryAcquireRunWriterAsync(plan.RunIdCandidate, CancellationToken.None))
+        {
+            Assert.NotNull(lease);
+            var job = await store.CreateJobAsync(plan);
+            await store.UpdateStatusAsync(job, JobStatus.Running);
+            await job.EventLog.AppendAsync(new ActionEvent
+            {
+                ActionId = action.ActionId, Timestamp = Now, FromState = ActionState.Approved, ToState = ActionState.CopyingToStaging
+            });
+            await File.WriteAllTextAsync(staged, "partial");
+
+            await service.RecoverInterruptedAsync(CancellationToken.None);
+            Assert.Equal(JobStatus.Running, (await store.LoadJobAsync(plan.RunIdCandidate)).Metadata.Status);
+            Assert.True(File.Exists(staged));
+        }
+
+        await service.RecoverInterruptedAsync(CancellationToken.None);
+        Assert.Equal(JobStatus.Cancelled, (await store.LoadJobAsync(plan.RunIdCandidate)).Metadata.Status);
+        Assert.False(File.Exists(staged));
+    }
+
+    private static async Task<(SyncPlan Plan, FileSystemJobStore Store, string Source)> SeedCopyAsync(string root)
+    {
+        var plan = SingleActionPlan("diagnostic-copy") with
+        {
+            LeftRoot = Directory.CreateDirectory(Path.Combine(root, "left")).FullName,
+            RightRoot = Directory.CreateDirectory(Path.Combine(root, "right")).FullName
+        };
+        var source = Path.Combine(plan.LeftRoot, "file.txt");
+        await File.WriteAllTextAsync(source, "source payload");
+        var metadata = new FileInfo(source);
+        plan = plan with
+        {
+            Actions = [plan.Actions[0] with { ExpectedSizeBytes = metadata.Length, ExpectedLastModifiedUtc = metadata.LastWriteTimeUtc }]
+        };
+        return (plan, new FileSystemJobStore(Path.Combine(root, "jobs"), new FakeClock(), JobOwner.Diagnostic), source);
+    }
+
+    // Test-only directory owns the isolated job and payload fixtures for a single command invocation.
+    private sealed class TestDirectory : IDisposable
+    {
+        private readonly DirectoryInfo _directory = Directory.CreateTempSubdirectory("AegisSync-Cli-");
+        public string Path => _directory.FullName;
+        public void Dispose() => _directory.Delete(recursive: true);
+    }
+
+    // Writes a real partial file and delivers the same cancellation token used by Ctrl+C.
+    private sealed class CancellingCopyFileSystem(CancellationTokenSource interruption) : ThrowingFileSystem
+    {
+        private readonly SystemFileSystem _disk = new();
+        public override bool FileExists(string absolutePath) => _disk.FileExists(absolutePath);
+        public override FileMetadataSnapshot? TryGetMetadata(string absolutePath) => _disk.TryGetMetadata(absolutePath);
+        public override void Delete(string absolutePath) => _disk.Delete(absolutePath);
+        public override void EnsureDirectoryFor(string filePath) => _disk.EnsureDirectoryFor(filePath);
+
+        public override async Task<CopyOutcome> CopyWithHashAsync(
+            string sourcePath, string destinationStagingPath, CancellationToken cancellationToken,
+            IProgress<CopyProgress>? progress)
+        {
+            await File.WriteAllTextAsync(destinationStagingPath, "part", cancellationToken);
+            interruption.Cancel();
+            throw new OperationCanceledException(cancellationToken);
         }
     }
 
@@ -305,7 +424,15 @@ public sealed class ExecuteCommandTests
             throw new NotSupportedException();
 
         public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
-            throw new NotSupportedException();
+            Task.FromResult<IReadOnlyList<JobSummary>>([]);
+
+        public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
+            Task.FromResult<IAsyncDisposable?>(new MemoryStream());
+
+        public Task WriteCompletionAsync(JobHandle job, JobCompletion completion, JobActionFailureSummary? publishedOutcome,
+            CancellationToken cancellationToken) => publishedOutcome is null
+                ? Task.CompletedTask
+                : UpdateStatusAsync(job, completion.Status, cancellationToken);
 
         public Task UpdateStatusAsync(JobHandle job, JobStatus status, CancellationToken cancellationToken = default)
         {
@@ -391,12 +518,12 @@ public sealed class ExecuteCommandTests
             throw new NotSupportedException();
     }
 
-    private sealed class ThrowingFileSystem : IFileSystem
+    private class ThrowingFileSystem : IFileSystem
     {
-        public bool FileExists(string absolutePath) => throw new NotSupportedException();
+        public virtual bool FileExists(string absolutePath) => throw new NotSupportedException();
         public bool DirectoryExists(string absolutePath) => throw new NotSupportedException();
-        public FileMetadataSnapshot? TryGetMetadata(string absolutePath) => throw new NotSupportedException();
-        public Task<CopyOutcome> CopyWithHashAsync(
+        public virtual FileMetadataSnapshot? TryGetMetadata(string absolutePath) => throw new NotSupportedException();
+        public virtual Task<CopyOutcome> CopyWithHashAsync(
             string sourcePath,
             string destinationStagingPath,
             CancellationToken cancellationToken = default,
@@ -411,8 +538,8 @@ public sealed class ExecuteCommandTests
         public void Move(string fromPath, string toPath, bool overwrite) => throw new NotSupportedException();
         public void SetLastModifiedUtc(string absolutePath, DateTimeOffset lastModifiedUtc) =>
             throw new NotSupportedException();
-        public void Delete(string absolutePath) => throw new NotSupportedException();
-        public void EnsureDirectoryFor(string filePath) => throw new NotSupportedException();
+        public virtual void Delete(string absolutePath) => throw new NotSupportedException();
+        public virtual void EnsureDirectoryFor(string filePath) => throw new NotSupportedException();
         public void EnsureDirectory(string directoryPath) => throw new NotSupportedException();
         public long? GetAvailableFreeSpace(string anyPathOnVolume) => throw new NotSupportedException();
         public IEnumerable<string> EnumerateFiles(string directory, string searchPattern) =>

@@ -60,6 +60,10 @@ public static class OrchestratorEngineEndpoints
             if (!File.Exists(profilePath))
                 return Results.NotFound(new { error = "profile-not-found", name = request.JobDefinitionName });
             var profile = await profileRepo.ReadAsync(profilePath, ct);
+            if (request.JobDefinitionId is { } expected &&
+                !string.Equals(expected, profile.Id, StringComparison.Ordinal))
+                return ProfileChanged(request.JobDefinitionName);
+
             var definitionValidation = ValidateRunPreparationMatchesDefinition(request, profile);
             if (definitionValidation is not null)
                 return definitionValidation;
@@ -76,7 +80,7 @@ public static class OrchestratorEngineEndpoints
 
             try
             {
-                return Results.Ok(tasks.StartRunPreparation(request));
+                return Results.Ok(tasks.StartRunPreparation(request with { JobDefinitionId = profile.Id }));
             }
             catch (WizardTaskStartBlockedException ex)
             {
@@ -90,10 +94,12 @@ public static class OrchestratorEngineEndpoints
             }
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
-        app.MapPost("/wizard/tasks/deep-verification", (
+        app.MapPost("/wizard/tasks/deep-verification", async (
             DeepVerificationRequestDto request,
             OrchestratorServiceOptions options,
-            WizardTaskService tasks) =>
+            IProfileRepository profileRepo,
+            WizardTaskService tasks,
+            CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(options.ProfilesFolder))
                 return Results.BadRequest(new { error = "profiles-folder-not-configured" });
@@ -101,10 +107,13 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "unsafe-profile-name", name = request.ProfileName });
 
             var path = Path.Combine(options.ProfilesFolder, request.ProfileName + ".profile.json");
-            if (!File.Exists(path))
+            var profile = await ReadProfileIfPresentAsync(profileRepo, path, ct);
+            if (profile is null)
                 return Results.NotFound(new { error = "profile-not-found", name = request.ProfileName });
+            if (request.JobDefinitionId is { } expected && !string.Equals(expected, profile.Id, StringComparison.Ordinal))
+                return ProfileChanged(request.ProfileName);
 
-            return Results.Ok(tasks.StartDeepVerification(request));
+            return Results.Ok(tasks.StartDeepVerification(request.ProfileName, profile));
         }).AddEndpointFilter(WithSetupWorkGateAsync);
 
         app.MapGet("/wizard/tasks", (
@@ -121,6 +130,19 @@ public static class OrchestratorEngineEndpoints
             return task is null
                 ? Results.NotFound(new { error = "wizard-task-not-found", taskId })
                 : Results.Ok(task);
+        });
+
+        app.MapGet("/wizard/tasks/{taskId}/report/markdown", (
+            string taskId, WizardTaskService tasks, WizardWorkspaceOptions workspace, IDeepVerificationReportStore reports) =>
+        {
+            if (!EndpointJobLayout.IsSafeSegment(taskId) ||
+                tasks.Get(taskId) is not { Status: "Succeeded", DeepVerificationResult: not null })
+                return Results.NotFound(new { error = "no-deep-verification-report", taskId });
+
+            var report = reports.OpenMarkdown(Path.Combine(workspace.ResolveDeepVerificationRoot(), taskId));
+            return report is null
+                ? Results.NotFound(new { error = "no-deep-verification-report", taskId })
+                : Results.File(report, "text/markdown; charset=utf-8");
         });
 
         app.MapPost("/wizard/tasks/{taskId}/cancel", (
@@ -298,7 +320,8 @@ public static class OrchestratorEngineEndpoints
                         Id: profile.Id,
                         DisplayName: profile.Name,
                         FolderPairCount: profile.FolderPairs.Count,
-                        Revision: ProfileRevision(ProfileToDto(profile))));
+                        Revision: ProfileRevision(ProfileToDto(profile)),
+                        DefinitionId: profile.Id));
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -376,10 +399,11 @@ public static class OrchestratorEngineEndpoints
                 return Results.BadRequest(new { error = "unsafe-profile-name", name = request.Name });
 
             var path = Path.Combine(options.ProfilesFolder, request.Name + ".profile.json");
+            var existing = await ReadProfileIfPresentAsync(profileRepo, path, ct);
             SyncProfile profile;
             try
             {
-                profile = DtoToProfile(request.Profile);
+                profile = DtoToProfile(request.Profile, existing?.Id ?? Guid.NewGuid().ToString("N"));
             }
             catch (ProfileDtoValidationException ex)
             {
@@ -409,7 +433,6 @@ public static class OrchestratorEngineEndpoints
                     }).ToArray()
                 });
             }
-            var existing = await ReadProfileIfPresentAsync(profileRepo, path, ct);
             var currentRevision = existing is null ? null : ProfileRevision(ProfileToDto(existing));
             if (!string.Equals(request.ExpectedRevision, currentRevision, StringComparison.Ordinal))
                 return ProfileChanged(request.Name);
@@ -422,7 +445,7 @@ public static class OrchestratorEngineEndpoints
                 clock.UtcNow);
             Directory.CreateDirectory(options.ProfilesFolder);
             await profileRepo.WriteAsync(profile, path, ct);
-            return Results.Ok(new SaveProfileResultDto(request.Name, path, revision));
+            return Results.Ok(new SaveProfileResultDto(request.Name, path, revision, profile.Id));
         }).AddEndpointFilter(WithSetupWorkGateAsync);
     }
 
@@ -523,7 +546,7 @@ public static class OrchestratorEngineEndpoints
             ConflictPolicy: p.ConflictPolicy.ToString())).ToArray(),
         Endpoints: profile.Endpoints.Select(e => new EndpointDefinitionDto(e.Id, e.MachineName)).ToArray());
 
-    private static SyncProfile DtoToProfile(ProfileDto dto)
+    private static SyncProfile DtoToProfile(ProfileDto dto, string definitionId)
     {
         if (dto is null)
             throw new ProfileDtoValidationException("profile", null, "Profile payload is required.");
@@ -555,7 +578,7 @@ public static class OrchestratorEngineEndpoints
         return new SyncProfile
         {
             SchemaVersion = string.IsNullOrWhiteSpace(dto.SchemaVersion) ? "1" : dto.SchemaVersion,
-            Id = dto.Id,
+            Id = definitionId,
             Name = dto.Name,
             FolderPairs = folderPairs,
             Endpoints = (dto.Endpoints ?? [])

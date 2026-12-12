@@ -101,7 +101,7 @@ public sealed class OrchestratorEngineHttpContractTests
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync();
         using var client = new HttpOrchestratorControlClient(host.BaseAddress);
-        await SaveProfileAsync(client, "prepare", "Prepare", @"C:\Left", @"C:\Right");
+        var saved = await SaveProfileAsync(client, "prepare", "Prepare", @"C:\Left", @"C:\Right");
 
         host.WizardTaskStore.Save(new WizardTaskDto(
             TaskId: "wiz-cancelling",
@@ -114,7 +114,7 @@ public sealed class OrchestratorEngineHttpContractTests
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null,
-            JobDefinitionName: "prepare"));
+            JobDefinitionName: "prepare", JobDefinitionId: saved.DefinitionId));
 
         var ex = await Assert.ThrowsAsync<HttpRequestException>(() => client.StartRunPreparationTaskAsync(
             new RunPreparationRequestDto(
@@ -154,7 +154,7 @@ public sealed class OrchestratorEngineHttpContractTests
         await File.WriteAllTextAsync(Path.Combine(left, "different.txt"), "left");
         await File.WriteAllTextAsync(Path.Combine(right, "different.txt"), "right");
 
-        await client.SaveProfileAsync(new SaveProfileRequestDto(
+        var saved = await client.SaveProfileAsync(new SaveProfileRequestDto(
             "verify-profile",
             new ProfileDto(
                 SchemaVersion: "1",
@@ -171,9 +171,14 @@ public sealed class OrchestratorEngineHttpContractTests
                 ],
                 Endpoints: [])));
 
-        var started = await client.StartDeepVerificationTaskAsync(new DeepVerificationRequestDto("verify-profile"));
+        var stale = await Assert.ThrowsAsync<HttpRequestException>(() => client.StartDeepVerificationTaskAsync(
+            new DeepVerificationRequestDto("verify-profile", "deleted-definition")));
+        Assert.Equal(System.Net.HttpStatusCode.Conflict, stale.StatusCode);
+
+        var started = await client.StartDeepVerificationTaskAsync(new DeepVerificationRequestDto("verify-profile", saved.DefinitionId));
         Assert.Equal("DeepVerification", started.Kind);
         Assert.Equal("verify-profile", started.JobDefinitionName);
+        Assert.Equal(saved.DefinitionId, started.JobDefinitionId);
 
         var completed = await WaitForWizardTaskAsync(client, started.TaskId);
 
@@ -181,11 +186,21 @@ public sealed class OrchestratorEngineHttpContractTests
             string.Equals("Succeeded", completed.Status, StringComparison.Ordinal),
             completed.ErrorMessage ?? $"Task status was {completed.Status}.");
         Assert.Equal("verify-profile", completed.JobDefinitionName);
+        Assert.Equal(saved.DefinitionId, completed.JobDefinitionId);
         Assert.NotNull(completed.DeepVerificationResult);
         Assert.Equal(1, completed.DeepVerificationResult!.Problems);
         Assert.True(File.Exists(completed.DeepVerificationResult.MarkdownReportPath));
         Assert.True(File.Exists(completed.DeepVerificationResult.JsonReportPath));
         Assert.StartsWith(host.DeepVerificationRoot, completed.DeepVerificationResult.OutputFolder, StringComparison.OrdinalIgnoreCase);
+        using var downloaded = new MemoryStream();
+        await client.DownloadDeepVerificationMarkdownAsync(started.TaskId, downloaded);
+        Assert.Equal(await File.ReadAllTextAsync(completed.DeepVerificationResult.MarkdownReportPath),
+            System.Text.Encoding.UTF8.GetString(downloaded.ToArray()).TrimStart('\ufeff'));
+
+        File.Delete(completed.DeepVerificationResult.MarkdownReportPath);
+        var missing = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            client.DownloadDeepVerificationMarkdownAsync(started.TaskId, downloaded));
+        Assert.Equal(System.Net.HttpStatusCode.NotFound, missing.StatusCode);
     }
 
     [Theory]
@@ -657,16 +672,26 @@ public sealed class OrchestratorEngineHttpContractTests
             ],
             Endpoints: []);
 
-        await client.SaveProfileAsync(new SaveProfileRequestDto("test-profile", dto));
+        var saved = await client.SaveProfileAsync(new SaveProfileRequestDto("test-profile", dto));
 
         var list = await client.ListProfilesAsync();
         Assert.Contains(list, s => s.Name == "test-profile");
 
         var loaded = await client.GetProfileAsync("test-profile");
         Assert.NotNull(loaded);
-        Assert.Equal("my-id", loaded!.Id);
+        Assert.True(Guid.TryParse(saved.DefinitionId, out _));
+        Assert.Equal(saved.DefinitionId, loaded!.Id);
         Assert.Single(loaded.FolderPairs);
         Assert.Equal(@"C:\Source", loaded.FolderPairs[0].LeftPath);
+
+        var edited = await client.SaveProfileAsync(new SaveProfileRequestDto(
+            "test-profile", dto with { Id = "changed-by-caller" }, loaded.Revision));
+        Assert.Equal(saved.DefinitionId, edited.DefinitionId);
+        await client.DeleteProfileAsync("test-profile", edited.Revision);
+
+        var recreated = await client.SaveProfileAsync(new SaveProfileRequestDto("test-profile", dto));
+        Assert.NotEqual(saved.DefinitionId, recreated.DefinitionId);
+        Assert.Equal(recreated.DefinitionId, (await client.GetProfileAsync("test-profile"))?.Id);
     }
 
     [Fact]
@@ -980,7 +1005,7 @@ public sealed class OrchestratorEngineHttpContractTests
         }, path);
         var preview = await client.PreviewClearAllDataAsync();
         var accepted = await client.SubmitReviewedAsync(new SubmitDto(path));
-        var queue = new FileSubmitQueue(host.SubmitFolder);
+        var queue = new FileSubmitQueue(host.SubmitFolder, new FileSystemJobGroupStore(host.JobsRoot, new SystemClock()));
         Assert.Equal([accepted.RunId], await queue.ListAcceptedRunIdsAsync());
         var pendingPreview = await Assert.ThrowsAsync<HttpRequestException>(() => client.PreviewClearAllDataAsync());
         Assert.Contains("accepted-work-present", pendingPreview.Message);
@@ -1027,7 +1052,7 @@ public sealed class OrchestratorEngineHttpContractTests
         try
         {
             await journal.Started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            submit = client.SubmitAsync(new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan)));
+            submit = client.SubmitAsync(new SubmitDto(path, PlanRevision: PlanRevision.Compute(plan), RequestId: Guid.NewGuid()));
             Assert.NotSame(submit, await Task.WhenAny(submit, Task.Delay(100)));
         }
         finally
@@ -1038,7 +1063,7 @@ public sealed class OrchestratorEngineHttpContractTests
         await clear;
         var rejected = await Assert.ThrowsAsync<HttpRequestException>(() => submit);
 
-        Assert.Contains("plan-read-failed", rejected.Message);
+        Assert.Contains("setup-changed", rejected.Message);
         Assert.False(File.Exists(path));
         Assert.Empty(new FileSubmitQueue(host.SubmitFolder).ListPendingSubmitFiles());
     }
@@ -1209,7 +1234,7 @@ public sealed class OrchestratorEngineHttpContractTests
             ]
         }, path);
 
-    private static Task SaveProfileAsync(
+    private static Task<SaveProfileResultDto> SaveProfileAsync(
         HttpOrchestratorControlClient client,
         string name,
         string displayName,

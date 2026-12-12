@@ -763,11 +763,13 @@ public partial class JobsListViewModel : ObservableObject
                 .Select(profile =>
                 {
                     profileDetails.TryGetValue(profile.Name, out var detail);
+                    var definitionId = profile.DefinitionId ?? detail?.Id;
                     var definitionRuns = runs
-                        .Where(r => string.Equals(r.JobDefinitionName, profile.Name, StringComparison.OrdinalIgnoreCase))
+                        .Where(r => definitionId is not null && string.Equals(r.JobDefinitionId, definitionId, StringComparison.Ordinal))
                         .OrderByDescending(r => r.CreatedAt)
                         .ToArray();
-                    NamedJobStatus? preparationStatus = preparationStatuses.TryGetValue(profile.Name, out var matchedPreparationStatus)
+                    NamedJobStatus? preparationStatus = definitionId is not null &&
+                        preparationStatuses.TryGetValue(definitionId, out var matchedPreparationStatus)
                         ? matchedPreparationStatus
                         : null;
                     return new JobDefinitionSnapshot(profile, detail, definitionRuns, preparationStatus);
@@ -912,14 +914,14 @@ public partial class JobsListViewModel : ObservableObject
 
     private static IReadOnlyDictionary<string, NamedJobStatus> BuildPreparationStatusMap(IReadOnlyList<WizardTaskDto> wizardTasks)
     {
-        var result = new Dictionary<string, NamedJobStatus>(StringComparer.OrdinalIgnoreCase);
+        var result = new Dictionary<string, NamedJobStatus>(StringComparer.Ordinal);
         foreach (var task in wizardTasks
                      .Where(task =>
                          string.Equals(task.Kind, "RunPreparation", StringComparison.OrdinalIgnoreCase) &&
-                         !string.IsNullOrWhiteSpace(task.JobDefinitionName) &&
+                         !string.IsNullOrWhiteSpace(task.JobDefinitionId) &&
                          !IsTerminalWizardTask(task.Status)))
         {
-            result.TryAdd(task.JobDefinitionName!, NamedJobStatus.Preparing);
+            result.TryAdd(task.JobDefinitionId!, NamedJobStatus.Preparing);
         }
 
         return result;
@@ -1343,6 +1345,8 @@ public sealed class JobRunRowViewModel : ObservableObject
         private set => SetProperty(ref _jobDefinitionName, value);
     }
 
+    public string? JobDefinitionId { get; private set; }
+
     public bool IsGroup
     {
         get => _isGroup;
@@ -1401,6 +1405,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         JobFolder = source.JobFolder;
         DisplayName = source.DisplayName;
         JobDefinitionName = source.JobDefinitionName;
+        JobDefinitionId = source.JobDefinitionId;
         IsGroup = source.IsGroup;
         IsDeepVerification = source.IsDeepVerification;
         ChildCount = source.ChildCount;
@@ -1420,6 +1425,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         JobFolder = summary.JobFolder;
         DisplayName = string.IsNullOrWhiteSpace(summary.DisplayName) ? "Run" : summary.DisplayName;
         JobDefinitionName = summary.JobDefinitionName;
+        JobDefinitionId = summary.JobDefinitionId;
         IsGroup = false;
         IsDeepVerification = false;
         ChildCount = 0;
@@ -1442,6 +1448,7 @@ public sealed class JobRunRowViewModel : ObservableObject
             ? $"Job group ({ChildCount})"
             : summary.DisplayName;
         JobDefinitionName = summary.JobDefinitionName;
+        JobDefinitionId = summary.JobDefinitionId;
         HasFailures = summary.Children.Any(c =>
             HasFailureCounts(c.FailedActions, c.VerificationFailedActions));
         IsPaused = summary.IsPaused || summary.Children.Any(c => c.IsPaused);
@@ -1457,6 +1464,7 @@ public sealed class JobRunRowViewModel : ObservableObject
         JobFolder = task.DeepVerificationResult?.OutputFolder ?? "";
         DisplayName = "Deep verification";
         JobDefinitionName = task.JobDefinitionName;
+        JobDefinitionId = task.JobDefinitionId;
         IsGroup = false;
         IsDeepVerification = true;
         ChildCount = 0;

@@ -14,7 +14,13 @@ public static class OrchestratorConfigurationEndpoints
         {
             try
             {
-                return Results.Ok(configuration.Update(request, ct));
+                return configuration.Update(request, ct) is { } updated
+                    ? Results.Ok(updated)
+                    : Results.Conflict(new
+                    {
+                        error = "configuration-changed",
+                        detail = "Configuration changed. Reload it before applying your changes."
+                    });
             }
             catch (ArgumentOutOfRangeException ex)
             {

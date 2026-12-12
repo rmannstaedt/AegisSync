@@ -43,7 +43,7 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.ListJobsDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var vm = new JobsListViewModel(client);
@@ -73,7 +73,7 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.GetProfileDelayGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.GetProfileRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.ListJobsRequestedSignal = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -110,10 +110,10 @@ public sealed class JobsListViewModelTests
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now.AddHours(-2), Now.AddHours(-1), JobStatus.Completed,
-            @"C:\Jobs\run-1", "Photos backup", "photos"));
+            @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.Jobs.Add(new JobSummaryDto(
             "run-2", Now.AddHours(-3), Now.AddHours(-2), JobStatus.Completed,
-            @"C:\Jobs\run-2", "Photos backup", "photos"));
+            @"C:\Jobs\run-2", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.JobStatusRequestedSignals["run-1"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         client.JobStatusRequestedSignals["run-2"] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var vm = new JobsListViewModel(client);
@@ -133,7 +133,7 @@ public sealed class JobsListViewModelTests
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now.AddHours(-2), Now.AddHours(-1), JobStatus.Completed,
-            @"C:\Jobs\run-1", "Photos backup", "photos"));
+            @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.JobGroups.Add(new JobGroupSummaryDto(
             "group-1",
             Now,
@@ -151,7 +151,7 @@ public sealed class JobsListViewModelTests
                     Now)
             ],
             DisplayName: "Photos backup",
-            JobDefinitionName: "photos"));
+            JobDefinitionName: "photos", JobDefinitionId: "photos"));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
@@ -174,7 +174,7 @@ public sealed class JobsListViewModelTests
     {
         var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
         var run = new JobRunRowViewModel(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
 
         var row = new JobDefinitionRowViewModel(summary, detail: null, [run]);
 
@@ -188,12 +188,36 @@ public sealed class JobsListViewModelTests
         var summary = new ProfileSummaryDto("photos", @"C:\profiles\photos.profile.json", "photos", "Photos backup", 1);
         var row = new JobDefinitionRowViewModel(summary, detail: null, []);
         var run = new JobRunRowViewModel(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
 
         row.Update(summary, detail: null, [run]);
 
         Assert.Equal(1, row.TotalRuns);
         Assert.Equal(NamedJobStatus.Running, row.Status);
+    }
+
+    [Fact]
+    public async Task Refresh_RecreatedDefinitionShowsOnlyRunsWithItsOwnIdentity()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "photos", "Photos backup");
+        client.Profiles[0] = client.Profiles[0] with { DefinitionId = "current-definition" };
+        client.ProfilesByName["photos"] = client.ProfilesByName["photos"] with { Id = "current-definition" };
+        client.WizardTasks.Add(RunPreparationTask("old-prep", "photos", "Cancelling") with { JobDefinitionId = "deleted-definition" });
+        client.Jobs.Add(new JobSummaryDto(
+            "old", Now.AddMinutes(-2), Now.AddMinutes(-1), JobStatus.Completed, @"C:\Jobs\old",
+            "Old photos", "photos", JobDefinitionId: "deleted-definition"));
+        client.Jobs.Add(new JobSummaryDto(
+            "current", Now, Now, JobStatus.Completed, @"C:\Jobs\current",
+            "Photos backup", "photos", JobDefinitionId: "current-definition"));
+
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+
+        var definition = Assert.Single(vm.JobDefinitions);
+        Assert.Equal("current", Assert.Single(definition.Runs).RunId);
+        Assert.Equal(Now, definition.LastRun);
+        Assert.True(definition.IsReadyToRun);
     }
 
     [Fact]
@@ -309,7 +333,8 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos", FailedActions: 1));
+            "run-1", Now, Now, JobStatus.Completed, @"C:\Jobs\run-1", "Photos backup", "photos",
+            FailedActions: 1, JobDefinitionId: "photos"));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
@@ -327,7 +352,8 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", IsPaused: true));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos",
+            IsPaused: true, JobDefinitionId: "photos"));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
@@ -345,7 +371,7 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
         var details = new JobDetailsViewModel(client);
@@ -380,7 +406,7 @@ public sealed class JobsListViewModelTests
                     Now)
             ],
             DisplayName: "Photos backup",
-            JobDefinitionName: "photos"));
+            JobDefinitionName: "photos", JobDefinitionId: "photos"));
         client.JobStatuses["child-1"] = new JobStatusDto(
             "child-1", JobStatus.Running, Now, Now,
             TotalActions: 1, Approved: 1, CopyingToStaging: 1, DestinationVerifying: 0,
@@ -410,7 +436,7 @@ public sealed class JobsListViewModelTests
                     Now.AddMinutes(1))
             ],
             DisplayName: "Photos backup",
-            JobDefinitionName: "photos"));
+            JobDefinitionName: "photos", JobDefinitionId: "photos"));
         client.JobStatuses["child-1"] = new JobStatusDto(
             "child-1", JobStatus.Failed, Now, Now.AddMinutes(1),
             TotalActions: 1, Approved: 1, CopyingToStaging: 0, DestinationVerifying: 0,
@@ -429,9 +455,9 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.Jobs.Add(new JobSummaryDto(
-            "run-2", Now.AddMinutes(-1), Now, JobStatus.Running, @"C:\Jobs\run-2", "Photos backup", "photos"));
+            "run-2", Now.AddMinutes(-1), Now, JobStatus.Running, @"C:\Jobs\run-2", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
         client.JobStatuses["run-2"] = new JobStatusDto(
@@ -459,7 +485,7 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.JobStatuses["run-1"] = new JobStatusDto(
             "run-1", JobStatus.Running, Now, Now, 1, 1, 0, 0, 0, 0, 0, 0, false, false);
         var details = new JobDetailsViewModel(client);
@@ -472,7 +498,7 @@ public sealed class JobsListViewModelTests
         client.Jobs.Clear();
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now.AddMinutes(1), JobStatus.Completed,
-            @"C:\Jobs\run-1", "Photos backup", "photos"));
+            @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
 
         await vm.RefreshAsync();
 
@@ -527,7 +553,7 @@ public sealed class JobsListViewModelTests
         var client = new FakeOrchestratorControlClient();
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
-            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos"));
+            "run-1", Now, Now, JobStatus.Running, @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         var vm = new JobsListViewModel(client);
 
         await vm.RefreshAsync();
@@ -537,7 +563,7 @@ public sealed class JobsListViewModelTests
         client.Jobs.Clear();
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now.AddMinutes(1), JobStatus.Completed,
-            @"C:\Jobs\run-1", "Photos backup", "photos"));
+            @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
 
         await vm.RefreshAsync();
 
@@ -602,7 +628,7 @@ public sealed class JobsListViewModelTests
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "child-1", Now, Now, JobStatus.Running,
-            @"C:\Jobs\child-1", "Photos backup", "photos"));
+            @"C:\Jobs\child-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         client.Jobs.Add(new JobSummaryDto(
             "other", Now.AddMinutes(-1), Now, JobStatus.Completed,
             @"C:\Jobs\other", "Other", "other"));
@@ -623,7 +649,7 @@ public sealed class JobsListViewModelTests
                     Now)
             ],
             DisplayName: "Photos backup",
-            JobDefinitionName: "photos"));
+            JobDefinitionName: "photos", JobDefinitionId: "photos"));
 
         var vm = new JobsListViewModel(client);
         await vm.RefreshAsync();
@@ -657,7 +683,7 @@ public sealed class JobsListViewModelTests
                     Now)
             ],
             DisplayName: "Photos backup",
-            JobDefinitionName: "photos");
+            JobDefinitionName: "photos", JobDefinitionId: "photos");
         client.JobGroups.Add(group);
         var details = new JobDetailsViewModel(client);
         var vm = new JobsListViewModel(client, details);
@@ -678,7 +704,7 @@ public sealed class JobsListViewModelTests
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "old-run", Now.AddHours(-1), Now.AddMinutes(-45), JobStatus.Completed,
-            @"C:\Jobs\old-run", "Photos backup", "photos"));
+            @"C:\Jobs\old-run", "Photos backup", "photos", JobDefinitionId: "photos"));
         var details = new JobDetailsViewModel(client);
         var vm = new JobsListViewModel(client, details);
 
@@ -711,7 +737,7 @@ public sealed class JobsListViewModelTests
                     Now)
             ],
             DisplayName: "Photos backup",
-            JobDefinitionName: "photos"));
+            JobDefinitionName: "photos", JobDefinitionId: "photos"));
 
         await vm.RefreshAsync();
 
@@ -727,7 +753,7 @@ public sealed class JobsListViewModelTests
         SeedDefinition(client, "photos", "Photos backup");
         client.Jobs.Add(new JobSummaryDto(
             "run-1", Now, Now, JobStatus.Completed,
-            @"C:\Jobs\run-1", "Photos backup", "photos"));
+            @"C:\Jobs\run-1", "Photos backup", "photos", JobDefinitionId: "photos"));
         var vm = new JobsListViewModel(client);
         string? requestedRunId = null;
         vm.ReviewPlanRequested += (_, runId) => requestedRunId = runId;
@@ -1278,7 +1304,8 @@ public sealed class JobsListViewModelTests
             $@"C:\profiles\{key}.profile.json",
             key,
             displayName,
-            folderPairs.Count));
+            folderPairs.Count,
+            DefinitionId: key));
         client.ProfilesByName[key] = profile;
     }
 
@@ -1350,7 +1377,8 @@ public sealed class JobsListViewModelTests
                     Issues: issues)
                 : null,
             JobDefinitionName: jobDefinitionName,
-            Activity: activity);
+            Activity: activity,
+            JobDefinitionId: jobDefinitionName);
 
     private static WizardTaskDto RunPreparationTask(
         string taskId,
@@ -1372,7 +1400,7 @@ public sealed class JobsListViewModelTests
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null,
-            JobDefinitionName: jobDefinitionName);
+            JobDefinitionName: jobDefinitionName, JobDefinitionId: jobDefinitionName);
 
     private static async Task WaitUntilAsync(Func<bool> condition)
     {

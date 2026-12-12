@@ -18,7 +18,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         await _store.WriteRequestAsync(request, path);
         var read = await _store.ReadRequestAsync(path);
 
-        Assert.Equal("1", read.SchemaVersion);
+        Assert.Equal(EndpointWorkRequest.CurrentSchemaVersion, read.SchemaVersion);
         Assert.Equal("orchestrator", read.Authorization?.OrchestratorId);
         Assert.Equal(EndpointOperationKind.EnumerateAndHash, read.OperationKind);
         Assert.True(read.AllowMissingAsEmpty);
@@ -259,7 +259,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await File.WriteAllTextAsync(path, """
             {
-              "schemaVersion": "1",
+              "schemaVersion": "2",
               "operationId": "op-source",
               "runId": "run-1",
               "actionId": "act-0001",
@@ -339,7 +339,7 @@ public sealed class EndpointWorkArtifactStoreTests : IDisposable
         Assert.Equal(2, Assert.Single(second.Rows).SequenceNumber);
         Assert.False(second.HasMore);
 
-        var tail = """{"schemaVersion":"1","operationId":"op-1","endpointId":"firebird","sequenceNumber":3,"relativePath":"b.txt","state":"Checked","timestamp":"2026-06-01T00:00:00Z"}""";
+        var tail = """{"schemaVersion":"2","operationId":"op-1","endpointId":"firebird","sequenceNumber":3,"relativePath":"b.txt","state":"Checked","timestamp":"2026-06-01T00:00:00Z"}""";
         await File.AppendAllTextAsync(path, tail[..40]);
         var partial = await _store.ReadActivityPageAsync(path, second.NextPosition, 1);
         Assert.Empty(partial.Rows);

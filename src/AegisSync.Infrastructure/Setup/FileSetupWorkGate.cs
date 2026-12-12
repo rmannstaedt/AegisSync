@@ -9,7 +9,37 @@ public sealed class FileSetupWorkGate(string submitFolder) : ISetupWorkGate
     public Task<IAsyncDisposable> EnterAsync(CancellationToken cancellationToken = default) =>
         OpenAsync(submitFolder, "work.lock", TimeSpan.FromMilliseconds(50), cancellationToken);
 
-    internal static async Task<IAsyncDisposable> OpenAsync(
+    private string RevisionPath => Path.Combine(StateDirectory(submitFolder), "setup-revision");
+
+    public async Task<Guid> ReadRevisionAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await using var stream = new FileStream(RevisionPath, FileMode.Open, FileAccess.Read,
+                FileShare.Read | FileShare.Delete, 4096, useAsync: true);
+            using var reader = new StreamReader(stream);
+            return Guid.Parse(await reader.ReadToEndAsync(cancellationToken));
+        }
+        catch (FileNotFoundException) { return Guid.Empty; }
+        catch (DirectoryNotFoundException) { return Guid.Empty; }
+    }
+
+    public async Task AdvanceRevisionAsync(CancellationToken cancellationToken)
+    {
+        var target = RevisionPath;
+        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            await File.WriteAllTextAsync(temporary, Guid.NewGuid().ToString("N"), cancellationToken);
+            File.Move(temporary, target, overwrite: true);
+        }
+        finally
+        {
+            File.Delete(temporary);
+        }
+    }
+
+    internal static Task<IAsyncDisposable> OpenAsync(
         string submitFolder, string lockName, TimeSpan retryDelay, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -17,19 +47,6 @@ public sealed class FileSetupWorkGate(string submitFolder) : ISetupWorkGate
             submitFolder, SetupDataResetTargetKind.SubmitQueue, "Orchestrator submit queue.", DateTimeOffset.UtcNow);
         var directory = StateDirectory(submitFolder);
         Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory, lockName);
-
-        while (true)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            try
-            {
-                return new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            }
-            catch (IOException ex) when ((ex.HResult & 0xffff) is 32 or 33)
-            {
-                await Task.Delay(retryDelay, cancellationToken);
-            }
-        }
+        return ExclusiveFileLease.EnterAsync(Path.Combine(directory, lockName), retryDelay, cancellationToken);
     }
 }

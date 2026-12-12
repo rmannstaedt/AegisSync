@@ -3,11 +3,15 @@ namespace AegisSync.Application;
 public static class PlanRevision
 {
     // The run ID is assigned at admission. It is not part of the reviewed work.
-    public static string Compute(SyncPlan plan) => ArtifactRevision.Compute("aegissync/plan/1", writer =>
+    public static string Compute(SyncPlan plan) => ArtifactRevision.Compute("aegissync/plan/2", writer =>
     {
         writer.Write(plan.SchemaVersion);
         writer.Write(plan.LeftRoot);
         writer.Write(plan.RightRoot);
+        writer.Write(plan.LeftEndpointId);
+        writer.Write(plan.RightEndpointId);
+        WriteOptional(writer, plan.EndpointPathRevision);
+        WriteOptional(writer, plan.JobDefinitionId);
         writer.Write((int)plan.SyncMode);
         writer.Write((int)plan.CompareMode);
         writer.Write(plan.GeneratedAt.UtcTicks);

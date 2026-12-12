@@ -23,7 +23,8 @@ public sealed class OrchestratorPlanSubmissionService
         ISetupWorkGate dispatchGate,
         IPlanSafetyGuard? planSafetyGuard = null,
         IPerformanceHistoryStore? performanceHistoryStore = null,
-        PerformanceObservationBuilder? performanceObservationBuilder = null)
+        PerformanceObservationBuilder? performanceObservationBuilder = null,
+        EndpointPathNamespaces? endpointPaths = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -31,7 +32,7 @@ public sealed class OrchestratorPlanSubmissionService
         _executor = executor;
         _clock = clock;
         _destinationSpaceScheduler = destinationSpaceScheduler;
-        _admission = new PlanExecutionAdmission(planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard());
+        _admission = new PlanExecutionAdmission(planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard(), endpointPaths);
         _completion = new JobCompletionService(jobStore, clock, reportBuilder, markdownReportWriter, jsonReportWriter,
             performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder());
     }
@@ -85,10 +86,16 @@ public sealed class OrchestratorPlanSubmissionService
                 request, plan, admission.Message, cancellationToken);
         }
 
-        if (PlanExecutionAdmission.CheckDestinationSpace(_destinationSpaceScheduler, [plan]) is { } space)
+        var observedAt = _clock.UtcNow;
+        var reservationPlan = _destinationSpaceScheduler.ResolveReservationRoots(plan);
+        var schedule = _destinationSpaceScheduler.Schedule(plan);
+        var storage = PlanExecutionAdmission.CheckDestinationSpace(schedule);
+        if (DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
+            storage ??= PlanExecutionAdmission.CheckRootOverlap(reservationPlan);
+        if (storage is not null)
         {
             return await FailBeforeExecutionWithJobArtifactAsync(
-                request, plan, space.Message, cancellationToken);
+                request, plan, storage.Message, cancellationToken);
         }
 
         var dispatchPreconditions = new EndpointExecutionDispatchPreconditions(
@@ -101,7 +108,7 @@ public sealed class OrchestratorPlanSubmissionService
         try
         {
             await using var lease = await _dispatchGate.EnterAsync(cancellationToken);
-            pathConflict = await FindActivePathConflictAsync(plan, cancellationToken);
+            pathConflict = await FindStorageConflictAsync(reservationPlan, schedule.Volumes, observedAt, cancellationToken);
             if (pathConflict is null)
             {
                 job = await _jobStore.CreateJobAsync(
@@ -110,7 +117,8 @@ public sealed class OrchestratorPlanSubmissionService
                     displayName: request.JobName,
                     cancellationToken,
                     folderPairId: request.FolderPairId,
-                    dispatchProof: BuildExecutionDispatchProof(plan, dispatchPreconditions, request));
+                    dispatchProof: BuildExecutionDispatchProof(
+                        reservationPlan, dispatchPreconditions, request, schedule.Volumes));
             }
         }
         catch (OperationCanceledException)
@@ -252,24 +260,57 @@ public sealed class OrchestratorPlanSubmissionService
         $"Plan: {planPath}" + Environment.NewLine +
         $"Reason: {message}" + Environment.NewLine;
 
-    private async Task<string?> FindActivePathConflictAsync(SyncPlan plan, CancellationToken cancellationToken)
+    private async Task<string?> FindStorageConflictAsync(
+        SyncPlan plan, IReadOnlyList<DestinationSpaceVolumeSchedule> volumes, DateTimeOffset observedAt,
+        CancellationToken cancellationToken)
     {
         if (!plan.Actions.Any(IsRunnableCopyAction))
             return null;
 
-        foreach (var active in await _jobStore.ListNonTerminalJobsAsync(cancellationToken))
+        var heldBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var candidate in await _jobStore.ListJobsAsync(cancellationToken))
         {
-            if (active.Owner != JobOwner.Orchestrator || active.RunId == plan.RunIdCandidate)
+            if (candidate.Owner != JobOwner.Orchestrator || candidate.RunId == plan.RunIdCandidate)
+                continue;
+            // A run that settled during the probe can have written bytes after the free-space reading.
+            if (JobStatuses.IsTerminal(candidate.Status) && candidate.LastUpdatedAt < observedAt)
                 continue;
 
-            var metadata = await _jobStore.ReadMetadataAsync(active.RunId, cancellationToken);
-            if (JobStatuses.IsTerminal(metadata.Status) ||
-                metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 })
+            var metadata = await _jobStore.ReadMetadataAsync(candidate.RunId, cancellationToken);
+            if (metadata.ExecutionDispatchProof is not { EndpointOperationIds.Count: > 0 } proof)
                 continue;
 
-            var incumbent = await _jobStore.LoadJobAsync(active.RunId, cancellationToken);
-            if (PlanExecutionAdmission.CheckGroupPaths([plan, incumbent.Plan]) is { } conflict)
-                return $"Active run '{active.RunId}' has a conflicting path reservation. {conflict.Message}";
+            if (!JobStatuses.IsTerminal(metadata.Status))
+            {
+                var incumbent = await _jobStore.LoadJobAsync(candidate.RunId, cancellationToken);
+                var reservedPlan = proof.PathReservation is { } paths
+                    ? incumbent.Plan with { LeftRoot = paths.SourceRoot, RightRoot = paths.DestinationRoot }
+                    : incumbent.Plan;
+                if (PlanExecutionAdmission.CheckGroupPaths([plan, reservedPlan]) is { } conflict)
+                    return $"Active run '{candidate.RunId}' has a conflicting path reservation. {conflict.Message}";
+            }
+            else if (metadata.LastUpdatedAt < observedAt)
+            {
+                continue;
+            }
+
+            foreach (var reservation in proof.VolumeReservations)
+            {
+                var held = heldBytes.GetValueOrDefault(reservation.VolumeKey);
+                heldBytes[reservation.VolumeKey] = held + Math.Min(reservation.Bytes, long.MaxValue - held);
+            }
+        }
+
+        foreach (var volume in volumes)
+        {
+            if (heldBytes.GetValueOrDefault(volume.VolumeKey) is not > 0L)
+                continue;
+
+            // Concurrent source batches can stage ahead of verification. Keep their aggregate
+            // payload allowance until settlement, including work routed through another run's spool.
+            var room = volume.AvailableBytes - volume.MinimumFreeBytes;
+            if (volume.TotalActionBytes > room - heldBytes[volume.VolumeKey])
+                return $"Destination volume '{volume.VolumeKey}' has insufficient unreserved space while another run owns capacity.";
         }
 
         return null;
@@ -278,7 +319,8 @@ public sealed class OrchestratorPlanSubmissionService
     private JobExecutionDispatchProof BuildExecutionDispatchProof(
         SyncPlan plan,
         EndpointExecutionDispatchPreconditions dispatchPreconditions,
-        OrchestratorPlanSubmissionRequest request) =>
+        OrchestratorPlanSubmissionRequest request,
+        IReadOnlyList<DestinationSpaceVolumeSchedule> volumes) =>
         new JobExecutionDispatchProof
         {
             ProofId = dispatchPreconditions.ProofId!,
@@ -288,7 +330,10 @@ public sealed class OrchestratorPlanSubmissionService
             ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
             PlanRevision = request.PlanRevision,
             SafetyAssessmentRevision = request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
-            EndpointOperationIds = EndpointOperationIds(plan)
+            EndpointOperationIds = EndpointOperationIds(plan),
+            PathReservation = new JobPathReservation(plan.LeftRoot, plan.RightRoot),
+            VolumeReservations = volumes.Select(volume =>
+                new JobVolumeReservation(volume.VolumeKey, volume.TotalActionBytes)).ToArray()
         }.Validate();
 
     private static IReadOnlyList<string> EndpointOperationIds(SyncPlan plan)

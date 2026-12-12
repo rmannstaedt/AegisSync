@@ -5,7 +5,7 @@ public class SyncPlanTests
     [Fact]
     public void NewPlan_DefaultSchemaVersion_IsOne()
     {
-        Assert.Equal("1", new SyncPlan().SchemaVersion);
+        Assert.Equal(SyncPlan.CurrentSchemaVersion, new SyncPlan().SchemaVersion);
     }
 
     [Fact]

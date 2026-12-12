@@ -292,7 +292,7 @@ public partial class ProfileEditorViewModel : ObservableObject
             var saved = await _client.SaveProfileAsync(new SaveProfileRequestDto(profileName, dto, expectedRevision), ct);
             ProfileName = profileName;
             _profileRevision = saved.Revision;
-            ProfileId = profileId;
+            ProfileId = saved.DefinitionId ?? profileId;
             _generateIdentityOnSave = false;
             IsDirty = false;
             StatusMessage = $"Saved job definition '{displayName}'.";

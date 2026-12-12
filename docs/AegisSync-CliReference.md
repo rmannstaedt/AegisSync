@@ -152,7 +152,7 @@ outcome is already known.
 Execute an approved plan in the local diagnostic engine and produce a job folder.
 
 ```powershell
-aegissync execute --plan <plan.json> [--mode local]
+aegissync execute --plan <plan.json> [--mode local] [--jobs-root <folder>]
 ```
 
 The local engine is useful for development and isolated workflows. Service-owned execution should use
@@ -163,17 +163,22 @@ copies in a verify-only plan, and overwrites without the planned destination siz
 fail admission. For valid overwrites, the local engine checks the destination again after staged
 verification and just before replacement.
 
+Ctrl+C ends the file operation and publishes a `Cancelled` diagnostic outcome with both final
+reports. Wait for exit code `130`. Staged bytes are scoped to the run. After an abrupt process
+exit, the next valid `execute` using the same diagnostic root settles abandoned records whose writers
+have exited. It recovers an already recorded completion revision and otherwise records cancellation.
+Review a fresh plan before rerunning interrupted work.
+
 ## `report`
 
 Print or regenerate a report for a job.
 
 ```powershell
-aegissync report --job <runId> [--format <md|json>]
+aegissync report --job <runId> [--format <md|json>] [--jobs-root <folder>]
 ```
 
-For a completed Orchestrator run with a published completion revision, this command prints
-the published report. For local diagnostics and runs without a published revision, it
-generates a report from the recorded action events.
+For any run with a published completion revision, this command prints the published report.
+For a run without a published revision, it generates a report from recorded action events.
 
 ## `submit`
 
@@ -181,12 +186,15 @@ Submit a plan file to the orchestrator submit queue.
 
 ```powershell
 aegissync submit --plan <plan.json> [--submit-folder <folder>]
+aegissync submit --plan <plan.json> --orchestrator-url aegissync://localhost:9444 [--request-id <guid>]
 ```
 
 | Option | Required | Description |
 | --- | --- | --- |
 | `--plan` | yes | Plan JSON file to submit to the running orchestrator service. |
 | `--submit-folder` | no | Orchestrator submit folder. Defaults to the configured ProgramData submit queue. |
+| `--orchestrator-url` | no | Selects the authorized local Orchestrator pipe. |
+| `--request-id` | no | Sets the request GUID for a pipe submission. Reuse it with the same reviewed plan to recover a lost response. |
 
 The submit queue is file-based. The orchestrator claims pending submit artifacts, creates durable
 jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint
@@ -198,6 +206,11 @@ Orchestrator build. Publication shares the queue's maintenance lock with Clear s
 verify-only plan may report differences. Use the local engine or the separate deep-verification
 workflow for standalone hash verification.
 
+Pipe submission generates a request ID when none is supplied. If the result is uncertain, the
+command prints the request ID for retry. The Orchestrator returns the original run ID when the
+request ID and reviewed content match. A request ID reused with different content returns a
+conflict.
+
 ## `status`
 
 Print an orchestrator job status snapshot.
@@ -205,6 +218,9 @@ Print an orchestrator job status snapshot.
 ```powershell
 aegissync status [--jobs-root <folder>] [--job <runId>] [--format <text|json>]
 ```
+
+`Status` is the recorded job lifecycle state. `Complete` indicates whether all action rows reached
+terminal states. A cancelled diagnostic run can have unfinished rows.
 
 ## `pairing generate-key`
 
@@ -311,6 +327,8 @@ The HTTP surface is intended for WPF/control use and tests. Important routes inc
 | POST | preparation task routes | Preflight, scan, compare, and plan preparation tasks. |
 | POST | run routes | Submit approved reviewed work to the orchestrator. |
 | GET | job/report routes | Job status, reports, and report history. |
+| GET | `/jobs/{runId}/report/markdown` | Stream the published run report for its terminal revision. |
+| GET | `/wizard/tasks/{taskId}/report/markdown` | Stream the report for a completed deep-verification task. |
 | GET | `/jobs/{runId}/events?since=<event-index>` | Legacy diagnostic read that loads the plan and scans the journal from the start. Use `event-page` for repeated observation. |
 | GET | `/jobs/{runId}/event-page?position=<cursor>&limit=128` | Bounded action deltas. Use `nextPosition` for the next page, or start at zero when `resetRequired` is true. |
 | GET | `/job-groups/{groupId}?includeExecutionProgress=true` | Compact whole-group progress, including queued folder pairs. |
@@ -318,8 +336,12 @@ The HTTP surface is intended for WPF/control use and tests. Important routes inc
 
 Use the `revision` from `GET /profiles/{name}` as `expectedRevision` when saving an existing
 definition. An omitted `expectedRevision` creates a new definition when the name is available.
-The save response includes the resulting revision. Pass `expectedRevision` on
+The save response includes the resulting revision and definition ID. Recreating a named job gives
+it a new definition ID and a fresh run history. Pass `expectedRevision` on
 `DELETE /profiles/{name}?expectedRevision=<revision>`. A stale revision yields HTTP 409.
+
+Runtime configuration updates carry the `revision` returned by the configuration read. If another
+operator saves first, reload and reapply your changes using the latest revision.
 
 `/health` reports `role = "orchestrator"`, `executionMode = "EndpointWork"`,
 `orchestratorId`, and `endpointJobRoots`.

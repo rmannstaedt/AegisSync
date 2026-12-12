@@ -6,8 +6,6 @@ namespace AegisSync.Application;
 
 public sealed class RunPreparationDirector
 {
-    private const string DefaultLeftEndpointId = "firebird";
-    private const string DefaultRightEndpointId = "aegis";
 
     private readonly IEndpointRunPreparationWorker _endpointWorker;
     private readonly IEndpointManifestImporter _manifestImporter;
@@ -162,7 +160,8 @@ public sealed class RunPreparationDirector
                 operationOverall.ElapsedMilliseconds);
             try
             {
-                var plan = await BuildPlanAsync(pair, pairImports, operationWorkspace, operationCancellationToken);
+                var plan = await BuildPlanAsync(
+                    pair, pairImports, operationWorkspace, request.JobDefinitionId, operationCancellationToken);
                 _logger.LogInformation(
                     "Run preparation {RunId} plan build completed for folder pair {FolderPairId} in {PlanElapsedMs} ms at {ElapsedMs} ms.",
                     operationRunId,
@@ -528,25 +527,11 @@ public sealed class RunPreparationDirector
         return imports;
     }
 
-    private async Task<IReadOnlyList<PlanResultDto>> BuildPlansAsync(
-        IReadOnlyList<FolderPair> pairs,
-        IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports,
-        WizardWorkspaceOptions workspace,
-        CancellationToken cancellationToken)
-    {
-        var plans = new List<PlanResultDto>(pairs.Count);
-        foreach (var pair in pairs)
-        {
-            plans.Add(await BuildPlanAsync(pair, imports, workspace, cancellationToken));
-        }
-
-        return plans;
-    }
-
     private async Task<PlanResultDto> BuildPlanAsync(
         FolderPair pair,
         IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> imports,
         WizardWorkspaceOptions workspace,
+        string? jobDefinitionId,
         CancellationToken cancellationToken)
     {
         var left = RequireImport(imports, pair.Id, EndpointSide.Left);
@@ -558,7 +543,8 @@ public sealed class RunPreparationDirector
                 pair.SyncMode.ToString(),
                 pair.CompareMode.ToString()),
             workspace,
-            cancellationToken);
+            cancellationToken,
+            jobDefinitionId: jobDefinitionId);
     }
 
     private static IReadOnlyDictionary<ManifestKey, EndpointManifestImportResult> ImportsForPair(
@@ -843,12 +829,8 @@ public sealed class RunPreparationDirector
             Hash: hash);
     }
 
-    private static string EndpointIdForRoot(EndpointHashRootSelection root)
-    {
-        return root.Side == EndpointSide.Left
-            ? string.IsNullOrWhiteSpace(root.Pair.LeftEndpointId) ? DefaultLeftEndpointId : root.Pair.LeftEndpointId!
-            : string.IsNullOrWhiteSpace(root.Pair.RightEndpointId) ? DefaultRightEndpointId : root.Pair.RightEndpointId!;
-    }
+    private static string EndpointIdForRoot(EndpointHashRootSelection root) =>
+        root.Side == EndpointSide.Left ? ManagedEndpointRoles.SourceId : ManagedEndpointRoles.DestinationId;
 
     private string BuildEndpointManifestPath(
         string scratch,

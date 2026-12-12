@@ -122,6 +122,7 @@
   </Folder>
 
   <Folder Name="/Project Guidance/.agents/implementation-plans/completed/">
+    <File Path=".agents/implementation-plans/completed/2026-12-12-endpoint-identity-recovery-and-operator-workflows.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-11-run-coordination-and-endpoint-recovery.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-11-architecture-review-follow-up.md" />
     <File Path=".agents/implementation-plans/completed/2026-12-11-architecture-hardening-and-adaptive-progress.md" />

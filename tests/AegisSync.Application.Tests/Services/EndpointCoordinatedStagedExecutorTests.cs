@@ -9,6 +9,65 @@ public sealed class EndpointCoordinatedStagedExecutorTests
     private static readonly DateTimeOffset PlannedAt = new(2026, 6, 4, 19, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task ExecuteAsync_MismatchedEndpointBinding_StopsBeforeEndpointWork()
+    {
+        var bytes = "endpoint-bound"u8.ToArray();
+        var fs = BuildFileSystem("file.bin", bytes);
+        var client = new LocalEndpointExecutionWorkClient(
+            fs,
+            new FakeHashCalculator(path => HashFromContent(fs, path)),
+            new FakeClock(Now),
+            UnrestrictedEndpointPathPolicy.Instance);
+        var executor = BuildExecutor(client);
+        var original = JobWith(CopyAction("act-0001", "file.bin", bytes));
+        var job = new JobHandle
+        {
+            RunId = original.RunId,
+            JobFolder = original.JobFolder,
+            Metadata = original.Metadata,
+            Plan = original.Plan with { LeftEndpointId = ManagedEndpointRoles.DestinationId },
+            EventLog = original.EventLog
+        };
+
+        Assert.NotEqual(PlanRevision.Compute(original.Plan), PlanRevision.Compute(job.Plan));
+        Assert.NotNull(PlanExecutionAdmission.CheckShape(job.Plan, endpointExecution: true));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => executor.ExecuteAsync(job, EndpointJobs, DispatchProof()));
+        Assert.False(fs.HasFile(Path.Combine(RightRoot, "file.bin")));
+        Assert.Empty(Events(job));
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_UsesEachEndpointsPathsAndBindsTheMappingToApproval()
+    {
+        var client = new RecordingEndpointExecutionWorkClient();
+        var paths = new EndpointPathNamespaces(
+        [
+            new("firebird", LeftRoot, @"D:\Authoritative"),
+            new("firebird", @"H:\", @"\\aegis\mirror"),
+            new("aegis", @"H:\", @"E:\"),
+            new("aegis", @"H:\EndpointJobs", @"\\firebird\exchange")
+        ]);
+        var executor = BuildExecutor(client, new FakeClock(Now), paths);
+        var action = CopyAction("act-0001", "file.bin", "payload"u8.ToArray());
+        var staleJob = JobWith(action);
+        await Assert.ThrowsAsync<InvalidOperationException>(
+            () => executor.ExecuteAsync(staleJob, EndpointJobs, DispatchProof()));
+        Assert.Empty(client.SourceBatchRequests);
+
+        var job = JobWithNamespaces(paths.Revision, action);
+        await executor.ExecuteAsync(job, EndpointJobs, DispatchProof());
+
+        var source = Assert.Single(Assert.Single(client.SourceBatchRequests).Items);
+        var destination = Assert.Single(Assert.Single(client.DestinationBatchRequests).Items);
+        Assert.Equal(@"D:\Authoritative\file.bin", source.SourcePath);
+        Assert.Equal(@"\\aegis\mirror\Right\file.bin", source.FinalDestinationPath);
+        Assert.Equal(@"E:\Right\file.bin", destination.FinalDestinationPath);
+        Assert.StartsWith(@"\\firebird\exchange\", destination.SourceProofPath);
+        Assert.Equal(source.DestinationStagedPayloadPath, destination.SourcePathView?.StagedPayloadPath);
+        Assert.Equal(source.FinalDestinationPath, destination.SourcePathView?.DestinationPath);
+    }
+
+    [Fact]
     public async Task ExecuteAsync_WithDispatchPreconditions_RunsCopyThroughEndpointWorkAndFinalizes()
     {
         var bytes = "endpoint-coordinated"u8.ToArray();
@@ -703,13 +762,15 @@ public sealed class EndpointCoordinatedStagedExecutorTests
 
     private static EndpointCoordinatedStagedExecutor BuildExecutor(
         IEndpointExecutionWorkClient client,
-        IClock clock) =>
+        IClock clock,
+        EndpointPathNamespaces? paths = null) =>
         new(
             client,
             clock,
             new EndpointCoordinatedStagedExecutorOptions
             {
                 PollInterval = TimeSpan.FromMilliseconds(1),
+                PathNamespaces = paths ?? EndpointPathNamespaces.Shared,
                 PerActionTimeout = TimeSpan.FromSeconds(5)
             });
 
@@ -723,13 +784,16 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         return fs;
     }
 
-    private static JobHandle JobWith(params SyncAction[] actions)
+    private static JobHandle JobWith(params SyncAction[] actions) => JobWithNamespaces(null, actions);
+
+    private static JobHandle JobWithNamespaces(string? pathRevision, params SyncAction[] actions)
     {
         var plan = new SyncPlan
         {
             RunIdCandidate = "run-endpoint-exec",
             LeftRoot = LeftRoot,
             RightRoot = RightRoot,
+            EndpointPathRevision = pathRevision,
             SyncMode = SyncMode.OneWayLeftToRight,
             CompareMode = CompareMode.Checksum,
             GeneratedAt = Now,

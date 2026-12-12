@@ -11,8 +11,6 @@ namespace AegisSync.Application;
 //   SR-VERIFY-001/002: copy is not verification; the staged payload is hashed before finalization.
 public sealed class LocalSyncExecutor
 {
-    private const string StagingSuffix = ".aegissync-part";
-
     private readonly IFileSystem _fs;
     private readonly IHashCalculator _hashCalculator;
     private readonly IClock _clock;
@@ -119,28 +117,34 @@ public sealed class LocalSyncExecutor
 
         _fs.EnsureDirectoryFor(destinationPath);
 
-        var stagingPath = destinationPath + StagingSuffix;
+        var stagingPath = StagingPath(job, action, destinationPath);
+        if (_fs.FileExists(stagingPath))
+            throw new IOException("The diagnostic staging file already exists.");
 
         await EmitAndTrackAsync(job, action, ActionState.Approved, ActionState.CopyingToStaging,
             "Copying to staging.",
             new() { ["stagingPath"] = stagingPath }, recordState, ct);
 
-        CopyOutcome outcome;
         try
         {
-            outcome = string.IsNullOrWhiteSpace(action.ExpectedChecksum)
-                ? await _fs.CopyWithHashAsync(sourcePath, stagingPath, ct)
-                : await _fs.CopyAsync(sourcePath, stagingPath, ct);
+            await CopyAndFinalizeAsync(job, action, sourcePath, destinationPath, stagingPath, recordState, ct);
         }
-        catch
+        finally
         {
             TryDelete(stagingPath);
-            throw;
         }
+    }
+
+    private async Task CopyAndFinalizeAsync(
+        JobHandle job, SyncAction action, string sourcePath, string destinationPath, string stagingPath,
+        Action<ActionState> recordState, CancellationToken ct)
+    {
+        var outcome = string.IsNullOrWhiteSpace(action.ExpectedChecksum)
+            ? await _fs.CopyWithHashAsync(sourcePath, stagingPath, ct)
+            : await _fs.CopyAsync(sourcePath, stagingPath, ct);
 
         if (outcome.Status != FileStatus.Ok)
         {
-            TryDelete(stagingPath);
             await EmitAndTrackAsync(job, action, ActionState.CopyingToStaging, ActionState.Skipped,
                 "Source changed during copy (unstable).",
                 new() { ["stagingPath"] = stagingPath }, recordState, ct);
@@ -157,7 +161,6 @@ public sealed class LocalSyncExecutor
         var stagedHash = await _hashCalculator.ComputeAsync(stagingPath, ct);
         if (stagedHash.Status != FileStatus.Ok || string.IsNullOrWhiteSpace(stagedHash.Hash))
         {
-            TryDelete(stagingPath);
             await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying,
                 ActionState.DestinationVerificationFailed,
                 "Staged payload changed during destination verification.",
@@ -169,7 +172,6 @@ public sealed class LocalSyncExecutor
         if (string.IsNullOrWhiteSpace(expectedHash) ||
             !string.Equals(expectedHash, stagedHash.Hash, StringComparison.OrdinalIgnoreCase))
         {
-            TryDelete(stagingPath);
             await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying,
                 ActionState.DestinationVerificationFailed,
                 $"Hash mismatch: expected {expectedHash ?? ""}, got {stagedHash.Hash}.",
@@ -182,7 +184,6 @@ public sealed class LocalSyncExecutor
 
         if (CheckDestinationPrecondition(action, destinationPath) is { } changedDestination)
         {
-            TryDelete(stagingPath);
             await EmitAndTrackAsync(job, action, ActionState.Finalizing, ActionState.Failed,
                 changedDestination, new() { ["destinationPath"] = destinationPath }, recordState, ct);
             return;
@@ -195,8 +196,26 @@ public sealed class LocalSyncExecutor
 
         await EmitAndTrackAsync(job, action, ActionState.Finalizing, ActionState.Finalized,
             $"Finalized; hash={stagedHash.Hash}.",
-            HashDetails(action, stagedHash.Hash, expectedHash), recordState, ct);
+            HashDetails(action, stagedHash.Hash, expectedHash), recordState, CancellationToken.None);
     }
+
+    // Recovery derives the same path from the durable plan. Action-journal paths are only diagnostic.
+    internal async Task CleanInterruptedStagingAsync(JobHandle job, CancellationToken ct)
+    {
+        var states = await CurrentStateReplay.ReplayAsync(job.Plan, job.EventLog, ct);
+        var interrupted = states.Where(state => state.State is ActionState.CopyingToStaging or
+            ActionState.CopiedToStaging or ActionState.DestinationVerifying or ActionState.Finalizing)
+            .Select(state => state.ActionId).ToHashSet(StringComparer.Ordinal);
+        foreach (var action in job.Plan.Actions)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite && interrupted.Contains(action.ActionId))
+                TryDelete(StagingPath(job, action, CombineUnderRoot(job.Plan.RightRoot, action.RelativePath)));
+        }
+    }
+
+    private static string StagingPath(JobHandle job, SyncAction action, string destinationPath) =>
+        Path.Combine(Path.GetDirectoryName(destinationPath)!, StagedPayloadName.GenerateDiagnostic(job.RunId, action.ActionId));
 
     private async Task ExecuteVerifyAsync(
         JobHandle job, SyncAction action, string destinationPath,

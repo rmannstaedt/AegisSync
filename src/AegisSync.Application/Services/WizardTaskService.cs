@@ -8,7 +8,6 @@ public sealed class WizardTaskService : IWizardTaskActivity
     private readonly WizardWorkspaceOptions _workspace;
     private readonly IFileSystem _fileSystem;
     private readonly IClock _clock;
-    private readonly IProfileRepository _profiles;
     private readonly EndpointDeepVerificationService _deepVerification;
     private readonly IDeepVerificationMarkdownReportWriter _deepMarkdownWriter;
     private readonly IDeepVerificationJsonReportWriter _deepJsonWriter;
@@ -27,7 +26,6 @@ public sealed class WizardTaskService : IWizardTaskActivity
         WizardWorkspaceOptions workspace,
         IFileSystem fileSystem,
         IClock clock,
-        IProfileRepository profiles,
         EndpointDeepVerificationService deepVerification,
         IDeepVerificationMarkdownReportWriter deepMarkdownWriter,
         IDeepVerificationJsonReportWriter deepJsonWriter,
@@ -41,7 +39,6 @@ public sealed class WizardTaskService : IWizardTaskActivity
         _workspace = workspace;
         _fileSystem = fileSystem;
         _clock = clock;
-        _profiles = profiles;
         _deepVerification = deepVerification;
         _deepMarkdownWriter = deepMarkdownWriter;
         _deepJsonWriter = deepJsonWriter;
@@ -71,9 +68,9 @@ public sealed class WizardTaskService : IWizardTaskActivity
         {
             var jobDefinitionName = NormalizeJobDefinitionName(request);
             if (!string.IsNullOrWhiteSpace(jobDefinitionName) &&
-                FindActiveRunPreparationTask(jobDefinitionName) is { } activeTask)
+                FindActiveRunPreparationTask(jobDefinitionName, request.JobDefinitionId) is { } activeTask)
             {
-                var status = ToJobPreparationStatus(activeTask.Status);
+                var status = ToJobPreparationStatus(activeTask);
                 throw new WizardTaskStartBlockedException(
                     "job-not-ready",
                     status,
@@ -81,18 +78,19 @@ public sealed class WizardTaskService : IWizardTaskActivity
                     $"Job '{jobDefinitionName}' is {status.ToLowerInvariant()} and cannot start yet.");
             }
 
-            var task = NewTask("RunPreparation", "Queued preparation.", jobDefinitionName);
+            var task = NewTask("RunPreparation", "Queued preparation.", jobDefinitionName, request.JobDefinitionId);
             StartBackgroundTask(task.TaskId, ct => RunRunPreparationAsync(task.TaskId, request, ct));
             return task;
         }
     }
 
-    public WizardTaskDto StartDeepVerification(DeepVerificationRequestDto request)
+    // Capture the loaded definition at acceptance. The profile name can be reused before the task runs.
+    public WizardTaskDto StartDeepVerification(string jobDefinitionName, SyncProfile profile)
     {
         lock (_gate)
         {
-            var task = NewTask("DeepVerification", "Queued deep verification.", request.ProfileName);
-            StartBackgroundTask(task.TaskId, ct => RunDeepVerificationAsync(task.TaskId, request, ct));
+            var task = NewTask("DeepVerification", "Queued deep verification.", jobDefinitionName, profile.Id);
+            StartBackgroundTask(task.TaskId, ct => RunDeepVerificationAsync(task.TaskId, profile, ct));
             return task;
         }
     }
@@ -123,7 +121,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
             return null;
 
         return FindActiveRunPreparationTask(jobDefinitionName) is { } task
-            ? ToJobPreparationStatus(task.Status)
+            ? ToJobPreparationStatus(task)
             : null;
     }
 
@@ -139,7 +137,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
             lock (_gate)
             {
-                if (_running.ContainsKey(task.TaskId) || _preparationControl?.IsCancelling(task.TaskId) == true)
+                if (_running.ContainsKey(task.TaskId) || _preparationControl?.HasPendingTargets(task.TaskId) == true)
                     continue;
                 _cleared.Add(task.TaskId);
             }
@@ -253,6 +251,38 @@ public sealed class WizardTaskService : IWizardTaskActivity
         Progress = task.Progress with { Stage = "Cancelled." }
     };
 
+    public void RecoverInterruptedTasks(CancellationToken cancellationToken)
+    {
+        lock (_gate)
+        {
+            foreach (var task in _store.List())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_running.ContainsKey(task.TaskId))
+                    continue;
+
+                if (IsTerminal(task.Status))
+                {
+                    _preparationControl?.Complete(task.TaskId);
+                    continue;
+                }
+
+                var interrupted = task with { ErrorMessage = task.ErrorMessage ?? "Task was interrupted by an Orchestrator restart." };
+                if (TracksEndpointWork(task) &&
+                    (_preparationControl!.HasRegisteredTargets(task.TaskId) || _preparationControl.IsCancelling(task.TaskId)))
+                {
+                    _preparationControl.RequestCancellation(task.TaskId);
+                    Save(Cancelling(interrupted));
+                    FinishPreparationCancellation(task.TaskId);
+                }
+                else
+                {
+                    Save(Cancelled(interrupted));
+                }
+            }
+        }
+    }
+
     public async Task StopAsync(CancellationToken cancellationToken = default)
     {
         List<RunningWizardTask> running;
@@ -271,7 +301,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
         await Task.WhenAll(running.Select(t => t.Completion)).WaitAsync(cancellationToken);
     }
 
-    private WizardTaskDto NewTask(string kind, string stage, string? jobDefinitionName = null)
+    private WizardTaskDto NewTask(string kind, string stage, string? jobDefinitionName = null, string? jobDefinitionId = null)
     {
         var now = _clock.UtcNow;
         var task = new WizardTaskDto(
@@ -285,17 +315,20 @@ public sealed class WizardTaskService : IWizardTaskActivity
             PlanResult: null,
             PreflightResult: null,
             ErrorMessage: null,
-            JobDefinitionName: jobDefinitionName);
+            JobDefinitionName: jobDefinitionName,
+            JobDefinitionId: jobDefinitionId);
         Save(task);
         return task;
     }
 
-    private WizardTaskDto? FindActiveRunPreparationTask(string jobDefinitionName) =>
+    private WizardTaskDto? FindActiveRunPreparationTask(string jobDefinitionName, string? definitionId = null) =>
         List()
             .Where(task =>
                 string.Equals(task.Kind, "RunPreparation", StringComparison.OrdinalIgnoreCase) &&
-                !IsTerminal(task.Status) &&
-                string.Equals(task.JobDefinitionName, jobDefinitionName, StringComparison.OrdinalIgnoreCase))
+                (!IsTerminal(task.Status) || _preparationControl?.HasPendingTargets(task.TaskId) == true) &&
+                (definitionId is null
+                    ? string.Equals(task.JobDefinitionName, jobDefinitionName, StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(task.JobDefinitionId, definitionId, StringComparison.Ordinal)))
             .OrderByDescending(task => string.Equals(task.Status, "Cancelling", StringComparison.OrdinalIgnoreCase))
             .ThenByDescending(task => task.CreatedAt)
             .FirstOrDefault();
@@ -305,8 +338,8 @@ public sealed class WizardTaskService : IWizardTaskActivity
             ? (request.JobName ?? "").Trim()
             : request.JobDefinitionName.Trim();
 
-    private static string ToJobPreparationStatus(string status) =>
-        string.Equals(status, "Cancelling", StringComparison.OrdinalIgnoreCase)
+    private static string ToJobPreparationStatus(WizardTaskDto task) =>
+        string.Equals(task.Status, "Cancelling", StringComparison.OrdinalIgnoreCase) || IsTerminal(task.Status)
             ? "Shutting down"
             : "Preparing";
 
@@ -504,7 +537,7 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
     private async Task<WizardTaskDto> RunDeepVerificationAsync(
         string taskId,
-        DeepVerificationRequestDto request,
+        SyncProfile profile,
         CancellationToken cancellationToken)
     {
         Save(RequireTask(taskId) with
@@ -512,8 +545,6 @@ public sealed class WizardTaskService : IWizardTaskActivity
             Progress = new WizardTaskProgressDto("Preparing deep verification...", 0, 0, 0, null)
         });
 
-        var profilePath = ResolveProfilePath(request.ProfileName);
-        var profile = await _profiles.ReadAsync(profilePath, cancellationToken);
         var errors = ProfileValidator.Validate(profile)
             .Where(i => i.Severity == PreflightSeverity.Error)
             .ToArray();
@@ -704,15 +735,6 @@ public sealed class WizardTaskService : IWizardTaskActivity
 
     private static string DeepVerificationProgressKey(DeepVerificationProgress progress) =>
         $"{progress.PairId}\u001F{progress.Side}";
-
-    private string ResolveProfilePath(string profileName)
-    {
-        EndpointJobLayout.EnsureSafeSegment(profileName);
-        if (string.IsNullOrWhiteSpace(_workspace.ProfilesFolder))
-            throw new InvalidOperationException("Profiles folder is not configured.");
-
-        return Path.Combine(_workspace.ProfilesFolder, profileName + ".profile.json");
-    }
 
     private WizardTaskDto RequireTask(string taskId) =>
         _store.Read(taskId) ?? throw new OperationCanceledException();

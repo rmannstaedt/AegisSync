@@ -62,7 +62,8 @@ public partial class NewJobWizardViewModel : ObservableObject
     private string? _preparationWarningText;
     private int _currentPairIndex;
     private string? _currentJobDefinitionName;
-    private PendingGroupSubmission? _groupSubmission;
+    private string? _currentJobDefinitionId;
+    private PendingRunSubmission? _pendingSubmission;
     private bool _backFromFirstPrepareReturnsToJobs;
     private CancellationTokenSource? _activePreparationCts;
     private int _activePreparationGeneration;
@@ -475,9 +476,11 @@ public partial class NewJobWizardViewModel : ObservableObject
         {
             if (revision != _draftRevision)
                 return;
-            var message = _groupSubmission is null
+            var message = _pendingSubmission is null
                 ? $"Run failed: {ex.Message}"
-                : $"Could not confirm group submission. Retry Run to check the same request. {ex.Message}";
+                : _pendingSubmission.IsSingle
+                    ? $"Could not confirm submission. Retry Run to check the same request. {ex.Message}"
+                    : $"Could not confirm group submission. Retry Run to check the same request. {ex.Message}";
             SetSubmitMessage(message, SubmitMessagePresentation.Failure);
             AppendWizardStatus(SubmitMessage);
         }
@@ -495,10 +498,10 @@ public partial class NewJobWizardViewModel : ObservableObject
             ? PlanReviewStep.ReviewedSafetyAssessments
             : null;
 
-        if (_groupSubmission is { } pending && MatchesReview(pending, approvals, reviewedSafety))
-            return await SubmitPendingGroupAsync(pending, ct);
+        if (_pendingSubmission is { } pending && MatchesReview(pending, approvals, reviewedSafety))
+            return await SubmitPendingRunAsync(pending, ct);
 
-        _groupSubmission = null;
+        _pendingSubmission = null;
         var safety = await SaveCurrentPlanApprovalsAsync(approvals, reviewedSafety, revision, ct);
         if (revision != _draftRevision)
             return null;
@@ -533,16 +536,16 @@ public partial class NewJobWizardViewModel : ObservableObject
             var pairIndex = reviewedPlans.Length == 1 ? reviewedPlans[0].PairIndex : 0;
             var pair = reviewedPlans.Length == 1 || _jobPairs.Count == 1 ? _jobPairs.ElementAtOrDefault(pairIndex) : null;
             var assessment = safety.GetValueOrDefault(selectedPath);
-            var result = await _client.SubmitAsync(new SubmitDto(
+            var single = new SubmitGroupPlanDto(
                 selectedPath,
+                FolderPairId: pair?.Id,
+                DisplayName: pair?.DisplayName,
                 SafetyOverrideApproved: assessment is not null,
                 JobDefinitionName: _currentJobDefinitionName,
                 JobName: JobName,
-                FolderPairId: pair?.Id,
                 PlanRevision: reviewed?.PlanRevision,
-                SafetyAssessmentRevision: assessment), ct);
-
-            return new SubmittedReview(result.RunId, false, [new RetainedReviewLiveChild(pairIndex, result.RunId)]);
+                SafetyAssessmentRevision: assessment);
+            return await QueueSubmissionAsync([single], [pairIndex], isSingle: true, ct);
         }
 
         var plans = reviewedPlans.Select(item =>
@@ -560,20 +563,26 @@ public partial class NewJobWizardViewModel : ObservableObject
                 SafetyAssessmentRevision: assessment);
         }).ToArray();
 
-        var group = new PendingGroupSubmission(
+        return await QueueSubmissionAsync(plans, reviewedPlans.Select(item => item.PairIndex).ToArray(), isSingle: false, ct);
+    }
+
+    private async Task<SubmittedReview> QueueSubmissionAsync(
+        IReadOnlyList<SubmitGroupPlanDto> plans, IReadOnlyList<int> pairIndexes, bool isSingle, CancellationToken ct)
+    {
+        var submission = new PendingRunSubmission(
             new SubmitGroupDto(plans, Guid.NewGuid()),
-            reviewedPlans.Select(item => item.PairIndex).ToArray(),
+            pairIndexes,
             PlanReviewStep.ToApprovalRequests(),
             CurrentStep == WizardStep.PlanReview
                 ? PlanReviewStep.ReviewedSafetyAssessments.ToDictionary(
                     entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase)
-                : null);
-        _groupSubmission = group;
-        return await SubmitPendingGroupAsync(group, ct);
+                : null, isSingle);
+        _pendingSubmission = submission;
+        return await SubmitPendingRunAsync(submission, ct);
     }
 
     private bool MatchesReview(
-        PendingGroupSubmission pending,
+        PendingRunSubmission pending,
         IReadOnlyList<PlanApprovalRequestDto> approvals,
         IReadOnlyDictionary<string, string>? safety)
     {
@@ -581,6 +590,9 @@ public partial class NewJobWizardViewModel : ObservableObject
         if (firstPlan.JobDefinitionName != _currentJobDefinitionName || firstPlan.JobName != JobName ||
             pending.Approvals.Count != approvals.Count ||
             (pending.Safety?.Count ?? 0) != (safety?.Count ?? 0))
+            return false;
+        if (pending.IsSingle && approvals.Count == 0 &&
+            !string.Equals(PlanPath, firstPlan.PlanPath, StringComparison.OrdinalIgnoreCase))
             return false;
 
         for (var index = 0; index < approvals.Count; index++)
@@ -596,28 +608,42 @@ public partial class NewJobWizardViewModel : ObservableObject
         {
             var pair = _jobPairs.ElementAtOrDefault(pending.PairIndexes[index]);
             var plan = pending.Request.Plans[index];
-            if (pair?.Id != plan.FolderPairId || pair?.DisplayName != plan.DisplayName)
+            if ((!pending.IsSingle || plan.FolderPairId is not null) &&
+                (pair?.Id != plan.FolderPairId || pair?.DisplayName != plan.DisplayName))
                 return false;
         }
 
         return pending.Safety is null || pending.Safety.All(entry => safety?.GetValueOrDefault(entry.Key) == entry.Value);
     }
 
-    private async Task<SubmittedReview> SubmitPendingGroupAsync(PendingGroupSubmission pending, CancellationToken ct)
+    private async Task<SubmittedReview> SubmitPendingRunAsync(PendingRunSubmission pending, CancellationToken ct)
     {
+        if (pending.IsSingle)
+        {
+            var plan = pending.Request.Plans.Single();
+            var run = await _client.SubmitAsync(new SubmitDto(
+                plan.PlanPath, plan.SafetyOverrideApproved, plan.JobDefinitionName, plan.JobName,
+                plan.FolderPairId, plan.PlanRevision, plan.SafetyAssessmentRevision, pending.Request.RequestId), ct);
+            if (ReferenceEquals(_pendingSubmission, pending))
+                _pendingSubmission = null;
+            return new SubmittedReview(run.RunId, false, [new RetainedReviewLiveChild(pending.PairIndexes[0], run.RunId)]);
+        }
+
         var group = await _client.SubmitGroupAsync(pending.Request, ct);
-        if (ReferenceEquals(_groupSubmission, pending))
-            _groupSubmission = null;
+        if (ReferenceEquals(_pendingSubmission, pending))
+            _pendingSubmission = null;
         var children = group.Children.Select((child, index) =>
             new RetainedReviewLiveChild(pending.PairIndexes[index], child.RunId)).ToArray();
         return new SubmittedReview(group.GroupId, true, children);
     }
 
-    private sealed record PendingGroupSubmission(
+    // Retains the exact reviewed request so a lost reply can be retried with the same identity.
+    private sealed record PendingRunSubmission(
         SubmitGroupDto Request,
         IReadOnlyList<int> PairIndexes,
         IReadOnlyList<PlanApprovalRequestDto> Approvals,
-        IReadOnlyDictionary<string, string>? Safety);
+        IReadOnlyDictionary<string, string>? Safety,
+        bool IsSingle);
 
     private sealed record SubmittedReview(string RunId, bool IsGroup, IReadOnlyList<RetainedReviewLiveChild> Children);
 
@@ -648,7 +674,7 @@ public partial class NewJobWizardViewModel : ObservableObject
 
     private void RememberPreparedPairResults(IReadOnlyList<RunPreparationPairResultDto> pairResults)
     {
-        _groupSubmission = null;
+        _pendingSubmission = null;
         _reviewedPlans.Clear();
         _reviewedPlanPairIndexes.Clear();
         foreach (var pairResult in pairResults)
@@ -1061,12 +1087,13 @@ public partial class NewJobWizardViewModel : ObservableObject
         CancelActivePreparation();
         _destinationSpaceCheckVersion++;
         _destinationSpaceCheckCts?.Cancel();
-        _groupSubmission = null;
+        _pendingSubmission = null;
         _applyingProfile = false;
         IsSubmitting = false;
         _definitionSubmitted = false;
         IsPreparingPlanReview = false;
         _currentJobDefinitionName = null;
+        _currentJobDefinitionId = null;
         _backFromFirstPrepareReturnsToJobs = false;
         _jobPairs.Clear();
         _reviewedPlans.Clear();
@@ -1125,6 +1152,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             _currentJobDefinitionName = string.IsNullOrWhiteSpace(definition.JobDefinitionName)
                 ? CreateJobDefinitionStorageName(definition.DisplayName)
                 : definition.JobDefinitionName;
+            _currentJobDefinitionId = definition.JobDefinitionId;
 
             var pairs = definition.FolderPairs
                 .Where(p => p.IsEnabled)
@@ -1239,6 +1267,7 @@ public partial class NewJobWizardViewModel : ObservableObject
                     : "Deep verification";
             }
             _currentJobDefinitionName = RunDetails.DeepVerificationTask?.JobDefinitionName;
+            _currentJobDefinitionId = RunDetails.DeepVerificationTask?.JobDefinitionId;
             WizardStatusText = $"Deep verification details loaded for task '{taskId}'.";
         }
         catch (OperationCanceledException) { throw; }
@@ -1404,7 +1433,8 @@ public partial class NewJobWizardViewModel : ObservableObject
                 new RunPreparationRequestDto(
                     JobName,
                     _jobPairs.Select(ToRunPreparationPair).ToArray(),
-                    _currentJobDefinitionName),
+                    _currentJobDefinitionName,
+                    _currentJobDefinitionId),
                 activePreparation.Cts.Token);
             if (!IsActivePreparation(activePreparation.Generation, activePreparation.Cts))
                 return;
@@ -1552,10 +1582,11 @@ public partial class NewJobWizardViewModel : ObservableObject
 
         try
         {
-            await _client.SaveProfileAsync(new SaveProfileRequestDto(definitionName, profile), ct);
+            var saved = await _client.SaveProfileAsync(new SaveProfileRequestDto(definitionName, profile), ct);
             if (revision != _draftRevision)
                 return false;
             _currentJobDefinitionName = definitionName;
+            _currentJobDefinitionId = saved.DefinitionId;
             JobDefinitionSaved?.Invoke(this, definitionName);
             AppendWizardStatus(
                 $"Saved named job definition '{jobName}'. It is available under Jobs.");
@@ -1593,6 +1624,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             }
             JobName = string.IsNullOrWhiteSpace(profile.Name) ? summary.DisplayName : profile.Name;
             _currentJobDefinitionName = summary.Name;
+            _currentJobDefinitionId = profile.Id;
             PairsStep.ApplyProfilePairs(summary, profile.FolderPairs);
             NotifyAllCanExecute();
             NotifyDefinitionStateChanged();

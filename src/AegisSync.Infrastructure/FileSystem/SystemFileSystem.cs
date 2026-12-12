@@ -9,6 +9,7 @@ namespace AegisSync.Infrastructure;
 public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem
 {
     private const int BufferSize = 1024 * 1024;
+    private static readonly WindowsVolumeIdentityResolver WindowsVolumes = new();
 
     public bool FileExists(string absolutePath) => File.Exists(absolutePath);
 
@@ -312,6 +313,9 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
     {
         try
         {
+            if (OperatingSystem.IsWindows())
+                return WindowsVolumeIdentityResolver.GetAvailableFreeSpace(anyPathOnVolume);
+
             var root = Path.GetPathRoot(Path.GetFullPath(anyPathOnVolume));
             if (string.IsNullOrEmpty(root)) return null;
             var drive = new DriveInfo(root);
@@ -322,4 +326,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
             return null;
         }
     }
+
+    public FileSystemStorageLocation ResolveStorageLocation(string path) =>
+        OperatingSystem.IsWindows() ? WindowsVolumes.ResolveStorageLocation(path) : FileSystemStorageLocation.FromPath(path);
 }

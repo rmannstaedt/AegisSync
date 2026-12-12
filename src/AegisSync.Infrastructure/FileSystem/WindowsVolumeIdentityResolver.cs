@@ -1,8 +1,10 @@
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32.SafeHandles;
 
 namespace AegisSync.Infrastructure;
 
+// Resolves Windows mounted volumes and network roots without assuming every path is a drive letter.
 public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResolver
 {
     public string ResolveLaneKey(string localPath)
@@ -17,7 +19,7 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
         if (TryGetUncShareRoot(fullPath, out var uncRoot))
             return $"unc:{NormalizePathText(uncRoot)}";
 
-        if (OperatingSystem.IsWindows() && TryGetWindowsVolumeName(fullPath, out var volumeName))
+        if (OperatingSystem.IsWindows() && TryGetWindowsVolumeName(fullPath, out var volumeName, out _))
             return $"volume:{NormalizePathText(volumeName.TrimEnd('\\'))}";
 
         var root = Path.GetPathRoot(fullPath);
@@ -25,6 +27,76 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
             return $"root:{NormalizePathText(root.TrimEnd('\\'))}\\";
 
         return $"path:{NormalizePathText(fullPath)}";
+    }
+
+    public FileSystemStorageLocation ResolveStorageLocation(string path)
+    {
+        var address = FileSystemStorageLocation.FromPath(path);
+        var directory = FindExistingDirectory(address.CanonicalPath);
+        if (directory is null)
+            return address with { VolumeKey = ResolveLaneKey(address.CanonicalPath) };
+
+        var canonicalDirectory = ReadCanonicalDirectory(directory) ?? directory;
+        var relative = Path.GetRelativePath(directory, address.CanonicalPath);
+        var canonicalPath = relative == "." ? canonicalDirectory : Path.Combine(canonicalDirectory, relative);
+
+        if (TryGetUncShareRoot(canonicalPath, out var uncRoot))
+            return new($"unc:{uncRoot}", address.VolumeRoot, canonicalPath);
+        if (TryGetWindowsVolumeName(directory, out var volumeName, out var mountPath))
+            return new($"volume:{volumeName.TrimEnd('\\')}", mountPath, canonicalPath);
+
+        return address with { VolumeKey = ResolveLaneKey(canonicalPath), CanonicalPath = canonicalPath };
+    }
+
+    public static long? GetAvailableFreeSpace(string path)
+    {
+        var directory = FindExistingDirectory(Path.GetFullPath(path));
+        if (directory is null)
+            return null;
+
+        if (!Path.EndsInDirectorySeparator(directory))
+            directory += Path.DirectorySeparatorChar;
+        return GetDiskFreeSpaceEx(directory, out var available, out _, out _)
+            ? checked((long)Math.Min(available, (ulong)long.MaxValue))
+            : null;
+    }
+
+    private static string? FindExistingDirectory(string path)
+    {
+        for (string? directory = path; directory is not null; directory = Path.GetDirectoryName(directory))
+        {
+            if (Directory.Exists(directory))
+                return directory;
+        }
+
+        return null;
+    }
+
+    private static string? ReadCanonicalDirectory(string path)
+    {
+        const uint backupSemantics = 0x02000000;
+        using var handle = CreateFile(path, 0, FileShare.ReadWrite | FileShare.Delete, IntPtr.Zero,
+            FileMode.Open, backupSemantics, IntPtr.Zero);
+        if (handle.IsInvalid)
+            return null;
+
+        var result = new StringBuilder(512);
+        // Prefer the volume GUID so a local junction and its target use the same path for reservations.
+        var length = GetFinalPathNameByHandle(handle, result, (uint)result.Capacity, 1);
+        if (length == 0)
+            length = GetFinalPathNameByHandle(handle, result, (uint)result.Capacity, 0);
+        if (length >= result.Capacity && length <= 32768)
+        {
+            result.EnsureCapacity((int)length);
+            length = GetFinalPathNameByHandle(handle, result, (uint)result.Capacity, 1);
+            if (length == 0)
+                length = GetFinalPathNameByHandle(handle, result, (uint)result.Capacity, 0);
+        }
+        if (length == 0 || length >= result.Capacity)
+            return null;
+
+        var resolved = result.ToString();
+        return resolved.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ? @"\\" + resolved[8..] : resolved;
     }
 
     private static string? TryGetFullPath(string path)
@@ -62,15 +134,17 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
         return true;
     }
 
-    private static bool TryGetWindowsVolumeName(string fullPath, out string volumeName)
+    private static bool TryGetWindowsVolumeName(string fullPath, out string volumeName, out string mountPath)
     {
         volumeName = "";
+        mountPath = "";
         var volumePath = new StringBuilder(512);
         if (!GetVolumePathName(fullPath, volumePath, (uint)volumePath.Capacity))
             return false;
+        mountPath = volumePath.ToString();
 
         var volume = new StringBuilder(512);
-        if (!GetVolumeNameForVolumeMountPoint(volumePath.ToString(), volume, (uint)volume.Capacity))
+        if (!GetVolumeNameForVolumeMountPoint(mountPath, volume, (uint)volume.Capacity))
             return false;
 
         volumeName = volume.ToString();
@@ -79,6 +153,18 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
 
     private static string NormalizePathText(string value) =>
         value.Replace('/', '\\').ToLowerInvariant();
+
+    [DllImport("kernel32.dll", EntryPoint = "GetDiskFreeSpaceExW", CharSet = CharSet.Unicode, SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetDiskFreeSpaceEx(string directory, out ulong available,
+        out ulong totalBytes, out ulong totalFreeBytes);
+
+    [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share,
+        IntPtr security, FileMode disposition, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", EntryPoint = "GetFinalPathNameByHandleW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern uint GetFinalPathNameByHandle(SafeFileHandle path, StringBuilder result, uint length, uint flags);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool GetVolumePathName(

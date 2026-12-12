@@ -36,7 +36,7 @@ rootCommand.Add(PlanCommand.Build(manifestReader, planWriter, clock));
 rootCommand.Add(ProfileCommand.Build(profileRepo));
 rootCommand.Add(PreflightCommand.Build(profileRepo, planReader, preflightService, jobRoot));
 rootCommand.Add(VerifyCommand.Build(profileRepo, deepVerificationService, mdReportWriter, jsonReportWriter));
-rootCommand.Add(ExecuteCommand.Build(
+var diagnosticExecute = ExecuteCommand.Build(
     planReader,
     diagnosticStore,
     localExecutor,
@@ -44,10 +44,16 @@ rootCommand.Add(ExecuteCommand.Build(
     mdReportWriter,
     jsonReportWriter,
     planSafetyGuard,
-    destinationSpaceScheduler, clock));
+    destinationSpaceScheduler, clock);
+rootCommand.Add(diagnosticExecute);
 rootCommand.Add(ReportCommand.Build(jobStore, reportBuilder, mdReportWriter, jsonReportWriter, clock, diagnosticStore));
 rootCommand.Add(SubmitCommand.Build(planReader, planSafetyGuard));
 rootCommand.Add(StatusCommand.Build(clock));
 rootCommand.Add(PairingCommand.Build());
 
-return await rootCommand.Parse(args).InvokeAsync();
+var parsed = rootCommand.Parse(args);
+// Let diagnostic execution finish its durable cancellation report after receiving Ctrl+C.
+var invocation = parsed.CommandResult.Command == diagnosticExecute
+    ? new InvocationConfiguration { ProcessTerminationTimeout = Timeout.InfiniteTimeSpan }
+    : null;
+return await parsed.InvokeAsync(invocation);

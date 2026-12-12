@@ -142,6 +142,8 @@ public partial class SettingsViewModel : ObservableObject
     }
 
     public event EventHandler? DataCleared;
+    private string? _configurationRevision;
+
     public event EventHandler<RuntimeConfigurationDto>? ConfigurationChanged;
 
     public bool CanClearAll => !IsBusy && !IsLoadingClearAllPreview;
@@ -316,7 +318,7 @@ public partial class SettingsViewModel : ObservableObject
     public void ResetConfigurationDefaults()
     {
         ApplyConfiguration(
-            new RuntimeConfigurationDto(),
+            new RuntimeConfigurationDto { Revision = _configurationRevision },
             "Default values selected. Press Save to apply them.",
             notifyChanged: false);
     }
@@ -407,6 +409,7 @@ public partial class SettingsViewModel : ObservableObject
         bool notifyChanged = true)
     {
         var normalized = configuration.Validate();
+        _configurationRevision = normalized.Revision;
         MinimumActionCountForOverwriteWave = normalized.PlanSafety.MinimumActionCountForOverwriteWave;
         MaximumOverwriteRatioPercent = RatioToPercent(normalized.PlanSafety.MaximumOverwriteRatio);
         MaximumOverwriteBytesGiB = normalized.PlanSafety.MaximumOverwriteBytes is > 0 and var bytes
@@ -427,6 +430,7 @@ public partial class SettingsViewModel : ObservableObject
     private RuntimeConfigurationDto BuildConfigurationFromFields() =>
         new RuntimeConfigurationDto
         {
+            Revision = _configurationRevision,
             PlanSafety = new PlanSafetyGuardOptions
             {
                 MinimumActionCountForOverwriteWave = RequireNonNegativeCount(

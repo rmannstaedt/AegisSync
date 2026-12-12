@@ -1,5 +1,8 @@
 namespace AegisSync.Domain;
 
+// Names the staged payload and its intended destination in one machine's filesystem namespace.
+public sealed record EndpointTransferPathView(string StagedPayloadPath, string DestinationPath);
+
 public sealed record EndpointWorkItem
 {
     public required string ActionId { get; init; }
@@ -10,6 +13,7 @@ public sealed record EndpointWorkItem
     public string? DestinationPath { get; init; }
     public string? StagedPayloadPath { get; init; }
     public string? SourceProofPath { get; init; }
+    public EndpointTransferPathView? SourcePathView { get; init; }
     public long? ExpectedSizeBytes { get; init; }
     public DateTimeOffset? ExpectedLastModifiedUtc { get; init; }
     public string? ExpectedChecksum { get; init; }
@@ -62,6 +66,14 @@ public sealed record EndpointWorkItem
         if (SourceProofPath is not null)
             ArgumentException.ThrowIfNullOrWhiteSpace(SourceProofPath);
 
+        if (SourcePathView is not null)
+        {
+            if (operationKind != EndpointOperationKind.DestinationVerifyFinalizeBatch || SourceProofPath is null)
+                throw new ArgumentException("Only a destination item with a source proof can name a different source path view.");
+            ArgumentException.ThrowIfNullOrWhiteSpace(SourcePathView.StagedPayloadPath);
+            ArgumentException.ThrowIfNullOrWhiteSpace(SourcePathView.DestinationPath);
+        }
+
         return this;
     }
 
@@ -80,7 +92,7 @@ public sealed record EndpointWorkItem
 
 public sealed record EndpointWorkRequest
 {
-    public const string CurrentSchemaVersion = "1";
+    public const string CurrentSchemaVersion = "2";
 
     public string SchemaVersion { get; init; } = CurrentSchemaVersion;
     public required EndpointOperationId OperationId { get; init; }

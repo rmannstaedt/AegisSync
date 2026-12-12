@@ -1,5 +1,11 @@
 namespace AegisSync.Domain;
 
+// Durable destination capacity held by a managed run until settlement.
+public sealed record JobVolumeReservation(string VolumeKey, long Bytes);
+
+// Physical root addresses observed before dispatch and used by later admissions.
+public sealed record JobPathReservation(string SourceRoot, string DestinationRoot);
+
 public sealed record JobExecutionDispatchProof
 {
     public const string EndpointPreconditionedExecutorKind = "EndpointPreconditioned";
@@ -12,6 +18,8 @@ public sealed record JobExecutionDispatchProof
     public string? PlanRevision { get; init; }
     public string? SafetyAssessmentRevision { get; init; }
     public IReadOnlyList<string> EndpointOperationIds { get; init; } = Array.Empty<string>();
+    public IReadOnlyList<JobVolumeReservation> VolumeReservations { get; init; } = [];
+    public JobPathReservation? PathReservation { get; init; }
 
     public JobExecutionDispatchProof Validate()
     {
@@ -26,6 +34,16 @@ public sealed record JobExecutionDispatchProof
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(operationId);
             EndpointOperationId.Parse(operationId);
+        }
+        foreach (var volume in VolumeReservations)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(volume.VolumeKey);
+            ArgumentOutOfRangeException.ThrowIfNegative(volume.Bytes);
+        }
+        if (PathReservation is { } paths)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(paths.SourceRoot);
+            ArgumentException.ThrowIfNullOrWhiteSpace(paths.DestinationRoot);
         }
 
         return this;

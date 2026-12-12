@@ -51,6 +51,7 @@ public sealed class JobStatusService
             RunId = job.RunId,
             CreatedAt = job.Metadata.CreatedAt,
             JobFolder = job.JobFolder,
+            Status = job.Metadata.Status,
             TotalActions = states.Count,
             Approved = Count(states, ActionState.Approved),
             CopyingToStaging = Count(states, ActionState.CopyingToStaging)

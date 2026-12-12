@@ -198,7 +198,8 @@ public sealed record EndpointDestinationVerifyFinalizeItem(
     long? ExpectedDestinationSizeBytes = null,
     DateTimeOffset? ExpectedDestinationLastModifiedUtc = null,
     DateTimeOffset? ExpectedLastModifiedUtc = null,
-    string? SourceProofPath = null)
+    string? SourceProofPath = null,
+    EndpointTransferPathView? SourcePathView = null)
 {
     public EndpointDestinationVerifyFinalizeItem Validate()
     {

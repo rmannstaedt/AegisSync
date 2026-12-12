@@ -867,6 +867,8 @@
                                        Foreground="#57606A" />
                             <TextBlock AutomationProperties.AutomationId="JobDetails.ErrorMessage"
                                        Foreground="DarkRed" Text="{Binding ErrorMessage}" TextWrapping="Wrap" />
+                            <TextBlock AutomationProperties.AutomationId="JobDetails.ReportOpenError"
+                                       Foreground="DarkRed" Text="{Binding ReportOpenError}" TextWrapping="Wrap" />
                         </StackPanel>
 
                         <Grid Grid.Row="1" Margin="0,4,0,6">
@@ -983,6 +985,15 @@
                                 <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110" />
                                 <DataGridTextColumn Header="Updated" Binding="{Binding LastUpdatedAt}" Width="160" />
                                 <DataGridTextColumn Header="Folder" Binding="{Binding JobFolder}" Width="*" />
+                                <DataGridTemplateColumn Header="Report" Width="Auto">
+                                    <DataGridTemplateColumn.CellTemplate>
+                                        <DataTemplate>
+                                            <Button Content="Open report"
+                                                    Command="{Binding DataContext.OpenChildReportCommand, RelativeSource={RelativeSource AncestorType=DataGrid}}"
+                                                    CommandParameter="{Binding}" />
+                                        </DataTemplate>
+                                    </DataGridTemplateColumn.CellTemplate>
+                                </DataGridTemplateColumn>
                             </DataGrid.Columns>
                         </DataGrid>
                     </Grid>

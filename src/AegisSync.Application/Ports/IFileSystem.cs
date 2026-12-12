@@ -31,7 +31,20 @@ public interface IFileSystem
     void EnsureDirectoryFor(string filePath);
     void EnsureDirectory(string directoryPath);
     long? GetAvailableFreeSpace(string anyPathOnVolume);
+
+    FileSystemStorageLocation ResolveStorageLocation(string path) => FileSystemStorageLocation.FromPath(path);
     IEnumerable<string> EnumerateFiles(string directory, string searchPattern);
+}
+
+// Separates the capacity identity, staging base, and path used to compare reservations.
+public sealed record FileSystemStorageLocation(string VolumeKey, string VolumeRoot, string CanonicalPath)
+{
+    public static FileSystemStorageLocation FromPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full) ?? full;
+        return new(root, root, full);
+    }
 }
 
 public sealed record FileMetadataSnapshot(long SizeBytes, DateTimeOffset LastModifiedUtc);

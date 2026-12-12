@@ -74,7 +74,8 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         ISetupDataCleanupJournal? cleanupJournal = null,
         bool startWithAegisUnavailable = false,
         bool enablePreparationControls = false,
-        IHashCalculator? endpointHash = null)
+        IHashCalculator? endpointHash = null,
+        int? localControlSelector = null)
     {
         var tmp = new TempDirectory();
         var submitFolder = Path.Combine(tmp.Root, "submit");
@@ -139,11 +140,16 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
             deepVerificationRoot);
 
         var builder = WebApplication.CreateBuilder();
-        builder.WebHost.ConfigureKestrel(o =>
+        if (localControlSelector.HasValue && OperatingSystem.IsWindows())
+            new WorkstationControlBoundary(null, null).Configure(builder, localControlSelector.Value);
+        else
         {
-            // Kestrel disallows ListenLocalhost(0); bind 127.0.0.1:0 explicitly for ephemeral ports.
-            o.Listen(System.Net.IPAddress.Loopback, 0);
-        });
+            builder.WebHost.ConfigureKestrel(o =>
+            {
+                // Kestrel disallows ListenLocalhost(0); bind 127.0.0.1:0 explicitly for ephemeral ports.
+                o.Listen(System.Net.IPAddress.Loopback, 0);
+            });
+        }
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<IClock>(clock);
         builder.Services.AddSingleton<IJobStore>(jobStore);
@@ -215,6 +221,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton(submitQueue);
         builder.Services.AddSingleton<JobAdmissionService>();
         builder.Services.AddSingleton<OrchestratorStatusQueries>();
+        builder.Services.AddSingleton<JobProgressRepairQueue>();
         builder.Services.AddSingleton<OrchestratorControlService>();
         builder.Services.AddSingleton<IWizardTaskStore>(wizardTaskStore);
         builder.Services.AddSingleton<ISubmitPlanReferenceReader>(submitQueue);
@@ -223,6 +230,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         builder.Services.AddSingleton<IWizardTaskActivity>(sp => sp.GetRequiredService<WizardTaskService>());
         builder.Services.AddSingleton<SetupDataResetService>();
         builder.Services.AddHostedService<WizardTaskHostedService>();
+        builder.Services.AddHostedService<JobProgressRepairHostedService>();
         if (availability is not null)
         {
             builder.Services.AddHostedService(_ => new EndpointRootMonitor(
@@ -295,7 +303,9 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
         // Resolve the bound port.
         var server = app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>();
         var addressesFeature = server.Features.Get<Microsoft.AspNetCore.Hosting.Server.Features.IServerAddressesFeature>();
-        var address = addressesFeature!.Addresses.First();
+        var address = localControlSelector.HasValue && OperatingSystem.IsWindows()
+            ? $"aegissync://localhost:{localControlSelector.Value}"
+            : addressesFeature!.Addresses.First();
 
         return new OrchestratorHttpHostFixture(
             app, tmp, address, submitFolder, jobsRoot, options.ServiceConfigPath,
@@ -366,6 +376,7 @@ internal static class ReviewedSubmissions
         var plan = await new JsonSyncPlanReader().ReadAsync(request.PlanPath, ct);
         return await client.SubmitAsync(request with
         {
+            RequestId = request.RequestId == Guid.Empty ? Guid.NewGuid() : request.RequestId,
             PlanRevision = PlanRevision.Compute(plan),
             SafetyAssessmentRevision = request.SafetyOverrideApproved
                 ? PlanRevision.ComputeSafetyAssessment(new SuspiciousBatchPlanSafetyGuard().Assess(plan))

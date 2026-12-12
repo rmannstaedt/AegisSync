@@ -7,8 +7,9 @@ public sealed class FolderPair
     public bool IsEnabled { get; init; } = true;
     public string LeftPath { get; init; } = string.Empty;
     public string RightPath { get; init; } = string.Empty;
-    public string? LeftEndpointId { get; init; }    // null = local machine
-    public string? RightEndpointId { get; init; }   // null = local machine
+    // Managed runs use the configured FIREBIRD and AEGIS roles when these values are omitted.
+    public string? LeftEndpointId { get; init; }
+    public string? RightEndpointId { get; init; }
     public SyncMode SyncMode { get; init; } = SyncMode.VerifyOnly;
     public CompareMode CompareMode { get; init; } = CompareMode.Fast;
     public VerificationMode VerificationMode { get; init; } = VerificationMode.ModifiedAndNewFilesOnly;

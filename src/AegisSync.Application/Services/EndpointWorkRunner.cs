@@ -9,6 +9,7 @@ public interface IEndpointWorkProcessor
         CancellationToken cancellationToken = default);
 }
 
+// Runs concurrent endpoint work and drains the worker tasks before returning spool ownership.
 public sealed class EndpointWorkRunner
 {
     private readonly IEndpointWorkProcessor _endpointWork;
@@ -33,43 +34,37 @@ public sealed class EndpointWorkRunner
         IPathAllowlist allowlist,
         CancellationToken cancellationToken)
     {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        var stopping = lifetime.Token;
         var active = new List<Task<ProcessOutcome?>>();
-        while (!cancellationToken.IsCancellationRequested)
+        try
         {
-            while (active.Count < _maxConcurrentWork)
+            while (!stopping.IsCancellationRequested)
             {
-                active.Add(_endpointWork.ProcessOneAsync(
-                    endpointJobsFolder,
-                    endpointId,
-                    allowlist,
-                    cancellationToken));
+                while (active.Count < _maxConcurrentWork && !stopping.IsCancellationRequested)
+                {
+                    active.Add(_endpointWork.ProcessOneAsync(endpointJobsFolder, endpointId, allowlist, stopping));
+                }
+
+                stopping.ThrowIfCancellationRequested();
+                var completed = await Task.WhenAny(active).WaitAsync(stopping);
+                active.Remove(completed);
+                var outcome = await completed;
+
+                if (outcome is null || outcome.Status == EndpointOperationStatus.Running)
+                    await Task.Delay(_idlePollInterval, stopping);
+                else
+                    OnProcessed?.Invoke(outcome);
             }
-
-            Task<ProcessOutcome?> completed;
-            try
-            {
-                completed = await Task.WhenAny(active).WaitAsync(cancellationToken);
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-
-            active.Remove(completed);
-
-            ProcessOutcome? outcome;
-            try { outcome = await completed; }
-            catch (OperationCanceledException) { return; }
-
-            if (outcome is null || outcome.Status == EndpointOperationStatus.Running)
-            {
-                try { await Task.Delay(_idlePollInterval, cancellationToken); }
-                catch (OperationCanceledException) { return; }
-
-                continue;
-            }
-
-            OnProcessed?.Invoke(outcome);
+        }
+        catch (OperationCanceledException) when (stopping.IsCancellationRequested)
+        {
+        }
+        finally
+        {
+            await lifetime.CancelAsync();
+            try { await Task.WhenAll(active); }
+            catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
         }
     }
 }

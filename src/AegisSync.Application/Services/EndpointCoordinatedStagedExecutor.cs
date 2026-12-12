@@ -7,18 +7,21 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
     private readonly EndpointCoordinatedStagedExecutorOptions _options;
     private readonly IStagedExecutionScheduler _executionScheduler;
     private readonly IJobPauseController? _jobControl;
+    private readonly IFileSystem? _fileSystem;
 
     public EndpointCoordinatedStagedExecutor(
         IEndpointExecutionWorkClient endpointClient,
         IClock clock,
         EndpointCoordinatedStagedExecutorOptions? options = null,
         IJobPauseController? pauseController = null,
-        IStagedExecutionScheduler? executionScheduler = null)
+        IStagedExecutionScheduler? executionScheduler = null,
+        IFileSystem? fileSystem = null)
     {
         _endpointClient = endpointClient;
         _clock = clock;
         _options = options ?? new EndpointCoordinatedStagedExecutorOptions();
         _jobControl = pauseController;
+        _fileSystem = fileSystem;
         _executionScheduler = executionScheduler ?? new SequentialStagedExecutionScheduler(pauseController);
     }
 
@@ -42,6 +45,17 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         EndpointExecutionDispatchPreconditions dispatchPreconditions,
         CancellationToken cancellationToken = default)
     {
+        if (PlanExecutionAdmission.CheckManagedBinding(job.Plan) is { } invalidBinding)
+            throw new InvalidOperationException(invalidBinding.Message);
+        if (!string.Equals(job.Plan.EndpointPathRevision, _options.PathNamespaces.Revision, StringComparison.Ordinal))
+            throw new InvalidOperationException("Endpoint path mappings changed after the plan was reviewed.");
+        if (_fileSystem is not null && job.Metadata.ExecutionDispatchProof?.PathReservation is { } roots &&
+            (!string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.LeftRoot).CanonicalPath, roots.SourceRoot,
+                StringComparison.OrdinalIgnoreCase) ||
+             !string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.RightRoot).CanonicalPath, roots.DestinationRoot,
+                StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("A reserved root changed before endpoint dispatch.");
+
         RequireRunnable(job.RunId);
         var copyActions = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
         if (copyActions.Length > 0)
@@ -128,26 +142,39 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
 
         var sourceOperationId = EndpointCopyBatchOperations.SourceFor(job.RunId);
         var destinationOperationId = EndpointCopyBatchOperations.DestinationFor(job.RunId);
+        var sourceEndpoint = _options.SourceEndpointId;
+        var destinationEndpoint = _options.DestinationEndpointId;
+        var paths = _options.PathNamespaces;
+        var stagingRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var batchItems = actions.Select(action =>
         {
             var finalDestinationPath = CombineUnderRoot(job.Plan.RightRoot, action.RelativePath);
+            var directory = Path.GetDirectoryName(finalDestinationPath) ?? finalDestinationPath;
+            if (!stagingRoots.TryGetValue(directory, out var stagingRoot))
+            {
+                stagingRoot = DestinationVolumeStagingPaths.ResolveStagingRoot(
+                    finalDestinationPath, _options.DestinationStagingRoot, _fileSystem);
+                stagingRoots.Add(directory, stagingRoot);
+            }
             var stagedPayloadPath = Path.Combine(
-                DestinationVolumeStagingPaths.ResolveStagingRoot(finalDestinationPath, _options.DestinationStagingRoot),
+                stagingRoot,
                 "incoming",
                 StagedPayloadName.Generate(job.RunId, action.ActionId, action.RelativePath));
             var finalizationMode = action.Type == SyncActionType.CopyOverwrite
                 ? FinalizationMode.Overwrite
                 : FinalizationMode.CreateNew;
             var sourceProofPath = _endpointClient.GetSourceProofPath(
-                _options.SourceEndpointId,
+                sourceEndpoint,
                 sourceOperationId,
                 action.ActionId);
             return new CopyBatchItemPlan(
                 action,
-                finalDestinationPath,
-                stagedPayloadPath,
+                new EndpointTransferPathView(paths.Resolve(sourceEndpoint, stagedPayloadPath),
+                    paths.Resolve(sourceEndpoint, finalDestinationPath)),
+                new EndpointTransferPathView(paths.Resolve(destinationEndpoint, stagedPayloadPath),
+                    paths.Resolve(destinationEndpoint, finalDestinationPath)),
                 finalizationMode,
-                sourceProofPath);
+                paths.Resolve(destinationEndpoint, sourceProofPath));
         }).ToArray();
 
         var sourceRequest = new EndpointSourceTransferBatchRequest(
@@ -161,9 +188,9 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                     item.Action.RelativePath,
                     EndpointSide.Left,
                     EndpointSide.Right,
-                    CombineUnderRoot(job.Plan.LeftRoot, item.Action.RelativePath),
-                    item.StagedPayloadPath,
-                    item.FinalDestinationPath,
+                     paths.Resolve(sourceEndpoint, CombineUnderRoot(job.Plan.LeftRoot, item.Action.RelativePath)),
+                     item.SourceView.StagedPayloadPath,
+                     item.SourceView.DestinationPath,
                     item.FinalizationMode,
                     new EndpointSourcePlanProof(
                         item.Action.ExpectedSizeBytes!.Value,
@@ -178,8 +205,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 item.Action.RelativePath,
                 EndpointSide.Left,
                 EndpointSide.Right,
-                item.StagedPayloadPath,
-                item.FinalDestinationPath,
+                 item.DestinationView.StagedPayloadPath,
+                 item.DestinationView.DestinationPath,
                 item.Action.ExpectedSizeBytes!.Value,
                 item.Action.ExpectedChecksum,
                 item.Action.ExpectedChecksumAlgorithm ?? "SHA-256",
@@ -187,7 +214,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 item.Action.ExpectedDestinationSizeBytes,
                 item.Action.ExpectedDestinationLastModifiedUtc,
                 item.Action.ExpectedLastModifiedUtc!.Value,
-                item.SourceProofPath)).ToArray();
+                 item.SourceProofPath,
+                 item.SourceView == item.DestinationView ? null : item.SourceView)).ToArray();
         var destinationRequest = new EndpointDestinationVerifyFinalizeBatchRequest(
             destinationOperationId,
             _options.SourceEndpointId,
@@ -741,8 +769,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
 
     private sealed record CopyBatchItemPlan(
         SyncAction Action,
-        string FinalDestinationPath,
-        string StagedPayloadPath,
+        EndpointTransferPathView SourceView,
+        EndpointTransferPathView DestinationView,
         FinalizationMode FinalizationMode,
         string SourceProofPath);
 

@@ -27,6 +27,9 @@ public partial class JobDetailsViewModel : ObservableObject
     private string? _errorMessage;
 
     [ObservableProperty]
+    private string? _reportOpenError;
+
+    [ObservableProperty]
     private WizardTaskDto? _deepVerificationTask;
 
     private string? _deepVerificationDisplayName;
@@ -712,37 +715,70 @@ public partial class JobDetailsViewModel : ObservableObject
         if (!await PrepareUserActionAsync(ct))
             return;
 
-        if (_fileOpener is null) return;
-        var report = ResolveReportFilePath();
-        if (string.IsNullOrWhiteSpace(report)) return;
+        if (_fileOpener is null || !HasReportFile) return;
         if (IsGroup)
         {
-            _fileOpener.RevealInFolder(report);
+            _fileOpener.RevealInFolder(ReportFilePath!);
             return;
         }
 
-        _fileOpener.OpenFile(report);
+        await OpenDownloadedReportAsync(RunId!, IsDeepVerification, ct);
     }
 
     public bool HasJobFolder => !string.IsNullOrWhiteSpace(JobFolder);
-    public bool HasReportFile => !string.IsNullOrWhiteSpace(ResolveReportFilePath());
+    public bool HasReportFile => IsGroup
+        ? !string.IsNullOrWhiteSpace(ReportFilePath)
+        : !string.IsNullOrWhiteSpace(RunId) && (IsDeepVerification
+            ? DeepVerificationTask is { Status: "Succeeded", DeepVerificationResult: not null }
+            : Status is { } status && JobStatuses.IsTerminal(status.Status));
 
-    private string? ResolveReportFilePath() =>
-        !string.IsNullOrWhiteSpace(ReportFilePath)
-            ? ReportFilePath
-            : string.IsNullOrWhiteSpace(JobFolder)
-                ? null
-                : Path.Combine(JobFolder, "reports", "report.md");
+    [RelayCommand(CanExecute = nameof(CanOpenChildReport))]
+    public async Task OpenChildReportAsync(JobGroupChildRowViewModel? child, CancellationToken ct = default)
+    {
+        if (CanOpenChildReport(child) && await PrepareUserActionAsync(ct))
+            await OpenDownloadedReportAsync(child!.RunId, deepVerification: false, ct);
+    }
+
+    private bool CanOpenChildReport(JobGroupChildRowViewModel? child) =>
+        _fileOpener is not null && child is not null && JobStatuses.IsTerminal(child.Status);
+
+    private async Task OpenDownloadedReportAsync(string id, bool deepVerification, CancellationToken ct)
+    {
+        if (_fileOpener is null)
+            return;
+
+        var selectedRun = RunId;
+        ReportOpenError = null;
+        try
+        {
+            if (deepVerification)
+            {
+                await _fileOpener.OpenDownloadedReportAsync("deep-verification.md",
+                    (stream, token) => _client.DownloadDeepVerificationMarkdownAsync(id, stream, token), ct);
+            }
+            else
+            {
+                await _fileOpener.OpenDownloadedReportAsync("report.md",
+                    (stream, token) => _client.DownloadRunMarkdownAsync(id, stream, token), ct);
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            if (RunId == selectedRun)
+                ReportOpenError = $"Could not open the report. {ex.Message}";
+        }
+    }
 
     partial void OnJobFolderChanged(string? value)
     {
         OpenJobFolderCommand.NotifyCanExecuteChanged();
-        OpenReportFileCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasJobFolder));
-        OnPropertyChanged(nameof(HasReportFile));
     }
 
-    partial void OnReportFilePathChanged(string? value)
+    partial void OnReportFilePathChanged(string? value) => NotifyReportAvailabilityChanged();
+
+    private void NotifyReportAvailabilityChanged()
     {
         OpenReportFileCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(HasReportFile));
@@ -750,6 +786,8 @@ public partial class JobDetailsViewModel : ObservableObject
 
     partial void OnRunIdChanged(string? value)
     {
+        ReportOpenError = null;
+        NotifyReportAvailabilityChanged();
         CancelRefresh();
         RefreshUserActionCommand.NotifyCanExecuteChanged();
         RunAgainCommand.NotifyCanExecuteChanged();
@@ -765,6 +803,7 @@ public partial class JobDetailsViewModel : ObservableObject
 
     partial void OnStatusChanged(JobStatusDto? value)
     {
+        NotifyReportAvailabilityChanged();
         TrackTerminalNotification(value);
         NotifyStatusProjectionChanged();
     }
@@ -802,6 +841,7 @@ public partial class JobDetailsViewModel : ObservableObject
 
     partial void OnIsGroupChanged(bool value)
     {
+        NotifyReportAvailabilityChanged();
         PauseCommand.NotifyCanExecuteChanged();
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
@@ -815,6 +855,7 @@ public partial class JobDetailsViewModel : ObservableObject
 
     partial void OnIsDeepVerificationChanged(bool value)
     {
+        NotifyReportAvailabilityChanged();
         PauseCommand.NotifyCanExecuteChanged();
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();
@@ -827,6 +868,7 @@ public partial class JobDetailsViewModel : ObservableObject
 
     partial void OnDeepVerificationTaskChanged(WizardTaskDto? value)
     {
+        NotifyReportAvailabilityChanged();
         PauseCommand.NotifyCanExecuteChanged();
         ResumeCommand.NotifyCanExecuteChanged();
         CancelCommand.NotifyCanExecuteChanged();

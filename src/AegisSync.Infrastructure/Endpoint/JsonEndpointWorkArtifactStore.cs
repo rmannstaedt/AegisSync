@@ -399,26 +399,33 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         if (!string.IsNullOrWhiteSpace(directory))
             Directory.CreateDirectory(directory);
 
-        var tempPath = path + ".tmp";
-        await using (var stream = new FileStream(
-            tempPath,
-            FileMode.Create,
-            FileAccess.Write,
-            FileShare.None,
-            bufferSize: 4096,
-            useAsync: true))
+        var tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
-            await stream.FlushAsync(cancellationToken);
-            if (flushToDisk)
-                stream.Flush(flushToDisk: true);
-        }
+            await using (var stream = new FileStream(
+                tempPath,
+                FileMode.CreateNew,
+                FileAccess.Write,
+                FileShare.None,
+                bufferSize: 4096,
+                useAsync: true))
+            {
+                await JsonSerializer.SerializeAsync(stream, dto, Options, cancellationToken);
+                await stream.FlushAsync(cancellationToken);
+                if (flushToDisk)
+                    stream.Flush(flushToDisk: true);
+            }
 
-        // On Windows an open reader can block move-with-overwrite even when it shares deletes.
-        if (File.Exists(path))
-            File.Replace(tempPath, path, destinationBackupFileName: null);
-        else
-            File.Move(tempPath, path);
+            // On Windows an open reader can block move-with-overwrite even when it shares deletes.
+            if (File.Exists(path))
+                File.Replace(tempPath, path, destinationBackupFileName: null);
+            else
+                File.Move(tempPath, path);
+        }
+        finally
+        {
+            File.Delete(tempPath);
+        }
     }
 
     private static void EnsureSchema(JsonElement root, string artifactKind)
@@ -510,6 +517,12 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             DestinationPath = ReadNullableString(item, "destinationPath"),
             StagedPayloadPath = ReadNullableString(item, "stagedPayloadPath"),
             SourceProofPath = ReadNullableString(item, "sourceProofPath"),
+            SourcePathView = item.TryGetProperty("sourcePathView", out var sourceView) &&
+                sourceView.ValueKind != JsonValueKind.Null
+                ? new EndpointTransferPathView(
+                    sourceView.GetProperty("stagedPayloadPath").GetString()!,
+                    sourceView.GetProperty("destinationPath").GetString()!)
+                : null,
             ExpectedSizeBytes = ReadNullableLong(item, "expectedSizeBytes"),
             ExpectedLastModifiedUtc = ReadNullableDateTimeOffset(item, "expectedLastModifiedUtc"),
             ExpectedChecksum = ReadNullableString(item, "expectedChecksum"),
@@ -596,6 +609,11 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         destinationPath = item.DestinationPath,
         stagedPayloadPath = item.StagedPayloadPath,
         sourceProofPath = item.SourceProofPath,
+        sourcePathView = item.SourcePathView is { } view ? new
+        {
+            stagedPayloadPath = view.StagedPayloadPath,
+            destinationPath = view.DestinationPath
+        } : null,
         expectedSizeBytes = item.ExpectedSizeBytes,
         expectedLastModifiedUtc = item.ExpectedLastModifiedUtc,
         expectedChecksum = item.ExpectedChecksum,

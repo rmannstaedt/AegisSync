@@ -46,11 +46,15 @@ public sealed class OrchestratorControlDelivery(
         {
             try
             {
-                var intent = new JobControlIntent(task.TaskId, 1, JobControlMode.Cancel,
-                    task.CancellationRequestedAt!.Value, Acknowledged: false);
                 foreach (var target in task.Targets.Where(target =>
                              !target.Acknowledged && string.Equals(target.EndpointId, endpoint.Value, StringComparison.OrdinalIgnoreCase)))
                 {
+                    var requestedAt = target.CancellationRequestedAt ?? task.CancellationRequestedAt;
+                    if (requestedAt is null)
+                        continue;
+
+                    var intent = new JobControlIntent(task.TaskId, 1, JobControlMode.Cancel,
+                        requestedAt.Value, Acknowledged: false);
                     if (await endpoints.DeliverOperatorControlAsync(
                             intent, EndpointOperationId.Parse(target.OperationId), endpoint, ct))
                         preparationControl.Acknowledge(task.TaskId, target);

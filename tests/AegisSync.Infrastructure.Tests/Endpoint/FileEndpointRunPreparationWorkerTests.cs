@@ -13,7 +13,8 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
     {
         var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
         var trust = new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret");
-        var worker = BuildWorker(endpointRoot, trust);
+        var paths = new EndpointPathNamespaces([new("AEGIS", @"H:\Right", @"D:\EndpointRight")]);
+        var worker = BuildWorker(endpointRoot, trust, endpointPaths: paths);
         var observed = new TaskCompletionSource<EndpointWorkRequest>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var endpoint = Task.Run(async () =>
@@ -33,7 +34,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
                 EndpointId = request.EndpointId,
                 Status = EndpointOperationStatus.Succeeded,
                 CompletedAt = Now.AddSeconds(1),
-                ManifestPath = manifestPath,
+                ManifestPath = @"E:\EndpointOnly\manifest.jsonl",
                 FileCount = 1,
                 ErrorCount = 0,
                 TotalBytes = 12
@@ -47,6 +48,11 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
         var manifest = Assert.Single(result.Manifests);
         Assert.Equal("pair-1", manifest.FolderPairId);
+        Assert.Equal(@"D:\EndpointRight", request.RootPath);
+        Assert.Equal(@"D:\EndpointRight", manifest.RootPath);
+        Assert.Equal(@"H:\Right", manifest.ReviewedRootPath);
+        Assert.Equal(EndpointJobLayout.CompletedEndpointWorkManifestPath(endpointRoot, request.OperationId.Value),
+            manifest.ManifestPath);
         Assert.Equal(1, manifest.FileCount);
         Assert.Equal(12, manifest.TotalBytes);
         Assert.True(trust.Validate(request).IsAuthorized);
@@ -58,17 +64,33 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
     public async Task PrepareAsync_ReturnsEndpointUnavailableWhenRequestIsNotPickedUp()
     {
         var endpointRoot = Path.Combine(_dir.Root, "aegis-endpoint");
+        var taskRoot = Path.Combine(_dir.Root, "tasks");
+        var clock = new FakeClock(Now);
+        const string taskId = "partial-prepare";
+        var controls = new PreparationControlLedger(new FileSystemWizardTaskStore(taskRoot), clock);
+        controls.Register(taskId, ManagedEndpointRoles.Source, EndpointOperationId.Parse("succeeded-pair"), default);
         var worker = BuildWorker(
             endpointRoot,
             new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"),
             pickupTimeout: TimeSpan.FromMilliseconds(20),
-            pollInterval: TimeSpan.FromMilliseconds(5));
+            pollInterval: TimeSpan.FromMilliseconds(5),
+            preparationControl: controls);
 
-        var result = await worker.PrepareAsync(Request());
+        var result = await worker.PrepareAsync(Request() with { WizardTaskId = taskId });
 
         Assert.Equal(EndpointOperationStatus.Failed, result.Status);
         Assert.Equal(EndpointFailureKind.EndpointUnavailable, result.Failure?.Kind);
         Assert.Empty(result.Manifests);
+        Assert.False(controls.IsCancelling(taskId));
+        controls.Complete(taskId);
+
+        var reopened = new PreparationControlLedger(new FileSystemWizardTaskStore(taskRoot), clock);
+        var abandoned = Assert.Single(Assert.Single(reopened.Pending()).Targets);
+        Assert.Equal(ManagedEndpointRoles.DestinationId, abandoned.EndpointId);
+        Assert.NotNull(abandoned.CancellationRequestedAt);
+        Assert.True(reopened.HasPendingTargets(taskId));
+        reopened.Acknowledge(taskId, abandoned);
+        Assert.Empty(new PreparationControlLedger(new FileSystemWizardTaskStore(taskRoot), clock).Pending());
     }
 
     [Fact]
@@ -133,7 +155,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         var worker = BuildWorker(
             endpointRoot,
             new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"),
-            pickupTimeout: TimeSpan.FromMilliseconds(200),
+            pickupTimeout: TimeSpan.FromSeconds(5),
             pollInterval: TimeSpan.FromMilliseconds(5));
         var endpoint = Task.Run(async () =>
         {
@@ -167,7 +189,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         var worker = BuildWorker(
             endpointRoot,
             new HmacEndpointWorkTrustService("orchestrator", "aegis", "k1", "shared-secret"),
-            pickupTimeout: TimeSpan.FromMilliseconds(200),
+            pickupTimeout: TimeSpan.FromSeconds(5),
             pollInterval: TimeSpan.FromMilliseconds(5));
         var endpoint = Task.Run(async () =>
         {
@@ -202,7 +224,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         var worker = BuildWorker(
             endpointRoot,
             trust,
-            pickupTimeout: TimeSpan.FromMilliseconds(200),
+            pickupTimeout: TimeSpan.FromSeconds(5),
             pollInterval: TimeSpan.FromMilliseconds(5));
         var progress = new List<EndpointPreparationProgress>();
         var endpoint = Task.Run(async () =>
@@ -219,7 +241,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
 
         var result = await worker.PrepareAsync(
             TwoRootRequest(),
-            new Progress<EndpointPreparationProgress>(p => progress.Add(p)));
+            new RecordingProgress<EndpointPreparationProgress>(p => progress.Add(p)));
         await endpoint;
 
         Assert.Equal(EndpointOperationStatus.Succeeded, result.Status);
@@ -239,7 +261,7 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         var worker = BuildWorker(
             endpointRoot,
             trust,
-            pickupTimeout: TimeSpan.FromMilliseconds(200),
+            pickupTimeout: TimeSpan.FromSeconds(5),
             pollInterval: TimeSpan.FromMilliseconds(5));
         var endpoint = Task.Run(async () =>
         {
@@ -312,7 +334,9 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
         string endpointRoot,
         IEndpointWorkTrustService trust,
         TimeSpan? pickupTimeout = null,
-        TimeSpan? pollInterval = null) =>
+        TimeSpan? pollInterval = null,
+        EndpointPathNamespaces? endpointPaths = null,
+        PreparationControlLedger? preparationControl = null) =>
         new(
             EndpointJobRootMap.FromDictionary(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -323,7 +347,9 @@ public sealed class FileEndpointRunPreparationWorkerTests : IDisposable
             new FakeClock(Now),
             OrchestratorIdentity.Parse("orchestrator"),
             pickupTimeout,
-            pollInterval);
+            pollInterval,
+            preparationControl: preparationControl,
+            endpointPaths: endpointPaths);
 
     private static EndpointRunPreparationRequest Request() =>
         new(

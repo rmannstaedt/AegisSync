@@ -2,8 +2,9 @@ namespace AegisSync.Application;
 
 public sealed class EndpointCoordinatedStagedExecutorOptions
 {
-    public EndpointIdentity SourceEndpointId { get; init; } = EndpointIdentity.Parse("firebird");
-    public EndpointIdentity DestinationEndpointId { get; init; } = EndpointIdentity.Parse("aegis");
+    public EndpointIdentity SourceEndpointId => ManagedEndpointRoles.Source;
+    public EndpointIdentity DestinationEndpointId => ManagedEndpointRoles.Destination;
+    public EndpointPathNamespaces PathNamespaces { get; init; } = EndpointPathNamespaces.Shared;
     public string? DestinationStagingRoot { get; init; }
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(500);
     // Bounds one observation pass. The orchestrator follows deferred batches to their durable results.
