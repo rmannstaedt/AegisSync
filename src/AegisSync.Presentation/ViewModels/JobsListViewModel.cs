@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Carries deep verification details requested context to view-model subscribers.
 public sealed class DeepVerificationDetailsRequestedEventArgs : EventArgs
 {
     public DeepVerificationDetailsRequestedEventArgs(string taskId, string? displayName)
@@ -930,24 +931,28 @@ public partial class JobsListViewModel : ObservableObject
     private static bool IsTerminalWizardTask(string status) =>
         status is "Succeeded" or "Failed" or "Cancelled";
 
+    // Carries the saved definition used to restore or compare the current editor state.
     private sealed record JobDefinitionSnapshot(
         ProfileSummaryDto Summary,
         ProfileDto? Detail,
         IReadOnlyList<JobRunRowViewModel> Runs,
         NamedJobStatus? PreparationStatus);
 
+    // Remembers the run the Jobs view should select when it becomes visible.
     private sealed record PendingRunSelection(
         string RunId,
         bool IsGroup,
         string? JobDefinitionName,
         string? DisplayName);
 
+    // Preserves selection identity while a Jobs refresh applies new rows.
     private readonly record struct RefreshSelection(
         string? DefinitionKey,
         string? RunId,
         bool? RunIsGroup);
 }
 
+// Projects job definition into a row for WPF binding.
 public sealed class JobDefinitionRowViewModel : ObservableObject
 {
     private ProfileSummaryDto _summary;
@@ -1191,6 +1196,7 @@ public sealed class JobDefinitionRowViewModel : ObservableObject
     }
 }
 
+// Projects job folder pair into a row for WPF binding.
 public sealed class JobFolderPairRowViewModel : ObservableObject
 {
     private string _id = "";
@@ -1268,6 +1274,7 @@ public sealed class JobFolderPairRowViewModel : ObservableObject
     }
 }
 
+// Projects job run into a row for WPF binding.
 public sealed class JobRunRowViewModel : ObservableObject
 {
     private string _runId = "";

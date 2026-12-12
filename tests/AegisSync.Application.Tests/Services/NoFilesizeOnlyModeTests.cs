@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Ensures fast and checksum are the only supported comparison modes.
 public class NoFilesizeOnlyModeTests
 {
     [Fact]

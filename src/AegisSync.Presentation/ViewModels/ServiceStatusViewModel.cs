@@ -54,6 +54,7 @@ public partial class ServiceStatusViewModel : ObservableObject
     }
 }
 
+// Defines the states for orchestrator connection.
 public enum OrchestratorConnectionState
 {
     Unknown,

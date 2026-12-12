@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Disables history collection for callers that only need the current run.
 public sealed class NoOpPerformanceHistoryStore : IPerformanceHistoryStore
 {
     public static NoOpPerformanceHistoryStore Instance { get; } = new();

@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Uses a work lock and durable revision to serialize setup cleanup with admission.
 public sealed class FileSetupWorkGate(string submitFolder) : ISetupWorkGate
 {
     internal const string StateDirectoryName = ".aegissync-maintenance";

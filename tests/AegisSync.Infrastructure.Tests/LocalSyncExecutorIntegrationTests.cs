@@ -3,6 +3,7 @@ using System.Text;
 
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks real staged copy and destination preservation when checksum verification fails.
 public sealed class LocalSyncExecutorIntegrationTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

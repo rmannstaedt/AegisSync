@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Persists wizard task snapshots and their preparation cancellation records.
 public interface IWizardTaskStore
 {
     WizardTaskDto? Read(string taskId);
@@ -9,6 +10,7 @@ public interface IWizardTaskStore
     int DeleteAll();
 }
 
+// Exposes active wizard task identities to the setup work gate.
 public interface IWizardTaskActivity
 {
     IReadOnlyList<string> ListActiveTaskIds();

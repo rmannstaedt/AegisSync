@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Tracks observed spool accessibility independently of whether endpoint work has completed.
 public sealed class EndpointSpoolAvailability
 {
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> _ready =

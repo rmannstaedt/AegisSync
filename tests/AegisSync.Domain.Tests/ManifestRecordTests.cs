@@ -1,5 +1,6 @@
 namespace AegisSync.Domain.Tests;
 
+// Checks the defaults and metadata carried in file discovery records.
 public class ManifestRecordTests
 {
     [Fact]

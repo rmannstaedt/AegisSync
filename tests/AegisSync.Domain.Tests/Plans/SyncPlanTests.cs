@@ -1,5 +1,6 @@
 namespace AegisSync.Domain.Tests;
 
+// Checks plan and action defaults that affect the current artifact contract.
 public class SyncPlanTests
 {
     [Fact]

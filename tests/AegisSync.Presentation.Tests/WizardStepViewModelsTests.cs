@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Checks preflight, comparison and plan review state across wizard operations.
 public sealed class WizardStepViewModelsTests
 {
     [Fact]
@@ -3035,6 +3036,7 @@ public sealed class WizardStepViewModelsTests
         }
     }
 
+    // Provides a controllable folder picker so the test can exercise its caller in isolation.
     private sealed class FakeFolderPicker(string? pickedPath) : IFolderPicker
     {
         public string? LastTitle { get; private set; }

@@ -1,5 +1,6 @@
 namespace AegisSync.Domain.Tests;
 
+// Checks lifecycle values and the states that count as terminal.
 public class ActionStateTests
 {
     [Fact]

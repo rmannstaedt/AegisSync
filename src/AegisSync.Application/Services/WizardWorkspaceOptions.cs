@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Carries configuration values that wizard workspace uses at runtime.
 public sealed record WizardWorkspaceOptions(
     string JobsRoot,
     string ScratchFolder,

@@ -6,6 +6,11 @@
 
 In one-way sync, the authoritative side must not be modified.
 
+Admission checks resolved destination parents and the staging root against authoritative source
+roots. On Windows, the mutating process also pins and checks the path components it uses for
+payload writes. Reparse-point redirects in these write paths are rejected in both the default
+and restricted endpoint modes. The optional allowlist can further constrain the trees in scope.
+
 ### SR-FILE-002 - No silent deletion
 
 Deletion is never default behavior.
@@ -22,6 +27,10 @@ Destination updates must follow approved plan policy and required verification/f
 ### SR-FILE-005 - Per-file errors are recorded
 
 Per-file errors must be recorded with enough detail for reports and troubleshooting.
+
+Comparison and planning require a complete scan manifest with consistent file and error counts.
+A scan error prevents planning the affected pair. Its diagnosis remains in the scan evidence
+and the preparation result. Independently prepared pairs may still advance to review.
 
 ### SR-FILE-006 - Destructive operations are explicit
 
@@ -60,6 +69,11 @@ Large destination payloads should stage before finalization.
 ### SR-STAGE-002 - Destination-volume staging
 
 Large payloads should stage on the same volume as the final destination.
+
+For independently scheduled source and destination batches, admission reserves the full incoming
+payload demand on each destination volume plus the configured free-space buffer. A batch can
+stage ahead of checksum verification and finalization. Admission cannot credit old destination
+bytes being released during that batch.
 
 ### SR-STAGE-003 - Reserved staged suffix
 
@@ -111,6 +125,11 @@ Destination endpoint work must revalidate destination preconditions immediately 
 finalization. An overwrite requires both the planned destination size and the planned
 destination modification timestamp.
 
+The Windows commit checks the staged and prior destination objects through handles before moving
+them. It retains the prior object as same-volume evidence and uses a no-replace rename when
+installing the verified stage. A file that appears at the destination during commit must be
+preserved. Ambiguous replacement evidence stays available for inspection.
+
 ### SR-ENDPOINT-005 - Result artifacts are durable
 
 Completed and failed endpoint result artifacts must be durable and inspectable.
@@ -149,6 +168,10 @@ marked failed.
 ### SR-JOB-005 - Cancellation and interruption are explicit
 
 Cancellation and interruption states must be explicit in durable state and reports.
+
+An endpoint reconciles a pending destination commit before it marks the affected item cancelled.
+Cancellation stops further copies and finalizations, while permitting reconciliation or rollback
+of a previously started replacement.
 
 ### SR-JOB-006 - Suspicious propagation guard
 

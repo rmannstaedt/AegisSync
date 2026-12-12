@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Decodes manifest records for planning and verification.
 public sealed class JsonlManifestReader : IManifestReader
 {
     public async Task<ManifestDocument> ReadAsync(string sourcePath, CancellationToken cancellationToken = default)
@@ -7,39 +8,54 @@ public sealed class JsonlManifestReader : IManifestReader
         ManifestHeader? header = null;
         var entries = new List<ManifestFileEntry>();
         var errors = new List<ManifestErrorEntry>();
-        var footer = new ManifestFooter();
+        ManifestFooter? footer = null;
 
         using var reader = new StreamReader(sourcePath, Encoding.UTF8);
         string? line;
+        var lineNumber = 0;
         while ((line = await reader.ReadLineAsync(cancellationToken)) is not null)
         {
+            lineNumber++;
             if (string.IsNullOrWhiteSpace(line)) continue;
 
-            using var doc = JsonDocument.Parse(line);
-            var type = doc.RootElement.GetProperty("type").GetString();
-            switch (type)
+            try
             {
-                case "header":
-                    header = ParseHeader(doc.RootElement);
-                    break;
-                case "file":
-                    entries.Add(ParseFileEntry(doc.RootElement));
-                    break;
-                case "error":
-                    errors.Add(ParseErrorEntry(doc.RootElement));
-                    break;
-                case "footer":
-                    footer = ParseFooter(doc.RootElement);
-                    break;
+                using var doc = JsonDocument.Parse(line);
+                var type = doc.RootElement.GetProperty("type").GetString();
+                switch (type)
+                {
+                    case "header" when header is null:
+                        header = ParseHeader(doc.RootElement);
+                        if (header.SchemaVersion != "1")
+                            throw new NotSupportedException($"Manifest schema version '{header.SchemaVersion}' is not supported.");
+                        break;
+                    case "file" when header is not null && footer is null:
+                        entries.Add(ParseFileEntry(doc.RootElement));
+                        break;
+                    case "error" when header is not null && footer is null:
+                        errors.Add(ParseErrorEntry(doc.RootElement));
+                        break;
+                    case "footer" when header is not null && footer is null:
+                        footer = ParseFooter(doc.RootElement);
+                        break;
+                    default:
+                        throw new InvalidDataException($"Unexpected manifest record '{type}' at line {lineNumber}.");
+                }
+            }
+            catch (Exception ex) when (ex is JsonException or KeyNotFoundException or FormatException or InvalidOperationException or ArgumentException)
+            {
+                throw new InvalidDataException($"Invalid manifest record at line {lineNumber} in '{sourcePath}'.", ex);
             }
         }
 
         if (header is null)
             throw new InvalidDataException("Manifest is missing a header line.");
 
-        if (header.SchemaVersion != "1")
-            throw new NotSupportedException(
-                $"Manifest schema version '{header.SchemaVersion}' is not supported by this reader.");
+        if (footer is null)
+            throw new InvalidDataException($"Manifest '{sourcePath}' is incomplete. Its completion footer is missing.");
+
+        if (footer.TotalFiles != entries.Count || footer.TotalErrors != errors.Count)
+            throw new InvalidDataException($"Manifest '{sourcePath}' has counts that differ from its completion footer.");
 
         return new ManifestDocument(header, entries, errors, footer);
     }

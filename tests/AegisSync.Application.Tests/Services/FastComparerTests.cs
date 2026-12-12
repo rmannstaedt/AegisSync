@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks metadata comparison for identical, differing and one-sided files.
 public class FastComparerTests
 {
     private static readonly DateTimeOffset T1 = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);

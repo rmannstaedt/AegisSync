@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Verifies current topology control client behavior against its callers' expectations.
 public sealed class CurrentTopologyControlClientTests
 {
     [Theory]

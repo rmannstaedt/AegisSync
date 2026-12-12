@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Projects per-action history and proof into the run report.
 public sealed class ReportBuilder
 {
     private readonly IClock _clock;

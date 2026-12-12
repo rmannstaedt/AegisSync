@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies report writer behavior against its callers' expectations.
 public class ReportWriterTests
 {
     private static RunReport SampleReport() => new()

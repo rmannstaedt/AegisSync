@@ -4,6 +4,7 @@ using AegisSync.Service.Http;
 
 namespace AegisSync.Service.Tests;
 
+// Verifies orchestrator HTTP cancellation behavior against its callers' expectations.
 public sealed class OrchestratorHttpCancellationTests
 {
     [Fact]
@@ -22,6 +23,7 @@ public sealed class OrchestratorHttpCancellationTests
         Assert.Equal(499, status.StatusCode);
     }
 
+    // Signals cancellation from events job store work to exercise interrupted execution.
     private sealed class CancellingEventsJobStore : IJobStore
     {
         public Task<JobHandle> CreateJobAsync(
@@ -99,6 +101,7 @@ public sealed class OrchestratorHttpCancellationTests
             throw new NotSupportedException();
     }
 
+    // Signals cancellation from action event log work to exercise interrupted execution.
     private sealed class CancellingActionEventLog : IActionEventLog
     {
         public Task AppendAsync(ActionEvent ev, CancellationToken cancellationToken = default) =>

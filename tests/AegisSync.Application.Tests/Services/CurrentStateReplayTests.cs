@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Exercises replay from initial approval through the last applicable journal event.
 public class CurrentStateReplayTests
 {
     private static readonly DateTimeOffset T = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);

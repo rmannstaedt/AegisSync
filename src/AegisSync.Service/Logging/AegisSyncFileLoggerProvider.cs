@@ -2,6 +2,7 @@ using Microsoft.Extensions.Logging;
 
 namespace AegisSync.Service.Logging;
 
+// Adapts host logging to the application's diagnostic log file.
 public sealed class AegisSyncFileLoggerProvider : ILoggerProvider
 {
     private readonly string _path;
@@ -22,6 +23,7 @@ public sealed class AegisSyncFileLoggerProvider : ILoggerProvider
     {
     }
 
+    // Keeps file logger information together while aegis sync file logger provider processes it.
     private sealed class FileLogger(string categoryName, string path, object gate) : ILogger
     {
         public IDisposable? BeginScope<TState>(TState state)
@@ -51,6 +53,7 @@ public sealed class AegisSyncFileLoggerProvider : ILoggerProvider
         }
     }
 
+    // Satisfies the logger scope contract for a provider that stores no scope state.
     private sealed class NullScope : IDisposable
     {
         public static readonly NullScope Instance = new();

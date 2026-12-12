@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies one way left to right plan generator behavior against its callers' expectations.
 public class OneWayLeftToRightPlanGeneratorTests
 {
     private static readonly DateTimeOffset Now = new(2025, 6, 1, 12, 0, 0, TimeSpan.Zero);

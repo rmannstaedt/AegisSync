@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Records scan completion time and counts used to corroborate the discovery records.
 public sealed record ManifestFooter
 {
     public int TotalFiles { get; init; }

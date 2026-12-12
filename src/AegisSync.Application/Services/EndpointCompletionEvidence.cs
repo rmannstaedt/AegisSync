@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Checks that endpoint claims describe the approved file and the required checksum proof.
 public static class EndpointCompletionEvidence
 {
     public static bool MatchesDestination(

@@ -6,6 +6,7 @@ using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf.Views;
 
+// Connects WPF view lifetime to task-list loading and polling.
 public partial class WizardTasksView : UserControl
 {
     private readonly DispatcherTimer _timer;

@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks that endpoint evidence and action history appear in the report.
 public sealed class ReportBuilderTests
 {
     private static readonly DateTimeOffset Now = new(2026, 6, 4, 12, 0, 0, TimeSpan.Zero);

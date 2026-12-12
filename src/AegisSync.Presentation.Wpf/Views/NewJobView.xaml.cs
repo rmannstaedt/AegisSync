@@ -10,6 +10,7 @@ using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf.Views;
 
+// Handles WPF review viewport, progress polling and completion sounds.
 public partial class NewJobView : UserControl
 {
     private readonly DispatcherTimer _runProgressTimer;

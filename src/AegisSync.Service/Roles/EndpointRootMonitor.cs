@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Roles;
 
+// Observes spool reachability separately from job or endpoint completion.
 public sealed class EndpointRootMonitor(
     EndpointJobRootMap roots, EndpointSpoolAvailability availability, Action<string, string> initialize,
     TimeSpan? interval = null) : BackgroundService

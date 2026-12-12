@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Gates the opt-in scenario so the standard test run stays isolated.
 public sealed class UiFactAttribute : FactAttribute
 {
     public UiFactAttribute(

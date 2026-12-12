@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Stores a requested control and its delivery state across service retries.
 public sealed record JobControlIntent(
     string RunId, long Revision, JobControlMode Mode, DateTimeOffset RequestedAt, bool Acknowledged,
     bool SourceAcknowledged = false, bool DestinationAcknowledged = false)
@@ -13,12 +14,14 @@ public sealed record JobControlIntent(
     };
 }
 
+// Persists operator intent so resumed coordination can deliver controls in order.
 public interface IJobControlIntentStore
 {
     IReadOnlyList<JobControlIntent> Read();
     void Save(IReadOnlyCollection<JobControlIntent> intents);
 }
 
+// Tracks effective job controls and endpoint acknowledgements across service restarts.
 public sealed class DurableJobPauseController(IJobControlIntentStore store, IClock clock) : IJobPauseController
 {
     private readonly object _gate = new();

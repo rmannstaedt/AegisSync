@@ -5,6 +5,7 @@ using System.Windows.Media.Animation;
 
 namespace AegisSync.Presentation.Wpf.Behaviors;
 
+// Animates changes in the presentation value without owning execution progress.
 public static class AnimatedProgressBar
 {
     public static readonly DependencyProperty TargetValueProperty =

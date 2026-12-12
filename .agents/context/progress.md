@@ -10,7 +10,7 @@ AegisSync is centered on:
 UI -> Orchestrator -> Endpoint firebird + Endpoint aegis
 ```
 
-Current application version: **0.92 beta** (`0.92.0-beta` package metadata).
+Current application version: **0.93 beta** (`0.93.0-beta` package metadata).
 
 The solution targets .NET 11. The NuGet upgrade restored stable dependencies and passed the
 standard automated suite, which now uses xUnit v3 through VSTest. The live endpoint restart
@@ -38,6 +38,7 @@ Implemented for the current product surface:
 
 ## Recent implementation progress
 
+- The [whole-solution review fixes](../implementation-plans/completed/2026-12-12-whole-solution-review-fixes.md) are complete. The comment audit, focused path and capacity review, and all seven fixes passed the .NET 11 build and 1,150 standard tests. The isolated preparation smoke and verification sample passed. Physical endpoint restart and SMB acceptance remain pending.
 - The [endpoint identity, recovery, and operator workflows plan](../implementation-plans/completed/2026-12-12-endpoint-identity-recovery-and-operator-workflows.md) is complete. It binds roles and paths to approval, guards spool ownership and shared capacity, settles interrupted preparation, and keeps progress reads bounded. Single-run retries, saved-job identity, settings conflicts, diagnostic cancellation, and authorized report opening are covered. The .NET 11 build and 1,141 default tests passed, followed by the isolated preparation smoke test and opt-in deep-verification sample. Manual H: and separate-machine SMB acceptance remain pending.
 
 - The four [run coordination and endpoint recovery fixes](../implementation-plans/completed/2026-12-11-run-coordination-and-endpoint-recovery.md)

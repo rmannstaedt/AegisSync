@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies orchestrator plan submission service behavior against its callers' expectations.
 public sealed class OrchestratorPlanSubmissionServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 19, 12, 0, 0, TimeSpan.Zero);
@@ -649,6 +650,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             new TestDispatchGate(),
             performanceHistoryStore: performanceHistoryStore);
 
+    // Provides a controllable dispatch gate so the test can exercise its caller in isolation.
     private sealed class TestDispatchGate : ISetupWorkGate, IAsyncDisposable
     {
         public Task<IAsyncDisposable> EnterAsync(CancellationToken cancellationToken = default) =>
@@ -717,18 +719,21 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }).ToArray()
     };
 
+    // Provides a controllable plan reader so the test can exercise its caller in isolation.
     private sealed class FakePlanReader(SyncPlan plan) : ISyncPlanReader
     {
         public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
             Task.FromResult(plan);
     }
 
+    // Makes plan reader calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingPlanReader(string message) : ISyncPlanReader
     {
         public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
             throw new InvalidDataException(message);
     }
 
+    // Supplies finalizing executor state for orchestrator plan submission service.
     private sealed class FinalizingExecutor : IStagedPlanExecutor
     {
         public string? EndpointRootArgument { get; private set; }
@@ -753,6 +758,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
     }
 
+    // Supplies user cancel executor state for orchestrator plan submission service.
     private sealed class UserCancelExecutor : IStagedPlanExecutor
     {
         public Task ExecuteAsync(
@@ -762,6 +768,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             throw new OperationCanceledException("Cancelled via control channel.");
     }
 
+    // Supplies timed finalizing executor state for orchestrator plan submission service.
     private sealed class TimedFinalizingExecutor : IStagedPlanExecutor
     {
         public async Task ExecuteAsync(
@@ -816,6 +823,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
     }
 
+    // Makes executor calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingExecutor(string message) : IStagedPlanExecutor
     {
         public Task ExecuteAsync(
@@ -825,6 +833,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             throw new InvalidOperationException(message);
     }
 
+    // Makes preconditioned executor calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingPreconditionedExecutor(string message) : IEndpointPreconditionedStagedPlanExecutor
     {
         public Task ExecuteAsync(
@@ -841,6 +850,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             throw new InvalidOperationException(message);
     }
 
+    // Supplies still running preconditioned executor state for orchestrator plan submission service.
     private sealed class StillRunningPreconditionedExecutor : IEndpointPreconditionedStagedPlanExecutor
     {
         public Task ExecuteAsync(
@@ -857,6 +867,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             throw new EndpointWorkStillRunningException("source and destination buckets are still running");
     }
 
+    // Supplies proof recording executor state for orchestrator plan submission service.
     private sealed class ProofRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor
     {
         private readonly List<string>? _operations;
@@ -901,6 +912,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
     }
 
+    // Supplies safety skipped executor state for orchestrator plan submission service.
     private sealed class SafetySkippedExecutor : IStagedPlanExecutor
     {
         public async Task ExecuteAsync(
@@ -919,6 +931,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
     }
 
+    // Supplies partially finalizing cancel executor state for orchestrator plan submission service.
     private sealed class PartiallyFinalizingCancelExecutor : IStagedPlanExecutor
     {
         public async Task ExecuteAsync(
@@ -939,18 +952,21 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
     }
 
+    // Provides a controllable markdown report writer so the test can exercise its caller in isolation.
     private sealed class FakeMarkdownReportWriter : IMarkdownReportWriter
     {
         public string Render(RunReport report) =>
             $"planned={report.Summary.Planned}; finalized={report.Summary.Finalized}";
     }
 
+    // Provides a controllable JSON report writer so the test can exercise its caller in isolation.
     private sealed class FakeJsonReportWriter : IJsonReportWriter
     {
         public string Render(RunReport report) =>
             $"planned={report.Summary.Planned}; finalized={report.Summary.Finalized}";
     }
 
+    // Records performance history store interactions so the test can assert what was sent.
     private sealed class RecordingPerformanceHistoryStore(List<string>? operations = null) : IPerformanceHistoryStore
     {
         public List<PerformanceObservation> Observations { get; } = [];
@@ -970,6 +986,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
         }
     }
 
+    // Makes performance history store calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingPerformanceHistoryStore : IPerformanceHistoryStore
     {
         public Task<PerformanceHistoryRecord?> TryLoadAsync(
@@ -983,6 +1000,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             throw new IOException("history store unavailable");
     }
 
+    // Provides a controllable job store so the test can exercise its caller in isolation.
     private sealed class FakeJobStore : IJobStore
     {
         private readonly List<string>? _operations;
@@ -1071,6 +1089,7 @@ public sealed class OrchestratorPlanSubmissionServiceTests
             return publishedOutcome is null ? Task.CompletedTask : UpdateStatusAsync(job, completion.Status, cancellationToken);
         }
 
+        // Provides a controllable run writer so the test can exercise its caller in isolation.
         private sealed class TestRunWriter : IAsyncDisposable
         {
             public ValueTask DisposeAsync() => ValueTask.CompletedTask;

@@ -2,6 +2,7 @@ using System.Text;
 
 namespace AegisSync.Infrastructure.Tests;
 
+// Checks actual directory enumeration with empty and populated filesystem fixtures.
 public sealed class FileSystemReaderTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

@@ -5,6 +5,7 @@ using AegisSync.Presentation.Wpf.Behaviors;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Verifies animated progress bar behavior against its callers' expectations.
 public sealed class AnimatedProgressBarTests
 {
     [Fact]

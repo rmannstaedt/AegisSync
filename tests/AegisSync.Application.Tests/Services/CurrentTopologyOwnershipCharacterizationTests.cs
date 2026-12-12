@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests.Services;
 
+// Verifies current topology ownership characterization behavior against its callers' expectations.
 public sealed class CurrentTopologyOwnershipCharacterizationTests
 {
     [Fact]

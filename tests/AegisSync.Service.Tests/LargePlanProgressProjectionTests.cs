@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Tests;
 
+// Verifies large plan progress projection behavior against its callers' expectations.
 public sealed class LargePlanProgressProjectionTests
 {
     [Fact]

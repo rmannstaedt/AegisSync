@@ -5,6 +5,7 @@ using System.Windows.Media;
 
 namespace AegisSync.Presentation.Wpf.Converters;
 
+// Keeps the distinctive end of a path visible in a narrow cell.
 public sealed class LeadingEllipsisTextConverter : IMultiValueConverter
 {
     private const string Ellipsis = "...";
@@ -45,6 +46,7 @@ public sealed class LeadingEllipsisTextConverter : IMultiValueConverter
     public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture) =>
         targetTypes.Select(_ => DependencyProperty.UnsetValue).ToArray();
 
+    // Keeps text measurer information together while leading ellipsis text converter processes it.
     private sealed record TextMeasurer(
         CultureInfo Culture,
         FontFamily FontFamily,

@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Verifies job details view model behavior against its callers' expectations.
 public sealed class JobDetailsViewModelTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
@@ -25,6 +26,28 @@ public sealed class JobDetailsViewModelTests
         Assert.Single(vm.Events);
         Assert.Single(vm.LiveFileEvents);
         Assert.NotNull(vm.Report);
+    }
+
+    [Fact]
+    public async Task TerminalRunPollsUntilItsFinalFailurePageIsVisible()
+    {
+        var client = new FakeOrchestratorControlClient();
+        client.JobStatuses["run-1"] = Status(JobStatus.Failed);
+        client.EventsByRun["run-1"] = Enumerable.Range(0, 129).Select(index => new ActionEventDto(
+            index, $"action-{index}", Now, ActionState.Approved,
+            index == 128 ? ActionState.Failed : ActionState.Finalized, $"message-{index}", $"file-{index}.bin")).ToList();
+        var vm = new JobDetailsViewModel(client);
+
+        await vm.LoadAsync("run-1");
+
+        Assert.False(vm.IsRunning);
+        Assert.True(vm.NeedsActivityPolling);
+        Assert.DoesNotContain(vm.Events, row => row.ToState == ActionState.Failed);
+
+        await vm.RefreshAsync();
+
+        Assert.False(vm.NeedsActivityPolling);
+        Assert.Contains(vm.Events, row => row.ToState == ActionState.Failed);
     }
 
     [Fact]

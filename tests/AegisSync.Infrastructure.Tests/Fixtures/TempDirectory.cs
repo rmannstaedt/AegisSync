@@ -2,6 +2,7 @@ using System.Text;
 
 namespace AegisSync.Infrastructure.Tests;
 
+// Allocates an isolated filesystem root and disposes the fixture after the test.
 internal sealed class TempDirectory : IDisposable
 {
     public string Root { get; }

@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies endpoint work artifact store behavior against its callers' expectations.
 public sealed class EndpointWorkArtifactStoreTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 
 namespace AegisSync.Application;
 
+// Queues endpoint work under the appropriate storage lane.
 public interface IEndpointVolumeWorkScheduler
 {
     Task<T> RunAsync<T>(
@@ -10,12 +11,14 @@ public interface IEndpointVolumeWorkScheduler
         CancellationToken cancellationToken = default);
 }
 
+// Represents one endpoint volume work entry within its batch.
 public sealed record EndpointVolumeWorkItem(
     EndpointOperationId OperationId,
     EndpointOperationKind OperationKind,
     string LocalPath,
     EndpointVolumeWorkLaneKind LaneKind = EndpointVolumeWorkLaneKind.Default);
 
+// Defines the recognized kinds for endpoint volume work lane.
 public enum EndpointVolumeWorkLaneKind
 {
     Default,
@@ -23,6 +26,7 @@ public enum EndpointVolumeWorkLaneKind
     ContentHash
 }
 
+// Defines the states for endpoint volume work schedule.
 public enum EndpointVolumeWorkScheduleState
 {
     Queued,
@@ -32,6 +36,7 @@ public enum EndpointVolumeWorkScheduleState
     Cancelled
 }
 
+// Reports a storage lane transition for progress observation.
 public sealed record EndpointVolumeWorkScheduleEvent(
     EndpointOperationId OperationId,
     EndpointOperationKind OperationKind,
@@ -40,6 +45,7 @@ public sealed record EndpointVolumeWorkScheduleEvent(
     EndpointVolumeWorkScheduleState State,
     string? Message = null);
 
+// Limits endpoint-local storage contention with separate metadata and content lanes.
 public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
 {
     private readonly IEndpointVolumeIdentityResolver _volumeIdentityResolver;
@@ -124,6 +130,7 @@ public sealed class EndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
             : $"{volumeLaneKey}\u001F{laneKind}";
 }
 
+// Runs work immediately for callers that supply their own storage scheduling.
 public sealed class InlineEndpointVolumeWorkScheduler : IEndpointVolumeWorkScheduler
 {
     public static InlineEndpointVolumeWorkScheduler Instance { get; } = new();

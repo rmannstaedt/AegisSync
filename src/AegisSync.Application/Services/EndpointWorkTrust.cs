@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Signs orchestrator requests and validates trust before an endpoint opens payload paths.
 public interface IEndpointWorkTrustService
 {
     bool RequiresAuthorization { get; }
@@ -7,12 +8,14 @@ public interface IEndpointWorkTrustService
     EndpointWorkTrustValidation Validate(EndpointWorkRequest request);
 }
 
+// Records whether a request passed pairing validation and provides the failure reason.
 public sealed record EndpointWorkTrustValidation(bool IsAuthorized, string? Message)
 {
     public static EndpointWorkTrustValidation Authorized { get; } = new(true, null);
     public static EndpointWorkTrustValidation Rejected(string message) => new(false, message);
 }
 
+// Represents an unpaired worker that cannot authorize endpoint requests.
 public sealed class UnpairedEndpointWorkTrustService : IEndpointWorkTrustService
 {
     public static UnpairedEndpointWorkTrustService Instance { get; } = new();
@@ -24,6 +27,7 @@ public sealed class UnpairedEndpointWorkTrustService : IEndpointWorkTrustService
     public EndpointWorkTrustValidation Validate(EndpointWorkRequest request) => EndpointWorkTrustValidation.Authorized;
 }
 
+// Maps request fields to the stable representation authenticated by the pairing signature.
 public static class EndpointWorkTrustCanonicalizer
 {
     public static string CanonicalizeForSignature(

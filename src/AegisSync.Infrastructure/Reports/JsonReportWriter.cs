@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Renders structured run and deep verification reports.
 public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonReportWriter
 {
     private static readonly JsonSerializerOptions Options = new()

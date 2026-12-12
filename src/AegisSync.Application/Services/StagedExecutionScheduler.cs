@@ -4,6 +4,7 @@ public delegate Task StagedScheduledActionExecutor(
     SyncAction action,
     CancellationToken cancellationToken);
 
+// Defines when work may advance and how it observes operator control.
 public interface IStagedExecutionScheduler
 {
     Task ExecuteAsync(
@@ -13,6 +14,7 @@ public interface IStagedExecutionScheduler
         CancellationToken cancellationToken = default);
 }
 
+// Advances actions in approved order and observes control before starting another action.
 public sealed class SequentialStagedExecutionScheduler : IStagedExecutionScheduler
 {
     private readonly IJobPauseController? _pauseController;

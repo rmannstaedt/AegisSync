@@ -368,6 +368,7 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
     }
 }
 
+// Supplies reviewed submissions state for the test fixture.
 internal static class ReviewedSubmissions
 {
     public static async Task<SubmitResultDto> SubmitReviewedAsync(

@@ -3,6 +3,7 @@ using Microsoft.Extensions.Hosting;
 
 namespace AegisSync.Service.Tests;
 
+// Verifies orchestrator hosted service startup behavior against its callers' expectations.
 public sealed class OrchestratorHostedServiceStartupTests
 {
     [Fact]
@@ -54,6 +55,7 @@ public sealed class OrchestratorHostedServiceStartupTests
         }
     }
 
+    // Holds startup recovery work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingStartupRecovery : IOrchestratorStartupRecovery
     {
         private readonly ManualResetEventSlim _release = new();
@@ -73,6 +75,7 @@ public sealed class OrchestratorHostedServiceStartupTests
         public void Release() => _release.Set();
     }
 
+    // Provides a controllable host application lifetime so the test can exercise its caller in isolation.
     private sealed class FakeHostApplicationLifetime : IHostApplicationLifetime
     {
         private readonly CancellationTokenSource _started = new();

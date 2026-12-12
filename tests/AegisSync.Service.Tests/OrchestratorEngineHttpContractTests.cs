@@ -312,6 +312,7 @@ public sealed class OrchestratorEngineHttpContractTests
         }
     }
 
+    // Supplies cancellation gated hash calculator state for orchestrator engine HTTP contract.
     private sealed class CancellationGatedHashCalculator : IHashCalculator
     {
         public string AlgorithmName => "SHA-256";
@@ -1094,6 +1095,7 @@ public sealed class OrchestratorEngineHttpContractTests
         Assert.Equal(1, result.GetProperty("DeletedEntries").GetInt32());
     }
 
+    // Holds cleanup journal work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingCleanupJournal : ISetupDataCleanupJournal
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);

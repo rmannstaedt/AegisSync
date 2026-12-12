@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Admits submitted work, reserves storage and coordinates dispatch and report publication.
 public sealed class OrchestratorPlanSubmissionService
 {
     private readonly IJobStore _jobStore;
@@ -10,6 +11,8 @@ public sealed class OrchestratorPlanSubmissionService
     private readonly PlanExecutionAdmission _admission;
     private readonly DestinationSpaceScheduler _destinationSpaceScheduler;
     private readonly JobCompletionService _completion;
+    private readonly IFileSystem? _fileSystem;
+    private readonly string? _endpointStagingRoot;
 
     public OrchestratorPlanSubmissionService(
         IJobStore jobStore,
@@ -24,7 +27,9 @@ public sealed class OrchestratorPlanSubmissionService
         IPlanSafetyGuard? planSafetyGuard = null,
         IPerformanceHistoryStore? performanceHistoryStore = null,
         PerformanceObservationBuilder? performanceObservationBuilder = null,
-        EndpointPathNamespaces? endpointPaths = null)
+        EndpointPathNamespaces? endpointPaths = null,
+        IFileSystem? fileSystem = null,
+        string? endpointStagingRoot = null)
     {
         _jobStore = jobStore;
         _planReader = planReader;
@@ -32,6 +37,8 @@ public sealed class OrchestratorPlanSubmissionService
         _executor = executor;
         _clock = clock;
         _destinationSpaceScheduler = destinationSpaceScheduler;
+        _fileSystem = fileSystem;
+        _endpointStagingRoot = endpointStagingRoot;
         _admission = new PlanExecutionAdmission(planSafetyGuard ?? new SuspiciousBatchPlanSafetyGuard(), endpointPaths);
         _completion = new JobCompletionService(jobStore, clock, reportBuilder, markdownReportWriter, jsonReportWriter,
             performanceHistoryStore, performanceObservationBuilder ?? new PerformanceObservationBuilder());
@@ -88,10 +95,13 @@ public sealed class OrchestratorPlanSubmissionService
 
         var observedAt = _clock.UtcNow;
         var reservationPlan = _destinationSpaceScheduler.ResolveReservationRoots(plan);
-        var schedule = _destinationSpaceScheduler.Schedule(plan);
+        var schedule = _destinationSpaceScheduler.ScheduleEndpointBatches([plan]);
         var storage = PlanExecutionAdmission.CheckDestinationSpace(schedule);
         if (DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
             storage ??= PlanExecutionAdmission.CheckRootOverlap(reservationPlan);
+        if (_fileSystem is not null)
+            storage ??= PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [plan], _endpointStagingRoot,
+                endpointExecution: true);
         if (storage is not null)
         {
             return await FailBeforeExecutionWithJobArtifactAsync(

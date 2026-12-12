@@ -3,6 +3,7 @@ using System.Security.Principal;
 
 namespace AegisSync.Service.Roles;
 
+// Configures the local operator channel and validates workstation and endpoint-spool ownership.
 [SupportedOSPlatform("windows")]
 public sealed class WorkstationControlBoundary
 {

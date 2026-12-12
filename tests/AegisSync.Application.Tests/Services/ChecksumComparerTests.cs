@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks checksum comparison, including missing hashes, unstable files and inconsistent evidence.
 public class ChecksumComparerTests
 {
     private static readonly DateTimeOffset T1 = new(2025, 1, 1, 0, 0, 0, TimeSpan.Zero);

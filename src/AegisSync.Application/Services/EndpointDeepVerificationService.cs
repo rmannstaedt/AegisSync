@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Coordinates endpoint-local manifest and hash work for deep verification without modifying payloads.
 public sealed class EndpointDeepVerificationService
 {
     private readonly IEndpointRunPreparationWorker _endpointWorker;
@@ -415,13 +416,16 @@ public sealed class EndpointDeepVerificationService
         return safe.Length <= 48 ? safe : safe[..48];
     }
 
+    // Identifies manifest so records and observations can be matched.
     private sealed record ManifestKey(string FolderPairId, EndpointSide Side);
 
+    // Invokes the workflow's progress callback inline so observations stay ordered with the work.
     private sealed class ActionProgress<T>(Action<T> report) : IProgress<T>
     {
         public void Report(T value) => report(value);
     }
 
+    // Compares path keys using the case-insensitive semantics expected by verification.
     private sealed class StringComparerAdapter : IEqualityComparer<RelativeFilePath>
     {
         public static StringComparerAdapter Instance { get; } = new();

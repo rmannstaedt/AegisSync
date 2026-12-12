@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies file system deep verification report store behavior against its callers' expectations.
 public sealed class FileSystemDeepVerificationReportStoreTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks that test doubles return their configured inputs and record the expected interactions.
 public class FakePortTests
 {
     [Fact]

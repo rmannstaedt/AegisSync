@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Defines the two reviewed roots and synchronization policy associated with a saved job.
 public sealed class FolderPair
 {
     public string Id { get; init; } = string.Empty;

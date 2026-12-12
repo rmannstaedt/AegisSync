@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Verifies UI runtime log behavior against its callers' expectations.
 public sealed class UiRuntimeLogTests
 {
     [Fact]

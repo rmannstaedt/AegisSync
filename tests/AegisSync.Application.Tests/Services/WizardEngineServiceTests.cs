@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks plan persistence, versioned review and wizard validation errors.
 public sealed class WizardEngineServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
@@ -126,6 +127,7 @@ public sealed class WizardEngineServiceTests
             CompletedAt = Now
         });
 
+    // Supplies repeatable map manifest input without opening production data.
     private sealed class MapManifestReader(
         IReadOnlyDictionary<string, ManifestDocument> manifests) : IManifestReader
     {
@@ -135,6 +137,7 @@ public sealed class WizardEngineServiceTests
             Task.FromResult(manifests[sourcePath]);
     }
 
+    // Captures plan writer interactions so the test can check the observed inputs.
     private sealed class CapturingPlanWriter : ISyncPlanWriter
     {
         public SyncPlan? WrittenPlan { get; private set; }
@@ -151,12 +154,14 @@ public sealed class WizardEngineServiceTests
         }
     }
 
+    // Provides a controllable plan reader so the test can exercise its caller in isolation.
     private sealed class StubPlanReader : ISyncPlanReader
     {
         public Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 
+    // Provides a controllable profile repository so the test can exercise its caller in isolation.
     private sealed class StubProfileRepository : IProfileRepository
     {
         public Task<SyncProfile> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>

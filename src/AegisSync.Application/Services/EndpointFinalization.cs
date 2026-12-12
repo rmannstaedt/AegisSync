@@ -4,7 +4,9 @@ namespace AegisSync.Application;
 internal sealed class EndpointFinalization(
     IFileSystem fileSystem, IHashCalculator hashes, IEndpointWorkArtifactStore artifacts)
 {
-    private const int Version = 1;
+    private const int IntentVersion = 2;
+
+    internal static string BackupPath(string stagedPath) => stagedPath + ".aegissync-replaced";
 
     public Task<EndpointFinalizationIntent?> ReadAsync(
         string jobsRoot, EndpointWorkRequest request, string? actionId, CancellationToken cancellationToken) =>
@@ -18,6 +20,9 @@ internal sealed class EndpointFinalization(
         if (intent is null)
             return null;
 
+        if (intent.Version != IntentVersion)
+            return new($"Unsupported finalization intent version {intent.Version}. Payload files were preserved.");
+
         if (intent.StagedIdentity is null ||
             intent != CreateIntent(request, actionId, attempt, intent.StagedIdentity,
                 intent.StagedLastModifiedUtc, intent.PriorDestinationIdentity))
@@ -27,9 +32,28 @@ internal sealed class EndpointFinalization(
 
         if (fileSystem.FileExists(intent.StagedPath))
         {
-            if (fileSystem.TryGetFileIdentity(intent.StagedPath) == intent.StagedIdentity &&
-                fileSystem.TryGetMetadata(intent.StagedPath) == new FileMetadataSnapshot(intent.Size, intent.StagedLastModifiedUtc) &&
-                CurrentDestinationMatches(request, intent.PriorDestinationIdentity))
+            if (fileSystem.TryGetFileIdentity(intent.StagedPath) != intent.StagedIdentity ||
+                fileSystem.TryGetMetadata(intent.StagedPath) != new FileMetadataSnapshot(intent.Size, intent.StagedLastModifiedUtc))
+                return new("The staged file changed after verification. Both paths were preserved.");
+
+            var backup = BackupPath(intent.StagedPath);
+            if (intent.Mode == FinalizationMode.Overwrite && fileSystem.FileExists(backup))
+            {
+                if (fileSystem.FileExists(intent.DestinationPath) || !DisplacedDestinationMatches(intent))
+                    return new($"An interrupted replacement needs inspection. The backup was preserved at '{backup}'.");
+
+                // Finish rolling back a replacement that moved only the prior destination before interruption.
+                try
+                {
+                    fileSystem.MoveOnSameVolume(backup, intent.DestinationPath, overwrite: false, intent.PriorDestinationIdentity);
+                }
+                catch (Exception ex) when (ex is IOException or NotSupportedException or UnauthorizedAccessException)
+                {
+                    return new($"The prior destination could not be restored. Inspect '{backup}'. {ex.Message}");
+                }
+            }
+
+            if (CurrentDestinationMatches(request, intent.PriorDestinationIdentity))
                 return null;
 
             return new("The staged file or prior destination changed after verification. Both paths were preserved.");
@@ -40,6 +64,9 @@ internal sealed class EndpointFinalization(
         {
             return new("The staged file is gone and the final file cannot be attributed to this rename. The destination was preserved.");
         }
+
+        if (!DisplacedDestinationMatches(intent))
+            return new($"The displaced destination could not be verified. Inspect '{BackupPath(intent.StagedPath)}'.");
 
         var hash = await hashes.ComputeAsync(intent.DestinationPath, cancellationToken);
         cancellationToken.ThrowIfCancellationRequested();
@@ -53,6 +80,7 @@ internal sealed class EndpointFinalization(
         return new(null);
     }
 
+    // Persist the intent before moving the verified object so restart can identify a completed rename.
     public async Task<string?> CommitAsync(
         string jobsRoot, EndpointWorkRequest request, string? actionId, int attempt,
         FileObjectIdentity? verifiedIdentity, FileMetadataSnapshot verifiedMetadata, EndpointFinalizationIntent? existingIntent,
@@ -89,17 +117,59 @@ internal sealed class EndpointFinalization(
 
         try
         {
-            fileSystem.MoveOnSameVolume(intent.StagedPath, intent.DestinationPath,
-                overwrite: intent.Mode == FinalizationMode.Overwrite, expectedIdentity: intent.StagedIdentity);
+            if (intent.Mode == FinalizationMode.Overwrite)
+                fileSystem.ReplaceWithBackup(intent.StagedPath, intent.DestinationPath, BackupPath(intent.StagedPath),
+                    new(verifiedIdentity, verifiedMetadata),
+                    new(priorDestinationIdentity!, new(intent.ExpectedDestinationSize!.Value, intent.ExpectedDestinationLastModifiedUtc!.Value)));
+            else
+                fileSystem.MoveOnSameVolume(intent.StagedPath, intent.DestinationPath,
+                    overwrite: false, expectedIdentity: verifiedIdentity);
         }
         catch (NotSupportedException ex)
         {
             return ex.Message;
         }
 
+        if (!DisplacedDestinationMatches(intent))
+            return $"The displaced destination differed from the approved version. Its contents were preserved at '{BackupPath(intent.StagedPath)}'.";
+
         return fileSystem.TrySetLastModifiedUtc(intent.DestinationPath, intent.StagedIdentity, intent.LastModifiedUtc)
             ? null
             : "The renamed file's identity could not be confirmed. The destination was preserved for inspection.";
+    }
+
+    // Called only after success is durable, so restarting an unsettled rename still has both identities.
+    public async Task TryReleaseDisplacedFileAsync(string jobsRoot, EndpointWorkRequest request, string? actionId)
+    {
+        if (request.FinalizationMode != FinalizationMode.Overwrite)
+            return;
+
+        var path = BackupPath(request.StagedPayloadPath!);
+        try
+        {
+            var intent = await ReadAsync(jobsRoot, request, actionId, CancellationToken.None);
+            if (intent is { Version: IntentVersion, PriorDestinationIdentity: { } identity } &&
+                string.Equals(intent.StagedPath, request.StagedPayloadPath, StringComparison.OrdinalIgnoreCase) &&
+                intent.Authorization == request.Authorization && DisplacedDestinationMatches(intent))
+                fileSystem.TryDeleteVerifiedFile(path, identity);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            // A backup that cannot be attributed and removed safely remains in staging.
+        }
+    }
+
+    private bool DisplacedDestinationMatches(EndpointFinalizationIntent intent)
+    {
+        if (intent.Mode != FinalizationMode.Overwrite)
+            return true;
+
+        var backup = BackupPath(intent.StagedPath);
+        return intent.PriorDestinationIdentity is not null &&
+            fileSystem.TryGetFileIdentity(backup) == intent.PriorDestinationIdentity &&
+            fileSystem.TryGetMetadata(backup) is { } metadata &&
+            metadata.SizeBytes == intent.ExpectedDestinationSize &&
+            metadata.LastModifiedUtc == intent.ExpectedDestinationLastModifiedUtc;
     }
 
     private bool CurrentDestinationMatches(EndpointWorkRequest request, FileObjectIdentity? previous)
@@ -118,7 +188,7 @@ internal sealed class EndpointFinalization(
     private static EndpointFinalizationIntent CreateIntent(
         EndpointWorkRequest request, string? actionId, int attempt, FileObjectIdentity verifiedIdentity,
         DateTimeOffset verifiedLastModifiedUtc, FileObjectIdentity? priorDestinationIdentity) =>
-        new(Version, request.OperationId.Value, request.EndpointId.Value, request.RunId, actionId, attempt,
+        new(IntentVersion, request.OperationId.Value, request.EndpointId.Value, request.RunId, actionId, attempt,
             request.Authorization, request.StagedPayloadPath!, request.DestinationPath!, verifiedIdentity, verifiedLastModifiedUtc,
             priorDestinationIdentity, request.ExpectedSizeBytes!.Value, request.ExpectedChecksum!,
             request.ExpectedChecksumAlgorithm, request.ExpectedLastModifiedUtc!.Value, request.FinalizationMode,
@@ -132,5 +202,6 @@ internal sealed class EndpointFinalization(
         return Path.Combine(directory, (actionId ?? "_single") + ".finalization-intent.json");
     }
 
+    // Represents a reconciled rename or a reason its outcome could not be established.
     internal sealed record RecoveryResult(string? Error);
 }

@@ -2,6 +2,7 @@ using AegisSync.Application.Tests;
 
 namespace AegisSync.Application.Tests.Services;
 
+// Verifies endpoint execution contract behavior against its callers' expectations.
 public sealed class EndpointExecutionContractTests
 {
     private static readonly DateTimeOffset PlannedAt =
@@ -256,6 +257,7 @@ public sealed class EndpointExecutionContractTests
         ExpectedLastModifiedUtc: PlannedAt,
         SourceProofPath: @"H:\EndpointJobs\working\exec-1-source.act-0001.endpoint-source-proof.json");
 
+    // Provides a controllable clock so the test can exercise its caller in isolation.
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {
         public DateTimeOffset UtcNow { get; } = now;

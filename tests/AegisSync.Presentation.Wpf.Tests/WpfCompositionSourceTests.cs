@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Verifies WPF composition source behavior against its callers' expectations.
 public sealed class WpfCompositionSourceTests
 {
     [Fact]

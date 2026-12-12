@@ -10,6 +10,7 @@ public partial class JobDetailsViewModel : ObservableObject
     private readonly IFileOpener? _fileOpener;
     private readonly Dictionary<string, long> _groupLastEventIndexes = new(StringComparer.Ordinal);
     private long _eventPosition;
+    private bool _hasMoreEvents;
     private bool _observedLiveRunInCurrentLoad;
     private string? _notifiedTerminalRunId;
     private CancellationTokenSource? _activeRefresh;
@@ -80,6 +81,7 @@ public partial class JobDetailsViewModel : ObservableObject
         ClearLiveFileEvents();
         LastEventIndex = 0;
         _eventPosition = 0;
+        _hasMoreEvents = false;
         Report = null;
         ReportFilePath = null;
         ResetTerminalNotificationTracking();
@@ -100,6 +102,7 @@ public partial class JobDetailsViewModel : ObservableObject
         _groupLastEventIndexes.Clear();
         LastEventIndex = 0;
         _eventPosition = 0;
+        _hasMoreEvents = false;
         Report = null;
         ReportFilePath = null;
         ResetTerminalNotificationTracking();
@@ -124,6 +127,7 @@ public partial class JobDetailsViewModel : ObservableObject
         GroupChildren.Clear();
         LastEventIndex = 0;
         _eventPosition = 0;
+        _hasMoreEvents = false;
         Report = null;
         JobFolder = null;
         ReportFilePath = null;
@@ -148,6 +152,7 @@ public partial class JobDetailsViewModel : ObservableObject
         GroupChildren.Clear();
         LastEventIndex = 0;
         _eventPosition = 0;
+        _hasMoreEvents = false;
         Report = null;
         JobFolder = null;
         ReportFilePath = null;
@@ -165,6 +170,7 @@ public partial class JobDetailsViewModel : ObservableObject
         await RefreshAsync(ct);
     }
 
+    // A new selection or poll supersedes the older request before it can apply progress to the current view.
     public async Task RefreshAsync(CancellationToken ct = default)
     {
         if (RunId is not { } runId) return;
@@ -189,6 +195,7 @@ public partial class JobDetailsViewModel : ObservableObject
                 GroupChildren.Clear();
                 if (group is null)
                 {
+                    _hasMoreEvents = false;
                     Status = null;
                     ErrorMessage = "Job group was not found.";
                 }
@@ -209,6 +216,7 @@ public partial class JobDetailsViewModel : ObservableObject
             Status = status;
             if (Status is null)
             {
+                _hasMoreEvents = false;
                 Report = null;
                 return;
             }
@@ -224,6 +232,7 @@ public partial class JobDetailsViewModel : ObservableObject
                 LastEventIndex = 0;
             }
             _eventPosition = page.NextPosition;
+            _hasMoreEvents = page.HasMore;
             var newEvents = page.Events;
             foreach (var ev in newEvents)
             {
@@ -237,7 +246,7 @@ public partial class JobDetailsViewModel : ObservableObject
                 NotifyStatusProjectionChanged();
             }
 
-            if (Status is not null && JobStatuses.IsTerminal(Status.Status))
+            if (Report is null && Status is not null && JobStatuses.IsTerminal(Status.Status))
             {
                 var report = await _client.GetReportAsync(runId, refresh);
                 refresh.ThrowIfCancellationRequested();
@@ -337,6 +346,9 @@ public partial class JobDetailsViewModel : ObservableObject
     public bool IsRunning => IsDeepVerification
         ? DeepVerificationTask is { Status: "Queued" or "Running" or "Cancelling" }
         : Status is { } s && !JobStatuses.IsTerminal(s.Status);
+
+    // A terminal status proves the journal is settled, and HasMore tells us whether we have consumed it.
+    public bool NeedsActivityPolling => IsRunning || _hasMoreEvents;
     public bool HasProgress => IsDeepVerification
         ? DeepVerificationTask is not null
         : Status is { TotalActions: > 0 };
@@ -910,6 +922,19 @@ public partial class JobDetailsViewModel : ObservableObject
         var childRefreshes = await Task.WhenAll(childRefreshTasks);
         ct.ThrowIfCancellationRequested();
 
+        if (childRefreshes.Any(child => child.ResetRequired))
+        {
+            // Group activity interleaves child rows, so rebuild its bounded window from consistent cursors.
+            _groupLastEventIndexes.Clear();
+            Events.Clear();
+            ClearLiveFileEvents();
+            LastEventIndex = nextEventIndex = 0;
+            childRefreshes = await Task.WhenAll(requests.Select(request => RefreshChildAsync((request.Child, 0))));
+            ct.ThrowIfCancellationRequested();
+            LiveFileEventsChanged?.Invoke(this, EventArgs.Empty);
+        }
+
+        _hasMoreEvents = childRefreshes.Any(child => child.HasMore);
         foreach (var refresh in childRefreshes)
         {
             if (refresh.Status is null)
@@ -939,7 +964,8 @@ public partial class JobDetailsViewModel : ObservableObject
 
         return statuses;
 
-        async Task<(JobGroupChildDto Child, JobStatusDto? Status, long NextPosition, IReadOnlyList<ActionEventDto> NewEvents)> RefreshChildAsync(
+        async Task<(JobGroupChildDto Child, JobStatusDto? Status, long NextPosition, IReadOnlyList<ActionEventDto> NewEvents,
+            bool HasMore, bool ResetRequired)> RefreshChildAsync(
             (JobGroupChildDto Child, long Since) request)
         {
             await throttle.WaitAsync(ct);
@@ -947,12 +973,10 @@ public partial class JobDetailsViewModel : ObservableObject
             {
                 var status = await _client.GetJobAsync(request.Child.RunId, ct);
                 if (status is null)
-                    return (request.Child, null, request.Since, []);
+                    return (request.Child, null, request.Since, [], false, false);
 
                 var page = await _client.GetEventPageAsync(request.Child.RunId, request.Since, 128, ct);
-                if (page.ResetRequired)
-                    page = await _client.GetEventPageAsync(request.Child.RunId, 0, 128, ct);
-                return (request.Child, status, page.NextPosition, page.Events);
+                return (request.Child, status, page.NextPosition, page.Events, page.HasMore, page.ResetRequired);
             }
             finally
             {
@@ -1226,7 +1250,7 @@ public partial class JobDetailsViewModel : ObservableObject
             return rawMessage.Replace("Copied ", "Copied ", StringComparison.Ordinal);
         if (rawMessage.Equals("Verifying destination hash.", StringComparison.Ordinal))
             return "Checking that the copied file matches the plan.";
-        if (rawMessage.Equals("Finalizing (atomic move).", StringComparison.Ordinal))
+        if (rawMessage.Equals("Finalizing verified file.", StringComparison.Ordinal))
             return "Putting the verified file into place.";
         if (rawMessage.StartsWith("Finalized; hash=", StringComparison.Ordinal))
             return "File copied to the destination and verified.";
@@ -1336,6 +1360,7 @@ public partial class JobDetailsViewModel : ObservableObject
             .ToArray();
 }
 
+// Projects run action event into a row for WPF binding.
 public partial class RunActionEventRowViewModel : ObservableObject
 {
     [ObservableProperty]
@@ -1434,6 +1459,7 @@ public partial class RunActionEventRowViewModel : ObservableObject
     partial void OnMessageChanged(string? value) => OnPropertyChanged(nameof(DisplayMessage));
 }
 
+// Projects job group child into a row for WPF binding.
 public sealed class JobGroupChildRowViewModel
 {
     public JobGroupChildRowViewModel(JobGroupChildDto child)

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Coordinates revision-bound cleanup preview, exclusion of active work and durable reset outcomes.
 public sealed class SetupDataResetService(
     IJobStore jobs,
     IWizardTaskActivity wizardTasks,
@@ -8,6 +9,7 @@ public sealed class SetupDataResetService(
     IJobAdmissionQueue queue,
     ISetupDataCleanupJournal journal)
 {
+    // Hold the work gate from the active-work check through the revision update.
     public async Task<SetupDataResetResult> ResetAsync(
         SetupDataResetRequest request,
         CancellationToken cancellationToken = default)
@@ -286,11 +288,13 @@ public sealed class SetupDataResetService(
     private static string TrimSeparators(string path) =>
         path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
+    // Keeps setup data reset blocker information together while setup data reset service processes it.
     private sealed record SetupDataResetBlocker(
         string ErrorCode,
         IReadOnlyList<string> ActiveRunIds,
         IReadOnlyList<string> ActiveWizardTaskIds);
 
+    // Keeps prepared reset target information together while setup data reset service processes it.
     private sealed record PreparedResetTarget(
         SetupDataResetCleanupTarget? CleanupTarget,
         SetupDataResetPathResult Result,

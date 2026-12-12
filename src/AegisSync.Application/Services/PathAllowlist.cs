@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Defines the path allowlist boundary that callers can use through an abstraction.
 public interface IPathAllowlist
 {
     bool IsAllowed(string absolutePath);
@@ -52,6 +53,7 @@ public sealed class PathAllowlist : IPathAllowlist
     }
 }
 
+// Represents a deployment that relies on pairing without a configured root allowlist.
 public sealed class UnrestrictedEndpointPathPolicy : IPathAllowlist
 {
     public static UnrestrictedEndpointPathPolicy Instance { get; } = new();
@@ -63,6 +65,7 @@ public sealed class UnrestrictedEndpointPathPolicy : IPathAllowlist
     public bool IsAllowed(string absolutePath) => EndpointPathSafety.IsSafeAbsolutePath(absolutePath);
 }
 
+// Checks absolute path syntax before endpoint policy or physical filesystem checks run.
 public static class EndpointPathSafety
 {
     public static bool IsSafeAbsolutePath(string path)

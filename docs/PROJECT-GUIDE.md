@@ -2,7 +2,7 @@
 
 This guide is the practical entry point for the current AegisSync solution.
 
-Current application version: **0.92 beta**. Package and assembly metadata are maintained in
+Current application version: **0.93 beta**. Package and assembly metadata are maintained in
 `Directory.Build.props`.
 
 AegisSync permits personal, noncommercial evaluation of authorized beta builds. The complete terms
@@ -278,8 +278,10 @@ AEGIS opens the same destination locally as `E:\Mirror`.
 For share roots below a volume root, configure `--destination-staging-root` as a directory on
 the final destination volume. Give each service the same staging directory expressed in its own
 namespace. In this example the Orchestrator and FIREBIRD use `\\AEGIS\Mirror\.AegisSyncStaging`
-and AEGIS uses `E:\Mirror\.AegisSyncStaging`. Keep separate UNC names for the same storage
-consistent across Orchestrator job definitions so admission can identify shared capacity. AEGIS
+and AEGIS uses `E:\Mirror\.AegisSyncStaging`. Use a consistent UNC address for the same
+storage across Orchestrator job definitions so admission can identify shared capacity. Use direct
+destination and staging paths in each endpoint's namespace. Windows payload writes reject
+junctions and other reparse-point redirects within those paths. AEGIS
 also needs to read FIREBIRD's proof spool. Map that spool's proof path if AEGIS addresses it
 through a different name. Re-prepare and review the plan after changing mappings.
 

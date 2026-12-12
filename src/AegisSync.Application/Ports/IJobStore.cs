@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Owns run storage, the exclusive writer lease and publication of durable terminal outcomes.
 public interface IJobStore
 {
     Task<JobProgressCheckpoint?> ReadProgressAsync(string runId, CancellationToken cancellationToken = default) =>
@@ -84,6 +85,7 @@ public interface IJobStore
         Task.FromResult<Stream?>(null);
 }
 
+// Keeps a run's reviewed plan, metadata and event writer together for its execution lifetime.
 public sealed class JobHandle
 {
     public required string RunId { get; init; }
@@ -93,6 +95,7 @@ public sealed class JobHandle
     public required IActionEventLog EventLog { get; init; }
 }
 
+// Collects job totals for callers that need an overview.
 public sealed record JobSummary(
     string RunId,
     DateTimeOffset CreatedAt,
@@ -106,6 +109,7 @@ public sealed record JobSummary(
     JobOwner Owner = JobOwner.Orchestrator,
     string? JobDefinitionId = null);
 
+// Collects job action failure totals for callers that need an overview.
 public sealed record JobActionFailureSummary(
     int FailedActions,
     int VerificationFailedActions)

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Projects reviewed plan identity and action evidence for control clients.
 public static class SyncPlanDtoMapper
 {
     public static PlanResultDto ToDto(SyncPlan plan, string planPath)

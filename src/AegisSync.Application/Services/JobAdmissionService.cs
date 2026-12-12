@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Carries the rejection code and relevant plan evidence to the control surface.
 public sealed class JobAdmissionException(
     string code,
     string message,
@@ -13,6 +14,7 @@ public sealed class JobAdmissionException(
     public bool IsConflict { get; } = isConflict;
 }
 
+// Checks exact reviewed revisions and commits the queue receipt that authorizes child submissions.
 public sealed class JobAdmissionService(
     ISyncPlanReader planReader,
     IPlanSafetyGuard safetyGuard,
@@ -20,7 +22,9 @@ public sealed class JobAdmissionService(
     IJobGroupStore groups,
     IJobAdmissionQueue queue,
     ISetupWorkGate gate,
-    EndpointPathNamespaces? endpointPaths = null)
+    EndpointPathNamespaces? endpointPaths = null,
+    IFileSystem? fileSystem = null,
+    EndpointCoordinatedStagedExecutorOptions? endpointOptions = null)
 {
     private readonly PlanExecutionAdmission _admission = new(safetyGuard, endpointPaths);
 
@@ -33,6 +37,7 @@ public sealed class JobAdmissionService(
         return receipt.Children.Single();
     }
 
+    // The request identity lets a client recover the committed receipt after losing its response.
     public Task<SubmitGroupResultDto> SubmitGroupAsync(SubmitGroupDto request, CancellationToken ct) =>
         SubmitPlansAsync(request.Plans, request.RequestId, "group-", ct);
 
@@ -156,7 +161,11 @@ public sealed class JobAdmissionService(
 
         if (PlanExecutionAdmission.CheckGroupPaths(reservationPlans) is { } conflict)
             throw new JobAdmissionException(conflict.Code, conflict.Message);
-        if (PlanExecutionAdmission.CheckDestinationSpace(destinationSpace, plans) is { } rejection)
+        if (fileSystem is not null &&
+            PlanExecutionAdmission.CheckPhysicalWritePaths(fileSystem, plans, endpointOptions?.DestinationStagingRoot,
+                endpointExecution: true) is { } writeConflict)
+            throw new JobAdmissionException(writeConflict.Code, writeConflict.Message);
+        if (PlanExecutionAdmission.CheckDestinationSpace(destinationSpace, plans, endpointBatches: true) is { } rejection)
             throw new JobAdmissionException(rejection.Code, rejection.Message, findings: rejection.Findings);
     }
 }

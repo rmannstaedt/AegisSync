@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Publishes and reloads job artifacts and arbitrates exclusive run writers on disk.
 public sealed class FileSystemJobStore : IJobStore
 {
     internal const string UnpublishedJobsDirectory = ".aegissync-unpublished-jobs";
@@ -161,6 +162,7 @@ public sealed class FileSystemJobStore : IJobStore
             : journal;
     }
 
+    // Stores the replaceable checkpoint used by status queries between full journal replays.
     private sealed class ProgressStorage(string folder) : IJobProgressCheckpointStore
     {
         private readonly string _path = Path.Combine(folder, "progress.json");
@@ -232,6 +234,7 @@ public sealed class FileSystemJobStore : IJobStore
         }
     }
 
+    // The same revision identifies a pending completion intent and its published terminal outcome.
     public async Task WriteCompletionAsync(
         JobHandle job,
         JobCompletion completion,

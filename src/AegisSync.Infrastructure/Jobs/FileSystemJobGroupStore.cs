@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Publishes the group receipt that connects queued children to an approved request.
 public sealed class FileSystemJobGroupStore : IJobGroupStore
 {
     private static readonly JsonSerializerOptions Options = new()
@@ -211,6 +212,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
                 JobDefinitionId: c.JobDefinitionId)).ToArray(),
             AdmissionFingerprint: dto.AdmissionFingerprint);
 
+    // Carries the job group file fields exchanged through this contract.
     private sealed class JobGroupFileDto
     {
         public string SchemaVersion { get; init; } = "";
@@ -221,6 +223,7 @@ public sealed class FileSystemJobGroupStore : IJobGroupStore
         public JobGroupChildFileDto[] Children { get; init; } = [];
     }
 
+    // Carries the job group child file fields exchanged through this contract.
     private sealed class JobGroupChildFileDto
     {
         public string RunId { get; init; } = "";

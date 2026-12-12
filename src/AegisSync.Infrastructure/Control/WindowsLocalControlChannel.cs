@@ -6,6 +6,7 @@ using System.Security.Principal;
 
 namespace AegisSync.Infrastructure;
 
+// Connects local operator clients to the orchestrator through a Windows named pipe.
 public static class WindowsLocalControlChannel
 {
     public static string PipeName(int selector) =>

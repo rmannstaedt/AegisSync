@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks projected copy and verification progress, including missing rate history.
 public sealed class JobExecutionProgressCalculatorTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 30, 12, 0, 0, TimeSpan.Zero);

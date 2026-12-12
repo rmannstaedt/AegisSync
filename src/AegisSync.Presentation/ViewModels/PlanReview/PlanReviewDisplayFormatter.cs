@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Formats plan rows, paths and totals without changing the action model.
 internal static class PlanReviewDisplayFormatter
 {
     public static string BuildSummaryText(

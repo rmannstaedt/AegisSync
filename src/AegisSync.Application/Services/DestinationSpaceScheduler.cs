@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Models per-volume capacity for approved copy actions before execution.
 public sealed class DestinationSpaceScheduler
 {
     public const long DefaultMinimumFreeBytes = 1024L * 1024;
@@ -30,7 +31,14 @@ public sealed class DestinationSpaceScheduler
         return Schedule([plan]);
     }
 
-    public DestinationSpaceScheduleResult Schedule(IReadOnlyList<SyncPlan> plans)
+    public DestinationSpaceScheduleResult Schedule(IReadOnlyList<SyncPlan> plans) =>
+        SchedulePlans(plans, endpointBatches: false);
+
+    // Source endpoints can stage the entire approved batch before old destination files are released.
+    public DestinationSpaceScheduleResult ScheduleEndpointBatches(IReadOnlyList<SyncPlan> plans) =>
+        SchedulePlans(plans, endpointBatches: true);
+
+    private DestinationSpaceScheduleResult SchedulePlans(IReadOnlyList<SyncPlan> plans, bool endpointBatches)
     {
         ArgumentNullException.ThrowIfNull(plans);
 
@@ -52,10 +60,13 @@ public sealed class DestinationSpaceScheduler
             }
         }
 
-        return Schedule(actions);
+        return Schedule(actions, endpointBatches);
     }
 
-    public DestinationSpaceScheduleResult Schedule(IReadOnlyList<DestinationSpaceAction> actions)
+    public DestinationSpaceScheduleResult Schedule(IReadOnlyList<DestinationSpaceAction> actions) =>
+        Schedule(actions, endpointBatches: false);
+
+    private DestinationSpaceScheduleResult Schedule(IReadOnlyList<DestinationSpaceAction> actions, bool endpointBatches)
     {
         var directories = new Dictionary<string, (string ProbePath, string VolumeKey)>(StringComparer.OrdinalIgnoreCase);
         var modeled = actions
@@ -94,6 +105,29 @@ public sealed class DestinationSpaceScheduler
                     VolumeKey: group.Key,
                     ActionId: null,
                     MissingBytes: null));
+                continue;
+            }
+
+            if (endpointBatches)
+            {
+                var minimum = _optionsProvider.DestinationSpaceOptions.Validate().MinimumFreeBytes;
+                var capacity = SummarizeVolumeCapacity(available.Value, volumeActions, minimum);
+                var freeAfterStaging = available.Value - capacity.TotalActionBytes;
+                volumes.Add(new(group.Key, probePath, available.Value, minimum, freeAfterStaging,
+                    capacity.TotalActionBytes, volumeActions.Select(action => action.Action.ActionId).ToArray(),
+                    capacity.TotalActionBytes));
+                if (freeAfterStaging < minimum)
+                {
+                    failures.Add(new("DESTINATION_SPACE_INSUFFICIENT",
+                        $"Destination volume '{group.Key}' has {PreflightService.FormatBytes(available.Value)} available. " +
+                        $"The endpoint batches can stage {PreflightService.FormatBytes(capacity.TotalActionBytes)} before finalization. " +
+                        $"The required free-space buffer is {PreflightService.FormatBytes(minimum)}.",
+                        group.Key, null, SaturatingAdd(capacity.TotalActionBytes, minimum) - available.Value));
+                }
+                else
+                {
+                    orderedActions.AddRange(ToScheduledActions(volumeActions));
+                }
                 continue;
             }
 
@@ -427,6 +461,7 @@ public sealed class DestinationSpaceScheduler
         return candidate;
     }
 
+    // Associates an approved copy with its probed capacity volume.
     private sealed record ModeledAction(
         DestinationSpaceAction Action,
         string ProbePath,
@@ -435,18 +470,21 @@ public sealed class DestinationSpaceScheduler
         public long? ExpectedSizeBytes => Action.ExpectedSizeBytes;
     }
 
+    // Reports whether the modeled action order fits and identifies any blocking capacity evidence.
     private sealed record SimulationResult(
         bool IsSafe,
         DestinationSpaceVolumeSchedule Volume,
         IReadOnlyList<ModeledAction> OrderedActions,
         IReadOnlyList<DestinationSpaceScheduleFinding> Findings);
 
+    // Totals required staging bytes for the plan's actions on one volume.
     private sealed record VolumeCapacitySummary(
         long AvailableBytes,
         long TotalActionBytes,
         long FinalProjectedFreeBytes,
         long RequiredAdditionalBytes);
 
+    // Keeps scheduler settings fixed for callers without runtime configuration.
     private sealed class StaticDestinationSpaceSchedulerOptionsProvider : IDestinationSpaceSchedulerOptionsProvider
     {
         public StaticDestinationSpaceSchedulerOptionsProvider(DestinationSpaceSchedulerOptions options)
@@ -458,11 +496,13 @@ public sealed class DestinationSpaceScheduler
     }
 }
 
+// Supplies current capacity settings to the scheduler.
 public interface IDestinationSpaceSchedulerOptionsProvider
 {
     DestinationSpaceSchedulerOptions DestinationSpaceOptions { get; }
 }
 
+// Sets the minimum capacity reserve considered during copy admission.
 public sealed record DestinationSpaceSchedulerOptions
 {
     public long MinimumFreeBytes { get; init; } = DestinationSpaceScheduler.DefaultMinimumFreeBytes;
@@ -476,6 +516,7 @@ public sealed record DestinationSpaceSchedulerOptions
     }
 }
 
+// Describes the destination and file sizes needed for one capacity calculation.
 public sealed record DestinationSpaceAction(
     string ActionId,
     string DestinationPath,
@@ -485,12 +526,14 @@ public sealed record DestinationSpaceAction(
     long? ExpectedDestinationSizeBytes,
     int OriginalIndex);
 
+// Identifies an action and the position the capacity calculation assigned to it.
 public sealed record DestinationSpaceScheduledAction(
     string ActionId,
     int OriginalIndex,
     int ScheduledIndex,
     string VolumeKey);
 
+// Summarizes available space and projected demand on one destination volume.
 public sealed record DestinationSpaceVolumeSchedule(
     string VolumeKey,
     string ProbePath,
@@ -501,6 +544,7 @@ public sealed record DestinationSpaceVolumeSchedule(
     IReadOnlyList<string> OrderedActionIds,
     long TotalActionBytes = 0);
 
+// Explains the operation and volume for which the capacity proof failed.
 public sealed record DestinationSpaceScheduleFinding(
     string Code,
     string Message,
@@ -508,6 +552,7 @@ public sealed record DestinationSpaceScheduleFinding(
     string? ActionId,
     long? MissingBytes);
 
+// Returns per-volume capacity evidence and whether the approved order can run.
 public sealed record DestinationSpaceScheduleResult(
     bool IsSafe,
     bool RequiresReordering,

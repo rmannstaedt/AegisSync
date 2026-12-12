@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Stores a named job definition and its folder pairs and endpoint bindings.
 public sealed class SyncProfile
 {
     public string SchemaVersion { get; init; } = "1";

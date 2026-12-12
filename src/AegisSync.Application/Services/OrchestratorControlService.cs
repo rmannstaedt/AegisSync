@@ -1,10 +1,12 @@
 namespace AegisSync.Application;
 
+// Rejects a control request when the target has reached a terminal state.
 public sealed class JobControlTerminalException(JobStatus? status = null) : InvalidOperationException
 {
     public JobStatus? Status { get; } = status;
 }
 
+// Applies operator intent to a run or its committed nonterminal children.
 public sealed class OrchestratorControlService(IJobStore jobs, IJobGroupStore groups, IJobPauseController control)
 {
     public async Task<JobControlResult> RequestAsync(string runId, JobControlMode mode, CancellationToken ct)

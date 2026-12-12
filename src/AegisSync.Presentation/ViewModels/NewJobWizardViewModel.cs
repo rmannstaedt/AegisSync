@@ -1,6 +1,7 @@
 
 namespace AegisSync.Presentation;
 
+// Distinguishes the review wizard's active preparation and submission pages.
 public enum WizardStep
 {
     Pairs,
@@ -10,6 +11,7 @@ public enum WizardStep
     Submit
 }
 
+// Carries submitted run context to view-model subscribers.
 public sealed class SubmittedRunEventArgs : EventArgs
 {
     public SubmittedRunEventArgs(
@@ -30,11 +32,13 @@ public sealed class SubmittedRunEventArgs : EventArgs
     public string? DisplayName { get; }
 }
 
+// Exposes preparation summary issue state and commands to WPF.
 public sealed record PreparationSummaryIssueViewModel(
     string Severity,
     string Message,
     bool IsSafetyWarning = false);
 
+// Defines the submit message presentation choices understood by the workflow.
 internal enum SubmitMessagePresentation
 {
     None,
@@ -645,6 +649,7 @@ public partial class NewJobWizardViewModel : ObservableObject
         IReadOnlyDictionary<string, string>? Safety,
         bool IsSingle);
 
+    // Keeps submitted review information together while new job wizard view model processes it.
     private sealed record SubmittedReview(string RunId, bool IsGroup, IReadOnlyList<RetainedReviewLiveChild> Children);
 
     private async Task<IReadOnlyDictionary<string, string>> SaveCurrentPlanApprovalsAsync(

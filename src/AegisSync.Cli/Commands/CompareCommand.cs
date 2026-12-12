@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for compare and translates the result to console output and an exit code.
 public static class CompareCommand
 {
     public static Command Build(IManifestReader manifestReader)
@@ -46,17 +47,15 @@ public static class CompareCommand
                 return 1;
             }
 
-            var leftDoc = await manifestReader.ReadAsync(left.FullName, ct);
-            var rightDoc = await manifestReader.ReadAsync(right.FullName, ct);
-
             DiffResult diff;
             try
             {
-                diff = compareMode == CompareMode.Fast
-                    ? new FastComparer().Compare(leftDoc.Entries, rightDoc.Entries)
-                    : new ChecksumComparer().Compare(leftDoc.Entries, rightDoc.Entries);
+                var leftDoc = await manifestReader.ReadAsync(left.FullName, ct);
+                var rightDoc = await manifestReader.ReadAsync(right.FullName, ct);
+                diff = ManifestComparison.Compare(leftDoc, rightDoc, compareMode.Value);
             }
-            catch (InvalidOperationException ex)
+            catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException
+                or UnauthorizedAccessException or NotSupportedException)
             {
                 Console.Error.WriteLine($"Compare failed: {ex.Message}");
                 return 2;

@@ -29,6 +29,7 @@ public sealed class WindowsVolumeIdentityResolver : IEndpointVolumeIdentityResol
         return $"path:{NormalizePathText(fullPath)}";
     }
 
+    // Use the nearest existing directory so uncreated destinations can share its capacity identity.
     public FileSystemStorageLocation ResolveStorageLocation(string path)
     {
         var address = FileSystemStorageLocation.FromPath(path);

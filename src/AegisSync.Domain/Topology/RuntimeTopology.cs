@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Names the orchestrator expected to authorize work in a paired deployment.
 public sealed record OrchestratorIdentity
 {
     public string Value { get; }
@@ -12,6 +13,7 @@ public sealed record OrchestratorIdentity
     public override string ToString() => Value;
 }
 
+// Names the recipient and owner of an endpoint operation.
 public sealed record EndpointIdentity
 {
     public string Value { get; }
@@ -24,6 +26,7 @@ public sealed record EndpointIdentity
     public override string ToString() => Value;
 }
 
+// Names the work spool artifacts that belong to one endpoint operation.
 public sealed record EndpointOperationId
 {
     public string Value { get; }
@@ -36,12 +39,14 @@ public sealed record EndpointOperationId
     public override string ToString() => Value;
 }
 
+// Defines the direction values for endpoint.
 public enum EndpointSide
 {
     Left,
     Right
 }
 
+// Defines the endpoint capability choices understood by the workflow.
 public enum EndpointCapability
 {
     FileStats,
@@ -54,6 +59,7 @@ public enum EndpointCapability
     ReportProgress
 }
 
+// Defines the recognized kinds for endpoint operation.
 public enum EndpointOperationKind
 {
     FileStats,
@@ -65,6 +71,7 @@ public enum EndpointOperationKind
     CancelOperation
 }
 
+// Defines the lifecycle states for endpoint operation.
 public enum EndpointOperationStatus
 {
     Queued,
@@ -75,6 +82,7 @@ public enum EndpointOperationStatus
     Rejected
 }
 
+// Defines the endpoint operation transitions that observers can apply.
 public static class EndpointOperationStatusRules
 {
     public static bool IsTerminal(EndpointOperationStatus status) =>
@@ -103,6 +111,7 @@ public static class EndpointOperationStatusRules
     }
 }
 
+// Defines the states for endpoint availability.
 public enum EndpointAvailabilityState
 {
     Unknown,
@@ -112,6 +121,7 @@ public enum EndpointAvailabilityState
     InvalidOrUntrusted
 }
 
+// Defines the recognized kinds for endpoint failure.
 public enum EndpointFailureKind
 {
     EndpointUnavailable,
@@ -124,8 +134,10 @@ public enum EndpointFailureKind
     FinalizationAmbiguous
 }
 
+// Carries a typed endpoint failure and the diagnostic message presented to the caller.
 public sealed record EndpointFailureClassification(EndpointFailureKind Kind, string Message);
 
+// Describes whether the orchestrator can reach a configured endpoint spool.
 public sealed record EndpointAvailability(
     EndpointIdentity EndpointId,
     EndpointAvailabilityState State,
@@ -155,6 +167,7 @@ public sealed record EndpointAvailability(
             new EndpointFailureClassification(EndpointFailureKind.InvalidOrUntrustedResponse, message));
 }
 
+// Applies the shared identifier constraints used by endpoint and orchestrator value types.
 internal static class TopologyIdentifier
 {
     public static string Normalize(string value, string parameterName)

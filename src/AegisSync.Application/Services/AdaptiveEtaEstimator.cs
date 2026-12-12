@@ -1,10 +1,12 @@
 namespace AegisSync.Application;
 
+// Counts completed bytes and files that support the current estimate.
 public readonly record struct PhaseWork(long Files, long Bytes)
 {
     public PhaseWork Adjust(long files, long bytes) => new(Math.Max(0, Files + files), Math.Max(0, Bytes + bytes));
 }
 
+// Tracks remaining payloads by size class so the estimate can separate stream and per-file costs.
 public readonly record struct PhaseBacklog(PhaseWork Tiny, PhaseWork Small, PhaseWork Large)
 {
     public PhaseWork For(FileSizeBucket bucket) => bucket switch
@@ -34,6 +36,7 @@ public readonly record struct PhaseBacklog(PhaseWork Tiny, PhaseWork Small, Phas
             Math.Min(current.Bytes, Math.Max(0, original.Bytes - Math.Max(0, settled.Bytes))));
 }
 
+// Carries active and completed timing evidence for one execution phase.
 public sealed record AdaptivePhaseTiming(
     EndpointWorkerTiming Last, DateTimeOffset ReceivedAt, Guid[] RetiredGenerations,
     EndpointTimingBuckets Completed, AdaptiveBucketCost Tiny, AdaptiveBucketCost Small, AdaptiveBucketCost Large)
@@ -46,6 +49,7 @@ public sealed record AdaptivePhaseTiming(
     };
 }
 
+// Stores streaming and handling measurements for one size class.
 public readonly record struct AdaptiveBucketCost(
     double? Handling = null, double? Streaming = null, long CompletedFiles = 0, int ByteWindows = 0)
 {
@@ -53,8 +57,10 @@ public readonly record struct AdaptiveBucketCost(
     public double? LiveStreaming => ByteWindows >= 2 ? Streaming : null;
 }
 
+// Carries measured copy and verification timing for the run.
 public sealed record AdaptiveRunTiming(EndpointTimingBuckets? Copy, EndpointTimingBuckets? Verify);
 
+// Estimates remaining copy and verification time from observed work and historical samples.
 public static class AdaptiveEtaEstimator
 {
     private static readonly FileSizeBucket[] Buckets = [FileSizeBucket.Tiny, FileSizeBucket.Small, FileSizeBucket.Large];

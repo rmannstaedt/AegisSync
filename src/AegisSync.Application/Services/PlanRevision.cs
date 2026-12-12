@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Binds exact plan content and safety findings to operator approval and durable admission.
 public static class PlanRevision
 {
     // The run ID is assigned at admission. It is not part of the reviewed work.

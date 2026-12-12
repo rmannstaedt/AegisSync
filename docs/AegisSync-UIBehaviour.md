@@ -285,6 +285,8 @@ The UI must not present copied files as verified until checksum verification has
 ### UI-STATUS-005 — Failures remain inspectable
 
 Failures, mismatches, skipped actions, and unstable files should remain available after the job completes.
+Jobs continues polling a terminal run while its activity journal still has unread pages, including
+those of grouped child runs. The activity pane retains its bounded recent window.
 
 ### UI-STATUS-006 — Live throughput and ETA are displayed, not owned
 

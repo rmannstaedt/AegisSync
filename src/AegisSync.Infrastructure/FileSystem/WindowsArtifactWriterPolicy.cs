@@ -4,6 +4,7 @@ using System.Security.Principal;
 
 namespace AegisSync.Infrastructure;
 
+// Checks the configured Windows principals permitted to write endpoint artifacts.
 [SupportedOSPlatform("windows")]
 public static class WindowsArtifactWriterPolicy
 {

@@ -6,7 +6,7 @@ namespace AegisSync.Application;
 //   SR-FILE-001: never writes to the left (source) root in OneWayLeftToRight.
 //   SR-FILE-002: no deletion path.
 //   SR-FILE-003: source-drift detection skips actions whose pre-execution size/mtime no longer match the plan.
-//   SR-FILE-004: copies go to a .aegissync-part staging file; finalization is an atomic move.
+//   SR-FILE-004: copies go to a .aegissync-part stage, and replacement preserves the checked prior object until completion.
 //   SR-FILE-005: per-action exceptions are captured into events; the run continues.
 //   SR-VERIFY-001/002: copy is not verification; the staged payload is hashed before finalization.
 public sealed class LocalSyncExecutor
@@ -115,7 +115,8 @@ public sealed class LocalSyncExecutor
             return;
         }
 
-        _fs.EnsureDirectoryFor(destinationPath);
+        _fs.EnsureEndpointPayloadDirectory(destinationPath);
+        using var destinationParents = _fs.PinPayloadWritePath(destinationPath);
 
         var stagingPath = StagingPath(job, action, destinationPath);
         if (_fs.FileExists(stagingPath))
@@ -158,6 +159,8 @@ public sealed class LocalSyncExecutor
         await EmitAndTrackAsync(job, action, ActionState.CopiedToStaging, ActionState.DestinationVerifying,
             "Verifying destination hash.", null, recordState, ct);
 
+        var stagedIdentity = _fs.TryGetFileIdentity(stagingPath);
+        var stagedMetadata = _fs.TryGetMetadata(stagingPath);
         var stagedHash = await _hashCalculator.ComputeAsync(stagingPath, ct);
         if (stagedHash.Status != FileStatus.Ok || string.IsNullOrWhiteSpace(stagedHash.Hash))
         {
@@ -180,7 +183,7 @@ public sealed class LocalSyncExecutor
         }
 
         await EmitAndTrackAsync(job, action, ActionState.DestinationVerifying, ActionState.Finalizing,
-            "Finalizing (atomic move).", null, recordState, ct);
+            "Finalizing verified file.", null, recordState, ct);
 
         if (CheckDestinationPrecondition(action, destinationPath) is { } changedDestination)
         {
@@ -190,13 +193,54 @@ public sealed class LocalSyncExecutor
         }
 
         ct.ThrowIfCancellationRequested();
-        var overwrite = action.Type == SyncActionType.CopyOverwrite;
-        _fs.Move(stagingPath, destinationPath, overwrite);
-        _fs.SetLastModifiedUtc(destinationPath, action.ExpectedLastModifiedUtc!.Value);
+        string? backup = null;
+        FileObjectIdentity? displacedIdentity = null;
+        if (action.Type == SyncActionType.CopyOverwrite)
+        {
+            displacedIdentity = _fs.TryGetFileIdentity(destinationPath);
+            if (stagedIdentity is null || stagedMetadata is null || displacedIdentity is null ||
+                _fs.TryGetMetadata(stagingPath) != stagedMetadata)
+                throw new IOException("The verified stage or prior destination identity could not be established.");
+
+            backup = EndpointFinalization.BackupPath(stagingPath);
+            var expectedPrior = new FileMetadataSnapshot(
+                action.ExpectedDestinationSizeBytes!.Value, action.ExpectedDestinationLastModifiedUtc!.Value);
+            _fs.ReplaceWithBackup(stagingPath, destinationPath, backup,
+                new(stagedIdentity, stagedMetadata), new(displacedIdentity, expectedPrior));
+            if (_fs.TryGetFileIdentity(backup) != displacedIdentity ||
+                _fs.TryGetMetadata(backup) != expectedPrior)
+                throw new IOException($"The displaced destination differed from the approved version. Inspect '{backup}'.");
+        }
+        else if (stagedIdentity is not null)
+        {
+            if (_fs.TryGetMetadata(stagingPath) != stagedMetadata)
+                throw new IOException("The verified stage changed before finalization.");
+            _fs.MoveOnSameVolume(stagingPath, destinationPath, overwrite: false, stagedIdentity);
+        }
+        else
+            _fs.Move(stagingPath, destinationPath, overwrite: false);
+
+        if (stagedIdentity is not null)
+        {
+            if (!_fs.TrySetLastModifiedUtc(destinationPath, stagedIdentity, action.ExpectedLastModifiedUtc!.Value))
+                throw new IOException("The final destination could not be attributed to the verified stage.");
+        }
+        else
+        {
+            _fs.SetLastModifiedUtc(destinationPath, action.ExpectedLastModifiedUtc!.Value);
+        }
 
         await EmitAndTrackAsync(job, action, ActionState.Finalizing, ActionState.Finalized,
             $"Finalized; hash={stagedHash.Hash}.",
             HashDetails(action, stagedHash.Hash, expectedHash), recordState, CancellationToken.None);
+        if (backup is not null && displacedIdentity is not null)
+        {
+            try { _fs.TryDeleteVerifiedFile(backup, displacedIdentity); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A failed cleanup leaves the displaced file available for inspection.
+            }
+        }
     }
 
     // Recovery derives the same path from the durable plan. Action-journal paths are only diagnostic.
@@ -210,7 +254,11 @@ public sealed class LocalSyncExecutor
         {
             ct.ThrowIfCancellationRequested();
             if (action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite && interrupted.Contains(action.ActionId))
-                TryDelete(StagingPath(job, action, CombineUnderRoot(job.Plan.RightRoot, action.RelativePath)));
+            {
+                var stagingPath = StagingPath(job, action, CombineUnderRoot(job.Plan.RightRoot, action.RelativePath));
+                using var stagingParents = _fs.PinPayloadWritePath(stagingPath);
+                TryDelete(stagingPath);
+            }
         }
     }
 

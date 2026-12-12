@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Represents discovered file metadata or an explicit error for an unreadable path.
 public sealed record FileSystemEntry(
     RelativeFilePath RelativePath,
     string AbsolutePath,

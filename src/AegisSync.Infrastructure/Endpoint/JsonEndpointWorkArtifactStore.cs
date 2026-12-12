@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Reads and publishes inspectable endpoint protocol artifacts at their durable paths.
 public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
 {
     private static readonly JsonSerializerOptions Options = new()

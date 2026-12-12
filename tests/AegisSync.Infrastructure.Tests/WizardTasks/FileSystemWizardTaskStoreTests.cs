@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies file system wizard task store behavior against its callers' expectations.
 public sealed class FileSystemWizardTaskStoreTests : IDisposable
 {
     private readonly TempDirectory _dir = new();

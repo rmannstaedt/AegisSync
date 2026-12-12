@@ -316,6 +316,7 @@ public class OrchestratorJobRecoveryService
     }
 }
 
+// Defines the terminal outcomes for recovery.
 public enum RecoveryOutcome
 {
     Completed,
@@ -327,6 +328,8 @@ public enum RecoveryOutcome
     SkippedOwnership
 }
 
+// Reports the outcome of resuming one durable run.
 public sealed record RecoveredJob(string RunId, RecoveryOutcome Outcome, string? Message);
 
+// Collects the outcomes of startup job recovery.
 public sealed record OrchestratorRecoveryReport(IReadOnlyList<RecoveredJob> Jobs);

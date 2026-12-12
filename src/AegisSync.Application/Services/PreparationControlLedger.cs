@@ -9,12 +9,14 @@ public sealed record PreparationControlTask(
     string TaskId, DateTimeOffset? CancellationRequestedAt, IReadOnlyList<PreparationControlTarget> Targets,
     bool TaskEnded = false);
 
+// Persists cancellation delivery state for each preparation task and endpoint.
 public interface IPreparationControlStore
 {
     IReadOnlyList<PreparationControlTask> ReadPreparationControls();
     void SavePreparationControls(IReadOnlyCollection<PreparationControlTask> tasks);
 }
 
+// Tracks preparation cancellation until all registered endpoint operations settle.
 public sealed class PreparationControlLedger(IPreparationControlStore store, IClock clock)
 {
     private readonly object _gate = new();

@@ -7,6 +7,7 @@ using AegisSync.Presentation.Wpf.Views;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Verifies jobs view tooltip behavior against its callers' expectations.
 public sealed class JobsViewTooltipTests
 {
     private const string RunToolTip =

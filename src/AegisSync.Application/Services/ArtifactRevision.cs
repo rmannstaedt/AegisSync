@@ -3,6 +3,7 @@ using System.Text;
 
 namespace AegisSync.Application;
 
+// Computes versioned content fingerprints so approvals bind to the data reviewed.
 internal static class ArtifactRevision
 {
     public static string Compute(string version, Action<BinaryWriter> write)

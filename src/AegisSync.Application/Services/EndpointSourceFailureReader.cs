@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Reads durable source failure evidence so destination work can settle without waiting for a missing proof.
 internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore artifacts)
 {
     private readonly Dictionary<string, BatchFailure?> _batches = new(StringComparer.OrdinalIgnoreCase);
@@ -90,6 +91,7 @@ internal sealed class EndpointSourceFailureReader(IEndpointWorkArtifactStore art
             AttemptCount = status == EndpointOperationStatus.Failed ? Math.Max(3, attempts) : attempts
         };
 
+    // Caches terminal source batch evidence for destination rows awaiting proof.
     private sealed record BatchFailure(
         EndpointOperationStatus Status, EndpointFailureKind? Failure, string? Message,
         IReadOnlyDictionary<string, EndpointWorkResultItem> Rows, bool WholeOperation);

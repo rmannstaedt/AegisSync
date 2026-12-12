@@ -1,22 +1,27 @@
 namespace AegisSync.Application;
 
+// Assesses approved actions for suspicious changes before dispatch.
 public interface IPlanSafetyGuard
 {
     PlanSafetyAssessment Assess(SyncPlan plan);
 }
 
+// Identifies a suspicious change pattern and the actions or bytes it affects.
 public sealed record PlanSafetyFinding(string Code, string Message, int Count, long? Bytes);
 
+// Returns suspicious-change findings and whether dispatch requires operator review.
 public sealed record PlanSafetyAssessment(bool IsBlocked, IReadOnlyList<PlanSafetyFinding> Findings)
 {
     public static PlanSafetyAssessment Clear { get; } = new(false, []);
 }
 
+// Supplies current suspicious-change thresholds to the admission guard.
 public interface IPlanSafetyGuardOptionsProvider
 {
     PlanSafetyGuardOptions PlanSafetyOptions { get; }
 }
 
+// Defines the thresholds applied to proposed writes during suspicious-change assessment.
 public sealed record PlanSafetyGuardOptions
 {
     public int MinimumActionCountForOverwriteWave { get; init; } = 20;
@@ -53,6 +58,7 @@ public sealed record PlanSafetyGuardOptions
     }
 }
 
+// Detects overwrite and new-extension waves that require an explicit operator decision.
 public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
 {
     private readonly IPlanSafetyGuardOptionsProvider _optionsProvider;
@@ -170,6 +176,7 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
         return Path.GetExtension(fileName);
     }
 
+    // Keeps suspicious-change thresholds fixed for callers without live configuration.
     private sealed class StaticPlanSafetyGuardOptionsProvider : IPlanSafetyGuardOptionsProvider
     {
         public StaticPlanSafetyGuardOptionsProvider(PlanSafetyGuardOptions options)

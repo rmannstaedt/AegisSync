@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Publishes signed copy batches and reads endpoint evidence through the work spools.
 public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient, IEndpointOperatorControlClient
 {
     private readonly EndpointJobRootMap _endpointJobRoots;
@@ -348,6 +349,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         _endpointJobRoots.RootsByEndpointId.Values.Any(root =>
             _availability?.CanAccess(root) != false && EndpointWorkArtifactExists(root, operationId));
 
+    // Recover delivery from the saved copy requests so partial publication keeps the same operation identities.
     public async Task DeliverCopyBatchAsync(
         string jobFolder, EndpointSourceTransferBatchRequest source,
         EndpointDestinationVerifyFinalizeBatchRequest destination, CancellationToken cancellationToken)
@@ -886,6 +888,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         !string.IsNullOrWhiteSpace(item.ActualChecksum) &&
         !string.Equals(item.ExpectedChecksum, item.ActualChecksum, StringComparison.OrdinalIgnoreCase);
 
+    // Stores durable operation fields for later lookup or recovery.
     private sealed record OperationRecord(
         EndpointOperationId OperationId,
         EndpointIdentity SourceEndpointId,

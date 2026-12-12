@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Checks configuration edits and cleanup preview selection.
 public sealed class SettingsViewModelTests
 {
     [Fact]
@@ -315,7 +316,7 @@ public sealed class SettingsViewModelTests
             Health = new OrchestratorHealth(
                 Status: "ok",
                 Role: "orchestrator",
-                Version: "0.92 beta",
+                Version: "0.93 beta",
                 OrchestratorId: "local-orchestrator",
                 EndpointId: "local-endpoint",
                 KeyId: "local-dev",

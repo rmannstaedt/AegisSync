@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks that settled work contributes measurements only when its identity and evidence qualify.
 public sealed class PerformanceObservationBuilderTests
 {
     private static readonly DateTimeOffset StartedAt = new(2026, 6, 14, 10, 0, 0, TimeSpan.Zero);

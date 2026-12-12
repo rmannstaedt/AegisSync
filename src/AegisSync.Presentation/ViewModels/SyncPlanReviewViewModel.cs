@@ -2,12 +2,14 @@ using System.ComponentModel;
 
 namespace AegisSync.Presentation;
 
+// Defines the recognized kinds for sync plan row.
 public enum SyncPlanRowKind
 {
     File,
     FolderTreeHeader
 }
 
+// Projects sync plan into a row for WPF binding.
 public abstract partial class SyncPlanRowViewModel : ObservableObject
 {
     public abstract SyncPlanRowKind Kind { get; }
@@ -94,6 +96,7 @@ public abstract partial class SyncPlanRowViewModel : ObservableObject
     }
 }
 
+// Collects folder totals for callers that need an overview.
 public sealed class FolderSummary
 {
     public FolderSummary(
@@ -163,6 +166,7 @@ public sealed class FolderSummary
     }
 }
 
+// Projects folder tree header into a row for WPF binding.
 public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
 {
     public FolderTreeHeaderRowViewModel(
@@ -233,6 +237,7 @@ public sealed class FolderTreeHeaderRowViewModel : SyncPlanRowViewModel
         depth <= 0 ? "" : string.Concat(Enumerable.Repeat("|  ", depth));
 }
 
+// Projects file sync into a row for WPF binding.
 public partial class FileSyncRowViewModel : SyncPlanRowViewModel
 {
     public FileSyncRowViewModel(
@@ -341,6 +346,7 @@ public partial class FileSyncRowViewModel : SyncPlanRowViewModel
     }
 }
 
+// Identifies the plan and folder-pair context used to build a review projection.
 public sealed record SyncPlanReviewSource(
     int PlanIndex,
     string? FolderPairId,
@@ -388,6 +394,7 @@ public sealed record SyncPlanReviewSource(
         int.TryParse(value[prefix.Length..].Trim(), out _);
 }
 
+// Associates a displayed action ID with its plan when review combines several pairs.
 public sealed record SyncPlanActionIdentity(
     int PlanIndex,
     string PlanPath,
@@ -400,6 +407,7 @@ public sealed record SyncPlanActionIdentity(
         new(0, plan.PlanPath, null, "Folder pair", plan.LeftRoot, plan.RightRoot);
 }
 
+// Exposes sync plan review plan state and commands to WPF.
 public sealed class SyncPlanReviewPlanViewModel
 {
     public SyncPlanReviewPlanViewModel(SyncPlanReviewSource source)
@@ -421,6 +429,7 @@ public sealed class SyncPlanReviewPlanViewModel
     public void ReplacePlan(PlanResultDto plan) => Plan = plan;
 }
 
+// Exposes sync plan summary state and commands to WPF.
 public sealed record SyncPlanSummaryViewModel(
     int PlanCount,
     int FolderPairCount,
@@ -434,6 +443,7 @@ public sealed record SyncPlanSummaryViewModel(
     public static SyncPlanSummaryViewModel Empty { get; } = new(0, 0, 0, 0, 0, 0, 0, 0);
 }
 
+// Exposes sync plan action filter state and commands to WPF.
 public partial class SyncPlanActionFilterViewModel : ObservableObject
 {
     [ObservableProperty]
@@ -483,6 +493,7 @@ public partial class SyncPlanActionFilterViewModel : ObservableObject
     }
 }
 
+// Owns review rows, filter state and approval requests derived from the displayed plans.
 public partial class SyncPlanReviewViewModel : ObservableObject
 {
     private readonly List<SyncPlanReviewPlanViewModel> _plans = [];
@@ -634,6 +645,7 @@ public partial class SyncPlanReviewViewModel : ObservableObject
     }
 }
 
+// Exposes sync decision details state and commands to WPF.
 public sealed class SyncDecisionDetailsViewModel
 {
     private SyncDecisionDetailsViewModel(

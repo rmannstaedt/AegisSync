@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Caches the current journal position and execution aggregates for bounded status reads.
 public sealed record JobProgressCheckpoint(
     int Version, long Position, int TotalActions, int[] Counts, string DestinationRoot,
     JobPhaseCheckpoint Copy, JobPhaseCheckpoint Verify, DateTimeOffset? LastSampleAt, string? JobFolder = null,
@@ -108,6 +109,7 @@ public sealed record JobProgressCheckpoint(
         action.Approval != PlanActionApproval.Ignore && action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
 }
 
+// Tracks observed work and timing for one live execution phase.
 public sealed record JobPhaseCheckpoint(
     long TotalBytes, long CreditedBytes, long RetiredBytes, JobProgressAttempt? Attempt, double? ObservedRate = null,
     PhaseBacklog Backlog = default, AdaptivePhaseTiming? Timing = null, PhaseBacklog PlannedWork = default)
@@ -130,8 +132,10 @@ public sealed record JobPhaseCheckpoint(
         EffectiveBacklog.For(FileSizeBuckets.Classify(active.Size)).Files > 0 ? active : null;
 }
 
+// Distinguishes measurements from a particular file attempt so retries do not reuse progress.
 public sealed record JobProgressAttempt(string ActionId, long Bytes, DateTimeOffset ObservedAt, double? MegabytesPerSecond);
 
+// Reads and replaces the checkpoint derived from a run journal.
 public interface IJobProgressCheckpointStore
 {
     Task<JobProgressCheckpoint?> ReadAsync(CancellationToken cancellationToken);

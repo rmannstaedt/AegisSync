@@ -5,6 +5,7 @@ using AegisSync.Presentation.Wpf.Services;
 
 namespace AegisSync.Presentation.Wpf;
 
+// Hosts the WPF pages and preserves window layout and close behavior.
 public partial class MainWindow : Window
 {
     private const double DefaultWidth = 1100;

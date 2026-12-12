@@ -1,5 +1,6 @@
 namespace AegisSync.Service.Roles;
 
+// Identifies the local endpoint worker and the roots it is configured to open.
 public sealed class EndpointServiceOptions
 {
     public required string JobsFolder { get; init; }
@@ -7,6 +8,7 @@ public sealed class EndpointServiceOptions
     public required string[] AllowlistRoots { get; init; }
 }
 
+// Owns one endpoint spool lease, startup recovery and worker lifetime.
 /// <summary>
 /// Endpoint-role hosted service. Runs durable endpoint-work requests until the host stops.
 /// </summary>

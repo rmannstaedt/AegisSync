@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Collects local runtime details displayed alongside orchestrator health.
 public sealed record UiRuntimeDetails(
     string OrchestratorUrl,
     string LayoutFilePath,

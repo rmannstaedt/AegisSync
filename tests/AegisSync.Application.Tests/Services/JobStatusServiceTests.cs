@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies job status service behavior against its callers' expectations.
 public sealed class JobStatusServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 19, 12, 0, 0, TimeSpan.Zero);
@@ -76,6 +77,7 @@ public sealed class JobStatusServiceTests
         Reason = ActionReason.MissingRight
     };
 
+    // Supplies single job store state for job status service.
     private sealed class SingleJobStore(JobHandle job) : IJobStore
     {
         public Task<JobHandle> CreateJobAsync(
@@ -123,6 +125,7 @@ public sealed class JobStatusServiceTests
             throw new NotSupportedException();
     }
 
+    // Supplies not materialized job store state for job status service.
     private sealed class NotMaterializedJobStore : IJobStore
     {
         public Task<JobHandle> CreateJobAsync(

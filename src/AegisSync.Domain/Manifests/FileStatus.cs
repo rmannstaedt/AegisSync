@@ -1,5 +1,6 @@
 namespace AegisSync.Domain;
 
+// Distinguishes stable file observations from evidence that cannot support comparison.
 public enum FileStatus
 {
     Ok,

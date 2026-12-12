@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Checks editor choices, pair identity and definition persistence.
 public sealed class ProfileEditorViewModelTests
 {
     [Fact]
@@ -214,6 +215,7 @@ public sealed class ProfileEditorViewModelTests
         Assert.Equal(label, option.Label);
     }
 
+    // Provides a controllable folder picker so the test can exercise its caller in isolation.
     private sealed class FakeFolderPicker(string pickedPath) : IFolderPicker
     {
         public string? Title { get; private set; }

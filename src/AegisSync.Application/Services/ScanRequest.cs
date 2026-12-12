@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Carries the requested inputs for scan across the caller boundary.
 public sealed record ScanRequest(
     string RootPath,
     string OutputPath,

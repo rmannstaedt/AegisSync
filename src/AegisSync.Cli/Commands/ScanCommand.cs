@@ -2,6 +2,7 @@ using System.Diagnostics;
 
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for scan and translates the result to console output and an exit code.
 public static class ScanCommand
 {
     public static Command Build(ScanService scanService)

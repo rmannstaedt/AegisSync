@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks concurrent endpoint claims and the delay used when no work is available.
 public sealed class EndpointWorkRunnerTests
 {
     [Fact]
@@ -63,6 +64,7 @@ public sealed class EndpointWorkRunnerTests
         }
     }
 
+    // Holds endpoint work processor work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingEndpointWorkProcessor(int workItemCount) : IEndpointWorkProcessor
     {
         private int _remaining = workItemCount;
@@ -101,6 +103,7 @@ public sealed class EndpointWorkRunnerTests
         }
     }
 
+    // Supplies empty endpoint work processor state for endpoint work runner.
     private sealed class EmptyEndpointWorkProcessor : IEndpointWorkProcessor
     {
         private int _callCount;

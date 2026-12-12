@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Serializes cleanup with workload admission and tracks the setup revision seen by callers.
 public interface ISetupWorkGate
 {
     Task<IAsyncDisposable> EnterAsync(CancellationToken cancellationToken = default);

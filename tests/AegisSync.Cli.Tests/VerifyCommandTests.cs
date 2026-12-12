@@ -2,6 +2,7 @@ using AegisSync.Infrastructure;
 
 namespace AegisSync.Cli.Tests;
 
+// Checks deep verification command arguments, output and outcome.
 public sealed class VerifyCommandTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
@@ -98,11 +99,13 @@ public sealed class VerifyCommandTests : IDisposable
         ]
     };
 
+    // Provides predictable clock values so assertions can depend on stable evidence.
     private sealed class FixedClock : IClock
     {
         public DateTimeOffset UtcNow => new(2026, 5, 26, 12, 0, 0, TimeSpan.Zero);
     }
 
+    // Allocates an isolated filesystem root and disposes the fixture after the test.
     private sealed class TempDirectory : IDisposable
     {
         public string Root { get; } = Path.Combine(

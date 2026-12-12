@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for submit and translates the result to console output and an exit code.
 public static class SubmitCommand
 {
     public static Command Build(ISyncPlanReader planReader, IPlanSafetyGuard planSafetyGuard)

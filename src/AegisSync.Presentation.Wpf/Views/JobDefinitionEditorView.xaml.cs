@@ -6,6 +6,7 @@ using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf.Views;
 
+// Handles WPF save, cancel and folder-pair reordering mechanics.
 public partial class JobDefinitionEditorView : UserControl
 {
     private Point? _folderPairDragStart;

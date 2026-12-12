@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Tests;
 
+// Verifies current topology command behavior against its callers' expectations.
 public sealed class CurrentTopologyCommandTests
 {
     [Fact]
@@ -58,12 +59,14 @@ public sealed class CurrentTopologyCommandTests
         throw new FileNotFoundException($"Could not locate repository file '{relativePath}'.");
     }
 
+    // Makes plan reader calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingPlanReader : ISyncPlanReader
     {
         public Task<SyncPlan> ReadAsync(string path, CancellationToken cancellationToken = default) =>
             throw new NotSupportedException();
     }
 
+    // Makes job store calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingJobStore : IJobStore
     {
         public Task<JobHandle> CreateJobAsync(
@@ -107,21 +110,25 @@ public sealed class CurrentTopologyCommandTests
             throw new NotSupportedException();
     }
 
+    // Provides predictable clock values so assertions can depend on stable evidence.
     private sealed class FixedClock : IClock
     {
         public DateTimeOffset UtcNow => new(2026, 6, 4, 12, 0, 0, TimeSpan.Zero);
     }
 
+    // Makes markdown report writer calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingMarkdownReportWriter : IMarkdownReportWriter
     {
         public string Render(RunReport report) => throw new NotSupportedException();
     }
 
+    // Makes JSON report writer calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingJsonReportWriter : IJsonReportWriter
     {
         public string Render(RunReport report) => throw new NotSupportedException();
     }
 
+    // Makes hash calculator calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingHashCalculator : IHashCalculator
     {
         public string AlgorithmName => "TEST";
@@ -133,6 +140,7 @@ public sealed class CurrentTopologyCommandTests
             throw new NotSupportedException();
     }
 
+    // Makes file system calls fail to detect unexpected use or exercise the failure boundary.
     private sealed class ThrowingFileSystem : IFileSystem
     {
         public bool FileExists(string absolutePath) => throw new NotSupportedException();

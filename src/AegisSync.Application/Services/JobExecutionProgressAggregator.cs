@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Combines child job progress while preserving uncertainty about unreconciled work.
 public static class JobExecutionProgressAggregator
 {
     private const double Megabyte = 1024d * 1024d;
@@ -264,5 +265,6 @@ public static class JobExecutionProgressAggregator
         return new EtaRange(value * low, value * high);
     }
 
+    // Keeps ETA range information together while job execution progress aggregator processes it.
     private sealed record EtaRange(double LowerSeconds, double UpperSeconds);
 }

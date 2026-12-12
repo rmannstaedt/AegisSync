@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies file endpoint execution work client behavior against its callers' expectations.
 public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
@@ -681,6 +682,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
                 ExpectedLastModifiedUtc: Now.AddMinutes(-1))
         ]);
 
+    // Provides a controllable clock so the test can exercise its caller in isolation.
     private sealed class FakeClock(DateTimeOffset now) : IClock
     {
         public DateTimeOffset UtcNow { get; } = now;

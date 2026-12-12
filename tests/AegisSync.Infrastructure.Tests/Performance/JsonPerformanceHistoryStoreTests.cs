@@ -2,6 +2,7 @@ using System.Text.Json;
 
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies JSON performance history store behavior against its callers' expectations.
 public sealed class JsonPerformanceHistoryStoreTests : IDisposable
 {
     private static readonly DateTimeOffset StartedAt = new(2026, 6, 14, 8, 0, 0, TimeSpan.Zero);

@@ -39,6 +39,7 @@ public interface IJobPauseController
     Task WaitWhilePausedAsync(string runId, CancellationToken ct);
 }
 
+// Tracks pause and cancel for jobs that do not use a durable control store.
 public sealed class InMemoryJobPauseController : IJobPauseController
 {
     private readonly object _lock = new();
@@ -129,6 +130,7 @@ public sealed class InMemoryJobPauseController : IJobPauseController
         return s;
     }
 
+    // Tracks job control between workflow transitions.
     private sealed class JobControlState
     {
         public bool Paused;

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Collects workload and historical observations that can seed an estimate.
 public sealed record PerformanceEstimateInputs(
     double? RollingCopyBytesPerSecond,
     double? ObservedCopyBytesPerSecond,
@@ -7,6 +8,7 @@ public sealed record PerformanceEstimateInputs(
     double? ObservedVerifyBytesPerSecond,
     double? ObservedActionOverheadSeconds);
 
+// Supplies initial rates for estimating work before enough live measurements exist.
 public sealed record PerformanceEstimateSeed(
     double? CopyBytesPerSecond,
     ProgressEstimateSource CopySource,
@@ -28,6 +30,7 @@ public sealed record PerformanceEstimateSeed(
     }
 }
 
+// Selects eligible historical observations for initial execution estimates.
 public static class PerformanceEstimateSeeder
 {
     public static PerformanceEstimateSeed Seed(

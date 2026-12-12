@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure.Tests.Control;
 
+// Verifies HTTP orchestrator control client diagnostics behavior against its callers' expectations.
 public sealed class HttpOrchestratorControlClientDiagnosticsTests
 {
     [Fact]
@@ -20,6 +21,7 @@ public sealed class HttpOrchestratorControlClientDiagnosticsTests
         Assert.Contains("ms", message);
     }
 
+    // Supplies responding handler state for HTTP orchestrator control client diagnostics.
     private sealed class RespondingHandler(string responseBody) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(

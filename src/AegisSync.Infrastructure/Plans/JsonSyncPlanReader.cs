@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Reads reviewed plan fields and rejects unsupported safety-sensitive values.
 public sealed class JsonSyncPlanReader : ISyncPlanReader
 {
     public async Task<SyncPlan> ReadAsync(

@@ -1,5 +1,6 @@
 namespace AegisSync.Cli.Commands;
 
+// Binds CLI arguments for inspect file and translates the result to console output and an exit code.
 public static class InspectFileCommand
 {
     public static Command Build(IHashCalculator hashCalculator)

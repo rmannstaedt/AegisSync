@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Reads complete records from a byte cursor without materializing an entire journal.
 internal static class JsonlPageReader
 {
     public static async Task<(IReadOnlyList<T> Rows, long NextPosition, bool HasMore, bool ResetRequired)> ReadAsync<T>(

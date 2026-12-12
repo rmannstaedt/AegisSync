@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies wizard task service behavior against its callers' expectations.
 public sealed class WizardTaskServiceTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 26, 12, 0, 0, TimeSpan.Zero);
@@ -309,6 +310,7 @@ public sealed class WizardTaskServiceTests
             preparationControl: preparationControl);
     }
 
+    // Holds endpoint run preparation worker work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
     {
         public TaskCompletionSource WorkStarted { get; } =
@@ -336,6 +338,7 @@ public sealed class WizardTaskServiceTests
         }
     }
 
+    // Records endpoint run preparation worker interactions so the test can assert what was sent.
     private sealed class RecordingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
     {
         public List<EndpointRunPreparationRequest> Requests { get; } = [];
@@ -407,6 +410,7 @@ public sealed class WizardTaskServiceTests
         }
     }
 
+    // Holds endpoint run preparation worker work until the test releases it to check the ordering of outcomes.
     private sealed class PausingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
     {
         private int _progressReports;
@@ -477,6 +481,7 @@ public sealed class WizardTaskServiceTests
         }
     }
 
+    // Injects a endpoint run preparation worker failure to exercise the caller's error path.
     private sealed class FailingEndpointRunPreparationWorker : IEndpointRunPreparationWorker
     {
         public Task<EndpointPreparationResult> PrepareAsync(
@@ -615,6 +620,7 @@ public sealed class WizardTaskServiceTests
         return Assert.IsType<WizardTaskProgressDto>(result);
     }
 
+    // Supplies repeatable empty manifest input without opening production data.
     private sealed class EmptyManifestReader : IManifestReader
     {
         public Task<ManifestDocument> ReadAsync(
@@ -623,6 +629,7 @@ public sealed class WizardTaskServiceTests
             throw new NotSupportedException();
     }
 
+    // Supplies repeatable task manifest input without opening production data.
     private sealed class TaskManifestReader : IManifestReader
     {
         public Task<ManifestDocument> ReadAsync(
@@ -662,6 +669,7 @@ public sealed class WizardTaskServiceTests
         }
     }
 
+    // Supplies repeatable missing file manifest input without opening production data.
     private sealed class MissingFileManifestReader : IManifestReader
     {
         public Task<ManifestDocument> ReadAsync(
@@ -708,6 +716,7 @@ public sealed class WizardTaskServiceTests
         };
     }
 
+    // Supplies echo manifest importer state for wizard task service.
     private sealed class EchoManifestImporter : IEndpointManifestImporter
     {
         public Task<EndpointManifestImportResult> ImportManifestAsync(
@@ -725,6 +734,7 @@ public sealed class WizardTaskServiceTests
                 manifest.TotalBytes));
     }
 
+    // Supplies no op plan writer state for wizard task service.
     private sealed class NoOpPlanWriter : ISyncPlanWriter
     {
         public Task WriteAsync(
@@ -734,6 +744,7 @@ public sealed class WizardTaskServiceTests
             Task.CompletedTask;
     }
 
+    // Provides a controllable plan reader so the test can exercise its caller in isolation.
     private sealed class StubPlanReader : ISyncPlanReader
     {
         public Task<SyncPlan> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
@@ -759,6 +770,7 @@ public sealed class WizardTaskServiceTests
         ]
     };
 
+    // Provides a controllable profile repository so the test can exercise its caller in isolation.
     private sealed class StubProfileRepository : IProfileRepository
     {
         public Task<SyncProfile> ReadAsync(string sourcePath, CancellationToken cancellationToken = default) =>
@@ -771,16 +783,19 @@ public sealed class WizardTaskServiceTests
             throw new NotSupportedException();
     }
 
+    // Provides a controllable deep markdown report writer so the test can exercise its caller in isolation.
     private sealed class StubDeepMarkdownReportWriter : IDeepVerificationMarkdownReportWriter
     {
         public string Render(DeepVerificationReport report) => "";
     }
 
+    // Provides a controllable deep JSON report writer so the test can exercise its caller in isolation.
     private sealed class StubDeepJsonReportWriter : IDeepVerificationJsonReportWriter
     {
         public string Render(DeepVerificationReport report) => "{}";
     }
 
+    // Provides a controllable deep verification report store so the test can exercise its caller in isolation.
     private sealed class StubDeepVerificationReportStore : IDeepVerificationReportStore
     {
         public Task<DeepVerificationReportArtifacts> WriteAsync(

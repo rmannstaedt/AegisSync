@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Builds wizard plans and preflight results and persists exact approval revisions.
 public sealed class WizardEngineService
 {
     private readonly IManifestReader _manifestReader;
@@ -59,9 +60,7 @@ public sealed class WizardEngineService
                 request.CompareMode);
 
         stageProgress?.Report("Comparing manifests...");
-        var diff = compareMode == CompareMode.Fast
-            ? new FastComparer().Compare(leftDoc.Entries, rightDoc.Entries)
-            : new ChecksumComparer().Compare(leftDoc.Entries, rightDoc.Entries);
+        var diff = ManifestComparison.Compare(leftDoc, rightDoc, compareMode);
 
         stageProgress?.Report("Building plan...");
         var plan = new OneWayLeftToRightPlanGenerator(_clock).Generate(
@@ -117,7 +116,7 @@ public sealed class WizardEngineService
             plans.Add(ApplyApprovals(plan, planRequest));
         }
 
-        var results = _preflight.RunDestinationSpaceSchedule(plans);
+        var results = _preflight.RunDestinationSpaceSchedule(plans, endpointBatches: true);
         return new PreflightResultDto(results.Select(r => new PreflightIssueDto(
             r.Severity.ToString(),
             r.Code,

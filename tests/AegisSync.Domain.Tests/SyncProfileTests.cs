@@ -1,5 +1,6 @@
 namespace AegisSync.Domain.Tests;
 
+// Checks the identity, endpoint and folder-pair values stored in a job definition.
 public class SyncProfileTests
 {
     [Fact]

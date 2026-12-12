@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Returns interrupted claims to endpoint processing and preserves already published results.
 public sealed class EndpointWorkRecoveryService
 {
     private readonly IFileSystem _fs;
@@ -16,6 +17,7 @@ public sealed class EndpointWorkRecoveryService
         _clock = clock;
     }
 
+    // The recovered claim passes through normal authorization before any payload work resumes.
     public async Task<EndpointWorkRecoveryReport> RecoverAsync(
         string endpointJobsFolder,
         EndpointIdentity endpointId,
@@ -217,6 +219,7 @@ public sealed class EndpointWorkRecoveryService
     }
 }
 
+// Defines the terminal outcomes for endpoint work recovery.
 public enum EndpointWorkRecoveryOutcome
 {
     FailedClaimedRequest,
@@ -224,9 +227,11 @@ public enum EndpointWorkRecoveryOutcome
     TerminalResultPreserved
 }
 
+// Records how startup recovery settled one previously claimed operation.
 public sealed record RecoveredEndpointWorkItem(
     string OperationId,
     EndpointWorkRecoveryOutcome Outcome,
     string? Message);
 
+// Lists the endpoint claims recovered or failed during startup.
 public sealed record EndpointWorkRecoveryReport(IReadOnlyList<RecoveredEndpointWorkItem> Items);

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Distinguishes submitted work, a deferred observation and an unsuccessful admission.
 public sealed record OrchestratorPlanSubmissionResult
 {
     public required bool Succeeded { get; init; }

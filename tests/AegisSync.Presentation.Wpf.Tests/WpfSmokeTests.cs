@@ -8,6 +8,7 @@ using FlaUIApplication = FlaUI.Core.Application;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Exercises local control connection and reviewed submission through the real desktop application.
 [Collection(UiTestCollection.Name)]
 public sealed class WpfSmokeTests
 {

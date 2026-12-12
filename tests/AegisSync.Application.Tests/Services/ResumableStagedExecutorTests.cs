@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks that interrupted rows resume without repeating settled actions.
 public sealed class ResumableStagedExecutorTests
 {
     private static readonly DateTimeOffset Now = new(2026, 5, 20, 12, 0, 0, TimeSpan.Zero);
@@ -165,6 +166,7 @@ public sealed class ResumableStagedExecutorTests
         };
     }
 
+    // Records executor interactions so the test can assert what was sent.
     private sealed class RecordingExecutor : IStagedPlanExecutor
     {
         public List<string> ReceivedActions { get; } = [];
@@ -200,6 +202,7 @@ public sealed class ResumableStagedExecutorTests
         }
     }
 
+    // Supplies preconditioned recording executor state for resumable staged executor.
     private sealed class PreconditionedRecordingExecutor : IEndpointPreconditionedStagedPlanExecutor
     {
         public List<string> ReceivedActions { get; } = [];

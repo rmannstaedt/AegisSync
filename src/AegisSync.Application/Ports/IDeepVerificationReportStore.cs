@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Publishes deep verification reports and opens the Markdown evidence through the report boundary.
 public interface IDeepVerificationReportStore
 {
     Task<DeepVerificationReportArtifacts> WriteAsync(
@@ -12,6 +13,7 @@ public interface IDeepVerificationReportStore
     Stream? OpenMarkdown(string outputFolder) => null;
 }
 
+// Identifies the published Markdown and JSON documents for one verification run.
 public sealed record DeepVerificationReportArtifacts(
     string OutputFolder,
     string MarkdownReportPath,

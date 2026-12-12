@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Streams directory entries, skips traversal aliases and records per-path enumeration failures.
 public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystemReader
 {
     private static readonly EnumerationOptions EnumOptions = new()
@@ -138,6 +139,7 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
         pending.Pop().Dispose();
     }
 
+    // Holds one directory's pins and enumerators until its children are discovered.
     private sealed class DirectoryFrame(string currentDirectory, WindowsEndpointPathPolicy? restrictedPaths) : IDisposable
     {
         private IEnumerator<string>? _files;

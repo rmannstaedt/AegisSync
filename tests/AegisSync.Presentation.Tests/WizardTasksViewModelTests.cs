@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Checks persisted task ordering and cancellation reflected in the task list.
 public sealed class WizardTasksViewModelTests
 {
     [Fact]

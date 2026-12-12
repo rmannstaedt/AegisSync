@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Classifies a run from its final action outcomes, including automatically skipped actions.
 public static class JobOutcomeClassifier
 {
     public static JobStatus TerminalStatusFor(RunReport report) =>

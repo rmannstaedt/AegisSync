@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Explains the active task or job state that prevents another wizard operation.
 public sealed class WizardTaskStartBlockedException : InvalidOperationException
 {
     public WizardTaskStartBlockedException(

@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Extracts measurements from settled action history without making them completion evidence.
 public sealed class PerformanceObservationBuilder
 {
     public async Task<IReadOnlyList<PerformanceObservation>> BuildAsync(
@@ -113,6 +114,7 @@ public sealed class PerformanceObservationBuilder
         return positive.Length == 0 ? null : positive.Average();
     }
 
+    // Keeps action timing information together while performance observation builder processes it.
     private sealed class ActionTiming
     {
         private readonly SyncAction _action;

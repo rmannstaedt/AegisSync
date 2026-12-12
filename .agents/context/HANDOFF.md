@@ -21,7 +21,7 @@ standard automated suite passed. See the completed upgrade plan for verification
 
 `.agents/implementation-plans/completed/2026-12-10-dotnet-11-and-nuget-upgrade.md`
 
-Current application version: **0.92 beta** (`0.92.0-beta` package metadata).
+Current application version: **0.93 beta** (`0.93.0-beta` package metadata).
 
 ## Architecture State
 

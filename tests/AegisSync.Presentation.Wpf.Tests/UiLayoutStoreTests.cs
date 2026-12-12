@@ -2,6 +2,7 @@ using AegisSync.Presentation.Wpf.Services;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
+// Verifies UI layout store behavior against its callers' expectations.
 public sealed class UiLayoutStoreTests
 {
     [Fact]

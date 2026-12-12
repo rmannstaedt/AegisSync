@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Stores historical measurements used to seed estimates for related runs.
 public sealed record PerformanceHistoryRecord(
     int SchemaVersion,
     PerformanceHistoryKey Key,
@@ -16,4 +17,5 @@ public sealed record PerformanceHistoryRecord(
     PerformanceContribution[]? RecentContributions = null,
     DateTimeOffset? RetiredThrough = null);
 
+// Quantifies one category's workload and time in an execution observation.
 public sealed record PerformanceContribution(string RunId, DateTimeOffset CompletedAt);

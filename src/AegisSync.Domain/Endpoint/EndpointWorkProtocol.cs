@@ -3,6 +3,7 @@ namespace AegisSync.Domain;
 // Names the staged payload and its intended destination in one machine's filesystem namespace.
 public sealed record EndpointTransferPathView(string StagedPayloadPath, string DestinationPath);
 
+// Describes one action in a signed source or destination batch.
 public sealed record EndpointWorkItem
 {
     public required string ActionId { get; init; }
@@ -90,6 +91,7 @@ public sealed record EndpointWorkItem
     }
 }
 
+// Defines an endpoint operation whose signed fields authorize its local work.
 public sealed record EndpointWorkRequest
 {
     public const string CurrentSchemaVersion = "2";
@@ -244,6 +246,7 @@ public sealed record EndpointWorkRequest
     }
 }
 
+// Binds a request to the configured orchestrator identity and pairing proof.
 public sealed record EndpointWorkAuthorization
 {
     public required string OrchestratorId { get; init; }
@@ -253,6 +256,7 @@ public sealed record EndpointWorkAuthorization
     public required string Signature { get; init; }
 }
 
+// Carries replaceable progress evidence for an endpoint operation.
 public sealed record EndpointWorkProgress
 {
     public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
@@ -292,6 +296,7 @@ public sealed record EndpointWorkProgress
     }
 }
 
+// Records an inspectable endpoint activity event for paged observation.
 public sealed record EndpointWorkActivity
 {
     public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
@@ -316,6 +321,7 @@ public sealed record EndpointWorkActivity
     }
 }
 
+// Defines the lifecycle states for endpoint work item.
 public enum EndpointWorkItemStatus
 {
     Queued,
@@ -333,6 +339,7 @@ public enum EndpointWorkItemStatus
     WaitingForStorage
 }
 
+// Identifies the endpoint item states that have settled and can be consumed by recovery.
 public static class EndpointWorkItemStatusRules
 {
     public static bool IsTerminal(EndpointWorkItemStatus status) =>
@@ -343,6 +350,7 @@ public static class EndpointWorkItemStatusRules
             or EndpointWorkItemStatus.DestinationVerificationFailed;
 }
 
+// Persists one row's phase, retry state and proof references for recovery.
 public sealed record EndpointWorkItemState
 {
     public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
@@ -420,6 +428,7 @@ public sealed record EndpointWorkItemState
     }
 }
 
+// Records closed staged bytes, source identity references and the checksum expected by the destination.
 public sealed record EndpointSourceProof
 {
     public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
@@ -471,6 +480,7 @@ public sealed record EndpointSourceProof
     }
 }
 
+// Records terminal proof or failure for an identified action in a batch.
 public sealed record EndpointWorkResultItem
 {
     public required string ActionId { get; init; }
@@ -501,6 +511,7 @@ public sealed record EndpointWorkResultItem
     }
 }
 
+// Publishes terminal endpoint evidence used by reconciliation and inspection.
 public sealed record EndpointWorkResult
 {
     public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;
@@ -539,12 +550,14 @@ public sealed record EndpointWorkResult
     }
 }
 
+// Identifies the endpoint and orchestrator associated with an owned work spool.
 public enum EndpointWorkArtifactOwner
 {
     Orchestrator,
     Endpoint
 }
 
+// Identifies a work root that belongs to a configured endpoint protocol.
 public sealed record EndpointWorkOwnershipMarker
 {
     public string SchemaVersion { get; init; } = EndpointWorkRequest.CurrentSchemaVersion;

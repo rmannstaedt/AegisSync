@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Coordinates runtime settings and revision-bound setup cleanup through the control client.
 public partial class SettingsViewModel : ObservableObject
 {
     private readonly IOrchestratorControlClient _client;
@@ -631,6 +632,7 @@ public partial class SettingsViewModel : ObservableObject
         $"{count:N0} {(count == 1 ? singular : plural)}";
 }
 
+// Projects clear data preview target into a row for WPF binding.
 public sealed partial class ClearDataPreviewTargetRowViewModel : ObservableObject
 {
     [ObservableProperty]
@@ -704,6 +706,7 @@ public sealed partial class ClearDataPreviewTargetRowViewModel : ObservableObjec
     }
 }
 
+// Projects clear data preview entry into a row for WPF binding.
 public sealed class ClearDataPreviewEntryRowViewModel
 {
     public ClearDataPreviewEntryRowViewModel(

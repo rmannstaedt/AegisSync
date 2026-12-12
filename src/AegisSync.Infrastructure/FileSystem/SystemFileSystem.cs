@@ -6,6 +6,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace AegisSync.Infrastructure;
 
+// Implements streaming copy, Windows identity and durable filesystem operations for application workflows.
 public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem
 {
     private const int BufferSize = 1024 * 1024;
@@ -46,7 +47,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
         if (!OperatingSystem.IsWindows())
             return false;
 
-        using var pins = restrictedPaths?.Pin(absolutePath, holdLeaf: false);
+        using var pins = PinPayloadWritePath(absolutePath);
         using var handle = CreateFile(absolutePath, FileWriteAttributes, FileShare.Read, IntPtr.Zero,
             OpenExisting, 0x00200000, IntPtr.Zero);
         if (handle.IsInvalid)
@@ -63,13 +64,14 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
         return true;
     }
 
+    // This path refuses a cross-volume copy fallback because completion must refer to the verified object.
     public void MoveOnSameVolume(string fromPath, string toPath, bool overwrite, FileObjectIdentity? expectedIdentity = null)
     {
         if (!OperatingSystem.IsWindows())
             throw new PlatformNotSupportedException("Verified endpoint finalization requires Windows file identity.");
 
-        using var source = restrictedPaths?.Pin(fromPath, holdLeaf: false);
-        using var destination = restrictedPaths?.Pin(toPath, holdLeaf: false, createParents: true);
+        using var source = PinPayloadWritePath(fromPath);
+        using var destination = PayloadWritePolicy(toPath)?.Pin(toPath, holdLeaf: false, createParents: true);
         if (expectedIdentity is not null)
         {
             RenameVerifiedFile(fromPath, toPath, overwrite, expectedIdentity);
@@ -86,17 +88,77 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
         throw WindowsIoError("The same-volume rename failed", error);
     }
 
+    public void ReplaceWithBackup(string stage, string destination, string backup,
+        VerifiedFile expectedStage, VerifiedFile expectedDestination)
+    {
+        using var sourceParents = PinPayloadWritePath(stage);
+        using var destinationParents = PinPayloadWritePath(destination);
+        using var backupParents = PinPayloadWritePath(backup);
+        using var stagedFile = OpenVerifiedFileForRename(stage, expectedStage.Identity, expectedStage.Metadata);
+        using var priorFile = OpenVerifiedFileForRename(destination, expectedDestination.Identity, expectedDestination.Metadata);
+
+        // Move only verified objects. A concurrent file created at the destination is preserved by the no-replace rename.
+        RenameOpenFile(priorFile, backup, overwrite: false);
+        try
+        {
+            RenameOpenFile(stagedFile, destination, overwrite: false);
+        }
+        catch (Exception ex) when (ex is IOException or NotSupportedException)
+        {
+            try { RenameOpenFile(priorFile, destination, overwrite: false); }
+            catch (Exception restoreError) when (restoreError is IOException or NotSupportedException)
+            {
+                throw new IOException($"Replacement did not settle. Inspect the prior destination at '{backup}'.", ex);
+            }
+            throw;
+        }
+    }
+
+    public bool TryDeleteVerifiedFile(string path, FileObjectIdentity expected)
+    {
+        using var parents = PinPayloadWritePath(path);
+        using var handle = CreateFile(path, 0x00010000 | 0x80, FileShare.Read, IntPtr.Zero,
+            OpenExisting, 0x00200000, IntPtr.Zero);
+        if (handle.IsInvalid || ReadIdentity(handle) != expected ||
+            (File.GetAttributes(handle) & FileAttributes.ReparsePoint) != 0)
+            return false;
+
+        return SetFileInformationByHandle(handle, 4, [1], 1);
+    }
+
     private static void RenameVerifiedFile(string fromPath, string toPath, bool overwrite, FileObjectIdentity expected)
+    {
+        using var source = OpenVerifiedFileForRename(fromPath, expected);
+        RenameOpenFile(source, toPath, overwrite);
+    }
+
+    private static SafeFileHandle OpenVerifiedFileForRename(
+        string path, FileObjectIdentity expected, FileMetadataSnapshot? metadata = null)
     {
         const uint deleteAndReadAttributes = 0x00010000 | 0x80;
         const uint openReparsePoint = 0x00200000;
-        using var source = CreateFile(fromPath, deleteAndReadAttributes, FileShare.Read, IntPtr.Zero,
+        var source = CreateFile(path, deleteAndReadAttributes, FileShare.Read, IntPtr.Zero,
             OpenExisting, openReparsePoint, IntPtr.Zero);
-        if (source.IsInvalid)
-            throw WindowsIoError("Opening the verified stage for rename failed", Marshal.GetLastWin32Error());
-        if (ReadIdentity(source) != expected || (File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0)
-            throw new NotSupportedException("The staged file changed before the final rename.");
+        try
+        {
+            if (source.IsInvalid)
+                throw WindowsIoError("Opening the verified file for rename failed", Marshal.GetLastWin32Error());
+            if (ReadIdentity(source) != expected || (File.GetAttributes(source) & FileAttributes.ReparsePoint) != 0 ||
+                (metadata is not null && (RandomAccess.GetLength(source) != metadata.SizeBytes ||
+                    File.GetLastWriteTimeUtc(source) != metadata.LastModifiedUtc.UtcDateTime)))
+                throw new NotSupportedException($"The verified file '{path}' changed before the rename.");
 
+            return source;
+        }
+        catch
+        {
+            source.Dispose();
+            throw;
+        }
+    }
+
+    private static void RenameOpenFile(SafeFileHandle source, string toPath, bool overwrite)
+    {
         var name = System.Text.Encoding.Unicode.GetBytes(Path.GetFullPath(toPath));
         var nameLengthOffset = IntPtr.Size * 2;
         var info = new byte[nameLengthOffset + sizeof(int) + name.Length + sizeof(char)];
@@ -115,18 +177,28 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
     {
         try
         {
-            if (restrictedPaths is null)
+            var policy = PayloadWritePolicy(filePath);
+            if (policy is null)
             {
                 EnsureDirectoryFor(filePath);
                 return;
             }
-            using var pins = restrictedPaths.Pin(filePath, holdLeaf: false, createParents: true);
+            using var pins = policy.Pin(filePath, holdLeaf: false, createParents: true);
         }
         catch (IOException ex) when (IsStorageUnavailable(ex, filePath))
         {
             throw new FileStorageUnavailableException(ex);
         }
     }
+
+    public IDisposable? PinPayloadWritePath(string filePath) =>
+        PayloadWritePolicy(filePath)?.Pin(filePath, holdLeaf: false);
+
+    // Keep structural path checks in effect even when the operator has configured no root allowlist.
+    private WindowsEndpointPathPolicy? PayloadWritePolicy(string filePath) =>
+        restrictedPaths ?? (OperatingSystem.IsWindows()
+            ? new WindowsEndpointPathPolicy([Path.GetPathRoot(filePath)!])
+            : null);
 
     public void PreserveFailedEndpointPayload(string fromPath, string toPath)
     {
@@ -152,6 +224,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
     private const uint MoveReplaceExisting = 0x1;
     private const uint MoveWriteThrough = 0x8;
 
+    // Matches Windows file ID information returned for an open handle.
     [StructLayout(LayoutKind.Sequential)]
     private struct WindowsFileId
     {
@@ -230,7 +303,8 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
         IProgress<CopyProgress>? progress)
     {
         using var sourcePins = restrictedPaths?.Pin(sourcePath, holdLeaf: true);
-        using var destinationPins = restrictedPaths?.Pin(destinationStagingPath, holdLeaf: false, createParents: true);
+        var writePolicy = PayloadWritePolicy(destinationStagingPath);
+        using var destinationPins = writePolicy?.Pin(destinationStagingPath, holdLeaf: false, createParents: true);
         // Capture pre-read metadata so we can detect source drift mid-copy (SR-FILE-003).
         var beforeInfo = new FileInfo(sourcePath);
         var beforeSize = beforeInfo.Length;
@@ -245,7 +319,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
             sourcePath, FileMode.Open, FileAccess.Read,
             FileShare.ReadWrite | FileShare.Delete,
             BufferSize, useAsync: true))
-        await using (var dest = restrictedPaths?.OpenPayload(destinationStagingPath, write: true, BufferSize) ?? new FileStream(
+        await using (var dest = writePolicy?.OpenPayload(destinationStagingPath, write: true, BufferSize) ?? new FileStream(
             destinationStagingPath, FileMode.Create, FileAccess.Write, FileShare.None,
             BufferSize, useAsync: true))
         {

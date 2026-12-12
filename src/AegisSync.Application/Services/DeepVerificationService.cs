@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Compares local trees and hashes decision-relevant counterparts while preserving scan and read errors.
 public sealed class DeepVerificationService
 {
     private readonly IFileSystemReader _reader;
@@ -301,6 +302,7 @@ public sealed class DeepVerificationService
         Errors = entries.Count(e => e.Status == DeepVerificationStatus.Error)
     };
 
+    // Keeps discovered metadata and optional hash together for one side of verification.
     private sealed record SideFile(
         long SizeBytes,
         DateTimeOffset LastModifiedUtc,
@@ -308,10 +310,12 @@ public sealed class DeepVerificationService
         string? Checksum,
         FileStatus Status);
 
+    // Keeps a verification scan's files and discovery errors distinct.
     private sealed record SideScan(
         Dictionary<RelativeFilePath, SideFile> Files,
         IReadOnlyList<DeepVerificationEntry> Errors);
 
+    // Compares path keys using the case-insensitive semantics expected by verification.
     private sealed class StringComparerAdapter : IEqualityComparer<RelativeFilePath>
     {
         public static StringComparerAdapter Instance { get; } = new();

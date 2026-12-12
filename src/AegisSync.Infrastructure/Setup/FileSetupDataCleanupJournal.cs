@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Persists progress through an approved setup cleanup.
 public sealed class FileSetupDataCleanupJournal(string submitFolder) : ISetupDataCleanupJournal
 {
     private static readonly JsonSerializerOptions Options = new()

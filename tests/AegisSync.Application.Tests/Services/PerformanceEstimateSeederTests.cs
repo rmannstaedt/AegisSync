@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies performance estimate seeder behavior against its callers' expectations.
 public sealed class PerformanceEstimateSeederTests
 {
     [Fact]

@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Evaluates typed filters against the review rows.
 internal static class PlanReviewFilterMatcher
 {
     public static IReadOnlyList<PlanActionReviewViewModel> Apply(

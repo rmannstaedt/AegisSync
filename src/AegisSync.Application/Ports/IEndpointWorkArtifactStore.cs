@@ -1,5 +1,6 @@
 namespace AegisSync.Application;
 
+// Persists endpoint requests, progress, proofs, recovery state and results at their protocol locations.
 public interface IEndpointWorkArtifactStore
 {
     EndpointRequestStamp? GetRequestStamp(string path) => null;
@@ -80,10 +81,13 @@ public interface IEndpointWorkArtifactStore
         EndpointDestinationCursor cursor, string path, CancellationToken cancellationToken) => Task.CompletedTask;
 }
 
+// Records how far one signed destination batch progressed before yielding.
 public sealed record EndpointDestinationCursor(
     string OperationId, string? Signature, int NextItem, EndpointBatchTally? Work = null);
+// Identifies durable request evidence when comparing endpoint artifact observations.
 public sealed record EndpointRequestStamp(FileObjectIdentity Identity, long Length, DateTimeOffset ModifiedAt);
 
+// Records the verified staged identity and expected destination before a rename can take effect.
 public sealed record EndpointFinalizationIntent(
     int Version,
     string OperationId,

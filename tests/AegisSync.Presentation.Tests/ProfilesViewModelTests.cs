@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation.Tests;
 
+// Verifies profiles view model behavior against its callers' expectations.
 public sealed class ProfilesViewModelTests
 {
     [Fact]

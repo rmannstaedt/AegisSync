@@ -1,9 +1,12 @@
 namespace AegisSync.Presentation;
 
+// Identifies one child whose journal the retained review observes.
 internal sealed record RetainedReviewLiveChild(int PlanIndex, string RunId);
 
+// Keeps each observed child and its bounded journal page together.
 internal sealed record RetainedRunRows(int PlanIndex, string RunId, ActionEventPageDto Page, bool Reset);
 
+// Carries a retained run's status and bounded journal observations together.
 internal sealed record RetainedRunSnapshot(
     IReadOnlyList<RetainedRunRows> Rows, JobExecutionProgressDto? Progress, JobStatus? Status, int Failures,
     int VerificationFailures, string? ControlPhase);
@@ -20,6 +23,7 @@ internal sealed class RetainedRunObserver(
     public bool CanRefresh => !_disposed && !_drained;
     public bool TerminalAnnounced { get; set; }
 
+    // Read terminal status before the event pages so the final journal bytes are visible to a drained observer.
     public async Task<RetainedRunSnapshot?> ReadAsync(CancellationToken cancellationToken)
     {
         if (!CanRefresh || _reading)

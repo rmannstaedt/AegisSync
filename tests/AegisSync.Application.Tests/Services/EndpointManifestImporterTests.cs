@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Verifies endpoint manifest importer behavior against its callers' expectations.
 public sealed class EndpointManifestImporterTests
 {
     private static readonly DateTimeOffset Now =

@@ -1,5 +1,6 @@
 namespace AegisSync.Domain.Tests;
 
+// Verifies run report behavior against its callers' expectations.
 public class RunReportTests
 {
     [Fact]

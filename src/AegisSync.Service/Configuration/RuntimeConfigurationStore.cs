@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace AegisSync.Service.Configuration;
 
+// Validates and persists runtime options before publishing them to active policy readers.
 public sealed class RuntimeConfigurationStore :
     IPlanSafetyGuardOptionsProvider,
     IDestinationSpaceSchedulerOptionsProvider

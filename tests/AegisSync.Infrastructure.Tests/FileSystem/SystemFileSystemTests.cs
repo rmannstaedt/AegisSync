@@ -3,6 +3,7 @@ using System.Text;
 
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies system file system behavior against its callers' expectations.
 public sealed class SystemFileSystemTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
@@ -110,6 +111,28 @@ public sealed class SystemFileSystemTests : IDisposable
     }
 
     [Fact]
+    public void VerifiedReplacementPreservesBothFilesystemIdentities()
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var stage = _dir.CreateFile("stage.txt", "verified");
+        var destination = _dir.CreateFile("current.txt", "displaced");
+        var backup = Path.Combine(_dir.Root, "preserved.txt");
+        var verified = Assert.IsType<FileObjectIdentity>(_fs.TryGetFileIdentity(stage));
+        var prior = Assert.IsType<FileObjectIdentity>(_fs.TryGetFileIdentity(destination));
+
+        _fs.ReplaceWithBackup(stage, destination, backup,
+            new(verified, _fs.TryGetMetadata(stage)!), new(prior, _fs.TryGetMetadata(destination)!));
+
+        Assert.Equal(verified, _fs.TryGetFileIdentity(destination));
+        Assert.Equal(prior, _fs.TryGetFileIdentity(backup));
+        Assert.Equal("displaced", File.ReadAllText(backup));
+        Assert.False(_fs.TryDeleteVerifiedFile(backup, verified));
+        Assert.True(_fs.TryDeleteVerifiedFile(backup, prior));
+    }
+
+    [Fact]
     public async Task RestrictedPayloadChecksAllowedPathsAndPreservesAnOutOfRootHardLink()
     {
         if (!OperatingSystem.IsWindows())
@@ -153,6 +176,7 @@ public sealed class SystemFileSystemTests : IDisposable
             var target = Path.Combine(alias, "new", "file.txt");
             Assert.False(policy.IsAllowed(target));
             Assert.Throws<UnauthorizedAccessException>(() => new SystemFileSystem(policy).EnsureEndpointPayloadDirectory(target));
+            Assert.Throws<UnauthorizedAccessException>(() => new SystemFileSystem().EnsureEndpointPayloadDirectory(target));
             Assert.Empty(Directory.EnumerateFileSystemEntries(outside));
         }
         finally

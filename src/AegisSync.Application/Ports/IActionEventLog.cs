@@ -30,5 +30,6 @@ public interface IActionEventLog
     }
 }
 
+// Returns a bounded journal slice with the position for the next read.
 public sealed record ActionEventPage(
     IReadOnlyList<ActionEvent> Events, long NextPosition, bool HasMore, bool ResetRequired = false);

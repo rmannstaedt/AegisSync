@@ -3,6 +3,7 @@ using AegisSync.Presentation;
 
 namespace AegisSync.Presentation.Wpf;
 
+// Loads and displays the runtime state exposed by the orchestrator.
 public partial class RuntimeDetailsWindow : Window
 {
     public RuntimeDetailsWindow()

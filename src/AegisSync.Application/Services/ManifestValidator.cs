@@ -1,7 +1,9 @@
 namespace AegisSync.Application;
 
+// Groups names that would resolve to the same case-insensitive comparison key.
 public sealed record PathCollision(IReadOnlyList<RelativeFilePath> CollidingPaths);
 
+// Identifies case-only collisions that require operator review.
 public static class ManifestValidator
 {
     /// <summary>

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace AegisSync.Infrastructure.Tests;
 
+// Verifies deep verification performance behavior against its callers' expectations.
 public sealed class DeepVerificationPerformanceTests : IDisposable
 {
     private readonly TempDirectory _dir = new();
@@ -57,6 +58,7 @@ public sealed class DeepVerificationPerformanceTests : IDisposable
         ]
     };
 
+    // Gates the opt-in scenario so the standard test run stays isolated.
     private sealed class PerformanceFactAttribute : FactAttribute
     {
         public PerformanceFactAttribute(

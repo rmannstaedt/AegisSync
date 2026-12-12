@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Provides a controllable hash calculator so the test can exercise its caller in isolation.
 public sealed class FakeHashCalculator : IHashCalculator
 {
     private readonly Func<string, HashOutcome> _factory;

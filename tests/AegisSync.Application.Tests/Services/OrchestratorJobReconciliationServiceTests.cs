@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks how endpoint evidence advances action state and settles deferred jobs.
 public sealed class OrchestratorJobReconciliationServiceTests
 {
     private const string Jobs = @"H:\AegisSyncJobs";
@@ -543,6 +544,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
         ]
     };
 
+    // Holds first read action event log work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingFirstReadActionEventLog : IActionEventLog
     {
         private readonly object _gate = new();

@@ -2,6 +2,7 @@ using System.Runtime.CompilerServices;
 
 namespace AegisSync.Application.Tests;
 
+// Provides a controllable file system reader so the test can exercise its caller in isolation.
 public sealed class FakeFileSystemReader : IFileSystemReader
 {
     private readonly IReadOnlyList<FileSystemEntry> _entries;

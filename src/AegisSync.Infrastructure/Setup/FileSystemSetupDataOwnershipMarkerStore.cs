@@ -1,5 +1,6 @@
 namespace AegisSync.Infrastructure;
 
+// Identifies roots created by the application before full-root cleanup is considered.
 public static class FileSystemSetupDataOwnershipMarkerStore
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
@@ -65,6 +66,7 @@ public static class FileSystemSetupDataOwnershipMarkerStore
         }
     }
 
+    // Keeps marker document information together while file system setup data ownership marker store processes it.
     private sealed record MarkerDocument(
         string? SchemaVersion,
         string? Application,

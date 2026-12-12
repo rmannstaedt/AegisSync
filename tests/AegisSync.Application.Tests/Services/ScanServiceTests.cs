@@ -1,5 +1,6 @@
 namespace AegisSync.Application.Tests;
 
+// Checks the manifest records and counters published during a scan.
 public class ScanServiceTests
 {
     private static readonly DateTimeOffset FixedTime =
@@ -23,11 +24,13 @@ public class ScanServiceTests
     private static FileSystemEntry MakeEntry(string relative, long size, DateTimeOffset mtime) =>
         new(RelativeFilePath.Parse(relative), @"C:\left\" + relative.Replace('/', '\\'), size, mtime);
 
+    // Supplies capture progress state for scan service.
     private sealed class CaptureProgress<T>(Action<T> onReport) : IProgress<T>
     {
         public void Report(T value) => onReport(value);
     }
 
+    // Holds first enumeration reader work at a controlled boundary so the test can observe the in-flight state.
     private sealed class BlockingFirstEnumerationReader(
         IReadOnlyList<FileSystemEntry> entries,
         TaskCompletionSource firstEnumerationStarted,

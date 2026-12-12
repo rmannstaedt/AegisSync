@@ -1,5 +1,6 @@
 namespace AegisSync.Presentation;
 
+// Defines the lifecycle states for named job.
 public enum NamedJobStatus
 {
     New,

@@ -336,6 +336,7 @@ public sealed class OrchestratorHttpContractTests
         }
     }
 
+    // Supplies deferred reservation test executor state for orchestrator HTTP contract.
     private sealed class DeferredReservationTestExecutor : IStagedPlanExecutor
     {
         public int DispatchCount => _dispatched;
@@ -363,6 +364,7 @@ public sealed class OrchestratorHttpContractTests
         return new SubmitGroupDto(children, Guid.NewGuid());
     }
 
+    // Supplies drop first response handler state for orchestrator HTTP contract.
     private sealed class DropFirstResponseHandler() : DelegatingHandler(new HttpClientHandler())
     {
         private bool _drop = true;
