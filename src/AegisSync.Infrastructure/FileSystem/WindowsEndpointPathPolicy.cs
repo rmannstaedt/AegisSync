@@ -77,7 +77,7 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
         const uint genericRead = 0x80000000;
         const uint genericWrite = 0x40000000;
         const uint openReparsePointAsynchronous = 0x00200000 | 0x40000000;
-        var handle = CreateFile(path, write ? genericWrite | 0x80 : genericRead,
+        var handle = CreateFile(WindowsNativePath.ForFileIo(path), write ? genericWrite | 0x80 : genericRead,
             write ? FileShare.None : FileShare.Read, IntPtr.Zero,
             write ? 4u : 3u, openReparsePointAsynchronous, IntPtr.Zero);
         try
@@ -108,7 +108,7 @@ public sealed class WindowsEndpointPathPolicy(IEnumerable<string> roots) : IPath
         const uint readAttributes = 0x80;
         const uint openExisting = 3;
         const uint openDirectoryWithoutFollowingReparsePoints = 0x02000000 | 0x00200000;
-        var handle = CreateFile(path, readAttributes, FileShare.Read, IntPtr.Zero,
+        var handle = CreateFile(WindowsNativePath.ForFileIo(path), readAttributes, FileShare.Read, IntPtr.Zero,
             openExisting, openDirectoryWithoutFollowingReparsePoints, IntPtr.Zero);
         try
         {

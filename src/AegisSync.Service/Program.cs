@@ -330,7 +330,7 @@ static async Task<int> RunOrchestratorAsync(
         performanceObservationBuilder, endpointPaths, fs, endpointExecutorOptions.DestinationStagingRoot);
     var reconciliation = new OrchestratorJobReconciliationService(
         endpointWorkArtifactStore,
-        clock, endpointJobRoots, endpointAvailability);
+        clock, endpointJobRoots, endpointAvailability, endpointPaths);
     var recoveryService = new OrchestratorJobRecoveryService(
         jobStore, executor, reconciliation, clock, reportBuilder, mdWriter, jsonWriter,
         performanceHistoryStore, performanceObservationBuilder, pauseController);

@@ -50,6 +50,8 @@ public sealed class EndpointManifestImporter : IEndpointManifestImporter
             await session.WriteFileEntryAsync(entry, cancellationToken);
         foreach (var error in document.Errors)
             await session.WriteErrorEntryAsync(error, cancellationToken);
+        foreach (var path in document.Directories)
+            await session.WriteDirectoryEntryAsync(path, cancellationToken);
         await session.WriteFooterAsync(document.Footer, cancellationToken);
 
         return new EndpointManifestImportResult(

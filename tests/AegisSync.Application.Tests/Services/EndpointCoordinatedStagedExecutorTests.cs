@@ -37,6 +37,59 @@ public sealed class EndpointCoordinatedStagedExecutorTests
         Assert.Empty(Events(job));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExecuteAsync_ChangedReservedRoots_BlockPendingCopiesOnly(bool copyPending)
+    {
+        var bytes = "payload"u8.ToArray();
+        var fileSystem = BuildFileSystem("file.bin", bytes);
+        var client = new RecordingEndpointExecutionWorkClient();
+        var executor = new EndpointCoordinatedStagedExecutor(client, new FakeClock(Now), fileSystem: fileSystem);
+        var action = copyPending ? CopyAction("act-0001", "file.bin", bytes) : new SyncAction
+        {
+            ActionId = "act-0001",
+            RelativePath = RelativeFilePath.Parse("file.bin"),
+            Type = SyncActionType.Report,
+            Reason = ActionReason.MissingLeft
+        };
+        var original = JobWith(action);
+        var job = new JobHandle
+        {
+            RunId = original.RunId,
+            JobFolder = original.JobFolder,
+            Metadata = original.Metadata with
+            {
+                ExecutionDispatchProof = new JobExecutionDispatchProof
+                {
+                    ProofId = "physical-reservation",
+                    CreatedAt = Now,
+                    DestinationSpaceProofSatisfied = true,
+                    PlanSafetyProofSatisfied = true,
+                    PathReservation = new JobPathReservation(@"C:\PreviousLeft", RightRoot)
+                }
+            },
+            Plan = original.Plan,
+            EventLog = original.EventLog
+        };
+
+        if (copyPending)
+        {
+            var failure = await Assert.ThrowsAsync<InvalidOperationException>(
+                () => executor.ExecuteAsync(job, EndpointJobs, DispatchProof()));
+            Assert.Contains("reserved root changed", failure.Message);
+            Assert.Empty(Events(job));
+        }
+        else
+        {
+            await executor.ExecuteAsync(job, EndpointJobs, DispatchProof());
+            Assert.Equal(ActionState.Finalized, Assert.Single(Events(job)).ToState);
+        }
+
+        Assert.Empty(client.SourceBatchRequests);
+        Assert.Empty(client.DestinationBatchRequests);
+    }
+
     [Fact]
     public async Task ExecuteAsync_UsesEachEndpointsPathsAndBindsTheMappingToApproval()
     {

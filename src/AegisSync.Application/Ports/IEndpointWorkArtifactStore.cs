@@ -74,18 +74,38 @@ public interface IEndpointWorkArtifactStore
         string path, CancellationToken cancellationToken) =>
         Task.FromResult<EndpointFinalizationIntent?>(null);
 
+    Task WriteMirrorIntentAsync(EndpointMirrorIntent intent, string path, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("Mirror intent persistence is not implemented.");
+
+    Task<EndpointMirrorIntent?> TryReadMirrorIntentAsync(string path, CancellationToken cancellationToken) =>
+        Task.FromResult<EndpointMirrorIntent?>(null);
+
     Task<EndpointDestinationCursor?> ReadDestinationCursorAsync(string path, CancellationToken cancellationToken) =>
         Task.FromResult<EndpointDestinationCursor?>(null);
 
     Task WriteDestinationCursorAsync(
         EndpointDestinationCursor cursor, string path, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    Task WriteRecoveredClaimAsync(
+        EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken) =>
+        Task.FromResult<EndpointRecoveredClaim?>(null);
 }
+
+// Records a requeued claim for history. Execution still requires the signed work request.
+public sealed record EndpointRecoveredClaim(string OperationId, string EndpointId, string RunId);
 
 // Records how far one signed destination batch progressed before yielding.
 public sealed record EndpointDestinationCursor(
     string OperationId, string? Signature, int NextItem, EndpointBatchTally? Work = null);
 // Identifies durable request evidence when comparing endpoint artifact observations.
 public sealed record EndpointRequestStamp(FileObjectIdentity Identity, long Length, DateTimeOffset ModifiedAt);
+
+// Binds an endpoint's durable removal decision to the exact signed request and filesystem object.
+public sealed record EndpointMirrorIntent(
+    string RequestSignature, string ActionId, string DestinationPath, FileObjectIdentity Identity,
+    string? HoldingSlot = null, string? HoldingPath = null, bool Held = false, MirrorFileDisposition? Disposition = null);
 
 // Records the verified staged identity and expected destination before a rename can take effect.
 public sealed record EndpointFinalizationIntent(

@@ -71,7 +71,9 @@ public sealed class JsonReportWriter : IJsonReportWriter, IDeepVerificationJsonR
                 message = a.Message,
                 expectedChecksum = a.ExpectedChecksum,
                 actualChecksum = a.ActualChecksum,
-                failedPayloadPath = a.FailedPayloadPath
+                failedPayloadPath = a.FailedPayloadPath,
+                mirrorHoldingPath = a.MirrorHoldingPath,
+                mirrorRetainedParent = a.MirrorRetainedParent
             }).ToArray()
         };
         return JsonSerializer.Serialize(dto, Options);

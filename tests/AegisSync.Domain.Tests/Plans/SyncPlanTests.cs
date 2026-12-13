@@ -62,12 +62,9 @@ public class SyncPlanTests
     }
 
     [Fact]
-    public void SyncActionType_HasNoDeleteValue()
+    public void FolderPair_DefaultDeletePolicy_KeepsAndReportsRightOnlyItems()
     {
-        // BR-DELETE-001: deletion is never the default; it must not exist as a
-        // first-class action type in the standard plan vocabulary.
-        var names = Enum.GetNames<SyncActionType>();
-        Assert.DoesNotContain("Delete", names);
+        Assert.Equal(DeletePolicy.ReportOnly, new FolderPair().DeletePolicy);
     }
 
     [Fact]

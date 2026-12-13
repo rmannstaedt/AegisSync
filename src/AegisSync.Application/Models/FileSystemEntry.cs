@@ -6,7 +6,8 @@ public sealed record FileSystemEntry(
     string AbsolutePath,
     long SizeBytes,
     DateTimeOffset LastModifiedUtc,
-    string? Error = null)
+    string? Error = null,
+    bool IsDirectory = false)
 {
     public bool IsError => !string.IsNullOrEmpty(Error);
 }

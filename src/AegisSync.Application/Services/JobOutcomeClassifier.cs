@@ -10,7 +10,8 @@ public static class JobOutcomeClassifier
         entry.FinalState switch
         {
             ActionState.Failed or ActionState.DestinationVerificationFailed => true,
-            ActionState.Skipped => entry.Approval != PlanActionApproval.Ignore,
+            ActionState.Skipped => entry.Approval != PlanActionApproval.Ignore &&
+                                   !(entry.Type == SyncActionType.RemoveEmptyDirectory && entry.MirrorRetainedParent),
             _ => false
         };
 }

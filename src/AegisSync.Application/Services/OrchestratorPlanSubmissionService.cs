@@ -97,7 +97,7 @@ public sealed class OrchestratorPlanSubmissionService
         var reservationPlan = _destinationSpaceScheduler.ResolveReservationRoots(plan);
         var schedule = _destinationSpaceScheduler.ScheduleEndpointBatches([plan]);
         var storage = PlanExecutionAdmission.CheckDestinationSpace(schedule);
-        if (DestinationSpaceScheduler.HasSpaceAffectingActions(plan))
+        if (PlanExecutionAdmission.HasDestinationWrites(plan))
             storage ??= PlanExecutionAdmission.CheckRootOverlap(reservationPlan);
         if (_fileSystem is not null)
             storage ??= PlanExecutionAdmission.CheckPhysicalWritePaths(_fileSystem, [plan], _endpointStagingRoot,
@@ -274,7 +274,7 @@ public sealed class OrchestratorPlanSubmissionService
         SyncPlan plan, IReadOnlyList<DestinationSpaceVolumeSchedule> volumes, DateTimeOffset observedAt,
         CancellationToken cancellationToken)
     {
-        if (!plan.Actions.Any(IsRunnableCopyAction))
+        if (!PlanExecutionAdmission.HasDestinationWrites(plan))
             return null;
 
         var heldBytes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -330,8 +330,10 @@ public sealed class OrchestratorPlanSubmissionService
         SyncPlan plan,
         EndpointExecutionDispatchPreconditions dispatchPreconditions,
         OrchestratorPlanSubmissionRequest request,
-        IReadOnlyList<DestinationSpaceVolumeSchedule> volumes) =>
-        new JobExecutionDispatchProof
+        IReadOnlyList<DestinationSpaceVolumeSchedule> volumes)
+    {
+        var endpointOperationIds = EndpointOperationIds(plan);
+        return new JobExecutionDispatchProof
         {
             ProofId = dispatchPreconditions.ProofId!,
             CreatedAt = _clock.UtcNow,
@@ -340,22 +342,27 @@ public sealed class OrchestratorPlanSubmissionService
             ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
             PlanRevision = request.PlanRevision,
             SafetyAssessmentRevision = request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
-            EndpointOperationIds = EndpointOperationIds(plan),
-            PathReservation = new JobPathReservation(plan.LeftRoot, plan.RightRoot),
+            EndpointOperationIds = endpointOperationIds,
+            PathReservation = endpointOperationIds.Count > 0 ? new JobPathReservation(plan.LeftRoot, plan.RightRoot) : null,
             VolumeReservations = volumes.Select(volume =>
                 new JobVolumeReservation(volume.VolumeKey, volume.TotalActionBytes)).ToArray()
         }.Validate();
+    }
 
     private static IReadOnlyList<string> EndpointOperationIds(SyncPlan plan)
     {
-        if (!plan.Actions.Any(IsRunnableCopyAction))
-            return Array.Empty<string>();
-
-        return
-        [
-            EndpointCopyBatchOperations.SourceFor(plan.RunIdCandidate).Value,
-            EndpointCopyBatchOperations.DestinationFor(plan.RunIdCandidate).Value
-        ];
+        var operations = new List<string>(4);
+        if (plan.Actions.Any(IsRunnableCopyAction))
+        {
+            operations.Add(EndpointCopyBatchOperations.SourceFor(plan.RunIdCandidate).Value);
+            operations.Add(EndpointCopyBatchOperations.DestinationFor(plan.RunIdCandidate).Value);
+        }
+        if (plan.Actions.Any(MirrorActions.IsApproved))
+        {
+            operations.Add(EndpointMirrorOperations.SourceFor(plan.RunIdCandidate).Value);
+            operations.Add(EndpointMirrorOperations.DestinationFor(plan.RunIdCandidate).Value);
+        }
+        return operations;
     }
 
     private static bool IsRunnableCopyAction(SyncAction action) =>

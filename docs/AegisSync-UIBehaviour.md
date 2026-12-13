@@ -35,16 +35,22 @@ separate "create profile" workflow. Users create a named job, then run it zero o
 The UI should make unsaved named-job/folder-pair changes visible and should not discard them silently.
 If another operator saves or deletes the definition while it is open, a stale save leaves the
 editor's changes available. Reload the current definition before applying the edits again.
+When switching jobs or closing AegisSync from the Jobs pane, incomplete folder-pair edits can be
+discarded explicitly or kept open for editing. A valid draft can also be saved before continuing.
 
 ### UI-JOBDEF-004 — New named jobs and copies are explicit
 
 The primary `Add job` action always starts an empty job editor. A selected named job can be cloned
 with an explicit `Copy` command so the user can create a similar job without editing the original.
 A selected named job can be removed with `Delete`, but only after a confirmation prompt.
+Confirming deletion also discards that job's unsaved folder-pair edits in the Jobs pane.
 
 ### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
 
 The UI lists folder pairs with left path, right path, sync direction, and compare mode. Internal keys and storage names are not primary user-facing fields.
+
+The saved order is used for display. The services determine scan and execution order using
+storage availability and safety constraints. Independent pairs can advance concurrently.
 
 ### UI-FOLDERPAIR-002 — Saved folder pairs are active
 
@@ -281,6 +287,8 @@ to establish whether a worker is processing requests.
 ### UI-STATUS-004 — Copy success and verification success are distinct
 
 The UI must not present copied files as verified until checksum verification has succeeded.
+The Jobs activity message for a routine successful copy is **Copied and verified.**
+It adds **Recovered after interruption.** when the run has recorded interruption recovery.
 
 ### UI-STATUS-005 — Failures remain inspectable
 
@@ -327,6 +335,9 @@ show a compact overall progress strip near the filter controls. The strip should
 progress, copy and verification byte totals, smoothed rates when available, and cautious
 ETA from the orchestrator/Application snapshot. It should not replace the row state column; it gives
 the user one stable answer for overall job progress while the rows explain individual action state.
+During a gap in progress updates, Review keeps the last reported percentage and copy and verification
+totals for the selected run. It labels those figures as last reported and hides throughput and ETA
+until fresh progress is available.
 
 On the review plan grid, the `Action` column shows the planned action and must remain stable before,
 during, and after execution. The `State` column shows the plan reason before submission, then shows
@@ -349,6 +360,12 @@ inspection commands.
 ### UI-WARN-001 — Deletion requires strong warning
 
 Deletion requires clear warning and explicit user action/configuration.
+
+For a new left-to-right pair in the desktop app, **Right-only** defaults to **Mirror**.
+Saved pairs load their recorded policy. **Keep** preserves and reports right-only items. **Mirror**
+adds right-only removal rows and displays the pending removals and permanent fallback in Review.
+The user can skip rows and approve the included removals with **Run** in that same Review.
+The execution result distinguishes recycled files, permanent removal and files preserved after a failure.
 
 ### UI-WARN-002 — Replacement without quarantine requires warning
 

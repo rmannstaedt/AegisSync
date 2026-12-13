@@ -1312,9 +1312,9 @@ public partial class NewJobWizardViewModel : ObservableObject
                 PlanReviewStep.ApplyExecutionEvent(rows.PlanIndex, ev);
         }
         observer.Accept(result);
+        PlanReviewStep.SetRunExecutionProgress(result.Progress);
         if (result.Status is { } status)
         {
-            PlanReviewStep.SetRunExecutionProgress(result.Progress);
             if (!observer.TerminalAnnounced)
             {
                 ApplyReviewedRunTerminalMessage(status, result.Failures, result.VerificationFailures, result.ControlPhase);
@@ -1659,7 +1659,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             pair.SyncMode.ToString(),
             pair.CompareMode.ToString(),
             VerificationMode.ModifiedAndNewFilesOnly.ToString(),
-            DeletePolicy.ReportOnly.ToString(),
+            pair.DeletePolicy.ToString(),
             ConflictPolicy.LeaveUnresolved.ToString());
 
     private static RunPreparationFolderPairDto ToRunPreparationPair(WizardPair pair) =>
@@ -1672,7 +1672,8 @@ public partial class NewJobWizardViewModel : ObservableObject
             pair.LeftEndpointId,
             pair.RightEndpointId,
             pair.SyncMode.ToString(),
-            pair.CompareMode.ToString());
+            pair.CompareMode.ToString(),
+            pair.DeletePolicy.ToString());
 
     private static WizardPair ToWizardPair(FolderPairDto pair) =>
         new()
@@ -1689,6 +1690,9 @@ public partial class NewJobWizardViewModel : ObservableObject
             CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var compareMode)
                 ? compareMode
                 : CompareMode.Checksum,
+            DeletePolicy = Enum.TryParse<DeletePolicy>(pair.DeletePolicy, ignoreCase: true, out var policy)
+                ? policy
+                : DeletePolicy.ReportOnly,
             ProfilePath = null
         };
 
@@ -1703,6 +1707,7 @@ public partial class NewJobWizardViewModel : ObservableObject
             RightEndpointId = pair.RightEndpointId,
             SyncMode = pair.SyncMode,
             CompareMode = CompareMode.Checksum,
+            DeletePolicy = pair.DeletePolicy,
             ProfilePath = pair.ProfilePath
         };
 

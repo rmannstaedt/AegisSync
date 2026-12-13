@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Translates approved work into role-specific endpoint batches and records observed action outcomes.
-public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedStagedPlanExecutor
+public sealed partial class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedStagedPlanExecutor
 {
     private readonly IEndpointExecutionWorkClient _endpointClient;
     private readonly IClock _clock;
@@ -50,7 +50,11 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             throw new InvalidOperationException(invalidBinding.Message);
         if (!string.Equals(job.Plan.EndpointPathRevision, _options.PathNamespaces.Revision, StringComparison.Ordinal))
             throw new InvalidOperationException("Endpoint path mappings changed after the plan was reviewed.");
-        if (_fileSystem is not null && job.Metadata.ExecutionDispatchProof?.PathReservation is { } roots &&
+
+        var copyActions = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
+        var mirrorActions = job.Plan.Actions.Where(MirrorActions.IsApproved).ToArray();
+        if ((copyActions.Length > 0 || mirrorActions.Length > 0) && _fileSystem is not null &&
+            job.Metadata.ExecutionDispatchProof?.PathReservation is { } roots &&
             (!string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.LeftRoot).CanonicalPath, roots.SourceRoot,
                 StringComparison.OrdinalIgnoreCase) ||
              !string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.RightRoot).CanonicalPath, roots.DestinationRoot,
@@ -58,12 +62,14 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             throw new InvalidOperationException("A reserved root changed before endpoint dispatch.");
 
         RequireRunnable(job.RunId);
-        var copyActions = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
         if (copyActions.Length > 0)
             await ExecuteCopyBatchWithFailureBoundaryAsync(job, copyActions, dispatchPreconditions, cancellationToken);
 
+        if (mirrorActions.Length > 0)
+            await ExecuteMirrorBatchAsync(job, mirrorActions, dispatchPreconditions, cancellationToken);
+
         var nonBatchActions = job.Plan.Actions
-            .Where(action => !IsRunnableCopyAction(action))
+            .Where(action => !IsRunnableCopyAction(action) && !MirrorActions.IsApproved(action))
             .ToArray();
         if (nonBatchActions.Length == 0)
             return;
@@ -273,6 +279,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             throw new EndpointWorkStillRunningException(
                 $"Endpoint source operation '{sourceOperationId.Value}' is still running or not yet observable.");
 
+        var interrupted = job.Metadata.OrchestratorExecutionInterrupted || sourceStatus.RecoveredInterruptedRequest;
         EndpointExecutionStatusSnapshot? destinationStatus;
         var destinationObservedActions = new HashSet<string>(StringComparer.Ordinal);
         var destinationResultEmittedActions = new HashSet<string>(StringComparer.Ordinal);
@@ -284,6 +291,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 destinationObservedActions,
                 destinationResultEmittedActions,
                 status,
+                interrupted,
                 cancellationToken),
             cancellationToken, job.RunId);
 
@@ -376,7 +384,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                 action,
                 ActionState.Finalizing,
                 ActionState.Finalized,
-                "Endpoint-coordinated copy finalized.",
+                EndpointWorkInterruption.CopyCompletionMessage(interrupted || destinationStatus.RecoveredInterruptedRequest,
+                    result.Message),
                 new Dictionary<string, string>
                 {
                     ["actualHash"] = result.ActualChecksum ?? "",
@@ -602,6 +611,7 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
         ISet<string> observedActionIds,
         ISet<string> resultEmittedActionIds,
         EndpointExecutionStatusSnapshot status,
+        bool interrupted,
         CancellationToken cancellationToken)
     {
         if (status.Items is not null)
@@ -641,7 +651,8 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
                     completedAction,
                     ActionState.Finalizing,
                     ActionState.Finalized,
-                    "Endpoint-coordinated copy finalized.",
+                    EndpointWorkInterruption.CopyCompletionMessage(interrupted || status.RecoveredInterruptedRequest,
+                        item.Message),
                     new Dictionary<string, string>
                     {
                         ["actualHash"] = item.ActualChecksum ?? "",

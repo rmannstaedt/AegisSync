@@ -1,7 +1,7 @@
 namespace AegisSync.Application;
 
 // Claims, authorizes, and settles endpoint work under the spool's exclusive owner.
-public sealed class EndpointWorkService : IEndpointWorkProcessor
+public sealed partial class EndpointWorkService : IEndpointWorkProcessor
 {
     private const int BatchProgressResultWindowSize = 256;
     private const int MaxItemAttempts = 3;
@@ -18,6 +18,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
     private readonly EndpointWorkServiceOptions _options;
     private readonly IEndpointVolumeWorkScheduler _volumeScheduler;
     private readonly EndpointFinalization _finalization;
+    private readonly EndpointMirrorWork _mirror;
     private readonly EndpointOperationControl _operatorControl;
     private readonly TimeProvider _time;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<EndpointOperationId, EndpointOperationTiming> _timings = new();
@@ -47,6 +48,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         _time = timeProvider ?? TimeProvider.System;
         _preparation = new EndpointPreparationWork(fs, scanService, artifacts, clock, _time);
         _finalization = new EndpointFinalization(fs, hashCalculator, artifacts);
+        _mirror = new EndpointMirrorWork(fs, hashCalculator, artifacts, _options.DestinationStagingRoot);
         _operatorControl = new EndpointOperationControl(fs, artifacts, trustService);
     }
 
@@ -179,7 +181,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 return existing;
 
             if (request.OperationKind is EndpointOperationKind.SourceTransferBatch or
-                EndpointOperationKind.DestinationVerifyFinalizeBatch or EndpointOperationKind.EnumerateAndHash)
+                EndpointOperationKind.DestinationVerifyFinalizeBatch or EndpointOperationKind.EnumerateAndHash or
+                EndpointOperationKind.MirrorSourceCheck or EndpointOperationKind.MirrorDestinationApply)
             {
                 var control = await _operatorControl.ObserveAsync(endpointJobsFolder, request, cancellationToken);
                 if (control is not null && EndpointOperationControl.StopsWork(control, request))
@@ -204,6 +207,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     await ProcessDestinationVerifyFinalizeAsync(endpointJobsFolder, request, workingPath, pathPolicy, cancellationToken),
                 EndpointOperationKind.DestinationVerifyFinalizeBatch =>
                     await ProcessDestinationVerifyFinalizeBatchAsync(endpointJobsFolder, request, workingPath, pathPolicy, workToken),
+                EndpointOperationKind.MirrorSourceCheck or EndpointOperationKind.MirrorDestinationApply =>
+                    await ProcessMirrorBatchAsync(endpointJobsFolder, request, workingPath, pathPolicy, workToken),
                 EndpointOperationKind.CancelOperation =>
                     await ProcessCancelAsync(endpointJobsFolder, request, workingPath, cancellationToken),
                 _ => await RejectUnsupportedAsync(endpointJobsFolder, request, workingPath, cancellationToken)
@@ -216,7 +221,8 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
         }
         catch (OperationCanceledException) { throw; }
         catch (IOException ex) when (request.OperationKind is
-            EndpointOperationKind.DestinationVerifyFinalize or EndpointOperationKind.DestinationVerifyFinalizeBatch)
+            EndpointOperationKind.DestinationVerifyFinalize or EndpointOperationKind.DestinationVerifyFinalizeBatch or
+            EndpointOperationKind.MirrorDestinationApply)
         {
             // A rename or result write may already have committed. Reconcile from durable evidence.
             ReleaseRequestToIncoming(endpointJobsFolder, workingPath, request.OperationId);
@@ -292,6 +298,19 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             { Status: EndpointWorkItemStatus.Failed, AttemptCount: >= MaxItemAttempts })
             return ItemFromState(item, state);
 
+        if (request.OperationKind == EndpointOperationKind.MirrorDestinationApply)
+        {
+            try
+            {
+                if (await _mirror.ObserveInterruptedAsync(jobsRoot, request, item, pathPolicy, cancellationToken) is { } mirrorResult)
+                    return MirrorResultRow(item, mirrorResult);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                return RejectedItem(item, ex.Message, EndpointFailureKind.FinalizationAmbiguous);
+            }
+        }
+
         if (request.OperationKind == EndpointOperationKind.DestinationVerifyFinalizeBatch)
         {
             var work = ItemRequest(request, item);
@@ -318,7 +337,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                     if (recovered.Error is { } error)
                         return RejectedItem(item, error, EndpointFailureKind.FinalizationAmbiguous);
 
-                    var result = SucceededItem(item, "Recovered verified destination rename before settling cancellation.",
+                    var result = SucceededItem(item, EndpointWorkInterruption.RecoveredRenameBeforeCancellation,
                         item.ExpectedChecksum, item.ExpectedChecksum, item.ExpectedChecksumAlgorithm, item.ExpectedSizeBytes);
                     await WriteItemStateAsync(jobsRoot, request, item, EndpointWorkItemStatus.Succeeded, attempt,
                         CancellationToken.None, sourceProofPath: item.SourceProofPath, result: result);
@@ -1260,7 +1279,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
                 {
                     return recovered.Error is { } problem
                         ? RejectedItem(item, problem, EndpointFailureKind.FinalizationAmbiguous)
-                        : SucceededItem(item, "Recovered verified destination rename.", item.ExpectedChecksum,
+                        : SucceededItem(item, EndpointWorkInterruption.RecoveredRename, item.ExpectedChecksum,
                             item.ExpectedChecksum, item.ExpectedChecksumAlgorithm, item.ExpectedSizeBytes);
                 }
 
@@ -1542,6 +1561,9 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             LastFailureMessage = result?.Status is EndpointOperationStatus.Failed or EndpointOperationStatus.Rejected
                 ? result.Message
                 : null,
+            CompletionMessage = status == EndpointWorkItemStatus.Succeeded &&
+                (request.OperationKind == EndpointOperationKind.MirrorDestinationApply ||
+                 EndpointWorkInterruption.IsRecoveredRename(result?.Message)) ? result?.Message : null,
             SourceProofPath = sourceProofPath,
             StagedPayloadPath = result?.StagedPayloadPath ?? item.StagedPayloadPath,
             FinalDestinationPath = result?.DestinationPath ?? item.DestinationPath,
@@ -1568,7 +1590,7 @@ public sealed class EndpointWorkService : IEndpointWorkProcessor
             },
             AttemptCount = state.AttemptCount,
             FailureKind = state.LastFailureKind,
-            Message = state.LastFailureMessage ?? state.Status switch
+            Message = state.LastFailureMessage ?? state.CompletionMessage ?? state.Status switch
             {
                 EndpointWorkItemStatus.Succeeded => "Endpoint item already completed.",
                 EndpointWorkItemStatus.Rejected => "Endpoint item was previously rejected.",

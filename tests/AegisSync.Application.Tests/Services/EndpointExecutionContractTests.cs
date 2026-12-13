@@ -170,6 +170,7 @@ public sealed class EndpointExecutionContractTests
         [
             "CancelExecutionAsync",
             "DeliverCopyBatchAsync",
+            "DeliverMirrorBatchAsync",
             "GetExecutionStatusAsync",
             "GetSourceProofPath",
             "NeedsCopyBatchDelivery",

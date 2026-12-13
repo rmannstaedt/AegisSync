@@ -83,6 +83,16 @@ public sealed class SuspiciousBatchPlanSafetyGuard : IPlanSafetyGuard
         if (processActions.Length == 0) return PlanSafetyAssessment.Clear;
 
         var findings = new List<PlanSafetyFinding>();
+        var removals = processActions.Where(MirrorActions.IsRemoval).ToArray();
+        if (removals.Length > 0)
+        {
+            findings.Add(new PlanSafetyFinding(
+                "MIRROR_REMOVALS",
+                $"Run will remove {removals.Length:N0} approved right-only item(s). AEGIS uses the Recycle Bin when available. Right-only files that cannot be recycled are permanently deleted.",
+                removals.Length,
+                removals.Sum(action => action.ExpectedDestinationSizeBytes ?? 0)));
+        }
+
         var overwriteActions = processActions
             .Where(a => a.Type == SyncActionType.CopyOverwrite)
             .ToArray();

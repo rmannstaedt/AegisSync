@@ -19,6 +19,14 @@ internal static class PlanReviewFilterOptions
         new("Ignore", "Skip (ignore)")
     ];
 
+    public static IReadOnlyList<PlanActionTypeFilterOption> WithMirrorActions { get; } =
+    [
+        .. TypeFilters,
+        new("Delete", "Remove file"),
+        new("CreateDirectory", "Create folder"),
+        new("RemoveEmptyDirectory", "Remove folder")
+    ];
+
     public static IReadOnlyList<PlanActionReasonFilterOption> BuildReasonFilters(
         IEnumerable<PlanActionReviewViewModel> actions)
     {

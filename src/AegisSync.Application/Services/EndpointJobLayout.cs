@@ -29,6 +29,9 @@ public static class EndpointJobLayout
     public static string EndpointWorkActivityFileName(string operationId) =>
         $"{EnsureSafeSegment(operationId)}.endpoint-activity.jsonl";
 
+    internal static string RecoveredClaimPath(string jobsRoot, string operationId) =>
+        Path.Combine(Working(jobsRoot), $"{EnsureSafeSegment(operationId)}.endpoint-recovered-claim.json");
+
     public static string EndpointWorkItemStateFileName(string operationId, string actionId) =>
         $"{EnsureSafeSegment(operationId)}.{EnsureSafeSegment(actionId)}.endpoint-item-state.json";
 

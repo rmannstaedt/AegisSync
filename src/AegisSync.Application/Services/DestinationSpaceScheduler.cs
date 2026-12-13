@@ -196,7 +196,7 @@ public sealed class DestinationSpaceScheduler
         action.Approval == PlanActionApproval.Process &&
         action.Type is SyncActionType.CopyNew or SyncActionType.CopyOverwrite;
 
-    internal SyncPlan ResolveReservationRoots(SyncPlan plan) => HasSpaceAffectingActions(plan)
+    internal SyncPlan ResolveReservationRoots(SyncPlan plan) => PlanExecutionAdmission.HasDestinationWrites(plan)
         ? plan with
         {
             LeftRoot = _fileSystem.ResolveStorageLocation(plan.LeftRoot).CanonicalPath,

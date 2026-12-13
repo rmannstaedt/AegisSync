@@ -85,16 +85,16 @@ Work:
 
 ### Phase 10.5 - Mirror left-to-right
 
-Status: future work.
+Status: implemented in the managed left-to-right workflow.
 
-Goal: make removal of destination extras explicit and reviewable.
+The desktop app defaults new left-to-right folder pairs to **Mirror**. Complete endpoint inventories and checksum evidence feed
+explicit right-side file and directory actions into Review. **Run** approves the included actions and
+the associated safety assessment. FIREBIRD checks the reviewed source paths, and AEGIS verifies and
+removes the approved destination items. Recycled files and permanent fallback have distinct outcomes
+in the run report.
 
-Work:
-
-- identify extras;
-- generate delete/quarantine actions;
-- require explicit operator approval;
-- preserve suspicious-batch guards.
+See the [safety requirements](AegisSync-SafetyRequirements.md#sr-file-006---destructive-operations-are-explicit)
+and [mirror recovery design](AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery).
 
 ### Phase 11 - One-way right-to-left
 

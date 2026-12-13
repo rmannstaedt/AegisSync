@@ -82,4 +82,7 @@ public sealed record ActionReportEntry
     // location in the action's event detail (typically when FinalState is
     // DestinationVerificationFailed).
     public string? FailedPayloadPath { get; init; }
+    // Names the endpoint-local restore location when the shell recycled a verified held file.
+    public string? MirrorHoldingPath { get; init; }
+    public bool MirrorRetainedParent { get; init; }
 }

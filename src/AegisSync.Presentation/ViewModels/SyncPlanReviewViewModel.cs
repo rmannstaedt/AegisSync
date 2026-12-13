@@ -522,6 +522,10 @@ public partial class SyncPlanReviewViewModel : ObservableObject
         {
             if (_plans.Count == 0)
                 return "";
+            if (Actions.Any(action => action.IsIncluded && action.IsMirrorRemoval))
+                return "Run authorizes the included removals from the right. Right-only files are permanently deleted if the Recycle Bin cannot accept them.";
+            if (Actions.Any(action => action.IsIncluded && action.IsMirrorAction))
+                return "Run applies the included mirror changes from left to right.";
 
             var modes = _plans
                 .Select(p => p.Plan.SyncMode)

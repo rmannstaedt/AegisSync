@@ -118,6 +118,9 @@ aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|verif
 incomplete or reports errors. Re-scan the affected root before preparing an executable plan.
 Relative file names retain their spelling, including leading spaces.
 
+`--mode oneway-lr` is copy/update and reports right-only files. Configure a managed mirror
+with **Mirror** on a saved folder pair in the desktop app and approve the removals in Review.
+
 ## `profile`
 
 Create, show, and validate profile JSON files.
@@ -208,6 +211,9 @@ aegissync submit --plan <plan.json> --orchestrator-url aegissync://localhost:944
 The submit queue is file-based. The orchestrator claims pending submit artifacts, creates durable
 jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint
 evidence, and writes failed-submission artifacts when a claim cannot safely become a job.
+
+The reviewed plan defines which actions are included. The services determine processing order
+and can run independent work concurrently across storage volumes.
 
 `submit` saves an approved snapshot and writes a version 2 queue record containing the plan revision.
 Edits to the input file after submission leave the queued snapshot intact. Use a matching CLI and

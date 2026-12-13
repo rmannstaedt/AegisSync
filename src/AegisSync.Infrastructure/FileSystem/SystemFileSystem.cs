@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 namespace AegisSync.Infrastructure;
 
 // Implements streaming copy, Windows identity and durable filesystem operations for application workflows.
-public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem
+public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem, IMirrorFileSystem
 {
     private const int BufferSize = 1024 * 1024;
     private static readonly WindowsVolumeIdentityResolver WindowsVolumes = new();
@@ -48,7 +48,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
             return false;
 
         using var pins = PinPayloadWritePath(absolutePath);
-        using var handle = CreateFile(absolutePath, FileWriteAttributes, FileShare.Read, IntPtr.Zero,
+        using var handle = CreateFile(WindowsNativePath.ForFileIo(absolutePath), FileWriteAttributes, FileShare.Read, IntPtr.Zero,
             OpenExisting, 0x00200000, IntPtr.Zero);
         if (handle.IsInvalid)
         {
@@ -79,7 +79,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
         }
         // Excluding MOVEFILE_COPY_ALLOWED makes a cross-volume rename fail without copying.
         var flags = overwrite ? MoveWriteThrough | MoveReplaceExisting : MoveWriteThrough;
-        if (MoveFileEx(fromPath, toPath, flags))
+        if (MoveFileEx(WindowsNativePath.ForFileIo(fromPath), WindowsNativePath.ForFileIo(toPath), flags))
             return;
 
         var error = Marshal.GetLastWin32Error();
@@ -117,7 +117,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
     public bool TryDeleteVerifiedFile(string path, FileObjectIdentity expected)
     {
         using var parents = PinPayloadWritePath(path);
-        using var handle = CreateFile(path, 0x00010000 | 0x80, FileShare.Read, IntPtr.Zero,
+        using var handle = CreateFile(WindowsNativePath.ForFileIo(path), 0x00010000 | 0x80, FileShare.Read, IntPtr.Zero,
             OpenExisting, 0x00200000, IntPtr.Zero);
         if (handle.IsInvalid || ReadIdentity(handle) != expected ||
             (File.GetAttributes(handle) & FileAttributes.ReparsePoint) != 0)
@@ -137,7 +137,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
     {
         const uint deleteAndReadAttributes = 0x00010000 | 0x80;
         const uint openReparsePoint = 0x00200000;
-        var source = CreateFile(path, deleteAndReadAttributes, FileShare.Read, IntPtr.Zero,
+        var source = CreateFile(WindowsNativePath.ForFileIo(path), deleteAndReadAttributes, FileShare.Read, IntPtr.Zero,
             OpenExisting, openReparsePoint, IntPtr.Zero);
         try
         {
@@ -159,7 +159,7 @@ public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths 
 
     private static void RenameOpenFile(SafeFileHandle source, string toPath, bool overwrite)
     {
-        var name = System.Text.Encoding.Unicode.GetBytes(Path.GetFullPath(toPath));
+        var name = System.Text.Encoding.Unicode.GetBytes(WindowsNativePath.ForFileIo(toPath));
         var nameLengthOffset = IntPtr.Size * 2;
         var info = new byte[nameLengthOffset + sizeof(int) + name.Length + sizeof(char)];
         info[0] = overwrite ? (byte)1 : (byte)0;

@@ -1053,6 +1053,88 @@ public sealed class JobsListViewModelTests
     }
 
     [Fact]
+    public async Task DeleteAndRecreateDefinition_ClearsTheDeletedJobsInlineEdits()
+    {
+        const string key = "sync-test";
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, key, "Sync test");
+        client.ProfilesByName[key] = client.ProfilesByName[key] with { Id = "deleted-definition" };
+        var editor = new ProfileEditorViewModel(client);
+        var vm = new JobsListViewModel(client, definitionEditor: editor);
+        ProfileSummaryDto? requested = null;
+        vm.RunRequested += (_, definition) => requested = definition;
+
+        await vm.RefreshAsync();
+        vm.RemoveInlineFolderPair();
+        await vm.RunAsync();
+        Assert.True(vm.HasUnsavedInlineDefinitionChanges);
+        Assert.Contains("Complete the folder-pair edits", vm.CurrentJobActionErrorMessage);
+
+        await vm.DeleteSelectedDefinitionAsync();
+        Assert.True(await vm.PrepareEmptyDefinitionForEditingAsync());
+        editor.ProfileDisplayName = "Sync test";
+        var first = Assert.Single(editor.FolderPairs);
+        first.LeftPath = @"D:\New-A";
+        first.RightPath = @"H:\New-A";
+        first.CompareMode = "Fast";
+        editor.AddPair();
+        var second = editor.FolderPairs[1];
+        second.LeftPath = @"D:\New-B";
+        second.RightPath = @"H:\New-B";
+        await editor.SaveAsync();
+        await vm.RefreshAsync();
+
+        Assert.Equal(2, vm.SelectedDefinition?.Pairs);
+        Assert.Equal(key, vm.SelectedDefinition?.Key);
+        Assert.NotEqual("deleted-definition", vm.SelectedDefinition?.Id);
+        Assert.Equal([@"D:\New-A", @"D:\New-B"], vm.InlineDefinitionEditor.FolderPairs.Select(pair => pair.LeftPath));
+        Assert.Equal(["Fast", "Checksum"], vm.InlineDefinitionEditor.FolderPairs.Select(pair => pair.CompareMode));
+        Assert.False(vm.HasUnsavedInlineDefinitionChanges);
+        Assert.Null(vm.CurrentJobActionErrorMessage);
+
+        await vm.RunAsync();
+        Assert.Equal(vm.SelectedDefinition?.Id, requested?.Id);
+        Assert.Single(client.SaveProfileCalls);
+        var persisted = Assert.IsType<ProfileDto>(await client.GetProfileAsync(key));
+        Assert.Equal([@"H:\New-A", @"H:\New-B"], persisted.FolderPairs.Select(pair => pair.RightPath));
+        Assert.Equal(["Fast", "Checksum"], persisted.FolderPairs.Select(pair => pair.CompareMode));
+    }
+
+    [Fact]
+    public async Task DeleteSelectedDefinition_WhenItsInlineReloadIsPending_ReleasesTheEditorForTheNextJob()
+    {
+        var client = new FakeOrchestratorControlClient();
+        SeedDefinition(client, "first", "First job");
+        var vm = new JobsListViewModel(client);
+        await vm.RefreshAsync();
+
+        var pendingProfile = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.GetProfileDelayGate = pendingProfile;
+        var reload = vm.ReloadInlineDefinitionAsync();
+        Assert.True(vm.InlineDefinitionEditor.IsBusy);
+
+        try
+        {
+            await vm.DeleteSelectedDefinitionAsync();
+            client.GetProfileDelayGate = null;
+            SeedDefinition(client, "next", "Next job", [Pair("next", "Next", @"D:\Next", @"H:\Next")]);
+            await vm.RefreshAsync();
+
+            Assert.Equal("next", vm.SelectedDefinition?.Key);
+            Assert.Equal("next", vm.InlineDefinitionEditor.ProfileName);
+            Assert.False(vm.InlineDefinitionEditor.IsBusy);
+        }
+        finally
+        {
+            pendingProfile.TrySetResult();
+            await reload;
+        }
+
+        Assert.Equal(@"D:\Next", Assert.Single(vm.InlineDefinitionEditor.FolderPairs).LeftPath);
+        Assert.Null(vm.CurrentJobActionErrorMessage);
+    }
+
+    [Fact]
     public async Task RunWithDeepVerify_RaisesSelectedDefinitionWithoutQueuingDeepVerificationTask()
     {
         var client = new FakeOrchestratorControlClient();

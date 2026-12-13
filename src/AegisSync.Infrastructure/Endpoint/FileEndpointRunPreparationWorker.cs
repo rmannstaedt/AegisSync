@@ -80,6 +80,7 @@ public sealed class FileEndpointRunPreparationWorker : IEndpointRunPreparationWo
                 AllowMissingAsEmpty = preparationRoot.AllowMissingAsEmpty,
                 ComputeHash = request.Hash,
                 HashRelativePaths = preparationRoot.HashRelativePaths,
+                IncludeDirectories = preparationRoot.IncludeDirectories,
                 RequestedAt = startedAt
             };
 

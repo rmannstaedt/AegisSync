@@ -1,0 +1,226 @@
+namespace AegisSync.Application;
+
+// Checks source evidence on FIREBIRD and applies the exact reviewed destination changes on AEGIS.
+internal sealed class EndpointMirrorWork(
+    IFileSystem fileSystem, IHashCalculator hashes, IEndpointWorkArtifactStore artifacts,
+    string? stagingRoot)
+{
+    private IMirrorFileSystem MirrorFileSystem => fileSystem as IMirrorFileSystem
+        ?? throw new NotSupportedException("This endpoint does not support verified mirror filesystem operations.");
+
+    public IDisposable PinSourceRoot(EndpointWorkRequest request, IPathAllowlist policy)
+    {
+        CheckAllowed(request.RootPath!, policy);
+        return MirrorFileSystem.PinMirrorDirectory(request.RootPath!);
+    }
+
+    public string VerifySource(EndpointWorkRequest request, EndpointWorkItem item, IPathAllowlist policy)
+    {
+        var path = ResolveTarget(request, item, policy);
+        var expected = item.MirrorAction == SyncActionType.CreateDirectory ? MirrorPathKind.Directory : MirrorPathKind.Missing;
+        if (MirrorFileSystem.InspectMirrorPath(path) != expected)
+            throw new IOException($"Source path '{path}' changed after review. Prepare the mirror again.");
+        return "FIREBIRD confirmed the reviewed source state.";
+    }
+
+    public async Task<MirrorResult> ApplyAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
+        IPathAllowlist policy, CancellationToken cancellationToken)
+    {
+        CheckAllowed(request.RootPath!, policy);
+        var path = ResolveTarget(request, item, policy);
+        var fs = MirrorFileSystem;
+        var kind = fs.InspectMirrorPath(path);
+        if (item.MirrorAction == SyncActionType.CreateDirectory)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (kind == MirrorPathKind.File)
+                throw new IOException($"Destination path '{path}' became a file after review.");
+            fs.CreateMirrorDirectory(path);
+            return new(path, null, kind == MirrorPathKind.Directory ? "Destination directory already exists." : "Created destination directory.");
+        }
+
+        using var root = fs.PinMirrorDirectory(request.RootPath!);
+        var journal = await ReadIntentAsync(jobsRoot, request, item, path, cancellationToken);
+        return item.MirrorAction == SyncActionType.RemoveEmptyDirectory
+            ? await RemoveDirectoryAsync(jobsRoot, request, item, path, kind, journal, cancellationToken)
+            : await RemoveFileAsync(jobsRoot, request, item, path, kind, journal, policy, cancellationToken);
+    }
+
+    // Cancellation settles a recorded disposal without starting another mutation.
+    public async Task<MirrorResult?> ObserveInterruptedAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
+        IPathAllowlist policy, CancellationToken cancellationToken)
+    {
+        if (item.MirrorAction == SyncActionType.CreateDirectory)
+            return null;
+        var path = ResolveTarget(request, item, policy);
+        var intent = await ReadIntentAsync(jobsRoot, request, item, path, cancellationToken);
+        if (intent is null || MirrorFileSystem.InspectMirrorPath(path) != MirrorPathKind.Missing)
+            return null;
+        if (item.MirrorAction == SyncActionType.RemoveEmptyDirectory)
+            return new(path, null, "Right-only directory is absent.");
+        var heldPath = intent.HoldingPath!;
+        return intent.Disposition is { } disposition
+            ? new(path, heldPath, DisposalMessage(disposition, heldPath))
+            : throw new IOException($"Removal was interrupted. Inspect '{heldPath}' and the Recycle Bin.");
+    }
+
+    private async Task<MirrorResult> RemoveDirectoryAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
+        string path, MirrorPathKind kind, EndpointMirrorIntent? intent, CancellationToken cancellationToken)
+    {
+        if (kind == MirrorPathKind.Missing)
+            return new(path, null, "Right-only directory is absent.");
+        if (kind != MirrorPathKind.Directory)
+            throw new IOException($"Destination path '{path}' became a file after review.");
+        var identity = MirrorFileSystem.ReadMirrorDirectoryIdentity(path);
+        if (intent is null)
+        {
+            intent = new EndpointMirrorIntent(request.Authorization!.Signature, item.ActionId, path, identity);
+            await WriteIntentAsync(jobsRoot, request, item, intent, cancellationToken);
+        }
+        cancellationToken.ThrowIfCancellationRequested();
+        MirrorFileSystem.RemoveEmptyMirrorDirectory(path, intent.Identity);
+        return new(path, null, "Removed empty right-only directory.");
+    }
+
+    private async Task<MirrorResult> RemoveFileAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
+        string path, MirrorPathKind kind, EndpointMirrorIntent? intent, IPathAllowlist policy, CancellationToken cancellationToken)
+    {
+        if (!MirrorActions.IsSha256(item.ExpectedChecksum, item.ExpectedChecksumAlgorithm))
+            throw new InvalidDataException("Mirror file removal requires SHA-256 evidence.");
+        var fs = MirrorFileSystem;
+        var expected = new FileMetadataSnapshot(item.ExpectedDestinationSizeBytes!.Value, item.ExpectedDestinationLastModifiedUtc!.Value);
+        var resuming = intent is not null;
+        if (intent is null)
+        {
+            if (kind != MirrorPathKind.File || fileSystem.TryGetFileIdentity(path) is not { } identity)
+                throw new IOException($"The reviewed destination file '{path}' is missing or changed. Prepare the mirror again.");
+            await VerifyFileAsync(path, new(identity, expected), item, cancellationToken);
+            var slot = Guid.NewGuid().ToString("N");
+            intent = new EndpointMirrorIntent(request.Authorization!.Signature, item.ActionId, path, identity,
+                HoldingSlot: slot, HoldingPath: HoldingPath(path, request.RunId!, slot));
+            await WriteIntentAsync(jobsRoot, request, item, intent, cancellationToken);
+        }
+
+        var heldPath = HoldingPath(path, request.RunId!, intent.HoldingSlot!);
+        if (!string.Equals(heldPath, intent.HoldingPath, StringComparison.OrdinalIgnoreCase))
+            throw new IOException($"Mirror staging changed after approval. Inspect the original holding path '{intent.HoldingPath}'.");
+        if (PathAllowlist.Contains(request.RootPath!, heldPath))
+            throw new IOException("Mirror holding must be outside the destination tree.");
+        CheckAllowed(heldPath, policy);
+        var heldKind = fs.InspectMirrorPath(heldPath);
+        if (intent.Disposition is { } recorded)
+        {
+            if (kind != MirrorPathKind.Missing)
+                throw new IOException($"A new item appeared at '{path}' after removal. It was preserved.");
+            return new(path, heldPath, DisposalMessage(recorded, heldPath));
+        }
+        if (heldKind == MirrorPathKind.Missing)
+        {
+            if (intent.Held || kind != MirrorPathKind.File)
+                throw new IOException($"Removal of '{path}' could not be reconciled. Inspect '{heldPath}' and the Recycle Bin.");
+            if (resuming)
+                await VerifyFileAsync(path, new(intent.Identity, expected), item, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            fileSystem.EnsureEndpointPayloadDirectory(heldPath);
+            fs.MoveVerifiedMirrorFile(path, heldPath, new(intent.Identity, expected));
+        }
+        else
+        {
+            // A previous attempt can have moved the file before recording the holding phase.
+            if (heldKind != MirrorPathKind.File)
+                throw new IOException($"The mirror holding path '{heldPath}' is occupied by a different object.");
+            await VerifyFileAsync(heldPath, new(intent.Identity, expected), item, cancellationToken);
+        }
+
+        // After the rename, settle this item even if an operator stop arrived.
+        // The journal and verified holding identity let recovery distinguish this object from a replacement.
+        if (!intent.Held)
+        {
+            intent = intent with { Held = true };
+            await WriteIntentAsync(jobsRoot, request, item, intent, CancellationToken.None);
+        }
+        try
+        {
+            if (fs.InspectMirrorPath(path) != MirrorPathKind.Missing)
+                throw new IOException($"A new item appeared at '{path}'. It was preserved.");
+            var disposition = fs.DisposeHeldMirrorFile(heldPath, new(intent.Identity, expected));
+            if (fs.InspectMirrorPath(heldPath) != MirrorPathKind.Missing)
+                throw new IOException("The held file remains after the removal request.");
+            await WriteIntentAsync(jobsRoot, request, item, intent with { Disposition = disposition }, CancellationToken.None);
+            return new(path, heldPath, DisposalMessage(disposition, heldPath));
+        }
+        catch (Exception ex) when (ex is not JournalUnavailableException &&
+                                   ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            throw new IOException($"{ex.Message} Mirror holding path '{heldPath}'.", ex);
+        }
+    }
+
+    private async Task VerifyFileAsync(string path, VerifiedFile expected, EndpointWorkItem item, CancellationToken cancellationToken)
+    {
+        using var pins = fileSystem.PinPayloadWritePath(path);
+        bool MatchesMetadata() => fileSystem.TryGetFileIdentity(path) == expected.Identity &&
+                                  fileSystem.TryGetMetadata(path) == expected.Metadata;
+        if (!MatchesMetadata())
+            throw new IOException($"Destination file '{path}' changed after review.");
+        var hash = await hashes.ComputeAsync(path, cancellationToken);
+        if (hash.Status != FileStatus.Ok || !MatchesMetadata() ||
+            !string.Equals(hash.Hash, item.ExpectedChecksum, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(hash.AlgorithmName, item.ExpectedChecksumAlgorithm, StringComparison.OrdinalIgnoreCase))
+            throw new IOException($"Destination file '{path}' no longer matches the reviewed checksum.");
+    }
+
+    private async Task<EndpointMirrorIntent?> ReadIntentAsync(string jobsRoot, EndpointWorkRequest request,
+        EndpointWorkItem item, string target, CancellationToken cancellationToken)
+    {
+        var intent = await artifacts.TryReadMirrorIntentAsync(IntentPath(jobsRoot, request, item), cancellationToken);
+        if (intent is not null &&
+            (intent.RequestSignature != request.Authorization!.Signature || intent.ActionId != item.ActionId ||
+             !string.Equals(intent.DestinationPath, target, StringComparison.OrdinalIgnoreCase) ||
+             (item.MirrorAction == SyncActionType.Delete &&
+              (!Guid.TryParseExact(intent.HoldingSlot, "N", out _) || string.IsNullOrWhiteSpace(intent.HoldingPath)))))
+            throw new InvalidDataException("The saved removal intent does not match the authorized mirror action.");
+        return intent;
+    }
+
+    private async Task WriteIntentAsync(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item,
+        EndpointMirrorIntent intent, CancellationToken cancellationToken)
+    {
+        try { await artifacts.WriteMirrorIntentAsync(intent, IntentPath(jobsRoot, request, item), cancellationToken); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { throw new JournalUnavailableException(ex); }
+    }
+
+    private string HoldingPath(string original, string runId, string slot) => Path.Combine(
+        DestinationVolumeStagingPaths.ResolveStagingRoot(original, stagingRoot, fileSystem),
+        "mirror-removals", runId, slot, Path.GetFileName(original));
+
+    private static string IntentPath(string jobsRoot, EndpointWorkRequest request, EndpointWorkItem item) =>
+        EndpointJobLayout.EndpointWorkItemStatePath(jobsRoot, request.OperationId.Value, item.ActionId) + ".mirror-intent";
+
+    private static string ResolveTarget(EndpointWorkRequest request, EndpointWorkItem item, IPathAllowlist policy)
+    {
+        var root = request.RootPath!;
+        if (!EndpointPathSafety.IsSafeAbsolutePath(root))
+            throw new UnauthorizedAccessException("Mirror work requires an absolute endpoint-local root.");
+        var relative = RelativeFilePath.Parse(item.RelativePath);
+        foreach (var segment in relative.Value.Split('/'))
+            EndpointJobLayout.EnsureSafeSegment(segment);
+        var path = Path.Combine(root, relative.Value.Replace('/', Path.DirectorySeparatorChar));
+        CheckAllowed(path, policy);
+        return path;
+    }
+
+    private static void CheckAllowed(string path, IPathAllowlist policy)
+    {
+        if (!policy.IsAllowed(path))
+            throw new UnauthorizedAccessException($"Mirror path '{path}' is outside endpoint policy.");
+    }
+
+    private static string DisposalMessage(MirrorFileDisposition disposition, string holdingPath) =>
+        disposition == MirrorFileDisposition.Recycled
+            ? $"Moved to the Recycle Bin. Windows restores it to '{holdingPath}'."
+            : "Permanently deleted because the Recycle Bin could not accept this file.";
+
+    internal sealed record MirrorResult(string DestinationPath, string? HoldingPath, string Message);
+    internal sealed class JournalUnavailableException(Exception inner) : IOException(inner.Message, inner);
+}

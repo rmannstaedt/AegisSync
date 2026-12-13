@@ -132,6 +132,46 @@ public sealed class SystemFileSystemTests : IDisposable
         Assert.True(_fs.TryDeleteVerifiedFile(backup, prior));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VerifiedReplacementPreservesFileIdentitiesOnLongWindowsPaths(bool restrictedMode)
+    {
+        if (!OperatingSystem.IsWindows())
+            return;
+
+        var source = _dir.CreateFile(Path.Combine("Source", new string('a', 130), new string('b', 130), " track.txt"), "approved");
+        var destination = _dir.CreateFile(Path.Combine("Mirror", new string('c', 130), new string('d', 130), " track.txt"), "prior");
+        var stage = Path.Combine(_dir.Root, "Staging", new string('e', 130), new string('f', 130), "track.aegissync-part");
+        var backup = stage + ".aegissync-replaced";
+        Assert.True(source.Length >= 260);
+        Assert.True(destination.Length >= 260);
+        Assert.True(stage.Length >= 260);
+
+        var policy = restrictedMode ? new WindowsEndpointPathPolicy([_dir.Root]) : null;
+        var fileSystem = new SystemFileSystem(policy);
+        var prior = Assert.IsType<FileObjectIdentity>(fileSystem.TryGetFileIdentity(destination));
+        var copy = await fileSystem.CopyWithHashAsync(source, stage);
+        Assert.Equal(FileStatus.Ok, copy.Status);
+        var stagedHash = await new StreamingSha256HashCalculator(policy).ComputeAsync(stage);
+        Assert.Equal(copy.Hash, stagedHash.Hash);
+        Assert.Equal(FileStatus.Ok, stagedHash.Status);
+
+        var verified = Assert.IsType<FileObjectIdentity>(fileSystem.TryGetFileIdentity(stage));
+        fileSystem.ReplaceWithBackup(stage, destination, backup,
+            new(verified, fileSystem.TryGetMetadata(stage)!), new(prior, fileSystem.TryGetMetadata(destination)!));
+
+        Assert.Equal("approved", File.ReadAllText(destination));
+        Assert.Equal("prior", File.ReadAllText(backup));
+        Assert.Equal(verified, fileSystem.TryGetFileIdentity(destination));
+        Assert.Equal(prior, fileSystem.TryGetFileIdentity(backup));
+        var time = new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero);
+        Assert.True(fileSystem.TrySetLastModifiedUtc(destination, verified, time));
+        Assert.Equal(time, fileSystem.TryGetMetadata(destination)!.LastModifiedUtc);
+        Assert.True(fileSystem.TryDeleteVerifiedFile(backup, prior));
+        Assert.Equal("approved", File.ReadAllText(source));
+    }
+
     [Fact]
     public async Task RestrictedPayloadChecksAllowedPathsAndPreservesAnOutOfRootHardLink()
     {

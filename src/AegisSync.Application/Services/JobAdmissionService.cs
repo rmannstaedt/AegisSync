@@ -153,7 +153,7 @@ public sealed class JobAdmissionService(
     private void CheckStorage(IReadOnlyList<SyncPlan> plans)
     {
         var reservationPlans = plans.Select(destinationSpace.ResolveReservationRoots).ToArray();
-        foreach (var plan in reservationPlans.Where(DestinationSpaceScheduler.HasSpaceAffectingActions))
+        foreach (var plan in reservationPlans.Where(PlanExecutionAdmission.HasDestinationWrites))
         {
             if (PlanExecutionAdmission.CheckRootOverlap(plan) is { } overlap)
                 throw new JobAdmissionException(overlap.Code, overlap.Message);

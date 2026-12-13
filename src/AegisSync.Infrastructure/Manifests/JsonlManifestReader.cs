@@ -8,6 +8,7 @@ public sealed class JsonlManifestReader : IManifestReader
         ManifestHeader? header = null;
         var entries = new List<ManifestFileEntry>();
         var errors = new List<ManifestErrorEntry>();
+        var directories = new List<RelativeFilePath>();
         ManifestFooter? footer = null;
 
         using var reader = new StreamReader(sourcePath, Encoding.UTF8);
@@ -35,6 +36,9 @@ public sealed class JsonlManifestReader : IManifestReader
                     case "error" when header is not null && footer is null:
                         errors.Add(ParseErrorEntry(doc.RootElement));
                         break;
+                    case "directory" when header is not null && footer is null:
+                        directories.Add(RelativeFilePath.Parse(doc.RootElement.GetProperty("relativePath").GetString()!));
+                        break;
                     case "footer" when header is not null && footer is null:
                         footer = ParseFooter(doc.RootElement);
                         break;
@@ -54,10 +58,11 @@ public sealed class JsonlManifestReader : IManifestReader
         if (footer is null)
             throw new InvalidDataException($"Manifest '{sourcePath}' is incomplete. Its completion footer is missing.");
 
-        if (footer.TotalFiles != entries.Count || footer.TotalErrors != errors.Count)
+        if (footer.TotalFiles != entries.Count || footer.TotalErrors != errors.Count ||
+            (footer.TotalDirectories ?? 0) != directories.Count)
             throw new InvalidDataException($"Manifest '{sourcePath}' has counts that differ from its completion footer.");
 
-        return new ManifestDocument(header, entries, errors, footer);
+        return new ManifestDocument(header, entries, errors, footer) { Directories = directories };
     }
 
     private static ManifestHeader ParseHeader(JsonElement el) => new()
@@ -95,6 +100,9 @@ public sealed class JsonlManifestReader : IManifestReader
     {
         TotalFiles = el.GetProperty("totalFiles").GetInt32(),
         TotalErrors = el.GetProperty("totalErrors").GetInt32(),
+        TotalDirectories = el.TryGetProperty("totalDirectories", out var dc) && dc.ValueKind != JsonValueKind.Null
+            ? dc.GetInt32()
+            : null,
         CompletedAt = el.GetProperty("completedAt").GetDateTimeOffset()
     };
 }

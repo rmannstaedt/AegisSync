@@ -142,7 +142,7 @@ Executable hosts compose Application + Infrastructure + Presentation as needed.
 - Staging for large payloads should be on the same volume as the final destination.
 - Do not rely solely on `.part` suffixes because real files may use `.part` extensions.
 - In one-way sync, the authoritative side must not be modified.
-- Deletion is never default behavior, and destructive operations must be explicit planned actions accepted by the user or automation policy.
+- Destructive operations must appear as explicit planned actions and receive user or automation approval before execution.
 - Suspicious mass-change plans must be blocked or escalated before execution, including scheduled jobs.
 - Two-way sync requires stored baseline state.
 - Interrupted jobs may resume; interrupted individual file transfers may be redone from the beginning.

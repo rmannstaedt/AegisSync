@@ -77,6 +77,13 @@ internal sealed class JsonlWriteSession : IManifestWriteSession
         await FlushAsync(cancellationToken);
     }
 
+    public async Task WriteDirectoryEntryAsync(RelativeFilePath path, CancellationToken cancellationToken = default)
+    {
+        var json = JsonSerializer.Serialize(new { type = "directory", relativePath = path.Value });
+        await _writer.WriteLineAsync(json.AsMemory(), cancellationToken);
+        await FlushAsync(cancellationToken);
+    }
+
     public async Task WriteFooterAsync(ManifestFooter footer, CancellationToken cancellationToken = default)
     {
         var json = JsonSerializer.Serialize(new
@@ -84,6 +91,7 @@ internal sealed class JsonlWriteSession : IManifestWriteSession
             type = "footer",
             totalFiles = footer.TotalFiles,
             totalErrors = footer.TotalErrors,
+            totalDirectories = footer.TotalDirectories,
             completedAt = footer.CompletedAt
         });
         await _writer.WriteLineAsync(json.AsMemory(), cancellationToken);

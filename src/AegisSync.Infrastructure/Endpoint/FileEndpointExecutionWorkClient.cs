@@ -1,6 +1,6 @@
 namespace AegisSync.Infrastructure;
 
-// Publishes signed copy batches and reads endpoint evidence through the work spools.
+// Publishes signed execution batches and reads endpoint evidence through the work spools.
 public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClient, IEndpointOperatorControlClient
 {
     private readonly EndpointJobRootMap _endpointJobRoots;
@@ -25,6 +25,31 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         _clock = clock ?? throw new ArgumentNullException(nameof(clock));
         _orchestratorId = orchestratorId ?? throw new ArgumentNullException(nameof(orchestratorId));
         _availability = availability;
+    }
+
+    public async Task DeliverMirrorBatchAsync(string jobFolder, EndpointMirrorBatchRequest request,
+        CancellationToken cancellationToken)
+    {
+        var source = request.Side == EndpointSide.Left;
+        var work = new EndpointWorkRequest
+        {
+            OperationId = request.OperationId, RunId = request.RunId, RootPath = request.RootPath,
+            OrchestratorId = _orchestratorId, RequestedAt = _clock.UtcNow,
+            SourceEndpointId = ManagedEndpointRoles.Source, DestinationEndpointId = ManagedEndpointRoles.Destination,
+            EndpointId = source ? ManagedEndpointRoles.Source : ManagedEndpointRoles.Destination,
+            OperationKind = source ? EndpointOperationKind.MirrorSourceCheck : EndpointOperationKind.MirrorDestinationApply,
+            Items = request.Items
+        };
+        try
+        {
+            var sealedWork = await SealBatchAsync(jobFolder, work, cancellationToken);
+            await PublishAsync(sealedWork, cancellationToken);
+            RegisterBatch(sealedWork);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new EndpointWorkStillRunningException($"Mirror delivery evidence is pending: {ex.Message}");
+        }
     }
 
     public async Task<EndpointOperationSubmission> SubmitSourcePushAsync(
@@ -473,7 +498,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         {
             if (!MatchesOperation(operation, completed, out var message))
                 return InvalidArtifact(operation, completed.CompletedAt, message);
-            return MapResult(operation, CheckDestinationResults(operation, completed));
+            return await IncludeInterruptionAsync(operation, root,
+                MapResult(operation, CheckDestinationResults(operation, completed)), cancellationToken);
         }
 
         var failedPath = EndpointJobLayout.FailedEndpointWorkFailurePath(root, operationId.Value);
@@ -490,7 +516,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 result = result with { Items = verifiedItems };
             }
 
-            return MapResult(operation, CheckDestinationResults(operation, result));
+            return await IncludeInterruptionAsync(operation, root,
+                MapResult(operation, CheckDestinationResults(operation, result)), cancellationToken);
         }
 
         var progressPath = Path.Combine(
@@ -505,6 +532,18 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
         }
 
         return Queued(operation);
+    }
+
+    private async Task<EndpointExecutionStatusSnapshot> IncludeInterruptionAsync(OperationRecord operation,
+        string root, EndpointExecutionStatusSnapshot snapshot, CancellationToken cancellationToken)
+    {
+        if (operation.OperationKind is (EndpointOperationKind.SourceTransferBatch or
+                EndpointOperationKind.DestinationVerifyFinalizeBatch) &&
+            await EndpointWorkInterruption.WasRecoveredAsync(_artifactStore, root, operation.OperationId,
+                operation.TargetEndpointId, operation.RunId, cancellationToken))
+            return snapshot with { RecoveredInterruptedRequest = true };
+
+        return snapshot;
     }
 
     private async Task<IReadOnlyList<EndpointWorkResultItem>> ReadVerifiedDestinationItemsAsync(
@@ -545,6 +584,7 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
                 RelativePath = state.RelativePath,
                 Status = EndpointOperationStatus.Succeeded,
                 AttemptCount = state.AttemptCount,
+                Message = state.CompletionMessage,
                 StagedPayloadPath = state.StagedPayloadPath,
                 DestinationPath = state.FinalDestinationPath,
                 ExpectedChecksum = state.ExpectedChecksum,
@@ -873,7 +913,8 @@ public sealed class FileEndpointExecutionWorkClient : IEndpointExecutionWorkClie
             item.ExpectedChecksum,
             item.ActualChecksum,
             item.ChecksumAlgorithm,
-            item.FinalSizeBytes);
+            item.FinalSizeBytes,
+            item.Message);
     }
 
     private static bool IsDestinationVerificationFailure(OperationRecord operation, EndpointWorkResult result) =>

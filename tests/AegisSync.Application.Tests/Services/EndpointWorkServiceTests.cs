@@ -596,7 +596,14 @@ public sealed class EndpointWorkServiceTests
         }
 
         var recovery = new EndpointWorkRecoveryService(fs, artifacts, new FakeClock(Now));
-        await recovery.RecoverAsync(JobsRoot, _endpointId);
+        var recoveryReport = await recovery.RecoverAsync(JobsRoot, _endpointId);
+        Assert.Equal(
+            crashAt == "after result" ? EndpointWorkRecoveryOutcome.TerminalResultPreserved
+                : EndpointWorkRecoveryOutcome.RecoveredClaimedRequest,
+            Assert.Single(recoveryReport.Items).Outcome);
+        Assert.Equal(crashAt != "after result",
+            await EndpointWorkInterruption.WasRecoveredAsync(artifacts, JobsRoot, request.OperationId, _endpointId,
+                request.RunId!, CancellationToken.None));
         var restarted = BuildService(fs, artifacts, new FakeHashCalculator("abc"));
         await restarted.ProcessOneAsync(JobsRoot, _endpointId, UnrestrictedEndpointPathPolicy.Instance);
         await recovery.RecoverAsync(JobsRoot, _endpointId);
@@ -1862,7 +1869,21 @@ public sealed class EndpointWorkServiceTests
     private sealed class FakeEndpointWorkArtifactStore : IEndpointWorkArtifactStore
     {
         public Dictionary<string, EndpointFinalizationIntent> FinalizationIntents { get; } = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, EndpointRecoveredClaim> _recoveredClaims = new(StringComparer.OrdinalIgnoreCase);
         public Action<EndpointWorkResult>? AfterWriteResult { get; set; }
+
+        public Task WriteRecoveredClaimAsync(EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken)
+        {
+            lock (_gate)
+                _recoveredClaims[path] = claim;
+            return Task.CompletedTask;
+        }
+
+        public Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken)
+        {
+            lock (_gate)
+                return Task.FromResult(_recoveredClaims.GetValueOrDefault(path));
+        }
 
         public Task WriteFinalizationIntentAsync(
             EndpointFinalizationIntent intent, string path, CancellationToken cancellationToken)

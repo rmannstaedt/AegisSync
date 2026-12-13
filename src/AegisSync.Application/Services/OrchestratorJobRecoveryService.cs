@@ -129,7 +129,8 @@ public class OrchestratorJobRecoveryService
                 _deferredRows.TryRemove(runId, out _);
                 return new RecoveredJob(runId, RecoveryOutcome.Completed, $"Job is already {metadata.Status}.");
             }
-            if (metadata.PendingCompletion is null && metadata.ExecutionDispatchProof is { EndpointOperationIds.Count: > 0 } &&
+            if (metadata.PendingCompletion is null && metadata.ExecutionDispatchProof is { } dispatchProof &&
+                dispatchProof.EndpointOperationIds.Contains(EndpointCopyBatchOperations.SourceFor(runId).Value) &&
                 !_reconciliation.HasTerminalCopyBatchArtifacts(runId, endpointRoots) &&
                 (_executor is not IEndpointPreconditionedStagedPlanExecutor endpoint ||
                  !endpoint.NeedsCopyBatchDelivery(runId)))
@@ -186,6 +187,8 @@ public class OrchestratorJobRecoveryService
         JobHandle job;
         try
         {
+            if (!waitForBatchResults && metadata.Status == JobStatus.Running)
+                await _jobStore.RecordOrchestratorInterruptionAsync(runId, ct);
             job = await _jobStore.LoadJobAsync(runId, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -240,7 +243,7 @@ public class OrchestratorJobRecoveryService
         }
         catch (Exception ex) when (ex is not (OperationCanceledException or IOException or UnauthorizedAccessException))
         {
-            var message = $"Recovered execution failed: {ex.Message}";
+            var message = $"Execution could not continue: {ex.Message}";
             await _completion.MarkUnfinishedActionsFailedAsync(job, message, "ExecutionException", ct);
             return await FinishAsync(job, JobStatus.Failed, message, ct);
         }

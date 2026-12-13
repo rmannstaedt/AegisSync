@@ -2157,9 +2157,12 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal(WizardStep.Pairs, vm.CurrentStep);
     }
 
-    [Fact]
-    public async Task LoadReviewedRun_ForRunningGroup_ShowsSuccessWhenAllPairsBecomeTerminal()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RefreshReviewedRunExecution_KeepsGroupProgressVisibleDuringProgressGaps(bool returnsEmptyProgress)
     {
+        const long mebibyte = 1024L * 1024;
         var client = new FakeOrchestratorControlClient();
         client.ReviewPlans["group-1"] = new JobReviewPlansDto(
             "group-1",
@@ -2181,10 +2184,10 @@ public sealed class NewJobWizardViewModelTests
                         CopyOverwrite: 0,
                         Verify: 0,
                         Report: 0,
-                        TotalCopyBytes: 10,
+                        TotalCopyBytes: 100 * mebibyte,
                         Actions:
                         [
-                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 10)
+                            new PlanActionDto("act-0001", "photo.jpg", "CopyNew", "MissingRight", 100 * mebibyte)
                         ])),
                 new JobReviewPlanDto(
                     1,
@@ -2201,10 +2204,10 @@ public sealed class NewJobWizardViewModelTests
                         CopyOverwrite: 0,
                         Verify: 0,
                         Report: 0,
-                        TotalCopyBytes: 10,
+                        TotalCopyBytes: 100 * mebibyte,
                         Actions:
                         [
-                            new PlanActionDto("act-0001", "doc.txt", "CopyNew", "MissingRight", 10)
+                            new PlanActionDto("act-0001", "doc.txt", "CopyNew", "MissingRight", 100 * mebibyte)
                         ]))
             ]);
         client.JobGroups.Add(new JobGroupSummaryDto(
@@ -2220,17 +2223,17 @@ public sealed class NewJobWizardViewModelTests
             DisplayName: "Backup",
             JobDefinitionName: "backup",
             ExecutionProgress: new JobExecutionProgressDto(
-                TotalCopyBytes: 200,
-                CopiedBytes: 100,
-                RemainingCopyBytes: 100,
+                TotalCopyBytes: 200 * mebibyte,
+                CopiedBytes: 100 * mebibyte,
+                RemainingCopyBytes: 100 * mebibyte,
                 CurrentMegabytesPerSecond: 12,
                 OneMinuteAverageMegabytesPerSecond: 10,
                 CautiousEtaSeconds: 15,
                 LastSampleAt: DateTimeOffset.UtcNow,
                 AverageWindowSeconds: 30,
-                TotalVerifyBytes: 200,
+                TotalVerifyBytes: 200 * mebibyte,
                 VerifiedBytes: 0,
-                RemainingVerifyBytes: 200,
+                RemainingVerifyBytes: 200 * mebibyte,
                 CurrentVerifyMegabytesPerSecond: null,
                 OneMinuteVerifyMegabytesPerSecond: null,
                 EtaConfidence: EstimateConfidence.Low,
@@ -2261,6 +2264,9 @@ public sealed class NewJobWizardViewModelTests
         Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 0);
         Assert.Contains(client.EventRequests, r => r.RunId == "child-2" && r.Since == 0);
 
+        var runningGroup = Assert.Single(client.JobGroups);
+        var missingProgress = returnsEmptyProgress ? new JobExecutionProgressDto(0, 0, 0, null, null, null, null) : null;
+        client.JobGroups[0] = runningGroup with { ExecutionProgress = missingProgress };
         client.EventsByRun["child-1"].Add(
             new ActionEventDto(1, "act-0001", DateTimeOffset.UtcNow, ActionState.CopyingToStaging, ActionState.Finalized, "done", "photo.jpg"));
 
@@ -2270,17 +2276,35 @@ public sealed class NewJobWizardViewModelTests
         Assert.Equal("Done", photoAction.ExecutionStateText);
         Assert.Contains(client.EventRequests, r => r.RunId == "child-1" && r.Since == 1);
         Assert.NotEqual("Run succeeded.", vm.SubmitMessage);
+        Assert.True(vm.PlanReviewStep.HasRunExecutionProgress);
+        Assert.Equal(25.0, vm.PlanReviewStep.RunExecutionProgressPercent);
+        Assert.Equal("Overall 25% · Last reported", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Equal("Copy 100 MB of 200 MB", vm.PlanReviewStep.RunExecutionCopyProgressText);
+        Assert.Equal("Verify 0 bytes of 200 MB", vm.PlanReviewStep.RunExecutionVerifyProgressText);
 
-        var runningGroup = Assert.Single(client.JobGroups);
+        client.JobGroups[0] = runningGroup;
+        await vm.RefreshReviewedRunExecutionAsync();
+
+        Assert.Equal("Overall 25%", vm.PlanReviewStep.RunExecutionProgressText);
+        Assert.Contains("MB/s", vm.PlanReviewStep.RunExecutionCopyProgressText);
+
         client.JobGroups[0] = runningGroup with
         {
             Status = JobStatus.Completed,
-            Children = runningGroup.Children.Select(child => child with { Status = JobStatus.Completed }).ToArray()
+            Children = runningGroup.Children.Select(child => child with { Status = JobStatus.Completed }).ToArray(),
+            ExecutionProgress = missingProgress
         };
 
         await vm.RefreshReviewedRunExecutionAsync();
 
         Assert.Equal("Run succeeded.", vm.SubmitMessage);
+        Assert.Equal("Overall 25% · Last reported", vm.PlanReviewStep.RunExecutionProgressText);
+
+        SeedReviewPlan(client, "another-run");
+        await vm.LoadReviewedRunAsync("another-run");
+
+        Assert.False(vm.PlanReviewStep.HasRunExecutionProgress);
+        Assert.Empty(vm.PlanReviewStep.RunExecutionProgressText);
     }
 
     [Fact]

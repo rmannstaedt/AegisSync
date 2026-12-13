@@ -7,6 +7,39 @@ namespace AegisSync.Service.Tests;
 public sealed class OrchestratorHostedServiceStartupTests
 {
     [Fact]
+    public async Task StartupRecovery_RecordsInterruptionForRunningJobsOnly()
+    {
+        using var tmp = new TempDirectory();
+        var clock = new SystemClock();
+        var submit = Path.Combine(tmp.Root, "submit");
+        var jobs = Path.Combine(tmp.Root, "jobs");
+        var store = new FileSystemJobStore(jobs, clock);
+        var plan = new SyncPlan
+        {
+            RunIdCandidate = "queued-run",
+            LeftRoot = Path.Combine(tmp.Root, "left"),
+            RightRoot = Path.Combine(tmp.Root, "right"),
+            SyncMode = SyncMode.OneWayLeftToRight,
+            CompareMode = CompareMode.Checksum,
+            GeneratedAt = clock.UtcNow,
+            Actions = []
+        };
+        var queued = await store.CreateJobAsync(plan);
+        var running = await store.CreateJobAsync(plan with { RunIdCandidate = "running-run" });
+        await store.UpdateStatusAsync(running, JobStatus.Running, CancellationToken.None);
+        var startup = new OrchestratorStartupRecovery(new FileSubmitQueue(submit), store,
+            new OrchestratorRecoveryStatus(), new FileSetupWorkGate(submit));
+
+        var runIds = await startup.RunAsync(CancellationToken.None);
+
+        Assert.Contains(queued.RunId, runIds);
+        Assert.Contains(running.RunId, runIds);
+        var reopened = new FileSystemJobStore(jobs, clock);
+        Assert.False((await reopened.ReadMetadataAsync(queued.RunId, CancellationToken.None)).OrchestratorExecutionInterrupted);
+        Assert.True((await reopened.ReadMetadataAsync(running.RunId, CancellationToken.None)).OrchestratorExecutionInterrupted);
+    }
+
+    [Fact]
     public async Task StartAsync_ReturnsBeforeApplicationStartedAndRecoveryWaitsForHostStartup()
     {
         using var tmp = new TempDirectory();

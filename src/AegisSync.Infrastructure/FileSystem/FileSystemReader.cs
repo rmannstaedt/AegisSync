@@ -11,12 +11,31 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
         AttributesToSkip = FileAttributes.ReparsePoint
     };
 
-    public async IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
+    private static readonly EnumerationOptions TreeOptions = new()
+    {
+        RecurseSubdirectories = false,
+        IgnoreInaccessible = false,
+        AttributesToSkip = 0
+    };
+
+    public IAsyncEnumerable<FileSystemEntry> EnumerateAsync(
+        string rootPath, CancellationToken cancellationToken = default) =>
+        EnumerateCoreAsync(rootPath, includeDirectories: false, cancellationToken);
+
+    public IAsyncEnumerable<FileSystemEntry> EnumerateTreeAsync(
+        string rootPath, CancellationToken cancellationToken = default) =>
+        EnumerateCoreAsync(rootPath, includeDirectories: true, cancellationToken);
+
+    private async IAsyncEnumerable<FileSystemEntry> EnumerateCoreAsync(
         string rootPath,
+        bool includeDirectories,
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         var pending = new Stack<DirectoryFrame>();
-        pending.Push(new DirectoryFrame(rootPath, restrictedPaths));
+        var pathPolicy = restrictedPaths;
+        if (includeDirectories && pathPolicy is null && OperatingSystem.IsWindows())
+            pathPolicy = new WindowsEndpointPathPolicy([Path.GetFullPath(rootPath)]);
+        pending.Push(new DirectoryFrame(rootPath, pathPolicy, includeDirectories));
 
         try
         {
@@ -35,6 +54,9 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
                         await Task.Yield();
                         continue;
                     }
+
+                    if (includeDirectories && frame.TakeDirectoryEntry(rootPath) is { } directory)
+                        yield return directory;
 
                     var hasFile = frame.TryMoveNextFile(rootPath, out var fullPath, out var enumerationError);
                     if (enumerationError is not null)
@@ -56,7 +78,11 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
                         {
                             var info = new FileInfo(fullPath!);
                             if ((info.Attributes & FileAttributes.ReparsePoint) != 0)
+                            {
+                                if (includeDirectories)
+                                    throw new IOException("Mirror inventory encountered a file reparse point.");
                                 continue;
+                            }
                             size = info.Length;
                             lastModified = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
                         }
@@ -112,7 +138,7 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
 
                     if (hasSubdirectory)
                     {
-                        pending.Push(new DirectoryFrame(subdirectory!, restrictedPaths));
+                        pending.Push(new DirectoryFrame(subdirectory!, pathPolicy, includeDirectories));
                         continue;
                     }
 
@@ -140,11 +166,22 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
     }
 
     // Holds one directory's pins and enumerators until its children are discovered.
-    private sealed class DirectoryFrame(string currentDirectory, WindowsEndpointPathPolicy? restrictedPaths) : IDisposable
+    private sealed class DirectoryFrame(string currentDirectory, WindowsEndpointPathPolicy? restrictedPaths, bool includeDirectories) : IDisposable
     {
         private IEnumerator<string>? _files;
         private IEnumerator<string>? _directories;
         private IDisposable? _pins;
+        private bool _directoryEntryReported;
+
+        public FileSystemEntry? TakeDirectoryEntry(string rootPath)
+        {
+            if (_directoryEntryReported || currentDirectory == rootPath)
+                return null;
+
+            _directoryEntryReported = true;
+            return new FileSystemEntry(RelativeFilePath.Parse(Path.GetRelativePath(rootPath, currentDirectory)),
+                currentDirectory, 0, default, IsDirectory: true);
+        }
 
         public bool FilesCompleted { get; private set; }
         public bool DirectoriesCompleted { get; private set; }
@@ -157,7 +194,9 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
             try
             {
                 _pins = restrictedPaths?.Pin(currentDirectory, holdLeaf: true);
-                _files = Directory.EnumerateFiles(currentDirectory, "*", EnumOptions).GetEnumerator();
+                if (includeDirectories && (File.GetAttributes(currentDirectory) & FileAttributes.ReparsePoint) != 0)
+                    throw new IOException("Mirror inventory encountered a directory reparse point.");
+                _files = Directory.EnumerateFiles(currentDirectory, "*", includeDirectories ? TreeOptions : EnumOptions).GetEnumerator();
                 return null;
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
@@ -206,7 +245,7 @@ public sealed class FileSystemReader(WindowsEndpointPathPolicy? restrictedPaths 
 
             try
             {
-                _directories = Directory.EnumerateDirectories(currentDirectory, "*", EnumOptions).GetEnumerator();
+                _directories = Directory.EnumerateDirectories(currentDirectory, "*", includeDirectories ? TreeOptions : EnumOptions).GetEnumerator();
                 return null;
             }
             catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)

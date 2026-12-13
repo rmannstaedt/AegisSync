@@ -1593,6 +1593,24 @@
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
                                                 <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
                                             </DataTrigger>
+                                            <DataTrigger Binding="{Binding Type}" Value="Delete">
+                                                <Setter TargetName="OperationBackground" Property="Background" Value="#FEE2E2" />
+                                                <Setter TargetName="ReportGlyph" Property="Text" Value="×" />
+                                                <Setter TargetName="ReportGlyph" Property="Foreground" Value="#991B1B" />
+                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Type}" Value="RemoveEmptyDirectory">
+                                                <Setter TargetName="OperationBackground" Property="Background" Value="#FEE2E2" />
+                                                <Setter TargetName="ReportGlyph" Property="Text" Value="×" />
+                                                <Setter TargetName="ReportGlyph" Property="Foreground" Value="#991B1B" />
+                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Type}" Value="CreateDirectory">
+                                                <Setter TargetName="OperationBackground" Property="Background" Value="#DDFBE7" />
+                                                <Setter TargetName="ReportGlyph" Property="Text" Value="+" />
+                                                <Setter TargetName="ReportGlyph" Property="Foreground" Value="#16833A" />
+                                                <Setter TargetName="ReportGlyph" Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding IsIncluded}" Value="False">
                                                 <Setter TargetName="OperationBackground" Property="Background" Value="#EEF0F2" />
                                                 <Setter TargetName="RightDirectionArrow" Property="Fill" Value="#8C959F" />

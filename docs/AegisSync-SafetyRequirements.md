@@ -10,10 +10,12 @@ Admission checks resolved destination parents and the staging root against autho
 roots. On Windows, the mutating process also pins and checks the path components it uses for
 payload writes. Reparse-point redirects in these write paths are rejected in both the default
 and restricted endpoint modes. The optional allowlist can further constrain the trees in scope.
+For long payload paths, the native Windows file calls use extended-length syntax after the ordinary
+path checks. The same component and file-identity checks apply through staging and finalization.
 
 ### SR-FILE-002 - No silent deletion
 
-Deletion is never default behavior.
+Deletion requires approval of the specific planned removal before execution.
 
 ### SR-FILE-003 - Source changes invalidate trust
 
@@ -35,6 +37,17 @@ and the preparation result. Independently prepared pairs may still advance to re
 ### SR-FILE-006 - Destructive operations are explicit
 
 Deletes, overwrites, replacements, and quarantines must be explicit approved actions.
+
+For a mirror, the reviewed revision binds the exact right-only paths and the destination file size,
+modified timestamp and SHA-256 checksum. Every removal plan exposes its safety findings in Review.
+The same **Run** action approves the included removals and their findings. A missing, incomplete,
+or unreadable source inventory cannot authorize removals. FIREBIRD checks the reviewed source paths
+again before AEGIS receives signed mirror work.
+
+AEGIS pins destination parents, checks the reviewed file, and moves that verified file into an
+endpoint-owned holding path on the same volume before disposal. The Recycle Bin can accept eligible
+files under the AEGIS Windows account. The permanent fallback operates on the verified held object.
+Directory removal uses the filesystem's empty-directory check. It cannot remove unreviewed contents.
 
 ## Verification safety
 

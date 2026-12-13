@@ -1599,6 +1599,36 @@ Verification on .NET 11:
   report write, reading results after temporary unavailability, and reusing a registered dispatch.
   The Review view-model test checks that `Run succeeded.` appears once the group reaches `Completed`.
 
+### Acceptance follow-up - Long Windows payload paths
+
+- 2026-12-13 — The physical H: group `group-3cb5833c45b344a3bcb5d7ae78c0781c` finalized 11 of 32 files.
+  The two FIREBIRD batches failed opening generated staging paths of 274 and 278 characters.
+  Both child jobs were terminal before the services restarted at 16:44:32, so this run did not exercise
+  live recovery. Keep the fixture under `H:\AegisSync-Recovery-20261213-131040` as evidence.
+- The default Windows write hardening moved staging from managed streams to raw file opens without
+  extended-length path formatting. Convert long paths at the native file API boundary for path
+  pinning, payload open, verified rename, timestamps, and retained-file cleanup. Preserve the existing
+  path policy, file identities, and staged payload names.
+- Both Windows regression cases failed before the fix and passed afterward. The Release build
+  passed with zero warnings and errors, and 1,153 standard tests passed.
+- A disposable real-service replay `group-f6124b57b64242b48b452ab92ff1c685` used the same 32 relative
+  paths with generated contents. It restarted all three services after two destination files appeared
+  and completed the same group. The two child reports finalized 21 and 11 files with zero failures
+  and zero verification failures. SHA-256 matched all 32 copies, and the two pre-restart files kept
+  their filesystem identities. The longest staging path was 305 characters.
+- 2026-12-13 — The earlier test Orchestrator held the normal Debug DLLs open. After it exited,
+  the Debug solution build passed with zero warnings and errors. The service and desktop Debug
+  folders both contain the rebuilt Infrastructure DLL.
+- The rebuilt Debug services passed a physical H: combined restart in the disposable
+  `H:\AegisSync-Recovery-Probe-d51a2a32693d` fixture. Group `group-9a216bc7fa1e440fa9bd465384f860f2`
+  used the 32 saved relative paths and original sizes with generated contents. All three services
+  restarted after the first destination file appeared. Both children finished on their original
+  run IDs with 21 and 11 finalized files. All 32 SHA-256 comparisons matched, and the first
+  installed file retained its identity. The longest staging path was 286 characters.
+- Two group status requests returned HTTP 500 after restart. Subsequent status reads and both reports
+  confirmed successful completion. Phase-specific endpoint interruptions and physical SMB acceptance
+  remain pending.
+
 ## Follow-on Reviews and Documentation
 
 - `code-review` is required because this touches endpoint safety, durable persistence, retry behavior, and recovery.
