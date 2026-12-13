@@ -28,7 +28,8 @@ internal sealed class EndpointPreparationWork(
         var manifestPath = EndpointJobLayout.CompletedEndpointWorkManifestPath(jobsRoot, request.OperationId.Value);
         var scan = new ScanRequest(
             RootPath: request.RootPath!, OutputPath: manifestPath, FolderPairId: request.FolderPairId!,
-            RunId: request.OperationId.Value, ComputeHash: request.ComputeHash, HashRelativePaths: request.HashRelativePaths);
+            RunId: request.OperationId.Value, ComputeHash: request.ComputeHash, HashRelativePaths: request.HashRelativePaths,
+            IncludeDirectories: request.IncludeDirectories);
         if (!rootExists)
             return new PreparationResult(await scanService.WriteEmptyManifestAsync(scan, ct), manifestPath, "Endpoint manifest prepared.");
 

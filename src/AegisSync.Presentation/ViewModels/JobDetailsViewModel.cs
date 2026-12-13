@@ -1222,8 +1222,9 @@ public partial class JobDetailsViewModel : ObservableObject
             return ReplaceStagedMessage(rawMessage);
         if (rawMessage.Equals("Awaiting endpoint result.", StringComparison.Ordinal))
             return "Waiting for the destination computer to verify and finish the file.";
-        if (rawMessage.Equals("Endpoint finalized.", StringComparison.Ordinal))
-            return "File copied to the destination and verified.";
+        if (rawMessage is "Endpoint finalized." or "Endpoint-coordinated copy finalized." or
+            "Reconciled from endpoint-work destination item result.")
+            return "Copied and verified.";
         if (rawMessage.StartsWith("Endpoint hash mismatch:", StringComparison.Ordinal))
             return "Destination verification failed: " + rawMessage["Endpoint hash mismatch:".Length..].TrimStart();
         if (rawMessage.Equals("Endpoint rejected by policy.", StringComparison.Ordinal))
@@ -1253,7 +1254,7 @@ public partial class JobDetailsViewModel : ObservableObject
         if (rawMessage.Equals("Finalizing verified file.", StringComparison.Ordinal))
             return "Putting the verified file into place.";
         if (rawMessage.StartsWith("Finalized; hash=", StringComparison.Ordinal))
-            return "File copied to the destination and verified.";
+            return "Copied and verified.";
         if (rawMessage.Equals("Hashing destination.", StringComparison.Ordinal))
             return "Checking the destination file.";
         if (rawMessage.StartsWith("Verified; hash=", StringComparison.Ordinal))
@@ -1261,21 +1262,19 @@ public partial class JobDetailsViewModel : ObservableObject
         if (rawMessage.Equals("Reported; no action taken.", StringComparison.Ordinal))
             return "Recorded in the report; no file was changed.";
         if (rawMessage.Equals("Reconciled source endpoint staging progress.", StringComparison.Ordinal))
-            return "Recovered source endpoint progress; copying is still in progress.";
+            return "Copying the file to the destination staging area.";
         if (rawMessage.Equals("Reconciled from endpoint-work source item state.", StringComparison.Ordinal))
-            return "Recovered source endpoint state; waiting for destination verification.";
+            return "File copied to staging. Waiting for destination verification.";
         if (rawMessage.Equals("Reconciled destination endpoint progress after source staging.", StringComparison.Ordinal))
-            return "Recovered destination endpoint progress; waiting for verification or finalization.";
+            return "File copied to staging. Waiting for the destination to finish.";
         if (rawMessage.Equals("Reconciled destination endpoint verification progress.", StringComparison.Ordinal))
-            return "Recovered destination verification progress.";
+            return "Checking the copied file on the destination.";
         if (rawMessage.Equals("Reconciled destination endpoint finalization progress.", StringComparison.Ordinal))
-            return "Recovered destination finalization progress.";
-        if (rawMessage.Equals("Reconciled from endpoint-work destination item result.", StringComparison.Ordinal))
-            return "Recovered completed destination result.";
+            return "Putting the verified file into place.";
         if (rawMessage.Equals("Reconciled destination endpoint verification failure.", StringComparison.Ordinal))
-            return "Recovered destination verification failure evidence.";
+            return "The destination file did not pass verification.";
         if (rawMessage.Equals("Reconciled endpoint-work item failure.", StringComparison.Ordinal))
-            return "Recovered endpoint failure evidence.";
+            return "The endpoint reported a failure.";
 
         return rawMessage;
     }

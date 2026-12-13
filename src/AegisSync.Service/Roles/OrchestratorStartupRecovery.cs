@@ -36,6 +36,19 @@ public sealed class OrchestratorStartupRecovery : IOrchestratorStartupRecovery
         {
             await RecoverSubmitClaimsAsync(ct);
             var jobs = await _jobStore.ListNonTerminalJobsAsync(ct);
+            foreach (var job in jobs.Where(job => job.Status == JobStatus.Running))
+            {
+                try
+                {
+                    await using var writer = await _jobStore.TryAcquireRunWriterAsync(job.RunId, ct);
+                    if (writer is not null)
+                        await _jobStore.RecordOrchestratorInterruptionAsync(job.RunId, ct);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Console.Error.WriteLine($"[orchestrator] Could not record interruption for run '{job.RunId}': {ex.Message}");
+                }
+            }
             _status.MarkCompleted("Local startup recovery complete.");
             return jobs.Select(job => job.RunId).ToArray();
         }

@@ -40,6 +40,9 @@ public interface IJobStore
     Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
         throw new NotSupportedException("Orchestrator execution requires a durable run writer.");
 
+    // Called under the run writer lease when a new Orchestrator process takes over an active run.
+    Task RecordOrchestratorInterruptionAsync(string runId, CancellationToken cancellationToken) => Task.CompletedTask;
+
     Task WriteCompletionAsync(
         JobHandle job,
         JobCompletion completion,

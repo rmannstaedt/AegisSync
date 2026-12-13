@@ -1,5 +1,10 @@
 namespace AegisSync.Application;
 
+// Describes the reviewed mirror rows for one endpoint in that endpoint's local namespace.
+public sealed record EndpointMirrorBatchRequest(
+    EndpointOperationId OperationId, string RunId, EndpointSide Side, string RootPath,
+    IReadOnlyList<EndpointWorkItem> Items);
+
 // Carries the admission proof required before publishing endpoint work.
 public sealed record EndpointExecutionDispatchPreconditions(
     bool DestinationSpaceProofSatisfied,
@@ -353,7 +358,8 @@ public sealed record EndpointExecutionItemStatus(
     string? ExpectedChecksum = null,
     string? ActualChecksum = null,
     string? ChecksumAlgorithm = null,
-    long? FinalSizeBytes = null)
+    long? FinalSizeBytes = null,
+    string? Message = null)
 {
     public EndpointExecutionItemStatus Validate()
     {
@@ -389,6 +395,8 @@ public sealed record EndpointExecutionStatusSnapshot(
     string? CurrentActionId = null,
     RelativeFilePath? CurrentRelativePath = null)
 {
+    public bool RecoveredInterruptedRequest { get; init; }
+
     public static EndpointExecutionStatusSnapshot Queued(
         EndpointOperationId OperationId,
         EndpointIdentity SourceEndpointId,

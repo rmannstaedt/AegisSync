@@ -50,6 +50,12 @@ public partial class ProfileEditorViewModel : ObservableObject
         new(nameof(CompareMode.Checksum), "Checksum")
     ];
 
+    public IReadOnlyList<EditorChoiceOption> DeletePolicyOptions { get; } =
+    [
+        new(nameof(DeletePolicy.ReportOnly), "Keep"),
+        new(nameof(DeletePolicy.Delete), "Mirror")
+    ];
+
     public ProfileEditorViewModel(IOrchestratorControlClient client, IFolderPicker? folderPicker = null)
     {
         _client = client;
@@ -445,7 +451,7 @@ public partial class ProfileEditorViewModel : ObservableObject
             SyncMode = "OneWayLeftToRight",
             CompareMode = "Checksum",
             VerificationMode = "ModifiedAndNewFilesOnly",
-            DeletePolicy = "ReportOnly",
+            DeletePolicy = nameof(DeletePolicy.Delete),
             ConflictPolicy = "LeaveUnresolved"
         };
     }

@@ -21,7 +21,7 @@ In scope:
 Out of initial scope:
 
 - naive two-way sync;
-- delete by default;
+- deletion without explicit plan approval;
 - broad scheduler hardening beyond the implemented endpoint-preparation volume scheduler;
 - bounded concurrent execution;
 - full Windows service installation packaging.
@@ -74,7 +74,10 @@ right side according to the reviewed plan.
 
 ### FR-007A - Mirror left-to-right behavior
 
-Mirror cleanup actions are future work and must be explicit when implemented.
+An explicitly configured left-to-right mirror shall compare file content and directory paths for each
+pair. The plan shall list the right-only files and directories proposed for removal. **Run** in Review
+shall approve the included actions. AEGIS shall use the Recycle Bin when available and permanently
+delete approved files when recycling is unavailable. Approved directory removals shall be nonrecursive.
 
 ### FR-008 - One-way right-to-left behavior
 

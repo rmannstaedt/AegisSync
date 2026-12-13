@@ -214,8 +214,11 @@ public sealed class OrchestratorJobReconciliationServiceTests
             log.Events.Select(e => e.ToState).ToArray());
     }
 
-    [Fact]
-    public async Task Reconcile_DestinationBatchItemStateSucceeded_AppendsPathToFinalized()
+    [Theory]
+    [InlineData(null, "Copied and verified.")]
+    [InlineData("Recovered verified destination rename.", "Recovered after interruption. Copied and verified.")]
+    public async Task Reconcile_DestinationBatchItemStateSucceeded_AppendsPathToFinalized(
+        string? endpointMessage, string expectedMessage)
     {
         var log = new FakeActionEventLog();
         var artifacts = new FakeEndpointWorkArtifactStore();
@@ -224,13 +227,15 @@ public sealed class OrchestratorJobReconciliationServiceTests
             Jobs,
             "run-1-copy-batch-destination",
             "act-0001",
-            EndpointWorkItemStatus.Succeeded);
+            EndpointWorkItemStatus.Succeeded,
+            completionMessage: endpointMessage);
         var svc = new OrchestratorJobReconciliationService(artifacts, new FakeClock(Now));
 
         var outcome = await svc.ReconcileAsync(BatchJob("run-1", log, "act-0001"), Jobs);
 
         Assert.Equal(3, outcome.SynthesizedEventCount);
         Assert.Equal(ActionState.Finalized, log.Events[^1].ToState);
+        Assert.Equal(expectedMessage, log.Events[^1].Message);
         Assert.Equal("endpoint-work-destination-item-state", log.Events[^1].Details!["source"]);
     }
 
@@ -455,7 +460,8 @@ public sealed class OrchestratorJobReconciliationServiceTests
         string operationId,
         string actionId,
         EndpointWorkItemStatus status,
-        int attemptCount = 1)
+        int attemptCount = 1,
+        string? completionMessage = null)
     {
         var parsedOperationId = EndpointOperationId.Parse(operationId);
         var path = EndpointJobLayout.EndpointWorkItemStatePath(root, parsedOperationId.Value, actionId);
@@ -471,6 +477,7 @@ public sealed class OrchestratorJobReconciliationServiceTests
             DestinationSide = EndpointSide.Right,
             Status = status,
             AttemptCount = attemptCount,
+            CompletionMessage = completionMessage,
             LastFailureKind = status == EndpointWorkItemStatus.Failed ? EndpointFailureKind.EndpointReturnedError : null,
             LastFailureMessage = status == EndpointWorkItemStatus.Failed ? "failed" : null,
             ExpectedChecksum = "abc",

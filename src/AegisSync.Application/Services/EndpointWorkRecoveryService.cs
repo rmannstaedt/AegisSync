@@ -98,10 +98,27 @@ public sealed class EndpointWorkRecoveryService
                 continue;
             }
 
+            const string recoveredMessage = "Endpoint restarted with a claimed request. Normal processing revalidates authorization and reconciles any finalization intent.";
+            var historyMessage = recoveredMessage;
+            if (request.Authorization is not null && request.OperationKind is
+                (EndpointOperationKind.SourceTransferBatch or EndpointOperationKind.DestinationVerifyFinalizeBatch))
+            {
+                try
+                {
+                    await _artifacts.WriteRecoveredClaimAsync(new EndpointRecoveredClaim(
+                            operationId.Value, endpointId.Value, request.RunId!),
+                        EndpointJobLayout.RecoveredClaimPath(endpointJobsFolder, operationId.Value), cancellationToken);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    historyMessage = $"{recoveredMessage} Recovery evidence could not be recorded: {ex.Message}";
+                }
+            }
+
             items.Add(new RecoveredEndpointWorkItem(
                 operationId.Value,
                 EndpointWorkRecoveryOutcome.RecoveredClaimedRequest,
-                "Endpoint restarted with a claimed request. Normal processing revalidates authorization and reconciles any finalization intent."));
+                historyMessage));
         }
 
         return new EndpointWorkRecoveryReport(items);

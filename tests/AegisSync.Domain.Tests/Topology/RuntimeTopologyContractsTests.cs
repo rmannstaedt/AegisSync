@@ -42,9 +42,36 @@ public sealed class RuntimeTopologyContractsTests
             "SourceTransferBatch",
             "DestinationVerifyFinalize",
             "DestinationVerifyFinalizeBatch",
-            "CancelOperation"
+            "CancelOperation",
+            "MirrorSourceCheck",
+            "MirrorDestinationApply"
         ], names);
         Assert.DoesNotContain(names, name => name.Contains("Command", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void MirrorRequest_BindsRemovalToAegisAndRequiresARelativePath()
+    {
+        var item = new EndpointWorkItem
+        {
+            ActionId = "act-1", RelativePath = "right-only.txt", MirrorAction = SyncActionType.Delete,
+            SourceSide = EndpointSide.Left, DestinationSide = EndpointSide.Right,
+            ExpectedDestinationSizeBytes = 1, ExpectedDestinationLastModifiedUtc = DateTimeOffset.UtcNow,
+            ExpectedChecksum = new string('a', 64)
+        };
+        var request = new EndpointWorkRequest
+        {
+            OperationId = EndpointOperationId.Parse("run-1-mirror-destination"), RunId = "run-1",
+            OperationKind = EndpointOperationKind.MirrorDestinationApply,
+            OrchestratorId = OrchestratorIdentity.Parse("orchestrator"),
+            SourceEndpointId = ManagedEndpointRoles.Source, DestinationEndpointId = ManagedEndpointRoles.Destination,
+            EndpointId = ManagedEndpointRoles.Destination, RootPath = @"C:\Mirror", Items = [item],
+            RequestedAt = DateTimeOffset.UtcNow
+        };
+        Assert.Same(request, request.Validate());
+        Assert.Throws<ArgumentException>(() => (request with { EndpointId = ManagedEndpointRoles.Source }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [item with { RelativePath = "../unapproved.txt" }] }).Validate());
+        Assert.Throws<ArgumentException>(() => (request with { Items = [item with { ExpectedChecksum = null }] }).Validate());
     }
 
     [Fact]

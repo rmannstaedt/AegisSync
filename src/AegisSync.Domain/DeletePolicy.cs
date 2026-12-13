@@ -7,5 +7,5 @@ public enum DeletePolicy
     ReportOnly,     // surface in report, take no action (default)
     Ignore,         // no report, no action
     Quarantine,     // move to a quarantine folder
-    Delete          // permanent removal; requires explicit user configuration (BR-DELETE-002)
+    Delete          // reviewed mirror removal, using the Recycle Bin where supported
 }

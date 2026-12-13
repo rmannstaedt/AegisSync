@@ -22,6 +22,7 @@ public sealed record EndpointWorkItem
     public FinalizationMode? FinalizationMode { get; init; }
     public long? ExpectedDestinationSizeBytes { get; init; }
     public DateTimeOffset? ExpectedDestinationLastModifiedUtc { get; init; }
+    public SyncActionType? MirrorAction { get; init; }
 
     public EndpointWorkItem Validate(EndpointOperationKind operationKind)
     {
@@ -59,6 +60,19 @@ public sealed record EndpointWorkItem
                 EndpointWorkRequest.ValidateEnum(FinalizationMode.Value, nameof(FinalizationMode));
                 EndpointWorkRequest.ValidateOverwritePreconditions(
                     FinalizationMode.Value, ExpectedDestinationSizeBytes, ExpectedDestinationLastModifiedUtc);
+                break;
+            case EndpointOperationKind.MirrorSourceCheck:
+            case EndpointOperationKind.MirrorDestinationApply:
+                ValidateDirection();
+                _ = TopologyIdentifier.Normalize(ActionId, nameof(ActionId));
+                _ = RelativeFilePath.Parse(RelativePath);
+                if (SourceSide != EndpointSide.Left || DestinationSide != EndpointSide.Right ||
+                    MirrorAction is not (SyncActionType.Delete or SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory))
+                    throw new ArgumentException("Mirror items require a valid action and a relative left-to-right path.");
+                if (MirrorAction == SyncActionType.Delete &&
+                    (ExpectedDestinationSizeBytes is null or < 0 || ExpectedDestinationLastModifiedUtc is null ||
+                     string.IsNullOrWhiteSpace(ExpectedChecksum)))
+                    throw new ArgumentException("File removal requires destination size, timestamp and checksum evidence.");
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(operationKind), operationKind, "Endpoint operation kind does not support batch items.");
@@ -113,6 +127,7 @@ public sealed record EndpointWorkRequest
     public long? ControlRevision { get; init; }
     public bool AllowMissingAsEmpty { get; init; }
     public bool ComputeHash { get; init; } = true;
+    public bool IncludeDirectories { get; init; }
     public IReadOnlyList<string>? HashRelativePaths { get; init; }
     public string? SourcePath { get; init; }
     public string? DestinationPath { get; init; }
@@ -196,6 +211,22 @@ public sealed record EndpointWorkRequest
                 ValidateEnum(FinalizationMode.Value, nameof(FinalizationMode));
                 ValidateOverwritePreconditions(
                     FinalizationMode.Value, ExpectedDestinationSizeBytes, ExpectedDestinationLastModifiedUtc);
+                break;
+            case EndpointOperationKind.MirrorSourceCheck:
+            case EndpointOperationKind.MirrorDestinationApply:
+                ValidateTransferEndpointIds();
+                if (SourceEndpointId != ManagedEndpointRoles.Source || DestinationEndpointId != ManagedEndpointRoles.Destination ||
+                    EndpointId != (OperationKind == EndpointOperationKind.MirrorSourceCheck ? SourceEndpointId : DestinationEndpointId))
+                    throw new ArgumentException("Mirror work must use the managed source and destination roles.");
+                ArgumentException.ThrowIfNullOrWhiteSpace(RunId);
+                _ = TopologyIdentifier.Normalize(RunId, nameof(RunId));
+                ArgumentException.ThrowIfNullOrWhiteSpace(RootPath);
+                if (Items is not { Count: > 0 } ||
+                    Items.Select(item => item.ActionId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != Items.Count ||
+                    Items.Select(item => RelativeFilePath.Parse(item.RelativePath)).Distinct().Count() != Items.Count)
+                    throw new ArgumentException("Mirror work requires distinct action IDs and relative paths.");
+                foreach (var item in Items)
+                    item.Validate(OperationKind);
                 break;
             case EndpointOperationKind.CancelOperation:
                 break;
@@ -367,6 +398,7 @@ public sealed record EndpointWorkItemState
     public DateTimeOffset? RetryAfterUtc { get; init; }
     public EndpointFailureKind? LastFailureKind { get; init; }
     public string? LastFailureMessage { get; init; }
+    public string? CompletionMessage { get; init; }
     public string? SourceProofPath { get; init; }
     public string? StagedPayloadPath { get; init; }
     public string? FinalDestinationPath { get; init; }

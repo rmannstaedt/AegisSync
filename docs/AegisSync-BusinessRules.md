@@ -122,7 +122,8 @@ The authoritative side is not modified in one-way sync.
 
 ### BR-ONEWAY-005 - Mirror cleanup is explicit
 
-Mirror cleanup is future work and must be explicit.
+Mirror is a per-pair policy. It plans right-only removals using complete source and destination inventories.
+The operator can skip individual entries before approving the included actions with **Run** in Review.
 
 ## Two-way sync rules
 
@@ -219,13 +220,16 @@ Endpoint services write durable completed or failed result artifacts.
 
 ## Deletion, quarantine, and rename rules
 
-### BR-DELETE-001 - Deletion is never default
+### BR-DELETE-001 - Deletion requires prior approval
 
-Deletion is not implicit in copy/update sync.
+The **Keep** policy reports destination extras and preserves them. For **Mirror**, the approved plan
+determines which right-only items AEGIS removes.
 
 ### BR-DELETE-002 - Deletion requires explicit action or configuration
 
-Deletion requires explicit plan action or explicit configured policy.
+Mirror deletion requires the **Mirror** policy and an approved action for the specific
+right-only path. AEGIS prefers the Recycle Bin and permanently deletes an approved file when recycling is
+unavailable. The report records the disposal outcome.
 
 ### BR-DAMAGE-001 - Suspicious mass changes are escalated
 

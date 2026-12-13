@@ -196,6 +196,14 @@ public sealed class FileSystemJobStore : IJobStore
     public Task<JobMetadata> ReadMetadataAsync(string runId, CancellationToken cancellationToken) =>
         ReadJobJsonAsync(Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId)), cancellationToken);
 
+    public async Task RecordOrchestratorInterruptionAsync(string runId, CancellationToken cancellationToken)
+    {
+        var folder = Path.Combine(_root, EndpointJobLayout.EnsureSafeSegment(runId));
+        var metadata = await ReadJobJsonAsync(folder, cancellationToken);
+        if (metadata is { Owner: JobOwner.Orchestrator, Status: JobStatus.Running, OrchestratorExecutionInterrupted: false })
+            await WriteJobJsonAsync(folder, metadata with { OrchestratorExecutionInterrupted = true }, cancellationToken);
+    }
+
     public Task<IReadOnlyList<JobSummary>> ListNonTerminalJobsAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult(EnumerateSummaries(filter: s => s.Owner == _owner && !JobStatuses.IsTerminal(s.Status)));
 
@@ -466,6 +474,7 @@ public sealed class FileSystemJobStore : IJobStore
             failedActions = metadata.FailedActions,
             verificationFailedActions = metadata.VerificationFailedActions,
             plannedActions = metadata.PlannedActions,
+            orchestratorExecutionInterrupted = metadata.OrchestratorExecutionInterrupted,
             pendingCompletion = metadata.PendingCompletion,
             completionRevision = metadata.CompletionRevision,
             executionDispatchProof = metadata.ExecutionDispatchProof is null
@@ -570,6 +579,8 @@ public sealed class FileSystemJobStore : IJobStore
             FailedActions = ReadOptionalNonNegativeInt(root, "failedActions"),
             VerificationFailedActions = ReadOptionalNonNegativeInt(root, "verificationFailedActions"),
             PlannedActions = ReadOptionalNonNegativeInt(root, "plannedActions"),
+            OrchestratorExecutionInterrupted = root.TryGetProperty("orchestratorExecutionInterrupted", out var interrupted) &&
+                                               interrupted.ValueKind == JsonValueKind.True,
             ExecutionDispatchProof = ReadExecutionDispatchProof(root),
             PendingCompletion = root.TryGetProperty("pendingCompletion", out var pending) && pending.ValueKind != JsonValueKind.Null
                 ? pending.Deserialize<JobCompletion>(Options) : null,

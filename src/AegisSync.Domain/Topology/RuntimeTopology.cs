@@ -68,7 +68,9 @@ public enum EndpointOperationKind
     SourceTransferBatch,
     DestinationVerifyFinalize,
     DestinationVerifyFinalizeBatch,
-    CancelOperation
+    CancelOperation,
+    MirrorSourceCheck,
+    MirrorDestinationApply
 }
 
 // Defines the lifecycle states for endpoint operation.

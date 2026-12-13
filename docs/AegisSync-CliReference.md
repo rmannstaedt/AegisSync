@@ -118,6 +118,9 @@ aegissync plan --left <left.jsonl> --right <right.jsonl> --mode <oneway-lr|verif
 incomplete or reports errors. Re-scan the affected root before preparing an executable plan.
 Relative file names retain their spelling, including leading spaces.
 
+`--mode oneway-lr` is copy/update and reports right-only files. Configure a managed mirror
+with **Mirror** on a saved folder pair in the desktop app and approve the removals in Review.
+
 ## `profile`
 
 Create, show, and validate profile JSON files.

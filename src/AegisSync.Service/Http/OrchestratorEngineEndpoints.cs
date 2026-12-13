@@ -479,7 +479,10 @@ public static class OrchestratorEngineEndpoints
             if (!PathsEqual(savedPair.LeftPath, pair.LeftPath)
                 || !PathsEqual(savedPair.RightPath, pair.RightPath)
                 || !SameEndpoint(savedPair.LeftEndpointId, pair.LeftEndpointId)
-                || !SameEndpoint(savedPair.RightEndpointId, pair.RightEndpointId))
+                || !SameEndpoint(savedPair.RightEndpointId, pair.RightEndpointId)
+                || !StrictEnumParser.TryParse<DeletePolicy>(pair.DeletePolicy, out var deletePolicy)
+                || deletePolicy != savedPair.DeletePolicy
+                || (deletePolicy == DeletePolicy.Delete && savedPair.SyncMode != SyncMode.OneWayLeftToRight))
             {
                 return Results.BadRequest(new
                 {

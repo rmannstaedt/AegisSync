@@ -77,17 +77,34 @@ and safety limits. For example, a pair on a fast SSD can finish before a pair on
 hard disk, even when the SSD pair appears later in the list. Use the **State** column to
 follow the run.
 
+### Mirroring a folder pair
+
+1. In **Jobs**, check **Right-only** on the left-to-right folder pair. New pairs start with
+   **Mirror**. For a saved pair, select **Mirror** and save to enable it.
+2. Open **Run** to prepare a new plan. Mirror uses checksums and compares the directory tree, including
+   empty folders. Review the removal rows and skip any items you want to keep.
+3. Click **Run** in Review to approve the included actions. AEGIS removes the right-only files and
+   prunes the approved right-only directories once empty. A skipped item keeps the folders that contain it.
+
+AEGIS sends files to the Recycle Bin under its Windows account when the bin can accept them. When
+recycling is unavailable, AEGIS permanently deletes the approved files. Empty directories are removed
+directly. The run report records the outcome for each item. For a recycled file, Windows restores it to
+the holding path shown in the report. Move the restored file from there to its original right-side path.
+
+Choose **Keep** to preserve right-only items and record them in the report. Mirror compares supported
+file contents and relative paths on stable trees. AegisSync blocks mirror preparation for missing or
+unreadable sources, reparse points, and file/directory conflicts. Use a destination staging location
+on the same volume, outside the mirrored tree. A destination file that changes after Review is preserved.
+
 ## Safety model
 
 - Plans before actions.
 - One-way sync does not modify the authoritative side.
-- Deletion is not default behavior.
 - Destructive operations require explicit planned actions and approval.
 - Suspicious batches are blocked or escalated before execution.
 - Fast compare means file size plus modified timestamp.
-- Checksum compare and `Run with deep verify` use content hashes only where they can affect the
-  generated plan: same-size counterparts are hashed, while missing or size-different counterparts
-  are already known mismatches.
+- Checksum compare and `Run with deep verify` hash same-size counterparts. Mirror also hashes
+  right-only files so AEGIS can verify the exact reviewed content before removal.
 - Copied payloads still require source proof and destination-local staged-payload checksum
   verification before finalization.
 - Destination buckets wait for source proof/payload and must not finalize from source proof alone.

@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 namespace AegisSync.Infrastructure;
 
 // Implements streaming copy, Windows identity and durable filesystem operations for application workflows.
-public sealed class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem
+public sealed partial class SystemFileSystem(WindowsEndpointPathPolicy? restrictedPaths = null) : IFileSystem, IMirrorFileSystem
 {
     private const int BufferSize = 1024 * 1024;
     private static readonly WindowsVolumeIdentityResolver WindowsVolumes = new();

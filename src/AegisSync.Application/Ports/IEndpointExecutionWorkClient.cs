@@ -3,6 +3,9 @@ namespace AegisSync.Application;
 // Delivers approved copy work and observes endpoint execution without granting arbitrary filesystem operations.
 public interface IEndpointExecutionWorkClient
 {
+    Task DeliverMirrorBatchAsync(string jobFolder, EndpointMirrorBatchRequest request, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This endpoint client does not support mirror work.");
+
     async Task DeliverCopyBatchAsync(
         string jobFolder, EndpointSourceTransferBatchRequest source,
         EndpointDestinationVerifyFinalizeBatchRequest destination, CancellationToken cancellationToken)

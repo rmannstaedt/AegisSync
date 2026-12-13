@@ -6,7 +6,8 @@ public sealed record EndpointPreparationRoot(
     string RootPath,
     string ManifestPath,
     bool AllowMissingAsEmpty,
-    IReadOnlyList<string>? HashRelativePaths = null)
+    IReadOnlyList<string>? HashRelativePaths = null,
+    bool IncludeDirectories = false)
 {
     public EndpointPreparationRoot Validate()
     {
@@ -114,7 +115,7 @@ public sealed record RunPreparationRequestDto(
     string? JobDefinitionName = null,
     string? JobDefinitionId = null);
 
-// Carries the paths, role bindings and compare choice for one requested pair.
+// Carries the paths, role bindings and policies for one requested pair.
 public sealed record RunPreparationFolderPairDto(
     string Id,
     string DisplayName,
@@ -124,7 +125,8 @@ public sealed record RunPreparationFolderPairDto(
     string? LeftEndpointId,
     string? RightEndpointId,
     string SyncMode,
-    string CompareMode);
+    string CompareMode,
+    string DeletePolicy = "ReportOnly");
 
 // Returns the reviewable plans and individual preparation outcomes.
 public sealed record RunPreparationResultDto(

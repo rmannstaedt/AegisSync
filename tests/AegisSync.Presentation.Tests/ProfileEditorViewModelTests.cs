@@ -17,6 +17,10 @@ public sealed class ProfileEditorViewModelTests
             vm.CompareModeOptions,
             option => AssertOption(option, "Fast", "Fast"),
             option => AssertOption(option, "Checksum", "Checksum"));
+        Assert.Collection(
+            vm.DeletePolicyOptions,
+            option => AssertOption(option, "ReportOnly", "Keep"),
+            option => AssertOption(option, "Delete", "Mirror"));
     }
 
     [Fact]
@@ -94,6 +98,7 @@ public sealed class ProfileEditorViewModelTests
 
         var saved = Assert.Single(client.SaveProfileCalls);
         Assert.True(Assert.Single(saved.Profile.FolderPairs).IsEnabled);
+        Assert.Equal("ReportOnly", Assert.Single(saved.Profile.FolderPairs).DeletePolicy);
     }
 
     [Fact]
@@ -182,6 +187,7 @@ public sealed class ProfileEditorViewModelTests
         Assert.Equal("archive-job", saved.Name);
         Assert.Equal("Archive job", saved.Profile.Name);
         Assert.Equal("archive-job", vm.ProfileName);
+        Assert.Equal("Delete", Assert.Single(saved.Profile.FolderPairs).DeletePolicy);
     }
 
     [Fact]

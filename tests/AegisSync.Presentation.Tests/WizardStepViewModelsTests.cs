@@ -2904,7 +2904,7 @@ public sealed class WizardStepViewModelsTests
         Assert.False(vm.IsReady);
         vm.RightPath = "R";
         Assert.True(vm.IsReady);
-        Assert.NotNull(vm.ToPair());
+        Assert.Equal(DeletePolicy.Delete, Assert.IsType<WizardPair>(vm.ToPair()).DeletePolicy);
     }
 
     [Fact]
@@ -2953,6 +2953,7 @@ public sealed class WizardStepViewModelsTests
         Assert.Equal(SyncMode.OneWayLeftToRight, vm.SyncMode);
         Assert.Equal(CompareMode.Checksum, vm.CompareMode);
         Assert.NotNull(vm.SelectedProfile);
+        Assert.Equal(DeletePolicy.ReportOnly, Assert.IsType<WizardPair>(vm.ToPair()).DeletePolicy);
     }
 
     [Fact]

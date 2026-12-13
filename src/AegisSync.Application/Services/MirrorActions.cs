@@ -1,0 +1,36 @@
+namespace AegisSync.Application;
+
+// Keeps the classification of destination mutations consistent across admission, dispatch and recovery.
+internal static class MirrorActions
+{
+    public static bool IsMirrorAction(SyncAction action) =>
+        action.Type is SyncActionType.Delete or SyncActionType.CreateDirectory or SyncActionType.RemoveEmptyDirectory;
+
+    public static bool IsApproved(SyncAction action) =>
+        action.Approval == PlanActionApproval.Process && IsMirrorAction(action);
+
+    public static bool IsRemoval(SyncAction action) =>
+        action.Type is SyncActionType.Delete or SyncActionType.RemoveEmptyDirectory;
+
+    public static bool IsSha256(string? hash, string? algorithm) =>
+        hash is { Length: 64 } && hash.All(Uri.IsHexDigit) &&
+        string.Equals(algorithm, "SHA-256", StringComparison.OrdinalIgnoreCase);
+
+    public static IReadOnlyDictionary<string, string> EventDetails(
+        string? checksum = null, string? holdingPath = null, bool retainedParent = false)
+    {
+        var details = new Dictionary<string, string>
+        {
+            ["mirrorAction"] = "true",
+            ["sourceEndpointId"] = ManagedEndpointRoles.SourceId,
+            ["destinationEndpointId"] = ManagedEndpointRoles.DestinationId
+        };
+        if (checksum is not null)
+            details["actualHash"] = checksum;
+        if (holdingPath is not null)
+            details["mirrorHoldingPath"] = holdingPath;
+        if (retainedParent)
+            details["mirrorRetainedParent"] = "true";
+        return details;
+    }
+}

@@ -53,6 +53,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             AllowMissingAsEmpty = ReadNullableBool(root, "allowMissingAsEmpty") ?? false,
             ComputeHash = ReadNullableBool(root, "computeHash") ?? true,
             HashRelativePaths = ReadNullableStringArray(root, "hashRelativePaths"),
+            IncludeDirectories = ReadNullableBool(root, "includeDirectories") ?? false,
             SourcePath = ReadNullableString(root, "sourcePath"),
             DestinationPath = ReadNullableString(root, "destinationPath"),
             StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
@@ -336,6 +337,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             RetryAfterUtc = ReadNullableDateTimeOffset(root, "retryAfterUtc"),
             LastFailureKind = ReadNullableEnum<EndpointFailureKind>(root, "lastFailureKind"),
             LastFailureMessage = ReadNullableString(root, "lastFailureMessage"),
+            CompletionMessage = ReadNullableString(root, "completionMessage"),
             SourceProofPath = ReadNullableString(root, "sourceProofPath"),
             StagedPayloadPath = ReadNullableString(root, "stagedPayloadPath"),
             FinalDestinationPath = ReadNullableString(root, "finalDestinationPath"),
@@ -364,6 +366,19 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         EndpointDestinationCursor cursor, string path, CancellationToken cancellationToken) =>
         WriteJsonAtomicAsync(path, cursor, cancellationToken);
 
+    public Task WriteRecoveredClaimAsync(
+        EndpointRecoveredClaim claim, string path, CancellationToken cancellationToken) =>
+        WriteJsonAtomicAsync(path, claim, cancellationToken);
+
+    public async Task<EndpointRecoveredClaim?> TryReadRecoveredClaimAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path))
+            return null;
+
+        using var document = await ReadDocumentAsync(path, cancellationToken);
+        return document.Deserialize<EndpointRecoveredClaim>(Options);
+    }
+
     public Task WriteFinalizationIntentAsync(
         EndpointFinalizationIntent intent, string path, CancellationToken cancellationToken) =>
         WriteJsonAtomicAsync(path, intent, cancellationToken, flushToDisk: true);
@@ -376,6 +391,21 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             using var document = await ReadDocumentAsync(path, cancellationToken);
             return document.Deserialize<EndpointFinalizationIntent>(Options)
                 ?? throw new InvalidDataException("Finalization intent is empty.");
+        }
+        catch (FileNotFoundException) { return null; }
+        catch (DirectoryNotFoundException) { return null; }
+    }
+
+    public Task WriteMirrorIntentAsync(EndpointMirrorIntent intent, string path, CancellationToken cancellationToken) =>
+        WriteJsonAtomicAsync(path, intent, cancellationToken, flushToDisk: true);
+
+    public async Task<EndpointMirrorIntent?> TryReadMirrorIntentAsync(string path, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var document = await ReadDocumentAsync(path, cancellationToken);
+            return document.Deserialize<EndpointMirrorIntent>(Options)
+                ?? throw new InvalidDataException("Mirror removal intent is empty.");
         }
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
@@ -530,7 +560,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
             ExpectedChecksumAlgorithm = ReadNullableString(item, "expectedChecksumAlgorithm") ?? "SHA-256",
             FinalizationMode = ReadNullableEnum<FinalizationMode>(item, "finalizationMode"),
             ExpectedDestinationSizeBytes = ReadNullableLong(item, "expectedDestinationSizeBytes"),
-            ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(item, "expectedDestinationLastModifiedUtc")
+            ExpectedDestinationLastModifiedUtc = ReadNullableDateTimeOffset(item, "expectedDestinationLastModifiedUtc"),
+            MirrorAction = ReadNullableEnum<SyncActionType>(item, "mirrorAction")
         }).ToArray();
     }
 
@@ -576,6 +607,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         allowMissingAsEmpty = request.AllowMissingAsEmpty,
         computeHash = request.ComputeHash,
         hashRelativePaths = request.HashRelativePaths,
+        includeDirectories = request.IncludeDirectories,
         sourcePath = request.SourcePath,
         destinationPath = request.DestinationPath,
         stagedPayloadPath = request.StagedPayloadPath,
@@ -621,7 +653,8 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         expectedChecksumAlgorithm = item.ExpectedChecksumAlgorithm,
         finalizationMode = item.FinalizationMode?.ToString(),
         expectedDestinationSizeBytes = item.ExpectedDestinationSizeBytes,
-        expectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc
+        expectedDestinationLastModifiedUtc = item.ExpectedDestinationLastModifiedUtc,
+        mirrorAction = item.MirrorAction?.ToString()
     };
 
     private static object ProgressDto(EndpointWorkProgress progress) => new
@@ -671,6 +704,7 @@ public sealed class JsonEndpointWorkArtifactStore : IEndpointWorkArtifactStore
         retryAfterUtc = state.RetryAfterUtc,
         lastFailureKind = state.LastFailureKind?.ToString(),
         lastFailureMessage = state.LastFailureMessage,
+        completionMessage = state.CompletionMessage,
         sourceProofPath = state.SourceProofPath,
         stagedPayloadPath = state.StagedPayloadPath,
         finalDestinationPath = state.FinalDestinationPath,

@@ -7,4 +7,5 @@ public sealed record ScanRequest(
     string FolderPairId = "",
     string RunId = "",
     bool ComputeHash = false,
-    IReadOnlyList<string>? HashRelativePaths = null);
+    IReadOnlyList<string>? HashRelativePaths = null,
+    bool IncludeDirectories = false);

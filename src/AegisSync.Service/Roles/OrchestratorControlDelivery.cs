@@ -92,10 +92,13 @@ public sealed class OrchestratorControlDelivery(
                 return;
             }
 
-            var operation = side == EndpointSide.Left
-                ? EndpointCopyBatchOperations.SourceFor(intent.RunId)
-                : EndpointCopyBatchOperations.DestinationFor(intent.RunId);
-            if (await endpoints.DeliverOperatorControlAsync(intent, operation, endpoint, cancellationToken))
+            var operations = side == EndpointSide.Left
+                ? new[] { EndpointCopyBatchOperations.SourceFor(intent.RunId), EndpointMirrorOperations.SourceFor(intent.RunId) }
+                : new[] { EndpointCopyBatchOperations.DestinationFor(intent.RunId), EndpointMirrorOperations.DestinationFor(intent.RunId) };
+            var acknowledged = true;
+            foreach (var operation in operations.Where(operation => metadata.ExecutionDispatchProof.EndpointOperationIds.Contains(operation.Value)))
+                acknowledged &= await endpoints.DeliverOperatorControlAsync(intent, operation, endpoint, cancellationToken);
+            if (acknowledged)
                 control.Acknowledge(intent, side);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)

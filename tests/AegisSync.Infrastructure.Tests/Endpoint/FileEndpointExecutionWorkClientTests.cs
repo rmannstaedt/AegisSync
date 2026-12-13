@@ -416,11 +416,18 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
         Assert.Equal("def", status.ActualChecksum);
     }
 
-    [Fact]
-    public async Task GetExecutionStatusAsync_BatchResultMapsPerItemStatuses()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task GetExecutionStatusAsync_BatchResultMapsPerItemStatuses(bool recoveredClaim)
     {
         var client = BuildClient();
-        await client.SubmitDestinationVerifyFinalizeBatchAsync(DestinationBatchRequest());
+        var request = DestinationBatchRequest();
+        await client.SubmitDestinationVerifyFinalizeBatchAsync(request);
+        if (recoveredClaim)
+            await _store.WriteRecoveredClaimAsync(new EndpointRecoveredClaim(request.OperationId.Value, "aegis", request.RunId),
+                Path.Combine(EndpointJobLayout.Working(AegisRoot), "op-destination-batch.endpoint-recovered-claim.json"),
+                CancellationToken.None);
         await _store.WriteResultAsync(new EndpointWorkResult
         {
             OperationId = EndpointOperationId.Parse("op-destination-batch"),
@@ -466,6 +473,7 @@ public sealed class FileEndpointExecutionWorkClientTests : IDisposable
 
         Assert.NotNull(status);
         Assert.Equal(EndpointExecutionStatus.Failed, status.Status);
+        Assert.Equal(recoveredClaim, status.RecoveredInterruptedRequest);
         Assert.NotNull(status.Items);
         Assert.Equal(EndpointExecutionStatus.Succeeded, status.Items[0].Status);
         Assert.Equal(EndpointExecutionStatus.DestinationVerificationFailed, status.Items[1].Status);

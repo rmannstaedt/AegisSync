@@ -200,8 +200,13 @@ public sealed class JobDetailsViewModelTests
         Assert.Equal("done a", vm.LiveFileEvents[1].Message);
     }
 
-    [Fact]
-    public async Task Load_UsesPlainLanguageForLiveFileRows()
+    [Theory]
+    [InlineData("Endpoint finalized.", "Copied and verified.")]
+    [InlineData("Endpoint-coordinated copy finalized.", "Copied and verified.")]
+    [InlineData("Reconciled from endpoint-work destination item result.", "Copied and verified.")]
+    [InlineData("Copied and verified.", "Copied and verified.")]
+    [InlineData("Recovered after interruption. Copied and verified.", "Recovered after interruption. Copied and verified.")]
+    public async Task Load_UsesPlainLanguageForLiveFileRows(string message, string expectedDisplay)
     {
         var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Completed);
@@ -213,7 +218,7 @@ public sealed class JobDetailsViewModelTests
                 Now,
                 ActionState.DestinationVerifying,
                 ActionState.Finalized,
-                "Endpoint finalized.",
+                message,
                 "photo.jpg")
         ];
 
@@ -222,13 +227,13 @@ public sealed class JobDetailsViewModelTests
 
         var row = Assert.Single(vm.LiveFileEvents);
         Assert.Equal("Done", row.DisplayState);
-        Assert.Equal("File copied to the destination and verified.", row.DisplayMessage);
+        Assert.Equal(expectedDisplay, row.DisplayMessage);
         Assert.Equal("", vm.LatestActivityText);
         Assert.False(vm.HasLatestActivity);
     }
 
     [Fact]
-    public async Task Load_UsesPlainLanguageForRecoveredEndpointProgress()
+    public async Task Load_UsesPlainLanguageForReconciledEndpointProgress()
     {
         var client = new FakeOrchestratorControlClient();
         client.JobStatuses["run-1"] = Status(JobStatus.Running);
@@ -249,8 +254,8 @@ public sealed class JobDetailsViewModelTests
 
         var row = Assert.Single(vm.LiveFileEvents);
         Assert.Equal("Verifying", row.DisplayState);
-        Assert.Equal("Recovered destination verification progress.", row.DisplayMessage);
-        Assert.Contains("Recovered destination verification progress.", vm.LatestActivityText);
+        Assert.Equal("Checking the copied file on the destination.", row.DisplayMessage);
+        Assert.Contains("Checking the copied file on the destination.", vm.LatestActivityText);
     }
 
     [Fact]

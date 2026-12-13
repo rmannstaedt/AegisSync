@@ -88,6 +88,23 @@ that commit. A changed or unattributable destination and its available evidence 
 with `FinalizationAmbiguous`. Keep the request, intent, endpoint result and retained files when
 investigating.
 
+### Mirror removal recovery
+
+Approved mirror operations have durable FIREBIRD and AEGIS operation IDs. AEGIS writes an intent
+that binds the signed request, action, original destination path and filesystem identity before it
+moves a file to a same-volume holding path or removes an empty directory.
+
+If AEGIS restarts after moving a file, it can recover the held object by identity and checksum and
+complete its disposal. A recorded disposal is reused during recovery. If the file is absent and the
+disposition could not be recorded, the outcome needs inspection. If another item appears at the original
+path, AEGIS preserves it. Keep the intent, report and holding path when investigating an interruption.
+For a recorded recycle, Windows restores the file to the holding path shown in the report. Copy or move
+it back to the original destination after checking for a replacement there.
+
+Pause and cancellation let the item being settled finish or leave inspectable recovery evidence.
+AEGIS acknowledges controls before starting any further filesystem work. The Orchestrator reconciles
+the completed AEGIS mirror result into the run log after an interruption.
+
 ## 5. Orchestrator recovery
 
 On startup, the orchestrator:
@@ -131,6 +148,13 @@ writer for each run records a pending completion once the required action outcom
 or a failure or cancellation is terminal. It writes current action state and both final reports
 for that revision, then publishes the revision and terminal status together in job metadata.
 Recovery retries the pending revision if a report write fails. This runs with the UI closed.
+
+Routine reconciliation of a verified copy records **Copied and verified.** Startup marks an
+interrupted running job in its metadata. An endpoint that requeues a claimed copy batch at
+startup records its operation and run IDs in `working/<operationId>.endpoint-recovered-claim.json`.
+Copy activity can say **Recovered after interruption.** when it finds one of these records or
+evidence of a recovered destination rename. Endpoint authorization still comes from the signed
+work request.
 
 The progress checkpoint is a read model. It records a journal byte position and the latest
 accepted worker timing generation and sequence. A replaced or truncated cursor starts a bounded

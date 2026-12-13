@@ -11,18 +11,22 @@ internal static class PlanReviewDisplayFormatter
         int copyOverwriteCount,
         int verifyCount,
         int reportCount,
-        long includedBytes)
+        long includedBytes,
+        int removalCount = 0,
+        int directoryCreationCount = 0)
     {
         var decisionText = skippedActionCount > 0
             ? $"  ·  {includedActionCount:N0} included  ·  {skippedActionCount:N0} skipped"
             : "";
 
+        var mirrorText = (removalCount > 0 ? $"Remove={removalCount:N0}  ·  " : "") +
+                         (directoryCreationCount > 0 ? $"Create folder={directoryCreationCount:N0}  ·  " : "");
         return $"{FormatCount(allCount, "action", "actions")}{decisionText}  ·  " +
             $"Copy new={copyNewCount:N0}  ·  " +
             $"Overwrite={copyOverwriteCount:N0}  ·  " +
             $"Verify={verifyCount:N0}  ·  " +
             $"Report={reportCount:N0}  ·  " +
-            $"data≈{FormatDisplayBytes(includedBytes)}";
+            $"{mirrorText}data≈{FormatDisplayBytes(includedBytes)}";
     }
 
     public static string BuildSummaryToolTip(

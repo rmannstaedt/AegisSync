@@ -54,9 +54,11 @@ public sealed class ReportBuilder
                 Approval = action.Approval,
                 FinalState = current.State,
                 Message = latestEvent?.Message ?? current.LastMessage,
-                ExpectedChecksum = action.ExpectedChecksum,
+                ExpectedChecksum = action.Type == SyncActionType.Delete ? action.ExpectedDestinationChecksum : action.ExpectedChecksum,
                 ActualChecksum = actualHash,
-                FailedPayloadPath = failedPayloadPath
+                FailedPayloadPath = failedPayloadPath,
+                MirrorHoldingPath = details?.GetValueOrDefault("mirrorHoldingPath"),
+                MirrorRetainedParent = details?.ContainsKey("mirrorRetainedParent") == true
             });
         }
 

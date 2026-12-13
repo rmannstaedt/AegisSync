@@ -64,6 +64,7 @@ public sealed class ScanService
         var errorCount = 0;
         var totalBytes = 0L;
         var progressState = new ScanProgressState(progress);
+        var directoryCount = 0;
         Task<ScanSummary>? estimateTask = null;
         var hashRelativePaths = request.HashRelativePaths is null
             ? null
@@ -86,7 +87,10 @@ public sealed class ScanService
         await using var session = _writer.Open(request.OutputPath);
         await session.WriteHeaderAsync(header, cancellationToken);
 
-        await foreach (var entry in _reader.EnumerateAsync(request.RootPath, cancellationToken))
+        var inventory = request.IncludeDirectories
+            ? _reader.EnumerateTreeAsync(request.RootPath, cancellationToken)
+            : _reader.EnumerateAsync(request.RootPath, cancellationToken);
+        await foreach (var entry in inventory)
         {
             if (entry.IsError)
             {
@@ -101,6 +105,13 @@ public sealed class ScanService
                     errorCount,
                     totalBytes,
                     entry.RelativePath.Value);
+                continue;
+            }
+
+            if (entry.IsDirectory)
+            {
+                await session.WriteDirectoryEntryAsync(entry.RelativePath, cancellationToken);
+                directoryCount++;
                 continue;
             }
 
@@ -178,6 +189,7 @@ public sealed class ScanService
         {
             TotalFiles = fileCount,
             TotalErrors = errorCount,
+            TotalDirectories = request.IncludeDirectories ? directoryCount : null,
             CompletedAt = _clock.UtcNow
         }, cancellationToken);
         if (estimateTask is not null)
@@ -211,6 +223,7 @@ public sealed class ScanService
         {
             TotalFiles = 0,
             TotalErrors = 0,
+            TotalDirectories = request.IncludeDirectories ? 0 : null,
             CompletedAt = _clock.UtcNow
         }, cancellationToken);
 

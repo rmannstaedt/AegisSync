@@ -59,15 +59,18 @@ public sealed class WizardEngineService
                 $"Unknown compare mode '{request.CompareMode}'.",
                 request.CompareMode);
 
-        stageProgress?.Report("Comparing manifests...");
-        var diff = ManifestComparison.Compare(leftDoc, rightDoc, compareMode);
+        if (!StrictEnumParser.TryParse<DeletePolicy>(request.DeletePolicy, out var deletePolicy))
+            throw new WizardEngineValidationException("unknown-delete-policy", $"Unknown removal policy '{request.DeletePolicy}'.", request.DeletePolicy);
+        var mirror = deletePolicy == DeletePolicy.Delete;
+        if (mirror && (syncMode != SyncMode.OneWayLeftToRight || string.IsNullOrWhiteSpace(jobDefinitionId)))
+            throw new WizardEngineValidationException("mirror-job-required", "Mirror requires a saved left-to-right job definition.");
 
-        stageProgress?.Report("Building plan...");
-        var plan = new OneWayLeftToRightPlanGenerator(_clock).Generate(
-            diff,
-            syncMode,
-            leftDoc.Header.RootPath,
-            rightDoc.Header.RootPath) with
+        stageProgress?.Report("Comparing manifests and building plan...");
+        var plan = (mirror
+            ? new LeftToRightMirrorPlanner(_clock).Generate(leftDoc, rightDoc)
+            : new OneWayLeftToRightPlanGenerator(_clock).Generate(
+                ManifestComparison.Compare(leftDoc, rightDoc, compareMode), syncMode,
+                leftDoc.Header.RootPath, rightDoc.Header.RootPath)) with
         {
             EndpointPathRevision = _endpointPaths.Revision,
             JobDefinitionId = jobDefinitionId

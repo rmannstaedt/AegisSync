@@ -38,6 +38,11 @@ In a managed run, you choose the folder pairs and approve the actions. AegisSync
 independent work across available disks, so a later pair can finish first. See
 [Choosing what to process](docs/PROJECT-GUIDE.md#choosing-what-to-process).
 
+New left-to-right pairs in the desktop app start with **Mirror**. Choose **Keep** under
+**Right-only** to preserve and report destination extras.
+Review lists what will be removed. Clicking **Run** approves the included actions.
+AEGIS uses its Windows Recycle Bin when possible. [Mirroring a folder pair](docs/PROJECT-GUIDE.md#mirroring-a-folder-pair)
+
 ## Runtime topology
 
 ```text
@@ -63,7 +68,7 @@ terminal completed or failed result artifact.
 
 - Sync plans are generated and reviewed before execution.
 - The authoritative side is not modified in one-way sync.
-- Deletion is never default behavior, and destructive operations must be explicit planned actions.
+- Destructive operations require explicit planned actions and approval before execution.
 - Suspicious mass changes must be blocked or escalated before AegisSync propagates them to another
   machine or backup set.
 - Fast compare means file size plus modified timestamp; there is no filesize-only compare mode.

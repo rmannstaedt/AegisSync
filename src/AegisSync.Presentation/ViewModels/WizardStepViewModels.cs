@@ -14,6 +14,7 @@ public sealed class WizardPair
     public string? RightEndpointId { get; init; }
     public SyncMode SyncMode { get; init; } = SyncMode.OneWayLeftToRight;
     public CompareMode CompareMode { get; init; } = CompareMode.Checksum;
+    public DeletePolicy DeletePolicy { get; init; } = DeletePolicy.ReportOnly;
     public string? ProfilePath { get; init; }
 }
 
@@ -154,6 +155,9 @@ public partial class FolderPairsStepViewModel : ObservableObject
             RightPath = rightPath ?? "",
             SyncMode = SyncMode,
             CompareMode = CompareMode,
+            DeletePolicy = SelectedFolderPair is null && SyncMode == SyncMode.OneWayLeftToRight
+                ? DeletePolicy.Delete
+                : DeletePolicy.ReportOnly,
             ProfilePath = SelectedProfile?.Path
         };
     }
@@ -249,7 +253,8 @@ public partial class FolderPairsStepViewModel : ObservableObject
             RightEndpointId = pair.RightEndpointId,
             ProfilePath = summary.Path,
             SyncMode = Enum.TryParse<SyncMode>(pair.SyncMode, ignoreCase: true, out var sm) ? sm : SyncMode.OneWayLeftToRight,
-            CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var cm) ? cm : CompareMode.Checksum
+            CompareMode = Enum.TryParse<CompareMode>(pair.CompareMode, ignoreCase: true, out var cm) ? cm : CompareMode.Checksum,
+            DeletePolicy = Enum.TryParse<DeletePolicy>(pair.DeletePolicy, ignoreCase: true, out var policy) ? policy : DeletePolicy.ReportOnly
         });
     }
 
@@ -1900,7 +1905,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private bool _isRunExecutionProgressDetailsExpanded = true;
 
-    public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters { get; } = PlanReviewFilterOptions.TypeFilters;
+    public IReadOnlyList<PlanActionTypeFilterOption> TypeFilters => Actions.Any(action => action.IsMirrorAction)
+        ? PlanReviewFilterOptions.WithMirrorActions
+        : PlanReviewFilterOptions.TypeFilters;
     public IReadOnlyList<PlanActionDecisionOption> DecisionFilters { get; } = PlanReviewFilterOptions.DecisionFilters;
     public ObservableCollection<PlanActionReasonFilterOption> ReasonFilters { get; } = [];
 
@@ -2544,7 +2551,9 @@ public partial class PlanReviewStepViewModel : ObservableObject
             CountIncludedType("CopyOverwrite"),
             CountIncludedType("Verify"),
             CountIncludedType("Report"),
-            IncludedBytes);
+            IncludedBytes,
+            CountIncludedType("Delete") + CountIncludedType("RemoveEmptyDirectory"),
+            CountIncludedType("CreateDirectory"));
 
     private string BuildSummaryToolTip() =>
         PlanReviewDisplayFormatter.BuildSummaryToolTip(Actions, IncludedBytes);
@@ -2569,6 +2578,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         OnPropertyChanged(nameof(CopyOverwriteCount));
         OnPropertyChanged(nameof(VerifyCount));
         OnPropertyChanged(nameof(ReportCount));
+        OnPropertyChanged(nameof(TypeFilters));
         OnPropertyChanged(nameof(FilteredCount));
         OnPropertyChanged(nameof(FilteredBytes));
         OnPropertyChanged(nameof(ProcessCount));
@@ -2659,7 +2669,9 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public string RightFullPath => RightFileExists ? CombineForDisplay(RightRoot, RelativePath) : "<not present>";
     public string PlannedLeftFullPath => CombineForDisplay(LeftRoot, RelativePath);
     public string PlannedRightFullPath => CombineForDisplay(RightRoot, RelativePath);
-    public string FileKindLabel => GetFileKindLabel(_fileName);
+    public string FileKindLabel => Type is "CreateDirectory" or "RemoveEmptyDirectory" ? "Folder" : GetFileKindLabel(_fileName);
+    public bool IsMirrorAction => Type is "Delete" or "CreateDirectory" or "RemoveEmptyDirectory";
+    public bool IsMirrorRemoval => Type is "Delete" or "RemoveEmptyDirectory";
     public bool LeftFileExists => !string.Equals(Reason, "MissingLeft", StringComparison.OrdinalIgnoreCase) &&
         !IsNameConflictOnSide("right");
     public bool RightFileExists => !string.Equals(Reason, "MissingRight", StringComparison.OrdinalIgnoreCase) &&
@@ -2673,9 +2685,7 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public long? LeftSizeBytes => LeftFileExists ? ExpectedSizeBytes : null;
     public long? RightSizeBytes => !RightFileExists
         ? null
-        : !LeftFileExists
-            ? ExpectedSizeBytes
-            : ExpectedDestinationSizeBytes;
+        : ExpectedDestinationSizeBytes ?? (!LeftFileExists ? ExpectedSizeBytes : null);
     public string LeftSubtext => BuildSideSubtext(LeftDetail, LeftSizeBytes);
     public string RightSubtext => BuildSideSubtext(RightDetail, RightSizeBytes);
     public string LeftSizeText => FormatDisplayBytes(LeftSizeBytes);
@@ -2683,21 +2693,15 @@ public partial class PlanActionReviewViewModel : ObservableObject
     public DateTimeOffset? LeftLastModifiedUtc => LeftFileExists ? ExpectedLastModifiedUtc : null;
     public DateTimeOffset? RightLastModifiedUtc => !RightFileExists
         ? null
-        : !LeftFileExists
-            ? ExpectedLastModifiedUtc
-            : ExpectedDestinationLastModifiedUtc;
+        : ExpectedDestinationLastModifiedUtc ?? (!LeftFileExists ? ExpectedLastModifiedUtc : null);
     public string? LeftChecksum => LeftFileExists ? ExpectedChecksum : null;
     public string? RightChecksum => !RightFileExists
         ? null
-        : !LeftFileExists
-            ? ExpectedChecksum
-            : ExpectedDestinationChecksum;
+        : ExpectedDestinationChecksum ?? (!LeftFileExists ? ExpectedChecksum : null);
     public string? LeftChecksumAlgorithm => LeftFileExists ? ExpectedChecksumAlgorithm : null;
     public string? RightChecksumAlgorithm => !RightFileExists
         ? null
-        : !LeftFileExists
-            ? ExpectedChecksumAlgorithm
-            : ExpectedDestinationChecksumAlgorithm;
+        : ExpectedDestinationChecksumAlgorithm ?? (!LeftFileExists ? ExpectedChecksumAlgorithm : null);
     public string LeftMetadataText => BuildMetadataText(LeftSizeBytes, LeftLastModifiedUtc, LeftChecksum, LeftChecksumAlgorithm);
     public string RightMetadataText => BuildMetadataText(RightSizeBytes, RightLastModifiedUtc, RightChecksum, RightChecksumAlgorithm);
     public string DifferenceText => BuildDifferenceText(includeValues: false);
@@ -2720,6 +2724,8 @@ public partial class PlanActionReviewViewModel : ObservableObject
         "CopyNew" => "->",
         "CopyOverwrite" => "->",
         "Verify" => "OK",
+        "Delete" or "RemoveEmptyDirectory" => "×",
+        "CreateDirectory" => "+",
         _ => "!"
     };
     public string OperationLabel => Type switch
@@ -2727,6 +2733,9 @@ public partial class PlanActionReviewViewModel : ObservableObject
         "CopyNew" => "Copy left to right",
         "CopyOverwrite" => "Overwrite right from left",
         "Verify" => "Verify",
+        "Delete" => "Remove right-only file",
+        "CreateDirectory" => "Create destination folder",
+        "RemoveEmptyDirectory" => "Remove right-only folder if empty",
         _ => "Report only"
     };
     public string OperationToolTip =>
@@ -2797,6 +2806,10 @@ public partial class PlanActionReviewViewModel : ObservableObject
         {
             "MissingLeft" when string.Equals(Type, "Report", StringComparison.OrdinalIgnoreCase) =>
                 "In a left-to-right run, AegisSync does not delete destination-only files by default; this is reported for review.",
+            "MissingLeft" when Type == "Delete" =>
+                "Run authorizes removal from the right. AEGIS uses the Recycle Bin when available and permanently deletes files it cannot recycle.",
+            "MissingLeft" when Type == "RemoveEmptyDirectory" =>
+                "Run authorizes removal of this right-only folder once it is empty.",
             "MissingLeft" =>
                 "AegisSync will not modify the left/source side for this reason.",
             "SyncConflict" =>

@@ -543,7 +543,8 @@ public sealed class RunPreparationDirector
                 left.ImportedManifestPath,
                 right.ImportedManifestPath,
                 pair.SyncMode.ToString(),
-                pair.CompareMode.ToString()),
+                pair.CompareMode.ToString(),
+                pair.DeletePolicy.ToString()),
             workspace,
             cancellationToken,
             jobDefinitionId: jobDefinitionId);
@@ -665,7 +666,7 @@ public sealed class RunPreparationDirector
             var rightImport = RequireImport(imports, pair.Id, EndpointSide.Right);
             var left = await _manifestReader.ReadAsync(leftImport.ImportedManifestPath, cancellationToken);
             var right = await _manifestReader.ReadAsync(rightImport.ImportedManifestPath, cancellationToken);
-            var selection = SelectHashPaths(left.Entries, right.Entries);
+            var selection = SelectHashPaths(left.Entries, right.Entries, pair.DeletePolicy == DeletePolicy.Delete);
             if (selection.Left.Count > 0)
             {
                 roots.Add(new EndpointHashRootSelection(
@@ -696,7 +697,8 @@ public sealed class RunPreparationDirector
 
     private static HashPathSelection SelectHashPaths(
         IReadOnlyList<ManifestFileEntry> left,
-        IReadOnlyList<ManifestFileEntry> right)
+        IReadOnlyList<ManifestFileEntry> right,
+        bool includeRightOnly)
     {
         var leftPaths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
         var rightPaths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -714,6 +716,9 @@ public sealed class RunPreparationDirector
                 rightPaths.Add(path.Value);
             }
         }
+
+        if (includeRightOnly)
+            rightPaths.UnionWith(rightByPath.Keys.Where(path => !leftByPath.ContainsKey(path)).Select(path => path.Value));
 
         return new HashPathSelection(leftPaths.ToArray(), rightPaths.ToArray());
     }
@@ -820,7 +825,8 @@ public sealed class RunPreparationDirector
                 side == EndpointSide.Left ? root.Pair.LeftPath : root.Pair.RightPath,
                 BuildEndpointManifestPath(scratch, runId, endpointId, side, root.Pair.Id),
                 AllowMissingAsEmpty: side == EndpointSide.Right,
-                HashRelativePaths: root.HashRelativePaths))
+                HashRelativePaths: root.HashRelativePaths,
+                IncludeDirectories: root.Pair.DeletePolicy == DeletePolicy.Delete))
             .ToArray();
 
         return new EndpointRunPreparationRequest(
@@ -851,6 +857,10 @@ public sealed class RunPreparationDirector
             throw new WizardEngineValidationException("unknown-sync-mode", $"Unknown sync mode '{dto.SyncMode}'.", dto.SyncMode);
         if (!StrictEnumParser.TryParse<CompareMode>(dto.CompareMode, out var compareMode))
             throw new WizardEngineValidationException("unknown-compare-mode", $"Unknown compare mode '{dto.CompareMode}'.", dto.CompareMode);
+        if (!StrictEnumParser.TryParse<DeletePolicy>(dto.DeletePolicy, out var deletePolicy))
+            throw new WizardEngineValidationException("unknown-delete-policy", $"Unknown removal policy '{dto.DeletePolicy}'.", dto.DeletePolicy);
+        if (deletePolicy == DeletePolicy.Delete && syncMode != SyncMode.OneWayLeftToRight)
+            throw new WizardEngineValidationException("mirror-requires-left-to-right", "Mirroring requires left-to-right sync.");
 
         return new FolderPair
         {
@@ -862,9 +872,9 @@ public sealed class RunPreparationDirector
             LeftEndpointId = dto.LeftEndpointId,
             RightEndpointId = dto.RightEndpointId,
             SyncMode = syncMode,
-            CompareMode = compareMode,
+            CompareMode = deletePolicy == DeletePolicy.Delete ? CompareMode.Checksum : compareMode,
             VerificationMode = VerificationMode.ModifiedAndNewFilesOnly,
-            DeletePolicy = DeletePolicy.ReportOnly,
+            DeletePolicy = deletePolicy,
             ConflictPolicy = ConflictPolicy.LeaveUnresolved
         };
     }

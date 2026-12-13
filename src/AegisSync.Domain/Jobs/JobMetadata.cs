@@ -16,6 +16,7 @@ public sealed record JobMetadata
     public int FailedActions { get; init; }
     public int VerificationFailedActions { get; init; }
     public int PlannedActions { get; init; }
+    public bool OrchestratorExecutionInterrupted { get; init; }
     public JobExecutionDispatchProof? ExecutionDispatchProof { get; init; }
     public JobCompletion? PendingCompletion { get; init; }
     public Guid? CompletionRevision { get; init; }

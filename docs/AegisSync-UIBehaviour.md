@@ -287,6 +287,8 @@ to establish whether a worker is processing requests.
 ### UI-STATUS-004 — Copy success and verification success are distinct
 
 The UI must not present copied files as verified until checksum verification has succeeded.
+The Jobs activity message for a routine successful copy is **Copied and verified.**
+It adds **Recovered after interruption.** when the run has recorded interruption recovery.
 
 ### UI-STATUS-005 — Failures remain inspectable
 
@@ -358,6 +360,12 @@ inspection commands.
 ### UI-WARN-001 — Deletion requires strong warning
 
 Deletion requires clear warning and explicit user action/configuration.
+
+For a new left-to-right pair in the desktop app, **Right-only** defaults to **Mirror**.
+Saved pairs load their recorded policy. **Keep** preserves and reports right-only items. **Mirror**
+adds right-only removal rows and displays the pending removals and permanent fallback in Review.
+The user can skip rows and approve the included removals with **Run** in that same Review.
+The execution result distinguishes recycled files, permanent removal and files preserved after a failure.
 
 ### UI-WARN-002 — Replacement without quarantine requires warning
 

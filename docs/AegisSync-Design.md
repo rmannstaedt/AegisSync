@@ -43,9 +43,8 @@ and reports.
 The orchestrator turns approved actions into endpoint-work operations. It signs endpoint-work
 requests and writes them into the target endpoint-work root for the addressed endpoint id.
 
-Approved work is submitted in endpoint-owned batches, typically scoped to a folder pair. The
-orchestrator decides what work is approved and writes the signed source and destination buckets
-needed for that approved work up front. After dispatch, endpoints can continue without the
+Approved work is submitted in endpoint-owned batches, typically scoped to a folder pair. For copies,
+the orchestrator writes the signed source and destination buckets up front. After dispatch, endpoints can continue without the
 orchestrator staying live. Endpoints decide the local order and resource scheduling inside an
 approved batch; the orchestrator does not drip-feed copy actions one file at a time.
 
@@ -105,6 +104,12 @@ to Plan review after the UI surfaces the warning before `Run`.
 
 Preparation progress terminology distinguishes metadata scanning from content hashing. UI text must
 not label metadata enumeration as file content being read.
+
+For left-to-right mirror preparation, both endpoints enumerate directory paths as well as file
+metadata. The Orchestrator requires an error-free pair and checks collisions across files and
+directories. Mirror selects checksum comparison and also requests hashes for right-only files.
+The existing one-way plan supplies copies and overwrites. Mirror adds explicit actions for the
+reviewed differences in the destination tree. [Mirror recovery](AegisSync-ResumeRecoveryDesign.md#mirror-removal-recovery)
 
 ## Safety model
 

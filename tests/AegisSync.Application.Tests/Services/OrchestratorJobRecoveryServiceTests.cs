@@ -187,8 +187,10 @@ public sealed class OrchestratorJobRecoveryServiceTests
         Assert.Contains("report.json", store.ReportsFor(job.RunId).Keys);
     }
 
-    [Fact]
-    public async Task RecoverAsync_ReconcilesEndpointWorkResultBeforeExecuting()
+    [Theory]
+    [InlineData(false, "Copied and verified.")]
+    [InlineData(true, "Recovered after interruption. Copied and verified.")]
+    public async Task ReconcileEndpointWorkResult_ReportsInterruptionOnlyAfterRecovery(bool restart, string expectedMessage)
     {
         var store = new InMemoryJobStore();
         var job = await store.SeedJobAsync("run-1", JobStatus.Running, new JobExecutionDispatchProof
@@ -214,11 +216,13 @@ public sealed class OrchestratorJobRecoveryServiceTests
             new RecoveryFakeMarkdownReportWriter(),
             new RecoveryFakeJsonReportWriter());
 
-        await svc.RecoverAsync(Jobs);
+        if (restart)
+            await svc.RecoverAsync(Jobs);
+        else
+            await svc.CompleteDeferredJobsAsync([job.RunId], [Jobs]);
 
         var log = ((FakeActionEventLog)job.EventLog).Events;
-        Assert.Contains(log, e => e.ToState == ActionState.Finalized &&
-            (e.Message ?? "").Contains("Reconciled"));
+        Assert.Equal(expectedMessage, Assert.Single(log, e => e.ToState == ActionState.Finalized).Message);
     }
 
     [Fact]
@@ -652,6 +656,17 @@ public sealed class OrchestratorJobRecoveryServiceTests
 
         public Task<IAsyncDisposable?> TryAcquireRunWriterAsync(string runId, CancellationToken cancellationToken) =>
             Task.FromResult<IAsyncDisposable?>(new TestRunWriter());
+
+        public Task RecordOrchestratorInterruptionAsync(string runId, CancellationToken cancellationToken)
+        {
+            var old = _jobs[runId];
+            _jobs[runId] = new JobHandle
+            {
+                RunId = old.RunId, JobFolder = old.JobFolder, Plan = old.Plan, EventLog = old.EventLog,
+                Metadata = old.Metadata with { OrchestratorExecutionInterrupted = true }
+            };
+            return Task.CompletedTask;
+        }
 
         public Task WriteCompletionAsync(
             JobHandle job, JobCompletion completion, JobActionFailureSummary? publishedOutcome, CancellationToken cancellationToken)

@@ -60,7 +60,8 @@ public static class EndpointWorkTrustCanonicalizer
             Text(item.ExpectedChecksumAlgorithm),
             item.FinalizationMode?.ToString() ?? "",
             Number(item.ExpectedDestinationSizeBytes),
-            Instant(item.ExpectedDestinationLastModifiedUtc)]);
+            Instant(item.ExpectedDestinationLastModifiedUtc)]) +
+            (item.MirrorAction is { } mirrorAction ? Frame([mirrorAction.ToString()]) : "");
         static string Items(IReadOnlyList<EndpointWorkItem>? values) =>
             values is null ? "" : Frame(values.Select(Item));
 
@@ -98,6 +99,6 @@ public static class EndpointWorkTrustCanonicalizer
             Text(orchestratorId),
             Text(endpointId),
             Text(keyId),
-            Text(algorithm)]);
+            Text(algorithm)]) + (request.IncludeDirectories ? Frame(["include-directories"]) : "");
     }
 }

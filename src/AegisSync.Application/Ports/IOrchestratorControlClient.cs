@@ -368,7 +368,8 @@ public sealed record PlanRequestDto(
     string LeftManifestPath,
     string RightManifestPath,
     string SyncMode,        // "OneWayLeftToRight" | "VerifyOnly"
-    string CompareMode);    // "Fast" | "Checksum"
+    string CompareMode,     // "Fast" | "Checksum"
+    string DeletePolicy = "ReportOnly");
 
 // Returns the plan revision, actions and totals considered by review and admission.
 public sealed record PlanResultDto(
