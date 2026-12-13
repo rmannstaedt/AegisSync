@@ -31,22 +31,26 @@ internal static class ExecutionProgressDisplayFormatter
         return Math.Clamp(completedBytes / (double)totalBytes * 100.0, 0.0, 100.0);
     }
 
-    public static string FormatCompactProgress(JobExecutionProgressDto progress)
+    public static string FormatCompactProgress(JobExecutionProgressDto progress, bool isLastReported)
     {
+        var percent = HashProofProgressPercent(progress);
+        if (isLastReported)
+            return percent is { } measured ? $"Overall {measured:N0}% · Last reported" : "Last reported progress";
+
         return progress.IsWritingFinalReports && progress.RemainingCopyFiles == 0 && progress.RemainingVerifyFiles == 0
             ? "Writing final reports"
-            : $"Overall {HashProofProgressPercent(progress).GetValueOrDefault():N0}%";
+            : $"Overall {percent.GetValueOrDefault():N0}%";
     }
 
-    public static string FormatCompactCopyProgress(JobExecutionProgressDto progress)
+    public static string FormatCompactCopyProgress(JobExecutionProgressDto progress, bool isLastReported)
     {
-        var parts = new List<string>
-        {
-            progress.TotalCopyBytes == 0 && progress.RemainingCopyFiles > 0
-                ? $"Copy {progress.RemainingCopyFiles:N0} files remaining"
-                : $"Copy {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)}"
-        };
+        var totals = progress.TotalCopyBytes == 0 && progress.RemainingCopyFiles > 0
+            ? $"Copy {progress.RemainingCopyFiles:N0} files remaining"
+            : $"Copy {FormatDisplayBytes(progress.CopiedBytes)} of {FormatDisplayBytes(progress.TotalCopyBytes)}";
+        if (isLastReported)
+            return totals;
 
+        var parts = new List<string> { totals };
         if (FormatCompactCopyRates(progress) is { Length: > 0 } rates)
             parts.Add(rates);
 
@@ -55,18 +59,18 @@ internal static class ExecutionProgressDisplayFormatter
         return string.Join(" · ", parts);
     }
 
-    public static string FormatCompactVerifyProgress(JobExecutionProgressDto progress)
+    public static string FormatCompactVerifyProgress(JobExecutionProgressDto progress, bool isLastReported)
     {
         if (progress.TotalVerifyBytes <= 0 && progress.RemainingVerifyFiles == 0)
             return "";
 
-        var parts = new List<string>
-        {
-            progress.TotalVerifyBytes == 0 && progress.RemainingVerifyFiles > 0
-                ? $"Verify {progress.RemainingVerifyFiles:N0} files remaining"
-                : $"Verify {FormatDisplayBytes(progress.VerifiedBytes)} of {FormatDisplayBytes(progress.TotalVerifyBytes)}"
-        };
+        var totals = progress.TotalVerifyBytes == 0 && progress.RemainingVerifyFiles > 0
+            ? $"Verify {progress.RemainingVerifyFiles:N0} files remaining"
+            : $"Verify {FormatDisplayBytes(progress.VerifiedBytes)} of {FormatDisplayBytes(progress.TotalVerifyBytes)}";
+        if (isLastReported)
+            return totals;
 
+        var parts = new List<string> { totals };
         if (FormatCompactVerifyRates(progress) is { Length: > 0 } rates)
             parts.Add(rates);
 

@@ -254,11 +254,12 @@ internal sealed class OrchestratorHttpHostFixture : IAsyncDisposable
                     DeferBatchObservation = true,
                     DestinationStagingRoot = stagingRoot
                 },
-                pauseController), orchestrationClock);
+                pauseController, fileSystem: fs), orchestrationClock);
             var reportBuilder = new ReportBuilder(orchestrationClock);
             builder.Services.AddSingleton(new OrchestratorPlanSubmissionService(
                 jobStore, new JsonSyncPlanReader(), executor, reportBuilder, mdWriter, jsonWriter,
-                destinationSpaceScheduler, orchestrationClock, setupWorkGate, performanceHistoryStore: historyStore));
+                destinationSpaceScheduler, orchestrationClock, setupWorkGate, performanceHistoryStore: historyStore,
+                fileSystem: fs, endpointStagingRoot: stagingRoot));
             builder.Services.AddSingleton(new OrchestratorJobRecoveryService(
                 jobStore, executor, reconciliation, orchestrationClock, reportBuilder, mdWriter, jsonWriter, historyStore));
             builder.Services.AddSingleton<IOrchestratorStartupRecovery, OrchestratorStartupRecovery>();

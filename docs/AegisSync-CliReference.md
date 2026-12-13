@@ -209,6 +209,9 @@ The submit queue is file-based. The orchestrator claims pending submit artifacts
 jobs, runs safety gates, dispatches signed endpoint buckets, observes and reconciles endpoint
 evidence, and writes failed-submission artifacts when a claim cannot safely become a job.
 
+The reviewed plan defines which actions are included. The services determine processing order
+and can run independent work concurrently across storage volumes.
+
 `submit` saves an approved snapshot and writes a version 2 queue record containing the plan revision.
 Edits to the input file after submission leave the queued snapshot intact. Use a matching CLI and
 Orchestrator build. Publication shares the queue's maintenance lock with Clear setup. An endpoint

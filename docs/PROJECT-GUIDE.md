@@ -66,6 +66,17 @@ preflight -> compare -> plan review -> sync execution -> endpoint verification -
 8. The orchestrator observes endpoint progress, reconciles durable job state, writes event logs,
    and reports.
 
+### Choosing what to process
+
+The saved job defines which folder pairs are scanned and compared. In Plan review, use the
+action controls to choose which file and folder actions are included in the run.
+
+The order of folder pairs in a named job and rows in Plan review is for display. AegisSync
+determines the processing order and can run independent work concurrently within storage
+and safety limits. For example, a pair on a fast SSD can finish before a pair on a slower
+hard disk, even when the SSD pair appears later in the list. Use the **State** column to
+follow the run.
+
 ## Safety model
 
 - Plans before actions.

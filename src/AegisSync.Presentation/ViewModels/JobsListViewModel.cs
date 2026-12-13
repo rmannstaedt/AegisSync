@@ -23,9 +23,7 @@ public partial class JobsListViewModel : ObservableObject
     private int _selectionLoadVersion;
     private int _selectionChangeVersion;
     private CancellationTokenSource? _selectionLoadCts;
-    private int _inlineEditorLoadVersion;
-    private CancellationTokenSource? _inlineEditorLoadCts;
-    private string? _inlineEditorDefinitionKey;
+    private InlineDefinitionLoad? _inlineDefinitionLoad;
     private bool _isRefreshingAfterTerminalDetails;
     private bool _isRefreshingRows;
     private bool _hasCompletedInitialRefresh;
@@ -318,7 +316,6 @@ public partial class JobsListViewModel : ObservableObject
 
         StatusMessage = InlineDefinitionEditor.StatusMessage;
         CurrentJobActionErrorMessage = null;
-        _inlineEditorDefinitionKey = InlineDefinitionEditor.ProfileName;
         NotifyInlineDefinitionCommandState();
         return true;
     }
@@ -369,16 +366,14 @@ public partial class JobsListViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanReloadInlineDefinition))]
     public async Task ReloadInlineDefinitionAsync(CancellationToken ct = default)
     {
-        if (SelectedDefinition is null)
+        if (SelectedDefinition is not { } definition)
             return;
 
         CurrentJobActionErrorMessage = null;
-        _inlineEditorLoadCts?.Cancel();
-        await LoadInlineDefinitionAsync(
-            SelectedDefinition.Key,
-            ++_inlineEditorLoadVersion,
-            ct,
-            "Reloaded folder pairs from saved job definition.");
+        CancelInlineDefinitionLoad();
+        if (!await LoadInlineDefinitionAsync(definition, ct, "Reloaded folder pairs from saved job definition."))
+            return;
+
         if (!string.IsNullOrWhiteSpace(InlineDefinitionEditor.ErrorMessage))
             ErrorMessage = InlineDefinitionEditor.ErrorMessage;
         else
@@ -388,18 +383,33 @@ public partial class JobsListViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanDeleteDefinition))]
     public async Task DeleteSelectedDefinitionAsync(CancellationToken ct = default)
     {
-        if (SelectedDefinition is null)
+        if (SelectedDefinition is not { } definition)
             return;
 
-        var key = SelectedDefinition.Key;
-        var displayName = SelectedDefinition.Name;
-        var revision = SelectedDefinition.ToProfileSummary().Revision;
+        var key = definition.Key;
+        var definitionId = definition.Id;
+        var displayName = definition.Name;
+        var revision = definition.ToProfileSummary().Revision;
         ErrorMessage = null;
         StatusMessage = null;
 
         try
         {
             await _client.DeleteProfileAsync(key, revision, ct);
+
+            // A confirmed deletion ends the draft and pending loads for that definition, even if its key is reused.
+            if (_inlineDefinitionLoad is { } load &&
+                string.Equals(load.Key, key, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(load.DefinitionId, definitionId, StringComparison.Ordinal))
+            {
+                CancelInlineDefinitionLoad();
+            }
+            if (IsInlineDefinition(key, definitionId))
+            {
+                InlineDefinitionEditor.Clear();
+                CurrentJobActionErrorMessage = null;
+            }
+
             StatusMessage = $"Deleted job '{displayName}'.";
             await RefreshAsync(ct);
         }
@@ -539,66 +549,85 @@ public partial class JobsListViewModel : ObservableObject
 
     private void BeginInlineDefinitionLoad(JobDefinitionRowViewModel? definition)
     {
-        _inlineEditorLoadCts?.Cancel();
+        CancelInlineDefinitionLoad();
 
         if (definition is null)
         {
-            _inlineEditorDefinitionKey = null;
             InlineDefinitionEditor.Clear();
             NotifyInlineDefinitionCommandState();
             return;
         }
 
-        if (InlineDefinitionEditor.IsDirty &&
-            !string.Equals(_inlineEditorDefinitionKey, definition.Key, StringComparison.OrdinalIgnoreCase))
+        if (InlineDefinitionEditor.IsDirty && !IsInlineDefinition(definition.Key, definition.Id))
         {
             StatusMessage = $"Save or reload folder-pair edits for '{InlineDefinitionEditor.ProfileDisplayName}' before editing another job.";
             NotifyInlineDefinitionCommandState();
             return;
         }
 
-        var version = ++_inlineEditorLoadVersion;
-        var cts = new CancellationTokenSource();
-        _inlineEditorLoadCts = cts;
-        _ = LoadInlineDefinitionAsync(definition.Key, version, cts.Token);
+        _ = LoadInlineDefinitionAsync(definition);
     }
 
-    private async Task LoadInlineDefinitionAsync(
-        string definitionKey,
-        int version,
-        CancellationToken ct,
+    private bool IsInlineDefinition(string key, string? definitionId) =>
+        string.Equals(InlineDefinitionEditor.ProfileName, key, StringComparison.OrdinalIgnoreCase) &&
+        string.Equals(InlineDefinitionEditor.ProfileId, definitionId, StringComparison.Ordinal);
+
+    private void CancelInlineDefinitionLoad()
+    {
+        if (_inlineDefinitionLoad is not { } load)
+            return;
+
+        _inlineDefinitionLoad = null;
+        load.Cancellation.Cancel();
+        InlineDefinitionEditor.IsBusy = false;
+    }
+
+    // Returns whether the request still owned the editor when it reported its result.
+    private async Task<bool> LoadInlineDefinitionAsync(
+        JobDefinitionRowViewModel definition,
+        CancellationToken ct = default,
         string? loadedStatusMessage = null)
     {
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var load = new InlineDefinitionLoad(definition.Key, definition.Id, request);
+        _inlineDefinitionLoad = load;
         InlineDefinitionEditor.IsBusy = true;
         InlineDefinitionEditor.ErrorMessage = null;
 
         try
         {
-            var profile = await _client.GetProfileAsync(definitionKey, ct);
-            if (version != _inlineEditorLoadVersion || ct.IsCancellationRequested)
-                return;
+            var profile = await _client.GetProfileAsync(load.Key, request.Token);
+            if (!ReferenceEquals(_inlineDefinitionLoad, load) || request.IsCancellationRequested)
+                return false;
 
             if (profile is null)
             {
-                _inlineEditorDefinitionKey = null;
                 InlineDefinitionEditor.Clear();
-                InlineDefinitionEditor.ErrorMessage = $"Job definition '{definitionKey}' not found.";
-                return;
+                InlineDefinitionEditor.ErrorMessage = $"Job definition '{load.Key}' not found.";
+            }
+            else
+            {
+                InlineDefinitionEditor.LoadProfile(load.Key, profile, loadedStatusMessage);
             }
 
-            _inlineEditorDefinitionKey = definitionKey;
-            InlineDefinitionEditor.LoadProfile(definitionKey, profile, loadedStatusMessage);
+            return true;
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException) { return false; }
         catch (Exception ex)
         {
-            if (version == _inlineEditorLoadVersion)
-                InlineDefinitionEditor.ErrorMessage = ex.Message;
+            if (!ReferenceEquals(_inlineDefinitionLoad, load) || request.IsCancellationRequested)
+                return false;
+
+            InlineDefinitionEditor.ErrorMessage = ex.Message;
+            return true;
         }
         finally
         {
-            if (version == _inlineEditorLoadVersion)
+            if (ReferenceEquals(_inlineDefinitionLoad, load))
+            {
+                _inlineDefinitionLoad = null;
                 InlineDefinitionEditor.IsBusy = false;
+            }
             NotifyInlineDefinitionCommandState();
         }
     }
@@ -609,7 +638,6 @@ public partial class JobsListViewModel : ObservableObject
         {
             if (!InlineDefinitionEditor.IsDirty && !InlineDefinitionEditor.IsBusy)
             {
-                _inlineEditorDefinitionKey = null;
                 InlineDefinitionEditor.Clear();
                 CurrentJobActionErrorMessage = null;
             }
@@ -630,7 +658,6 @@ public partial class JobsListViewModel : ObservableObject
             return;
         }
 
-        _inlineEditorDefinitionKey = SelectedDefinition.Key;
         InlineDefinitionEditor.LoadProfile(SelectedDefinition.Key, profile);
         NotifyInlineDefinitionCommandState();
     }
@@ -930,6 +957,9 @@ public partial class JobsListViewModel : ObservableObject
 
     private static bool IsTerminalWizardTask(string status) =>
         status is "Succeeded" or "Failed" or "Cancelled";
+
+    // Ties an inline load to its job even when a new definition reuses the storage key.
+    private sealed record InlineDefinitionLoad(string Key, string? DefinitionId, CancellationTokenSource Cancellation);
 
     // Carries the saved definition used to restore or compare the current editor state.
     private sealed record JobDefinitionSnapshot(

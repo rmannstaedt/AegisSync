@@ -1894,8 +1894,8 @@ public partial class PlanReviewStepViewModel : ObservableObject
     [ObservableProperty]
     private bool _isDetailsPaneDismissed;
 
-    [ObservableProperty]
     private JobExecutionProgressDto? _runExecutionProgress;
+    private JobExecutionProgressDto? _displayedRunExecutionProgress;
 
     [ObservableProperty]
     private bool _isRunExecutionProgressDetailsExpanded = true;
@@ -1933,7 +1933,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
-        RunExecutionProgress = null;
+        UpdateRunExecutionProgress(current: null, displayed: null);
         _approvalRevision = 0;
         ApplyFilters();
         NotifyPlanStatsChanged();
@@ -1959,7 +1959,7 @@ public partial class PlanReviewStepViewModel : ObservableObject
         PreparationWarningText = null;
         ExecutionBlockText = null;
         IsCheckingExecutionSafety = false;
-        RunExecutionProgress = null;
+        UpdateRunExecutionProgress(current: null, displayed: null);
         _approvalRevision = 0;
         ReasonFilters.Clear();
         NotifyPlanStatsChanged();
@@ -2022,17 +2022,18 @@ public partial class PlanReviewStepViewModel : ObservableObject
     public bool HasSafetyWarning => !string.IsNullOrWhiteSpace(SafetyWarningText);
     public bool HasPreparationWarning => !string.IsNullOrWhiteSpace(PreparationWarningText);
     public bool HasExecutionBlock => !string.IsNullOrWhiteSpace(ExecutionBlockText);
-    public bool HasRunExecutionProgress => ExecutionProgressDisplayFormatter.HasMeaningfulProgress(RunExecutionProgress);
-    public double RunExecutionProgressPercent => ExecutionProgressDisplayFormatter.HashProofProgressPercent(RunExecutionProgress) ?? 0;
-    public string RunExecutionProgressText => RunExecutionProgress is not { } progress || !HasRunExecutionProgress
-        ? ""
-        : ExecutionProgressDisplayFormatter.FormatCompactProgress(progress);
-    public string RunExecutionCopyProgressText => RunExecutionProgress is not { } progress || !HasRunExecutionProgress
-        ? ""
-        : ExecutionProgressDisplayFormatter.FormatCompactCopyProgress(progress);
-    public string RunExecutionVerifyProgressText => RunExecutionProgress is not { } progress || !HasRunExecutionProgress
-        ? ""
-        : ExecutionProgressDisplayFormatter.FormatCompactVerifyProgress(progress);
+    public JobExecutionProgressDto? RunExecutionProgress => _runExecutionProgress;
+    public bool HasRunExecutionProgress => _displayedRunExecutionProgress is not null;
+    public double RunExecutionProgressPercent => ExecutionProgressDisplayFormatter.HashProofProgressPercent(_displayedRunExecutionProgress) ?? 0;
+    public string RunExecutionProgressText => _displayedRunExecutionProgress is { } progress
+        ? ExecutionProgressDisplayFormatter.FormatCompactProgress(progress, isLastReported: RunExecutionProgress is null)
+        : "";
+    public string RunExecutionCopyProgressText => _displayedRunExecutionProgress is { } progress
+        ? ExecutionProgressDisplayFormatter.FormatCompactCopyProgress(progress, isLastReported: RunExecutionProgress is null)
+        : "";
+    public string RunExecutionVerifyProgressText => _displayedRunExecutionProgress is { } progress
+        ? ExecutionProgressDisplayFormatter.FormatCompactVerifyProgress(progress, isLastReported: RunExecutionProgress is null)
+        : "";
     public string RunExecutionProgressDetailsGlyph => IsRunExecutionProgressDetailsExpanded ? "v" : ">";
     public int ApprovalRevision => _approvalRevision;
     public string PlanPath => Review.PlanPathDisplay;
@@ -2198,8 +2199,12 @@ public partial class PlanReviewStepViewModel : ObservableObject
         NotifyApprovalsChanged();
     }
 
-    public void SetRunExecutionProgress(JobExecutionProgressDto? progress) =>
-        RunExecutionProgress = progress;
+    public void SetRunExecutionProgress(JobExecutionProgressDto? progress)
+    {
+        // A refresh can report the run's status while a child progress checkpoint is unavailable.
+        var current = ExecutionProgressDisplayFormatter.HasMeaningfulProgress(progress) ? progress : null;
+        UpdateRunExecutionProgress(current, current ?? _displayedRunExecutionProgress);
+    }
 
     private IEnumerable<PlanActionReviewViewModel> GetActionsForReviewRow(SyncPlanRowViewModel row)
     {
@@ -2242,8 +2247,14 @@ public partial class PlanReviewStepViewModel : ObservableObject
 
     partial void OnIsCheckingExecutionSafetyChanged(bool value) => OnPropertyChanged(nameof(CanAdvance));
 
-    partial void OnRunExecutionProgressChanged(JobExecutionProgressDto? value)
+    private void UpdateRunExecutionProgress(JobExecutionProgressDto? current, JobExecutionProgressDto? displayed)
     {
+        if (_runExecutionProgress == current && _displayedRunExecutionProgress == displayed)
+            return;
+
+        _runExecutionProgress = current;
+        _displayedRunExecutionProgress = displayed;
+        OnPropertyChanged(nameof(RunExecutionProgress));
         OnPropertyChanged(nameof(HasRunExecutionProgress));
         OnPropertyChanged(nameof(RunExecutionProgressPercent));
         OnPropertyChanged(nameof(RunExecutionProgressText));

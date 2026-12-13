@@ -1,17 +1,58 @@
+using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Threading;
 using AegisSync.Application;
 using AegisSync.Domain;
+using AegisSync.Infrastructure;
 using AegisSync.Presentation;
 using AegisSync.Presentation.Wpf.Views;
 
 namespace AegisSync.Presentation.Wpf.Tests;
 
-// Verifies plan review state progress row behavior against its callers' expectations.
+// Verifies how Review lays out file rows and overall progress as execution updates arrive.
 public sealed class PlanReviewStateProgressRowTests
 {
+    [Fact]
+    public void PlanReviewGrid_KeepsItsPositionDuringProgressGaps()
+    {
+        RunOnStaThread(() =>
+        {
+            using var http = new HttpClient();
+            using var client = new HttpOrchestratorControlClient(http);
+            var wizard = new NewJobWizardViewModel(client) { CurrentStep = WizardStep.PlanReview };
+            wizard.PlanReviewStep.Load(new PlanResultDto(
+                PlanPath: @"C:\Jobs\example\plan.json",
+                LeftRoot: @"C:\Left",
+                RightRoot: @"C:\Right",
+                SyncMode: "OneWayLeftToRight",
+                CompareMode: "Checksum",
+                TotalActions: 1,
+                CopyNew: 1,
+                CopyOverwrite: 0,
+                Verify: 0,
+                Report: 0,
+                TotalCopyBytes: 200,
+                Actions: [new PlanActionDto("act-0001", "example.bin", "CopyNew", "MissingRight", 200)]));
+            var view = new NewJobView { DataContext = wizard };
+            var grid = Assert.IsType<DataGrid>(view.FindName("PlanReviewGrid"));
+            var topBeforeFirstSnapshot = ArrangeReviewAndReadGridTop(view, grid);
+            var progress = new JobExecutionProgressDto(200, 100, 100, null, null, null, null,
+                TotalVerifyBytes: 200, RemainingVerifyBytes: 200);
+
+            wizard.PlanReviewStep.SetRunExecutionProgress(progress);
+            var topWhileProgressIsVisible = ArrangeReviewAndReadGridTop(view, grid);
+            Assert.True(topWhileProgressIsVisible > topBeforeFirstSnapshot);
+
+            wizard.PlanReviewStep.SetRunExecutionProgress(null);
+            Assert.Equal(topWhileProgressIsVisible, ArrangeReviewAndReadGridTop(view, grid), precision: 3);
+
+            wizard.PlanReviewStep.SetRunExecutionProgress(progress with { CopiedBytes = 150, RemainingCopyBytes = 50 });
+            Assert.Equal(topWhileProgressIsVisible, ArrangeReviewAndReadGridTop(view, grid), precision: 3);
+        });
+    }
+
     [Fact]
     public void PlanReviewRow_WithStateProgressBar_ExpandsOnlyWhileProgressIsVisible()
     {
@@ -101,6 +142,17 @@ public sealed class PlanReviewStateProgressRowTests
                 window.Close();
             }
         });
+    }
+
+    private static double ArrangeReviewAndReadGridTop(NewJobView view, DataGrid grid)
+    {
+        PumpDispatcher();
+        var viewport = new Size(1440, 1000);
+        view.Measure(viewport);
+        view.Arrange(new Rect(viewport));
+        view.UpdateLayout();
+        Assert.True(grid.ActualHeight > 0);
+        return grid.TranslatePoint(new Point(), view).Y;
     }
 
     private static DataGridRow GetGeneratedRow(DataGrid grid, object item)

@@ -50,7 +50,10 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             throw new InvalidOperationException(invalidBinding.Message);
         if (!string.Equals(job.Plan.EndpointPathRevision, _options.PathNamespaces.Revision, StringComparison.Ordinal))
             throw new InvalidOperationException("Endpoint path mappings changed after the plan was reviewed.");
-        if (_fileSystem is not null && job.Metadata.ExecutionDispatchProof?.PathReservation is { } roots &&
+
+        var copyActions = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
+        if (copyActions.Length > 0 && _fileSystem is not null &&
+            job.Metadata.ExecutionDispatchProof?.PathReservation is { } roots &&
             (!string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.LeftRoot).CanonicalPath, roots.SourceRoot,
                 StringComparison.OrdinalIgnoreCase) ||
              !string.Equals(_fileSystem.ResolveStorageLocation(job.Plan.RightRoot).CanonicalPath, roots.DestinationRoot,
@@ -58,7 +61,6 @@ public sealed class EndpointCoordinatedStagedExecutor : IEndpointPreconditionedS
             throw new InvalidOperationException("A reserved root changed before endpoint dispatch.");
 
         RequireRunnable(job.RunId);
-        var copyActions = job.Plan.Actions.Where(IsRunnableCopyAction).ToArray();
         if (copyActions.Length > 0)
             await ExecuteCopyBatchWithFailureBoundaryAsync(job, copyActions, dispatchPreconditions, cancellationToken);
 

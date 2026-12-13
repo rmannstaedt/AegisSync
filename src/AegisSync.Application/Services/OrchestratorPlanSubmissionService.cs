@@ -330,8 +330,10 @@ public sealed class OrchestratorPlanSubmissionService
         SyncPlan plan,
         EndpointExecutionDispatchPreconditions dispatchPreconditions,
         OrchestratorPlanSubmissionRequest request,
-        IReadOnlyList<DestinationSpaceVolumeSchedule> volumes) =>
-        new JobExecutionDispatchProof
+        IReadOnlyList<DestinationSpaceVolumeSchedule> volumes)
+    {
+        var endpointOperationIds = EndpointOperationIds(plan);
+        return new JobExecutionDispatchProof
         {
             ProofId = dispatchPreconditions.ProofId!,
             CreatedAt = _clock.UtcNow,
@@ -340,11 +342,12 @@ public sealed class OrchestratorPlanSubmissionService
             ExecutorKind = JobExecutionDispatchProof.EndpointPreconditionedExecutorKind,
             PlanRevision = request.PlanRevision,
             SafetyAssessmentRevision = request.SafetyOverrideApproved ? request.SafetyAssessmentRevision : null,
-            EndpointOperationIds = EndpointOperationIds(plan),
-            PathReservation = new JobPathReservation(plan.LeftRoot, plan.RightRoot),
+            EndpointOperationIds = endpointOperationIds,
+            PathReservation = endpointOperationIds.Count > 0 ? new JobPathReservation(plan.LeftRoot, plan.RightRoot) : null,
             VolumeReservations = volumes.Select(volume =>
                 new JobVolumeReservation(volume.VolumeKey, volume.TotalActionBytes)).ToArray()
         }.Validate();
+    }
 
     private static IReadOnlyList<string> EndpointOperationIds(SyncPlan plan)
     {

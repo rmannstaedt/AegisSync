@@ -24,6 +24,8 @@ public partial class JobsView : UserControl
         ["Name", "Kind", "Pairs", "Status", "LastRun", "TotalRuns"];
     private readonly DispatcherTimer _timer;
     private readonly ProgressPollCadence _progressCadence = new();
+    private readonly UiLayoutStore _layoutStore;
+    private readonly Func<Window?, string, MessageBoxButton, MessageBoxResult> _promptForUnsavedEdits;
     private bool _layoutApplied;
     private bool _isRefreshing;
     private CancellationTokenSource? _activeDetailsPoll;
@@ -31,7 +33,7 @@ public partial class JobsView : UserControl
     private JobDetailsViewModel? _subscribedRunDetails;
     private JobsListViewModel? _subscribedJobsList;
     private bool _isApplyingDefinitionSelection;
-    private bool _isClosingAfterUnsavedDecision;
+    private bool _isResolvingOwnerClose;
     private int _openInlineDropDowns;
     private Point? _folderPairDragStart;
     private EditableFolderPair? _draggedFolderPair;
@@ -40,7 +42,14 @@ public partial class JobsView : UserControl
     private bool _isApplyingJobDefinitionColumnOrder;
 
     public JobsView()
+        : this(UiLayoutStore.Shared, ShowUnsavedEditsPrompt)
     {
+    }
+
+    internal JobsView(UiLayoutStore layoutStore, Func<Window?, string, MessageBoxButton, MessageBoxResult> promptForUnsavedEdits)
+    {
+        _layoutStore = layoutStore;
+        _promptForUnsavedEdits = promptForUnsavedEdits;
         InitializeComponent();
         // Poll only live run details. The job list/editor refresh is user-triggered so editing
         // controls, drop-downs, and context menus keep ownership of their interaction state.
@@ -102,19 +111,39 @@ public partial class JobsView : UserControl
     {
         SaveLayout();
 
-        if (_isClosingAfterUnsavedDecision ||
-            DataContext is not JobsListViewModel { HasUnsavedInlineDefinitionChanges: true } vm)
+        if (e.Cancel || sender is not Window owner)
+            return;
+
+        if (_isResolvingOwnerClose)
         {
+            e.Cancel = true;
             return;
         }
-
-        e.Cancel = true;
-        if (!await ResolveUnsavedInlineDefinitionEditsAsync(vm, UnsavedInlineEditAction.CloseApplication))
+        if (DataContext is not JobsListViewModel { HasUnsavedInlineDefinitionChanges: true } vm)
             return;
 
-        _isClosingAfterUnsavedDecision = true;
-        _ownerWindow?.Close();
+        e.Cancel = true;
+        _isResolvingOwnerClose = true;
+        bool canClose;
+        try
+        {
+            // WPF completes the cancelled Closing event before a save or discard can close the window again.
+            await System.Windows.Threading.Dispatcher.Yield(DispatcherPriority.Background);
+            canClose = IsCurrentOwner(owner, vm) &&
+                (!vm.HasUnsavedInlineDefinitionChanges ||
+                 await ResolveUnsavedInlineDefinitionEditsAsync(vm, UnsavedInlineEditAction.CloseApplication));
+        }
+        finally
+        {
+            _isResolvingOwnerClose = false;
+        }
+
+        if (canClose && IsCurrentOwner(owner, vm))
+            owner.Close();
     }
+
+    private bool IsCurrentOwner(Window owner, JobsListViewModel vm) =>
+        ReferenceEquals(_ownerWindow, owner) && ReferenceEquals(DataContext, vm);
 
     private void OnSplitterDragCompleted(object sender, DragCompletedEventArgs e) => SaveLayout();
 
@@ -296,7 +325,7 @@ public partial class JobsView : UserControl
         var owner = Window.GetWindow(this);
         var confirmed = MessageBox.Show(
             owner,
-            $"Delete job '{selected.Name}'?\n\nThis removes the saved job definition. Existing run history is not deleted.",
+            $"Delete job '{selected.Name}'?\n\nThis removes the saved job definition and discards any unsaved folder-pair edits for it in the Jobs pane. Existing run history is not deleted.",
             "Delete job",
             MessageBoxButton.YesNo,
             MessageBoxImage.Warning,
@@ -368,28 +397,43 @@ public partial class JobsView : UserControl
             ? "Cancel keeps AegisSync open."
             : "Cancel keeps the current job selected.";
         var owner = Window.GetWindow(this);
-        var result = MessageBox.Show(
-            owner,
-            $"Save folder-pair changes for '{displayName}' before {target}?\n\n" +
-            "Yes saves the changes and continues.\n" +
-            "No continues without saving.\n" +
-            cancelText,
-            "Unsaved folder-pair changes",
-            MessageBoxButton.YesNoCancel,
-            MessageBoxImage.Warning,
-            MessageBoxResult.Cancel);
 
-        if (result == MessageBoxResult.Cancel)
+        if (vm.InlineDefinitionEditor.IsBusy)
+        {
+            _promptForUnsavedEdits(owner, $"Wait for the folder-pair operation to finish before {target}.", MessageBoxButton.OK);
             return false;
+        }
 
-        if (result == MessageBoxResult.No)
+        MessageBoxResult result;
+        if (vm.CanSaveInlineDefinition)
+        {
+            result = _promptForUnsavedEdits(owner,
+                $"Save folder-pair changes for '{displayName}' before {target}?\n\n" +
+                "Yes saves the changes and continues.\n" +
+                "No continues without saving.\n" +
+                cancelText,
+                MessageBoxButton.YesNoCancel);
+        }
+        else
+        {
+            var reason = vm.InlineDefinitionEditor.SaveRequirementMessage ?? "The folder-pair changes cannot be saved yet.";
+            result = _promptForUnsavedEdits(owner,
+                $"{reason}\n\nDiscard the folder-pair changes for '{displayName}' before {target}?",
+                MessageBoxButton.OKCancel);
+        }
+
+        if (result is MessageBoxResult.No or MessageBoxResult.OK)
         {
             vm.AbandonInlineDefinitionChanges();
             return true;
         }
 
-        return await vm.SaveInlineDefinitionEditsIfNeededAsync();
+        return result == MessageBoxResult.Yes && await vm.SaveInlineDefinitionEditsIfNeededAsync();
     }
+
+    private static MessageBoxResult ShowUnsavedEditsPrompt(Window? owner, string message, MessageBoxButton buttons) =>
+        MessageBox.Show(owner, message, "Unsaved folder-pair changes", buttons, MessageBoxImage.Warning,
+            buttons == MessageBoxButton.OK ? MessageBoxResult.OK : MessageBoxResult.Cancel);
 
     private void ApplyDefinitionSelection(JobDefinitionRowViewModel target)
     {
@@ -920,7 +964,7 @@ public partial class JobsView : UserControl
         if (_layoutApplied)
             return;
 
-        var layout = UiLayoutStore.Shared.Load().Jobs;
+        var layout = _layoutStore.Load().Jobs;
         if (IsPositive(layout.JobsListWeight) && IsPositive(layout.DetailsWeight))
         {
             JobsListColumn.Width = new GridLength(layout.JobsListWeight!.Value, GridUnitType.Star);
@@ -943,7 +987,7 @@ public partial class JobsView : UserControl
             return;
         }
 
-        UiLayoutStore.Shared.Update(state =>
+        _layoutStore.Update(state =>
         {
             state.Jobs.JobsListWeight = JobsListColumn.ActualWidth;
             state.Jobs.DetailsWeight = JobDetailsColumn.ActualWidth;

@@ -253,11 +253,14 @@ A single reviewed submission uses the same durable receipt with one child and ap
 run. Retries reuse their request ID. Different reviewed content for that ID returns a conflict.
 
 All Orchestrator submissions share the execution admission check, including separately submitted
-runs. Under the setup work gate, the first dispatch publishes a durable job and dispatch proof
-that reserve its configured source roots and approved write targets. A conflicting run becomes a
-failed job before it can dispatch endpoint work. Shared reads can proceed when the approved
-writes are disjoint and stay outside the other runs' source roots. The reservation survives pause,
-deferment, and restart and ends when the job reaches a terminal state.
+runs. For a run with approved copies, the Orchestrator publishes a durable job and dispatch proof
+under the setup work gate. The proof reserves the physical source and destination roots for the
+approved writes. A conflicting run becomes a failed job before it can dispatch endpoint work.
+Shared reads can proceed when the approved writes are disjoint and stay outside the other runs'
+source roots. The reservation survives pause, deferment, and restart and ends at a terminal state.
+
+The Orchestrator completes a report-only run by recording its reviewed entries and publishing the
+final report. During one-way sync, a file present only on the right is reported and stays in place.
 
 Admission also checks each write parent in the Orchestrator's filesystem view and rejects a
 parent that resolves outside the reviewed destination tree or into an authoritative source.

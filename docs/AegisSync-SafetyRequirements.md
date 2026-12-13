@@ -10,6 +10,8 @@ Admission checks resolved destination parents and the staging root against autho
 roots. On Windows, the mutating process also pins and checks the path components it uses for
 payload writes. Reparse-point redirects in these write paths are rejected in both the default
 and restricted endpoint modes. The optional allowlist can further constrain the trees in scope.
+For long payload paths, the native Windows file calls use extended-length syntax after the ordinary
+path checks. The same component and file-identity checks apply through staging and finalization.
 
 ### SR-FILE-002 - No silent deletion
 

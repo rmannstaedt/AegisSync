@@ -34,6 +34,10 @@ By default, AegisSync verifies copied or modified files with checksums. For netw
 endpoint services calculate checksums locally where possible so large destination files do not need
 to be read back across the network only for verification.
 
+In a managed run, you choose the folder pairs and approve the actions. AegisSync schedules
+independent work across available disks, so a later pair can finish first. See
+[Choosing what to process](docs/PROJECT-GUIDE.md#choosing-what-to-process).
+
 ## Runtime topology
 
 ```text
@@ -294,7 +298,7 @@ Implemented for the current product surface:
 - folder-pair/root-granular preparation pipelining;
 - split metadata-scan and content-hash preparation progress.
 
-Two-way synchronization, delete/quarantine/rename action phases, and bounded concurrent execution
+Two-way synchronization, delete/quarantine/rename action phases, and further scheduler hardening
 are future product slices.
 
 Active implementation plans, when present, live under `.agents/implementation-plans/active/`.

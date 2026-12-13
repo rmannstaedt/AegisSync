@@ -126,8 +126,12 @@ alias and capacity checks open until the configured FIREBIRD/AEGIS environment i
   for each shared storage location. Ruben confirmed that no existing data or in-flight work requires migration or recovery across versions.
 - 2026-12-12 — Built all 16 projects with zero warnings and errors. The standard test suite passed 1,150 tests.
   The isolated service preparation smoke test and 2,000-file deep verification sample passed on opt-in runs.
-  Two interactive WPF smoke tests and physical endpoint acceptance remain pending.
+  Interactive WPF smoke tests and physical endpoint acceptance were pending at this checkpoint.
 - 2026-12-12 — CLI probes confirmed that a missing footer and a recorded scan error each return exit code 2
   and leave an existing plan intact. A verified overwrite preserved a leading-space filename and removed its
   attributed backup after completion. Windows integration and fault-injection tests cover the identity checks
   and restart between displacement, installation, and item state publication.
+
+- 2026-12-12 — Franz Ruben Mannstaedt ran both interactive WPF smoke tests in Release with
+  `AEGISSYNC_RUN_UI_TESTS=1` and the WpfSmokeTests filter. VSTest reported 2 passed, 0 failed,
+  and 0 skipped in 14 seconds. Physical H: restart and separate-machine SMB acceptance remain pending.

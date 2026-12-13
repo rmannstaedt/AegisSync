@@ -1312,9 +1312,9 @@ public partial class NewJobWizardViewModel : ObservableObject
                 PlanReviewStep.ApplyExecutionEvent(rows.PlanIndex, ev);
         }
         observer.Accept(result);
+        PlanReviewStep.SetRunExecutionProgress(result.Progress);
         if (result.Status is { } status)
         {
-            PlanReviewStep.SetRunExecutionProgress(result.Progress);
             if (!observer.TerminalAnnounced)
             {
                 ApplyReviewedRunTerminalMessage(status, result.Failures, result.VerificationFailures, result.ControlPhase);

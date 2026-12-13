@@ -35,16 +35,22 @@ separate "create profile" workflow. Users create a named job, then run it zero o
 The UI should make unsaved named-job/folder-pair changes visible and should not discard them silently.
 If another operator saves or deletes the definition while it is open, a stale save leaves the
 editor's changes available. Reload the current definition before applying the edits again.
+When switching jobs or closing AegisSync from the Jobs pane, incomplete folder-pair edits can be
+discarded explicitly or kept open for editing. A valid draft can also be saved before continuing.
 
 ### UI-JOBDEF-004 — New named jobs and copies are explicit
 
 The primary `Add job` action always starts an empty job editor. A selected named job can be cloned
 with an explicit `Copy` command so the user can create a similar job without editing the original.
 A selected named job can be removed with `Delete`, but only after a confirmation prompt.
+Confirming deletion also discards that job's unsaved folder-pair edits in the Jobs pane.
 
 ### UI-FOLDERPAIR-001 — Folder pairs are listed clearly
 
 The UI lists folder pairs with left path, right path, sync direction, and compare mode. Internal keys and storage names are not primary user-facing fields.
+
+The saved order is used for display. The services determine scan and execution order using
+storage availability and safety constraints. Independent pairs can advance concurrently.
 
 ### UI-FOLDERPAIR-002 — Saved folder pairs are active
 
@@ -327,6 +333,9 @@ show a compact overall progress strip near the filter controls. The strip should
 progress, copy and verification byte totals, smoothed rates when available, and cautious
 ETA from the orchestrator/Application snapshot. It should not replace the row state column; it gives
 the user one stable answer for overall job progress while the rows explain individual action state.
+During a gap in progress updates, Review keeps the last reported percentage and copy and verification
+totals for the selected run. It labels those figures as last reported and hides throughput and ETA
+until fresh progress is available.
 
 On the review plan grid, the `Action` column shows the planned action and must remain stable before,
 during, and after execution. The `State` column shows the plan reason before submission, then shows

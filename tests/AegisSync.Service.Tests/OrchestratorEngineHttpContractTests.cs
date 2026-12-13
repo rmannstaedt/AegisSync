@@ -50,6 +50,61 @@ public sealed class OrchestratorEngineHttpContractTests
     }
 
     [Fact]
+    public async Task SubmitPreparedRun_WithOnlyRightSideFiles_PublishesReportWithoutEndpointDispatch()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        var ct = timeout.Token;
+        await using var host = await OrchestratorHttpHostFixture.StartAsync(
+            startEndpointRunners: true, orchestrationClock: new SystemClock());
+        using var client = new HttpOrchestratorControlClient(host.BaseAddress);
+
+        var left = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "ReportLeft"));
+        var right = Path.GetFullPath(Path.Combine(host.JobsRoot, "..", "ReportRight"));
+        var rightOnlyFolder = Path.Combine(right, "right-only");
+        Directory.CreateDirectory(left);
+        Directory.CreateDirectory(rightOnlyFolder);
+        var rightOnlyFile = Path.Combine(rightOnlyFolder, "existing.txt");
+        const string content = "Existing destination data";
+        await File.WriteAllTextAsync(rightOnlyFile, content, ct);
+        var lastWrite = File.GetLastWriteTimeUtc(rightOnlyFile);
+        await SaveProfileAsync(client, "report-only", "Report only", left, right);
+
+        var prepared = await client.PrepareRunAsync(new RunPreparationRequestDto(
+            JobName: "Report only",
+            FolderPairs: [new RunPreparationFolderPairDto(
+                "pair-1", "Pair 1", true, left, right, null, null, "OneWayLeftToRight", "Checksum")],
+            JobDefinitionName: "report-only"), ct);
+        var plan = Assert.Single(prepared.Plans);
+        Assert.Equal(1, plan.Report);
+        Assert.Equal(0, plan.TotalCopyBytes);
+        Assert.Equal("MissingLeft", Assert.Single(plan.Actions).Reason);
+
+        var submitted = await client.SubmitReviewedAsync(new SubmitDto(plan.PlanPath), ct);
+        while (!(await host.JobStore.ListJobsAsync(ct)).Any(job =>
+            job.RunId == submitted.RunId && JobStatuses.IsTerminal(job.Status)))
+            await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+
+        var status = Assert.IsType<JobStatusDto>(await client.GetJobAsync(submitted.RunId, ct));
+        Assert.Equal(JobStatus.Completed, status.Status);
+        var report = Assert.IsType<RunReport>(await client.GetReportAsync(submitted.RunId, ct));
+        Assert.Equal(JobStatus.Completed, report.TerminalStatus);
+        Assert.Equal(1, report.Summary.Reported);
+        Assert.Equal(0, report.Summary.Finalized);
+        Assert.Equal(0, report.Summary.Failed);
+        var job = await host.JobStore.LoadJobAsync(submitted.RunId, ct);
+        var proof = Assert.IsType<JobExecutionDispatchProof>(job.Metadata.ExecutionDispatchProof);
+        Assert.Equal(PlanRevision.Compute(job.Plan), proof.PlanRevision);
+        Assert.Null(proof.PathReservation);
+        Assert.Empty(proof.VolumeReservations);
+        Assert.Empty(proof.EndpointOperationIds);
+        Assert.False(Directory.Exists(Path.Combine(job.JobFolder, "endpoint-dispatch")));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(left));
+        Assert.Equal(content, await File.ReadAllTextAsync(rightOnlyFile, ct));
+        Assert.Equal(lastWrite, File.GetLastWriteTimeUtc(rightOnlyFile));
+    }
+
+    [Fact]
     public async Task WizardTask_RunPreparationTask_ReturnsPlansAndPairResultsAfterHttpRoundTrip()
     {
         await using var host = await OrchestratorHttpHostFixture.StartAsync(startEndpointRunners: true);
